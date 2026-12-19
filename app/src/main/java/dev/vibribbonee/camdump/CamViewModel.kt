@@ -312,6 +312,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Which photo the look preview shows; wraps around the album. */
     var previewPhoto by mutableStateOf(0)
 
+    var printFill by mutableStateOf(prefs.getBoolean("printFill", false)); private set
+    fun updatePrintFill(on: Boolean) { printFill = on; prefs.edit().putBoolean("printFill", on).apply() }
     var printGrid by mutableStateOf(prefs.getBoolean("printGrid", false)); private set
     fun updatePrintGrid(on: Boolean) { printGrid = on; prefs.edit().putBoolean("printGrid", on).apply() }
     fun updatePrintDarkness(v: Int) { printDarkness = v.coerceIn(1, PrintJobs.DARKNESS_STEPS); prefs.edit().putInt("printDarkness", printDarkness).apply() }
@@ -319,7 +321,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun printPreview(photo: CameraSave.Photo, media: PrintMedia): Dots {
         val b = printSource(photo)
         val px = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
-        return PrintJobs.layout(px, b.width, b.height, media, printDarkness, printGrid)
+        return PrintJobs.layout(px, b.width, b.height, media, printDarkness, printGrid, printFill)
     }
 
     fun print(photos: List<CameraSave.Photo>, printer: SavedPrinter) = viewModelScope.launch {

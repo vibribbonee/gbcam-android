@@ -89,9 +89,10 @@ object PrintJobs {
      * ordered-dither patterns. [maxW]/[maxH] is the space on the media (0 = unlimited).
      * [gamma] above 1 lightens the middle shades (thermal dots bleed, so patterns print darker than they are).
      */
-    fun dither(argb: IntArray, w: Int, h: Int, maxW: Int, maxH: Int, gamma: Double = 1.0, grid: Boolean = false): Dots {
+    fun dither(argb: IntArray, w: Int, h: Int, maxW: Int, maxH: Int, gamma: Double = 1.0, grid: Boolean = false, fill: Boolean = false): Dots {
         var k = min(if (maxW > 0) maxW.toDouble() / w else Double.MAX_VALUE, if (maxH > 0) maxH.toDouble() / h else Double.MAX_VALUE)
-        if (k >= 2) k = floor(k)                    // whole dots per pixel when there is room: crisp pixels
+        // Whole dots per pixel when there is room: every pixel the same size. [fill] stretches to the edge instead.
+        if (k >= 2 && !fill) k = floor(k)
         val ow = max(1, (w * k).toInt()); val oh = max(1, (h * k).toInt())
         val lum = DoubleArray(w * h) {
             val c = argb[it]; 0.2126 * ((c shr 16) and 255) + 0.7152 * ((c shr 8) and 255) + 0.0722 * (c and 255)
@@ -102,14 +103,16 @@ object PrintJobs {
         val side = when (cell) { 2 -> 2; 3 -> 3; else -> 4 }
         val ink = BooleanArray(ow * oh)
         // LCD-style grid: a white line of one dot between Game Boy pixels, only when a pixel has dots to spare.
-        val gridStep = if (grid && k >= GRID_MIN_DOTS) k.toInt() else 0
+        val gridOn = grid && k >= GRID_MIN_DOTS
         for (y in 0 until oh) {
             val sy = min(h - 1, (y / k).toInt())
             for (x in 0 until ow) {
                 val sx = min(w - 1, (x / k).toInt())
                 val dark = Math.pow((hi - lum[sy * w + sx]) / range, gamma)
                 val t = (matrix[(y % side) * side + x % side] + 0.5) / (side * side)
-                ink[y * ow + x] = dark > t && (gridStep == 0 || (x % gridStep != gridStep - 1 && y % gridStep != gridStep - 1))
+                // The grid line is the last dot of each pixel, which also works when pixels are uneven (fill).
+                val edge = gridOn && (((x + 1) / k).toInt() != sx || ((y + 1) / k).toInt() != sy)
+                ink[y * ow + x] = dark > t && !edge
             }
         }
         return Dots(ow, oh, ink)
@@ -131,19 +134,19 @@ object PrintJobs {
     }
 
     /** The photo as it will come out of the printer, for a preview. */
-    fun layout(argb: IntArray, w: Int, h: Int, media: PrintMedia, darkness: Int = DARKNESS_DEFAULT, grid: Boolean = false): Dots {
+    fun layout(argb: IntArray, w: Int, h: Int, media: PrintMedia, darkness: Int = DARKNESS_DEFAULT, grid: Boolean = false, fill: Boolean = false): Dots {
         val g = DARKNESS_GAMMA[(darkness - 1).coerceIn(0, DARKNESS_GAMMA.lastIndex)]
         return when (media) {
             is QlMedia -> {
                 val margin = 24 // 2 mm white above and below on rolls
                 if (media.endless) {
-                    val d = dither(argb, w, h, media.printableW, 0, g, grid)
+                    val d = dither(argb, w, h, media.printableW, 0, g, grid, fill)
                     center(d, media.printableW, d.h + margin * 2)
-                } else center(dither(argb, w, h, media.printableW, media.printableH, g, grid), media.printableW, media.printableH)
+                } else center(dither(argb, w, h, media.printableW, media.printableH, g, grid, fill), media.printableW, media.printableH)
             }
             // On tape the picture runs along the tape: rows = tape width.
-            is PtTape -> dither(argb, w, h, 0, media.printPins, g, grid).let { center(it, it.w + 8, media.printPins) }
-            is ReceiptPaper -> dither(argb, w, h, media.dots, 0, g, grid).let { center(it, media.dots, it.h) }
+            is PtTape -> dither(argb, w, h, 0, media.printPins, g, grid, fill).let { center(it, it.w + 8, media.printPins) }
+            is ReceiptPaper -> dither(argb, w, h, media.dots, 0, g, grid, fill).let { center(it, media.dots, it.h) }
         }
     }
 

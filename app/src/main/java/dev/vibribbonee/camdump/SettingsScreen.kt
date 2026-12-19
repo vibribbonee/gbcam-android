@@ -154,6 +154,9 @@ internal fun SettingsScreen(
                         }
                         Text("Darkness", style = MaterialTheme.typography.titleSmall)
                         PxSteps(vm.printDarkness, PrintJobs.DARKNESS_STEPS) { vm.updatePrintDarkness(it) }
+                        SettingRow("Fill width", "Stretch prints to the edge the printer can reach, instead of keeping every pixel the same size") {
+                            PxSwitch(vm.printFill, { vm.updatePrintFill(it) })
+                        }
                         SettingRow("Grid on prints", "Thin white lines between pixels, like the Game Boy screen. Only on wide enough labels; check it in the print preview.") {
                             PxSwitch(vm.printGrid, { vm.updatePrintGrid(it) })
                         }

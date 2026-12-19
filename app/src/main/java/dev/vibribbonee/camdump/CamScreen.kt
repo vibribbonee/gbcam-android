@@ -520,6 +520,7 @@ private fun PixelTitle(text: String, palette: Palette) {
 @Composable
 private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onManage: () -> Unit, onDismiss: () -> Unit) {
     var chosen by remember { mutableStateOf(vm.printers.firstOrNull()?.id) }
+    var pickSize by remember { mutableStateOf(false) }
     val printer = vm.printers.firstOrNull { it.id == chosen } ?: vm.printers.firstOrNull()
     val first = photos.firstOrNull()
     // Ask the printer what's loaded and select it, so the size is right without picking it by hand.
@@ -535,7 +536,7 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
         detected = r
         r?.media?.let { m -> vm.printers.firstOrNull { it.id == p.id }?.takeIf { it.mediaId != m.id }?.let { vm.savePrinter(it.copy(mediaId = m.id)) } }
     }
-    val preview by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, first, printer?.media, vm.printDarkness, vm.printGrid, vm.frame, vm.frameSpec, vm.customFrame) {
+    val preview by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, first, printer?.media, vm.printDarkness, vm.printGrid, vm.printFill, vm.frame, vm.frameSpec, vm.customFrame) {
         value = if (first == null || printer == null) null else withContext(Dispatchers.Default) { dotsBitmap(vm.printPreview(first, printer.media)) }
     }
     AlertDialog(
@@ -548,28 +549,38 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                     OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onManage) { Text("Find printers…") }
                     return@Column
                 }
-                Text("Printer", style = MaterialTheme.typography.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // One line per choice; the full lists only open when asked for.
+                if (vm.printers.size == 1) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(printer?.let { printerName(vm, it) } ?: "", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    TextButton(shape = btnShape(), onClick = onManage) { Text("Printers…") }
+                } else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     vm.printers.forEach { p -> PxChip(p.id == printer?.id, { chosen = p.id }, { Text(printerName(vm, p)) }) }
                     AssistChip(onClick = onManage, label = { Text("Printers…") }, border = if (LocalGbLook.current) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else AssistChipDefaults.assistChipBorder(true))
                 }
                 if (printer != null) {
-                    Text(if (printer.model == PrinterModel.EPSON) "Paper" else "Loaded in the printer", style = MaterialTheme.typography.titleSmall)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val d = detected
+                    val epson = printer.model == PrinterModel.EPSON
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(printer.media.label, style = MaterialTheme.typography.titleSmall)
+                            if (!epson) Text(
+                                when {
+                                    detecting -> "Checking the printer…"
+                                    d == null -> "Couldn't check the printer"
+                                    d.media?.id == printer.media.id -> "Detected in the printer"
+                                    d.media != null -> "Printer has ${d.media.label}"
+                                    else -> "Printer has \"${d.reported}\": pick the closest size"
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        TextButton(shape = btnShape(), onClick = { pickSize = !pickSize }) { Text(if (pickSize) "Done" else "Change") }
+                    }
+                    if (pickSize) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         printer.model.media.forEach { m ->
-                            PxChip(m.id == printer.media.id, { vm.savePrinter(printer.copy(mediaId = m.id)) }, { Text(m.label) })
+                            PxChip(m.id == printer.media.id, { vm.savePrinter(printer.copy(mediaId = m.id)); pickSize = false }, { Text(m.label) })
                         }
                     }
-                    val d = detected
-                    if (printer.model != PrinterModel.EPSON) Text(
-                        when {
-                            detecting -> "Asking the printer what's loaded…"
-                            d == null -> "Couldn't ask the printer what's loaded, so check the size above."
-                            d.media != null -> "Detected in the printer: ${d.reported}"
-                            else -> "The printer has \"${d.reported}\" loaded, which CamDump has no layout for. Pick the closest size."
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                    )
                     val b = preview
                     Box(Modifier.fillMaxWidth().background(Color.White).border(1.dp, MaterialTheme.colorScheme.outline).padding(8.dp), contentAlignment = Alignment.Center) {
                         if (b == null) Box(Modifier.fillMaxWidth(0.6f).height(40.dp), contentAlignment = Alignment.Center) { PxProgress(null) }
@@ -578,16 +589,20 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                     }
                     Text("Darkness", style = MaterialTheme.typography.titleSmall)
                     PxSteps(vm.printDarkness, PrintJobs.DARKNESS_STEPS) { vm.updatePrintDarkness(it) }
-                    val fits = PrintJobs.gridFits(printer.media)
+                    Text("Labels print a bit darker than the preview: go lighter if the middle shades fill in.", style = MaterialTheme.typography.bodySmall)
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                            Text("Grid", style = MaterialTheme.typography.titleSmall)
-                            Text(if (fits) "Thin white lines between pixels, like the Game Boy screen. Also prints a little lighter."
-                                else "This size is too small for a grid: it would eat the picture.", style = MaterialTheme.typography.bodySmall)
-                        }
-                        if (fits) PxSwitch(vm.printGrid, { vm.updatePrintGrid(it) })
+                        Text("Fill width", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        PxSwitch(vm.printFill, { vm.updatePrintFill(it) })
                     }
-                    Text("Prints in black dots like the Game Boy Printer: each shade becomes a dot pattern. Labels print a bit darker than the preview, so go lighter if the middle shades fill in.", style = MaterialTheme.typography.bodySmall)
+                    Text(if (vm.printFill) "Stretched to the edge the printer can reach; pixels can differ by a dot."
+                        else "Every pixel the same number of dots, so it can leave a little white at the sides.", style = MaterialTheme.typography.bodySmall)
+                    if (PrintJobs.gridFits(printer.media)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Grid", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                            PxSwitch(vm.printGrid, { vm.updatePrintGrid(it) })
+                        }
+                        Text("White lines between pixels, like the Game Boy screen.", style = MaterialTheme.typography.bodySmall)
+                    }
                 }
             }
         },

@@ -29,3 +29,13 @@ class PrintGridTest {
         assertFalse(PrintJobs.gridFits(PtTape.all.first { it.id == "12" }))
     }
 }
+
+class PrintFillTest {
+    @Test fun fillUsesTheWholeWidthAndWholeDotsDoNot() {
+        val px = IntArray(160 * 144) { if (it % 2 == 0) 0 else 0xFFFFFF }
+        val crisp = PrintJobs.dither(px, 160, 144, 696, 0)
+        val fill = PrintJobs.dither(px, 160, 144, 696, 0, fill = true)
+        assertEquals(640, crisp.w)
+        assertEquals(696, fill.w)
+    }
+}
