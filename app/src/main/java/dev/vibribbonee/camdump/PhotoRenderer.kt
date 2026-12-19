@@ -4,7 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 
 /** Four colors, lightest first, as 0xRRGGBB. */
-data class Palette(val name: String, val colors: List<Int>) {
+data class Palette(val name: String, val colors: List<Int>, val short: String = name) {
     init { require(colors.size == 4) }
     fun argb(i: Int): Int = 0xFF000000.toInt() or colors[i]
 }
@@ -12,12 +12,12 @@ data class Palette(val name: String, val colors: List<Int>) {
 object Palettes {
     // Same values as FlashGBX's PocketCamera.PALETTES.
     val builtIn = listOf(
-        Palette("Grayscale", listOf(0xFFFFFF, 0xB0B0B0, 0x686868, 0x000000)),
-        Palette("Original Game Boy", listOf(0xD0D93C, 0x78A46A, 0x545854, 0x244624)),
-        Palette("Super Game Boy", listOf(0xFFFFFF, 0xB5B3BD, 0x545367, 0x090713)),
-        Palette("Game Boy Color (JPN)", listOf(0xF0F0F0, 0xDAC46A, 0x705834, 0x1E1E1E)),
-        Palette("Game Boy Color (USA Gold)", listOf(0xF0F0F0, 0xDCA0A0, 0x884E4E, 0x1E1E1E)),
-        Palette("Game Boy Color (USA/EUR)", listOf(0xF0F0F0, 0x86C864, 0x3A6084, 0x1E1E1E)),
+        Palette("Grayscale", listOf(0xFFFFFF, 0xB0B0B0, 0x686868, 0x000000), "Gray"),
+        Palette("Original Game Boy", listOf(0xD0D93C, 0x78A46A, 0x545854, 0x244624), "DMG"),
+        Palette("Super Game Boy", listOf(0xFFFFFF, 0xB5B3BD, 0x545367, 0x090713), "SGB"),
+        Palette("Game Boy Color (JPN)", listOf(0xF0F0F0, 0xDAC46A, 0x705834, 0x1E1E1E), "GBC JP"),
+        Palette("Game Boy Color (USA Gold)", listOf(0xF0F0F0, 0xDCA0A0, 0x884E4E, 0x1E1E1E), "GBC Gold"),
+        Palette("Game Boy Color (USA/EUR)", listOf(0xF0F0F0, 0x86C864, 0x3A6084, 0x1E1E1E), "GBC US"),
     )
     val defaultCustom = Palette("Custom", listOf(0xF0F0F0, 0x85B2F5, 0x514AB3, 0x1E1E1E))
     const val DEFAULT_INDEX = 3
@@ -112,6 +112,7 @@ object PhotoRenderer {
         customFrame: Bitmap?,
         flashgbxFrame: Bitmap? = null,
         spec: FrameSpec = FrameSpec(),
+        lcd: LcdSpec = LcdSpec(),
     ): Bitmap {
         var pic = render(photo, palette)
         if (photo.index != CameraSave.LAST_SEEN) {
@@ -129,6 +130,7 @@ object PhotoRenderer {
                 pic = base
             }
         }
+        if (lcd.enabled) return LcdRenderer.render(pic, palette.colors[0], lcd, maxOf(scale, LcdSpec.MIN_SCALE))
         val s = scale.coerceIn(1, 10)
         return if (s == 1) pic else Bitmap.createScaledBitmap(pic, pic.width * s, pic.height * s, false)
     }

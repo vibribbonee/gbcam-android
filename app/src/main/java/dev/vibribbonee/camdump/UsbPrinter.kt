@@ -1,0 +1,68 @@
+package dev.vibribbonee.camdump
+
+import android.content.Context
+import android.hardware.usb.UsbConstants
+import android.hardware.usb.UsbDevice
+import android.hardware.usb.UsbManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.IOException
+
+/**
+ * Printing over USB (straight into the phone, or through a hub next to the GBxCart).
+ * The printers take exactly the same job bytes over USB as over the network: they are plain USB printer-class
+ * devices with one bulk OUT endpoint.
+ */
+object UsbPrinter {
+    private const val BROTHER = 0x04F9
+    private const val EPSON = 0x04B8
+
+    fun modelOf(d: UsbDevice): PrinterModel? = when {
+        d.vendorId == BROTHER && d.productId in setOf(0x2043, 0x2044) -> PrinterModel.QL   // QL-710W, QL-720NW
+        d.vendorId == BROTHER && d.productId in setOf(0x2060, 0x2065) -> PrinterModel.PT   // PT-E550W, PT-P750W
+        d.vendorId == EPSON && isPrinter(d) -> PrinterModel.EPSON
+        else -> null
+    }
+
+    private fun isPrinter(d: UsbDevice) = (0 until d.interfaceCount).any { d.getInterface(it).interfaceClass == UsbConstants.USB_CLASS_PRINTER }
+
+    /** Printers plugged in right now (known models, plus any other USB printer so the user can see it). */
+    fun connected(context: Context): List<Pair<UsbDevice, PrinterModel?>> {
+        val usb = context.getSystemService(UsbManager::class.java)
+        return usb.deviceList.values.filter { modelOf(it) != null || isPrinter(it) }.map { it to modelOf(it) }
+    }
+
+    fun key(d: UsbDevice) = "usb:%04x:%04x".format(d.vendorId, d.productId)
+
+    fun name(d: UsbDevice) = listOfNotNull(d.manufacturerName, d.productName).joinToString(" ").ifBlank { key(d) }
+
+    suspend fun send(context: Context, key: String, data: ByteArray) {
+        val usb = context.getSystemService(UsbManager::class.java)
+        val device = usb.deviceList.values.firstOrNull { key(it) == key }
+            ?: throw IOException("The printer isn't plugged in. Connect it by USB (a hub lets the GBxCart stay plugged in too).")
+        if (!usb.hasPermission(device) && !UsbAccess(context).requestPermission(device))
+            throw IOException("USB access to the printer was declined.")
+        withContext(Dispatchers.IO) {
+            val conn = usb.openDevice(device) ?: throw IOException("Couldn't open the printer over USB.")
+            try {
+                val (intf, out) = (0 until device.interfaceCount).map { device.getInterface(it) }
+                    .sortedByDescending { it.interfaceClass == UsbConstants.USB_CLASS_PRINTER }
+                    .firstNotNullOfOrNull { i ->
+                        (0 until i.endpointCount).map { i.getEndpoint(it) }
+                            .firstOrNull { it.type == UsbConstants.USB_ENDPOINT_XFER_BULK && it.direction == UsbConstants.USB_DIR_OUT }
+                            ?.let { i to it }
+                    } ?: throw IOException("This USB device has no printer connection.")
+                if (!conn.claimInterface(intf, true)) throw IOException("The printer is busy (another app may be using it).")
+                try {
+                    var off = 0
+                    while (off < data.size) {
+                        val n = minOf(16384, data.size - off)
+                        val sent = conn.bulkTransfer(out, data, off, n, 10_000)
+                        if (sent <= 0) throw IOException("The printer stopped taking data. Check paper or tape.")
+                        off += sent
+                    }
+                } finally { conn.releaseInterface(intf) }
+            } finally { conn.close() }
+        }
+    }
+}

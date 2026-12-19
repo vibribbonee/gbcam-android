@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -33,6 +34,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var frame by mutableStateOf(runCatching { FrameMode.valueOf(prefs.getString("frame", "NONE")!!.replace("PLAIN", "MADE")) }.getOrDefault(FrameMode.NONE)); private set
     var showDeleted by mutableStateOf(prefs.getBoolean("showDeleted", false)); private set
     var customFrame by mutableStateOf<Bitmap?>(loadFrame()); private set
+    var lcd by mutableStateOf(LcdSpec.decode(prefs.getString("lcd", null))); private set
+    fun updateLcd(spec: LcdSpec) { sfx(Sfx.CLICK); lcd = spec; prefs.edit().putString("lcd", spec.encode()).apply() }
+
     var frameSpec by mutableStateOf(FrameSpec.decode(prefs.getString("frameSpec", null))); private set
 
     fun updateFrameSpec(spec: FrameSpec) {
@@ -60,6 +64,12 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var gbTheme by mutableStateOf(prefs.getBoolean("gbTheme", false)); private set
     fun toggleGbTheme() { gbTheme = !gbTheme; prefs.edit().putBoolean("gbTheme", gbTheme).apply() }
 
+    var sounds by mutableStateOf(prefs.getBoolean("sounds", false)); private set
+    private val fx = SoundFx()
+    fun toggleSounds() { sounds = !sounds; prefs.edit().putBoolean("sounds", sounds).apply(); if (sounds) fx.play(Sfx.SAVED) }
+    fun sfx(s: Sfx) { if (sounds) fx.play(s) }
+    override fun onCleared() { fx.release() }
+
     /** Photos "Save all" / "Share all" act on. */
     fun bulkPhotos(): List<CameraSave.Photo> = save?.photos?.filter { !it.empty && (showDeleted || !it.deleted) } ?: emptyList()
 
@@ -71,7 +81,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         try {
             val files = withContext(Dispatchers.IO) { Storage.shareFiles(ctx, list.map { it.fileStem to exportBitmap(it) }) }
             return ArrayList(files.map { androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", it) })
-        } catch (e: Exception) { message = e.message; return null } finally { busy = null }
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; return null } finally { busy = null }
     }
 
     fun toggleShowDeleted() { showDeleted = !showDeleted; prefs.edit().putBoolean("showDeleted", showDeleted).apply() }
@@ -85,7 +95,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) { Storage.customFrameFile(ctx).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } }
             customFrame = bmp
             updateFrame(FrameMode.CUSTOM)
-        } catch (e: Exception) { message = e.message }
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
 
     private fun loadCustom(): Palette {
@@ -112,7 +122,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                     withContext(Dispatchers.IO) { cart.close() }
                 }
             } catch (e: Exception) {
-                message = e.message ?: e.toString()
+                sfx(Sfx.ERROR); message = e.message ?: e.toString()
             } finally {
                 busy = null; progress = null
                 refreshReader()
@@ -128,7 +138,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val s = CameraSave(data)
         save = s
         saveSource = "Read from cartridge"
-        message = "Read ${s.activeCount} photo${if (s.activeCount == 1) "" else "s"} from the camera."
+        sfx(Sfx.SHUTTER); message = "Read ${s.activeCount} photo${if (s.activeCount == 1) "" else "s"} from the camera."
     }
 
     /** Backs the save up first, then frees all 30 album slots (photos are gone from the camera's view). */
@@ -140,7 +150,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         cam.deleteAllPhotos()
         save = CameraSave(cam.readSave(onProgress()))
         saveSource = "Read from cartridge"
-        message = "All photos deleted. A backup was saved to Download/CamDump first."
+        sfx(Sfx.SAVED); message = "All photos deleted. A backup was saved to Download/CamDump first."
     }
 
     /** FlashGBX-style full erase: wipes everything incl. Game Face and settings. Backs up first. */
@@ -151,13 +161,13 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         cam.writeSave(CameraSave.erasedImage(), onProgress())
         save = CameraSave(CameraSave.erasedImage())
         saveSource = "Read from cartridge"
-        message = "Save data erased. A backup was saved to Download/CamDump first."
+        sfx(Sfx.SAVED); message = "Save data erased. A backup was saved to Download/CamDump first."
     }
 
     fun restoreSave(uri: Uri) = viewModelScope.launch {
         val data = try {
             withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }
-        } catch (e: Exception) { message = e.message; return@launch }
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; return@launch }
         if (data.size != CameraSave.SAVE_SIZE) { message = "That file is ${data.size} bytes; a Game Boy Camera save is 131072 bytes."; return@launch }
         runOp("Writing save…") { cam ->
             cam.checkCamera()
@@ -166,7 +176,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             cam.writeSave(data, onProgress())
             save = CameraSave(data)
             saveSource = "Read from cartridge"
-            message = "Save written and verified. The previous save was backed up to Download/CamDump."
+            sfx(Sfx.SAVED); message = "Save written and verified. The previous save was backed up to Download/CamDump."
         }
     }
 
@@ -177,24 +187,25 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             val data = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }
             save = CameraSave(data)
             saveSource = "Opened from file"
-        } catch (e: Exception) { message = e.message }
+            sfx(Sfx.SHUTTER)
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
 
     fun exportSav() = viewModelScope.launch {
         val s = save ?: return@launch
         try {
             withContext(Dispatchers.IO) { Storage.saveSav(ctx, s.data, "GBCamera-${Storage.stamp()}") }
-            message = "Saved the .sav file to Download/CamDump."
-        } catch (e: Exception) { message = e.message }
+            sfx(Sfx.SAVED); message = "Saved the .sav file to Download/CamDump."
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
 
-    fun exportBitmap(photo: CameraSave.Photo): Bitmap = PhotoRenderer.export(photo, palette, scale, frame, customFrame, flashgbxFrame, frameSpec)
+    fun exportBitmap(photo: CameraSave.Photo): Bitmap = PhotoRenderer.export(photo, palette, scale, frame, customFrame, flashgbxFrame, frameSpec, lcd)
 
     fun savePhoto(photo: CameraSave.Photo) = viewModelScope.launch {
         try {
             withContext(Dispatchers.IO) { Storage.savePng(ctx, exportBitmap(photo), "${photo.fileStem}-${Storage.stamp()}", "") }
-            message = "Saved ${photo.title} to Pictures/CamDump."
-        } catch (e: Exception) { message = e.message }
+            sfx(Sfx.SAVED); message = "Saved ${photo.title} to Pictures/CamDump."
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
 
     fun saveAll() = viewModelScope.launch {
@@ -210,7 +221,81 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                     progress = (i + 1f) / list.size
                 }
             }
-            message = "Saved ${list.size} photos to Pictures/CamDump/$folder."
-        } catch (e: Exception) { message = e.message } finally { busy = null; progress = null }
+            sfx(Sfx.SAVED); message = "Saved ${list.size} photos to Pictures/CamDump/$folder."
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message } finally { busy = null; progress = null }
+    }
+
+    // ------------------------------------------------------------------ printing
+
+    var printers by mutableStateOf(prefs.getString("printers", "")!!.lines().mapNotNull { SavedPrinter.decode(it) }); private set
+    val found = mutableStateListOf<FoundPrinter>()
+    private var discoverJob: kotlinx.coroutines.Job? = null
+
+    private fun storePrinters(list: List<SavedPrinter>) {
+        printers = list
+        prefs.edit().putString("printers", list.joinToString("\n") { it.encode() }).apply()
+    }
+
+    fun savePrinter(p: SavedPrinter) = storePrinters(printers.filter { it.id != p.id } + p)
+    fun removePrinter(p: SavedPrinter) = storePrinters(printers.filter { it.id != p.id })
+
+    fun startDiscovery() {
+        if (discoverJob?.isActive == true) return
+        found.clear()
+        discoverJob = viewModelScope.launch {
+            runCatching {
+                kotlinx.coroutines.withTimeoutOrNull(20_000) {
+                    PrinterNet.discover(ctx).collect { f ->
+                        if (found.none { it.serviceName == f.serviceName }) found.add(f)
+                        // A saved printer seen at a new address: remember the new one.
+                        printers.firstOrNull { it.serviceName == f.serviceName && (it.host != f.host || it.port != f.port) }
+                            ?.let { savePrinter(it.copy(host = f.host, port = f.port)) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun stopDiscovery() { discoverJob?.cancel(); discoverJob = null }
+
+    /** The picture that gets printed: the plain 1× photo with its frame (no screen effect, that is for screens). */
+    fun printSource(photo: CameraSave.Photo): Bitmap = PhotoRenderer.export(photo, palette, 1, frame, customFrame, flashgbxFrame, frameSpec)
+
+    fun printPreview(photo: CameraSave.Photo, media: PrintMedia): Dots {
+        val b = printSource(photo)
+        val px = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+        return PrintJobs.layout(px, b.width, b.height, media)
+    }
+
+    fun print(photos: List<CameraSave.Photo>, printer: SavedPrinter) = viewModelScope.launch {
+        if (photos.isEmpty()) return@launch
+        busy = "Printing…"; progress = null
+        try {
+            val (host, port) = if (printer.isUsb) printer.host to printer.port else PrinterNet.locate(ctx, printer)
+            if (host != printer.host || port != printer.port) savePrinter(printer.copy(host = host, port = port))
+            val media = printer.media
+            photos.forEachIndexed { i, p ->
+                val job = withContext(Dispatchers.Default) {
+                    val d = printPreview(p, media)
+                    when (media) {
+                        is QlMedia -> PrintJobs.brotherQl(d, media)
+                        is PtTape -> PrintJobs.brotherPt(d, media)
+                        is ReceiptPaper -> PrintJobs.escPos(d)
+                    }
+                }
+                if (printer.isUsb) UsbPrinter.send(ctx, printer.serviceName!!, job) else PrinterNet.send(host, port, job)
+                if (photos.size > 1) progress = (i + 1f) / photos.size
+            }
+            sfx(Sfx.PRINT); message = if (photos.size == 1) "Sent ${photos[0].title} to the ${printer.model.label}." else "Sent ${photos.size} photos to the ${printer.model.label}."
+        } catch (e: java.net.SocketTimeoutException) {
+            sfx(Sfx.ERROR); message = "The ${printer.model.label} didn't answer. Check that it is on and on this Wi-Fi."
+        } catch (e: java.io.IOException) {
+            sfx(Sfx.ERROR); message = "Couldn't reach the ${printer.model.label}: ${e.message}"
+        } finally { busy = null; progress = null }
+    }
+
+    fun printAll(printer: SavedPrinter) {
+        val list = bulkPhotos()
+        if (list.isEmpty()) message = "There are no photos to print." else print(list, printer)
     }
 }

@@ -45,7 +45,7 @@ class UsbAccess(private val context: Context) {
         return cart
     }
 
-    private suspend fun requestPermission(device: UsbDevice): Boolean = suspendCancellableCoroutine { cont ->
+    suspend fun requestPermission(device: UsbDevice): Boolean = suspendCancellableCoroutine { cont ->
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
                 context.unregisterReceiver(this)

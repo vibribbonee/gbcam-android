@@ -1,0 +1,95 @@
+package dev.vibribbonee.camdump
+
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+
+/** CamDump's own little chiptune sounds, made from square waves and noise the way the Game Boy's sound chip does. */
+enum class Sfx { CLICK, SHUTTER, SAVED, PRINT, ERROR }
+
+class SoundFx {
+    private val rate = 22050
+    private val tracks = HashMap<Sfx, AudioTrack>()
+
+    fun play(s: Sfx) {
+        runCatching {
+            val t = tracks.getOrPut(s) { build(synth(s)) }
+            if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.stop()
+            t.reloadStaticData()
+            t.play()
+        }
+    }
+
+    fun release() { tracks.values.forEach { runCatching { it.release() } }; tracks.clear() }
+
+    private fun build(pcm: ShortArray): AudioTrack = AudioTrack.Builder()
+        .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+        .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+        .setTransferMode(AudioTrack.MODE_STATIC)
+        .setBufferSizeInBytes(pcm.size * 2)
+        .build().also { it.write(pcm, 0, pcm.size) }
+
+    /** One sound part: a square wave (duty 0.125–0.5) or noise, with a frequency sweep and a volume fade. */
+    private class Tone(val ms: Int, val hz: Double, val toHz: Double = hz, val duty: Double = 0.5, val vol: Double = 0.5, val fade: Double = 1.0, val noise: Boolean = false)
+
+    private fun synth(s: Sfx): ShortArray = render(when (s) {
+        Sfx.CLICK -> listOf(Tone(28, 1760.0, 1320.0, duty = 0.25, vol = 0.35))
+        Sfx.SHUTTER -> listOf(
+            Tone(18, 0.0, noise = true, vol = 0.55, fade = 0.6),
+            Tone(70, 0.0, noise = true, vol = 0.35, fade = 1.0),
+            Tone(40, 988.0, 1568.0, duty = 0.125, vol = 0.30),
+        )
+        Sfx.SAVED -> listOf(
+            Tone(70, 784.0, duty = 0.25, vol = 0.32, fade = 0.4),
+            Tone(70, 1175.0, duty = 0.25, vol = 0.32, fade = 0.4),
+            Tone(180, 1568.0, duty = 0.5, vol = 0.30, fade = 1.0),
+        )
+        Sfx.PRINT -> listOf(
+            Tone(60, 523.0, 659.0, duty = 0.5, vol = 0.28, fade = 0.3),
+            Tone(60, 659.0, 784.0, duty = 0.5, vol = 0.28, fade = 0.3),
+            Tone(110, 1047.0, duty = 0.25, vol = 0.28, fade = 1.0),
+        )
+        Sfx.ERROR -> listOf(
+            Tone(110, 330.0, duty = 0.5, vol = 0.32, fade = 0.5),
+            Tone(220, 233.0, 196.0, duty = 0.5, vol = 0.32, fade = 1.0),
+        )
+    })
+
+    private fun render(parts: List<Tone>): ShortArray {
+        val out = ArrayList<Short>()
+        var phase = 0.0
+        var lfsr = 0x7FFF
+        var noiseAcc = 0.0
+        var noiseOut = 1.0
+        for (p in parts) {
+            val n = p.ms * rate / 1000
+            for (i in 0 until n) {
+                val t = i.toDouble() / n
+                // Volume steps in 16 levels like the hardware envelope.
+                val env = (p.vol * (1.0 - p.fade * t).coerceIn(0.0, 1.0) * 15).toInt() / 15.0
+                val v = if (p.noise) {
+                    noiseAcc += 8000.0 / rate
+                    while (noiseAcc >= 1) {
+                        noiseAcc -= 1
+                        val bit = (lfsr xor (lfsr shr 1)) and 1
+                        lfsr = (lfsr shr 1) or (bit shl 14)
+                        noiseOut = if (lfsr and 1 == 0) 1.0 else -1.0
+                    }
+                    noiseOut
+                } else {
+                    val hz = p.hz * (p.toHz / p.hz).pow(t)
+                    phase = (phase + hz / rate) % 1.0
+                    if (phase < p.duty) 1.0 else -1.0
+                }
+                out.add((v * env * Short.MAX_VALUE * 0.6).toInt().coerceIn(-32767, 32767).toShort())
+            }
+        }
+        // Short fade-out so the last sample doesn't click.
+        val tail = min(out.size, rate / 200)
+        for (i in 0 until tail) { val k = out.size - tail + i; out[k] = (out[k] * (1.0 - i.toDouble() / tail)).toInt().toShort() }
+        return ShortArray(max(out.size, 1)) { if (it < out.size) out[it] else 0 }
+    }
+}

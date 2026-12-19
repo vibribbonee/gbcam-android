@@ -12,7 +12,10 @@ It does what the GB Camera tools in [FlashGBX](https://github.com/Lesserkuma/Fla
   - **My border**: make your own, with a border color, a pattern (dots, stripes, checker, grid), a line around the photo, and pixel text above and below (♥ ★ ♪ too). It uses the palette's colors, so it changes with the palette
   - your own frame picture, 160×144 or larger
 - Save one photo or all of them to `Pictures/CamDump`, or share one or all of them
-- **Game Boy look**: colors the whole app in the four colors of the palette you picked
+- **Game Boy look**: the whole app in the four colors of the palette you picked, with a pixel font, square corners and pixel-style controls
+- **Game Boy screen**: saved photos look like the original Game Boy's reflective screen: the dot grid, ink bleeding into the gaps, a soft shadow under dark pixels (none, soft or strong), the fine grain of the reflector and a little shade at the edges. Saves at 6× or more so the grid shows
+- **Print** to a Brother QL-710W (DK rolls and labels), a Brother PT-E550W (TZe tape) or an Epson TM-T70II receipt printer, over Wi-Fi or plugged in by USB (also through a hub, next to the GBxCart). Photos print in dot patterns like the Game Boy Printer, with a preview first. Printers on the Wi-Fi are found automatically and remembered by name, so they keep working when their IP address changes
+- **Sound effects** (off by default): CamDump's own chiptune blips for taps, loading, saving and printing
 - **Delete all photos** on the camera (frees all 30 slots and keeps your Game Face and settings)
 - **Erase all save data**, the same as FlashGBX's "Erase cartridge save data"
 - Save a `.sav` backup, open a `.sav` file without the reader, or write a `.sav` back to the camera
@@ -31,7 +34,9 @@ Before every delete, erase or write, CamDump saves a full backup of the camera t
 2. Open CamDump and tap **Read photos from camera**. Allow USB access when Android asks.
 3. Choose a palette, a scale and a frame, then **Save all**, or tap a photo to save or share it.
 
-Delete, erase, `.sav` backup and `.sav` restore are in the ⋮ menu.
+Delete, erase, `.sav` backup and `.sav` restore are in the ⋮ menu. So are **Printers…** (add a printer) and **Print all photos…**; to print one photo, tap it and choose **Print**.
+
+Printing over USB: read the photos first, then plug the printer in instead of the reader, or use a USB hub for both. If a Brother QL shows up as a drive, turn off its Editor Lite mode.
 
 ## Build
 
@@ -41,8 +46,12 @@ Delete, erase, `.sav` backup and `.sav` restore are in the ⋮ menu.
 
 The APK is written to `app/build/outputs/apk/release/app-release.apk`.
 
+`tools/check_print_jobs.py` compares CamDump's Brother print jobs with the brother_ql and ptouch Python libraries (instructions inside). `tools/make_pixel_font.py` rebuilds the pixel font from `PixelFont.kt`.
+
 ## Credits and license
 
 The USB protocol, save layout, palettes, erase pattern and the FlashGBX photo frame (`app/src/main/assets/flashgbx_frame.png`) come from [FlashGBX](https://github.com/Lesserkuma/FlashGBX) by Lesserkuma. That makes this a derived work, so it is licensed under GPL-3.0 like FlashGBX (see `LICENSE`). USB serial uses [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android) (MIT).
+
+The Brother print jobs follow [brother_ql](https://github.com/pklaus/brother_ql) (GPL-3.0; the DK label table comes from it) and [ptouch](https://pypi.org/project/ptouch/) (LGPL-2.1+; the TZe pin table comes from it). The Game Boy screen look is CamDump's own code; its method follows Harlequin's Game Boy shader for libretro, and the grain size and strength follow the measurements published for the Brick Boy emulator. The sound effects are made from scratch.
 
 Game Boy and Game Boy Camera are trademarks of Nintendo. This project is not affiliated with Nintendo, insideGadgets or Lesserkuma.

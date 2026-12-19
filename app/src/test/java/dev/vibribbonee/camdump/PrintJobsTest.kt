@@ -1,0 +1,78 @@
+package dev.vibribbonee.camdump
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+import kotlin.random.Random
+
+class PrintJobsTest {
+    private val pal = Palettes.builtIn[0].colors
+
+    /** A 160×144 test picture using the four shades in bands and blocks. */
+    private fun picture(): IntArray = IntArray(160 * 144) { i ->
+        val x = i % 160; val y = i / 160
+        0xFF000000.toInt() or pal[((x / 20) + (y / 36)) % 4]
+    }
+
+    @Test fun packBitsRoundTrips() {
+        val r = Random(7)
+        repeat(300) {
+            val n = r.nextInt(1, 300)
+            val data = ByteArray(n) { if (r.nextInt(3) == 0) r.nextInt(256).toByte() else (r.nextInt(3) * 85).toByte() }
+            assertArrayEquals(data, PrintJobs.unpackBits(PrintJobs.packBits(data)))
+        }
+        assertArrayEquals(ByteArray(90), PrintJobs.unpackBits(PrintJobs.packBits(ByteArray(90))))
+    }
+
+    @Test fun ditherUsesWholeDotsAndFourLevels() {
+        val d = PrintJobs.dither(picture(), 160, 144, 576, 0)
+        assertEquals(480, d.w); assertEquals(432, d.h)            // 3 dots per Game Boy pixel on 80 mm paper
+        // White prints nothing, black prints everything.
+        val white = (0 until 3 * 3).count { d.ink[(it / 3) * d.w + it % 3] }
+        assertEquals(0, white)
+        val blackX = 60 * 3; val black = (0 until 9).count { d.ink[(it / 3) * d.w + blackX + it % 3] }
+        assertEquals(9, black)
+    }
+
+    @Test fun layoutsFitTheMedia() {
+        for (m in QlMedia.all) {
+            val d = PrintJobs.layout(picture(), 160, 144, m)
+            assertEquals(m.printableW, d.w)
+            if (!m.endless) assertEquals(m.printableH, d.h)
+        }
+        for (t in PtTape.all) assertEquals(t.printPins, PrintJobs.layout(picture(), 160, 144, t).h)
+        for (p in ReceiptPaper.all) assertEquals(p.dots, PrintJobs.layout(picture(), 160, 144, p).w)
+    }
+
+    @Test fun escPosHasOneRasterBand() {
+        val d = PrintJobs.layout(picture(), 160, 144, ReceiptPaper.all[0])
+        val job = PrintJobs.escPos(d)
+        assertTrue(job.size > d.w / 8 * d.h)
+        assertEquals(0x1D.toByte(), job[5]); assertEquals(0x76.toByte(), job[6])
+    }
+
+    /** Writes jobs and the dot picture for tools/check_print_jobs.py (compares against brother_ql and ptouch). */
+    @Test fun writeReferenceJobs() {
+        val out = System.getenv("PRINT_REF_OUT"); assumeTrue(out != null)
+        val dir = File(out!!).apply { mkdirs() }
+        fun pbm(name: String, d: Dots) {
+            val rowBytes = (d.w + 7) / 8
+            val body = ByteArray(rowBytes * d.h)
+            for (y in 0 until d.h) for (x in 0 until d.w) if (d.ink[y * d.w + x]) body[y * rowBytes + x / 8] = (body[y * rowBytes + x / 8].toInt() or (0x80 ushr (x % 8))).toByte()
+            File(dir, "$name.pbm").writeBytes("P4\n${d.w} ${d.h}\n".toByteArray() + body)
+        }
+        for (id in listOf("62", "29", "62x29", "23x23")) {
+            val m = QlMedia.all.first { it.id == id }
+            val d = PrintJobs.layout(picture(), 160, 144, m)
+            pbm("ql_$id", d); File(dir, "ql_$id.bin").writeBytes(PrintJobs.brotherQl(d, m))
+        }
+        for (id in listOf("12", "24")) {
+            val t = PtTape.all.first { it.id == id }
+            val d = PrintJobs.layout(picture(), 160, 144, t)
+            pbm("pt_$id", d); File(dir, "pt_$id.bin").writeBytes(PrintJobs.brotherPt(d, t))
+        }
+    }
+}

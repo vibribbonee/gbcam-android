@@ -12,6 +12,9 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
@@ -38,13 +41,18 @@ class MainActivity : ComponentActivity() {
         setContent {
             val dark = isSystemInDarkTheme()
             val green = Color(0xFF306230)
-            MaterialTheme(
-                colorScheme = when {
-                    vm.gbTheme -> gameBoyScheme(vm.palette)
-                    dark -> darkColorScheme(primary = Color(0xFF9BBC0F), onPrimary = Color(0xFF0F380F))
-                    else -> lightColorScheme(primary = green, secondary = Color(0xFF8BAC0F))
-                },
-            ) { CamScreen(vm) }
+            val gb = vm.gbTheme
+            CompositionLocalProvider(LocalGbLook provides gb, LocalClick provides { vm.sfx(Sfx.CLICK) }) {
+                MaterialTheme(
+                    colorScheme = when {
+                        gb -> gameBoyScheme(vm.palette)
+                        dark -> darkColorScheme(primary = Color(0xFF9BBC0F), onPrimary = Color(0xFF0F380F))
+                        else -> lightColorScheme(primary = green, secondary = Color(0xFF8BAC0F))
+                    },
+                    typography = if (gb) pixelTypography() else Typography(),
+                    shapes = if (gb) SquareShapes else Shapes(),
+                ) { CamScreen(vm) }
+            }
         }
     }
 
