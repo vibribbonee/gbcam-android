@@ -378,7 +378,6 @@ fun CamScreen(vm: CamViewModel) {
                 Button(shape = btnShape(), onClick = {
                     confirm = null
                     when (action) {
-                        ConfirmAction.DeletePhotos -> vm.deleteAllPhotos()
                         is ConfirmAction.DeleteOne -> vm.deletePhoto(action.photo)
                         is ConfirmAction.DeleteMany -> { picked = emptySet(); vm.deletePhotos(action.photos) }
                         ConfirmAction.EraseAll -> vm.eraseEverything(eraseBackup)
@@ -393,11 +392,6 @@ fun CamScreen(vm: CamViewModel) {
 }
 
 internal sealed class ConfirmAction(val title: String, val text: String, val button: String) {
-    data object DeletePhotos : ConfirmAction(
-        "Delete all photos?",
-        "All 30 photo slots on the camera are marked free, so you can take new pictures. Your Game Face and settings stay.\n\nUntil you take new ones, the old photos can still be seen under Show deleted photos.",
-        "Delete photos",
-    )
     class DeleteMany(val photos: List<CameraSave.Photo>) : ConfirmAction(
         if (photos.size == 1) "Delete ${photos[0].title}?" else "Delete ${photos.size} photos?",
         "They're removed from the camera, like deleting them on the camera itself, and the photos after them move up. You can undo it right after.",

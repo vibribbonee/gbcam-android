@@ -47,14 +47,18 @@ private const val DMG_STEPS = 80
  * (from captures of the real ones and the boot ROM disassembly), with the app's own name where the console maker's
  * logo would be and GBCam's own chimes. [w]×[h] is the console's screen in pixels.
  */
-enum class IntroStyle(val label: String, val w: Int, val h: Int, val ms: Long, val soundAt: Long, val sound: Sfx?) {
+enum class IntroStyle(
+    val label: String, val w: Int, val h: Int, val ms: Long, val soundAt: Long, val sound: Sfx?,
+    /** An earlier sound under the motion (Advance: the letters' flight), or null. */
+    val flyAt: Long = 0, val fly: Sfx? = null,
+) {
     OFF("Off", 160, 144, 0, 0, null),
     /** Down one pixel per step, black from the start, the ping two steps before it lands, then 32 steps' hold. */
     DMG("Game Boy", 160, 144, ((DMG_STEPS + 32) * DMG_STEP).toLong(), ((DMG_STEPS - 2) * DMG_STEP).toLong(), Sfx.BOOT_DMG),
-    /** Revealed left to right, each part yellow, red, magenta, green, then blue; the notes; a hold; fade to white. */
-    GBC("Color", 160, 144, 2400, 1050, Sfx.BOOT_GBC),
+    /** Revealed left to right, each part yellow, red, magenta, green, then blue; the notes halfway through; a hold; fade to white. */
+    GBC("Color", 160, 144, 2400, 550, Sfx.BOOT_GBC),
     /** Small line fades in; letters fly in big and shrink into place through a rainbow to blue; magenta wash; fade. */
-    GBA("Advance", 240, 160, 4200, 2100, Sfx.BOOT_GBA),
+    GBA("Advance", 240, 160, 4200, 2100, Sfx.BOOT_GBA, flyAt = 450, fly = Sfx.BOOT_GBA_FLY),
 }
 
 /** Lit pixels of each letter of [text] in font units, with the letter's left edge. */
@@ -153,10 +157,12 @@ fun IntroScreen(style: IntroStyle, text: String, subtitle: String, startedAt: Lo
     var exitAt by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(style, startedAt) {
         var played = android.os.SystemClock.uptimeMillis() - startedAt > style.soundAt + 150
+        var flew = style.fly == null || android.os.SystemClock.uptimeMillis() - startedAt > style.flyAt + 150
         while (true) {
             withFrameMillis { }
             val now = android.os.SystemClock.uptimeMillis() - startedAt
             t = now
+            if (!flew && now >= style.flyAt && exitAt == null) { flew = true; style.fly?.let(sfx) }
             if (!played && now >= style.soundAt && exitAt == null) { played = true; style.sound?.let(sfx) }
             if (exitAt == null && now >= style.ms) exitAt = style.ms
             val e = exitAt

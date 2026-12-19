@@ -513,13 +513,6 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // No backup here: deleting only marks slots free. The pictures stay on the camera until new ones are taken
-    // (Show deleted photos still shows them), so a .sav copy adds nothing.
-    fun deleteAllPhotos() {
-        val shown = save
-        if (shown == null) { runOp("Deleting photos…") { cam -> cam.checkCamera(); cam.deleteAllPhotos(); save = CameraSave(cam.readSave(onProgress())) }; return }
-        deletePhotos(shown.photos.filter { !it.deleted && it.slot >= 0 })
-    }
 
     /**
      * Deletes one photo from the camera's album, like the camera's own delete. Reads the camera first: if its

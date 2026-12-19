@@ -8,7 +8,7 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /** GBCam's own little chiptune sounds, made from square waves and noise the way the Game Boy's sound chip does. */
-enum class Sfx { POP, LAND, SWISH, CLICK, OPEN, CLOSE, SHUTTER, SAVED, DELETED, STAMP, EXPLODE, HEAVENLY, DETECTED, PRINT, WARNING, ERROR, BOOT_DMG, BOOT_GBC, BOOT_GBA }
+enum class Sfx { POP, LAND, SWISH, CLICK, OPEN, CLOSE, SHUTTER, SAVED, DELETED, STAMP, EXPLODE, HEAVENLY, DETECTED, PRINT, WARNING, ERROR, BOOT_DMG, BOOT_GBC, BOOT_GBA, BOOT_GBA_FLY }
 
 private const val CHARGE_STEPS = 24
 
@@ -152,6 +152,13 @@ class SoundFx {
             Tone(110, 784.0, duty = 0.25, vol = 0.22, fade = 0.4),
             Tone(900, 1047.0, 1052.0, duty = 0.5, vol = 0.24, fade = 1.0),
         )
+        // GBCam's own flight for the Advance letters: a quiet shimmer that climbs while they curl in, each step a
+        // short glide with a high sparkle after it, getting brighter towards the landing chime.
+        Sfx.BOOT_GBA_FLY -> (0 until 14).flatMap { i ->
+            val f = 330.0 * Math.pow(2.0, i / 7.0)
+            val v = 0.06 + 0.10 * i / 13.0
+            listOf(Tone(70, f, f * 1.06, duty = 0.125, vol = v, fade = 0.5), Tone(40, f * 2, duty = 0.125, vol = v * 0.6, fade = 1.0))
+        }
         Sfx.ERROR -> listOf(
             Tone(110, 330.0, duty = 0.5, vol = 0.32, fade = 0.5),
             Tone(220, 233.0, 196.0, duty = 0.5, vol = 0.32, fade = 1.0),

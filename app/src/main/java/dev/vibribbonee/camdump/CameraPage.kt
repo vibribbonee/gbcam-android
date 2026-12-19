@@ -20,6 +20,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
@@ -84,8 +85,8 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
             Level(vm.liveBrightness) { vm.updateLiveBrightness(it) }
             GroupLabel("Contrast ${vm.liveContrast}")
             Level(vm.liveContrast) { vm.updateLiveContrast(it) }
-            SettingRow("Sharpen", "The camera's edge boost, up and down as well as sideways") { PxSwitch(vm.liveSharpen, { vm.toggleLiveSharpen() }) }
-            if (vm.hasLight) SettingRow("Phone light", "Lights up what the camera looks at when it's dark") {
+            SettingRow("Sharpen", icon = Icons.Default.AutoAwesome, subtitle = "The camera's edge boost, up and down as well as sideways") { PxSwitch(vm.liveSharpen, { vm.toggleLiveSharpen() }) }
+            if (vm.hasLight) SettingRow("Phone light", icon = Icons.Default.FlashOn, subtitle = "Lights up what the camera looks at when it's dark") {
                 PxSwitch(vm.light, { vm.toggleLight() })
             }
             Text(

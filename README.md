@@ -20,7 +20,7 @@ It does what the GB Camera tools in [FlashGBX](https://github.com/Lesserkuma/Fla
 - **Game Boy screen**: saved photos look like the original Game Boy's reflective screen: the dot grid, ink bleeding into the gaps, a soft shadow under dark pixels (none, soft or strong), the fine grain of the reflector and a little shade at the edges. Saves at 6× or more so the grid shows
 - **Print** to a Brother QL-710W (DK rolls and labels), a Brother PT-E550W (TZe tape) or an Epson TM-T70II receipt printer, over Wi-Fi or plugged in by USB (also through a hub, next to the GBxCart). Photos print in dot patterns like the Game Boy Printer, with a preview first. Printers on the Wi-Fi are found automatically and remembered by name, so they keep working when their IP address changes
 - **Start-up intro** (in GB mode) in the style of the Game Boy, Color (the default) or Advance boot screen, timed from captures of the real ones and filling the whole screen like a pixel grid, with your own name and an optional second line. The Game Boy one can use your palette, and all three have a dark version. Tap to skip
-- **Delete all photos** on the camera (frees all 30 slots and keeps your Game Face and settings)
+- **Delete all photos** on the camera: hold a photo, tap All, then Delete (frees the slots and keeps your Game Face and settings)
 - **Erase all save data**, the same as FlashGBX's "Erase cartridge save data"
 - Save a `.sav` backup, open a `.sav` file without the reader, or write a `.sav` back to the camera
 
