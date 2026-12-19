@@ -297,6 +297,17 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun printSource(photo: CameraSave.Photo): Bitmap = PhotoRenderer.export(photo, PRINT_GRAYS, 1, frame, customFrame, flashgbxFrame, frameSpec)
 
+    /** Asks the printer which roll or tape is loaded; null if it can't be asked or doesn't answer. */
+    suspend fun detectMedia(p: SavedPrinter): MediaDetect.Result? = withContext(Dispatchers.IO) {
+        runCatching {
+            when {
+                p.model == PrinterModel.EPSON -> null
+                p.isUsb -> UsbPrinter.status(ctx, p.serviceName!!)?.let { MediaDetect.fromStatus(it, p.model) }
+                else -> MediaDetect.overNetwork(PrinterNet.locate(ctx, p).first, p.model)
+            }
+        }.getOrNull()
+    }
+
     var printDarkness by mutableStateOf(prefs.getInt("printDarkness", PrintJobs.DARKNESS_DEFAULT)); private set
     fun updatePrintDarkness(v: Int) { printDarkness = v.coerceIn(1, PrintJobs.DARKNESS_STEPS); prefs.edit().putInt("printDarkness", printDarkness).apply() }
 

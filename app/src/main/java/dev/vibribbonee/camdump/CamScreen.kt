@@ -585,6 +585,19 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
     var chosen by remember { mutableStateOf(vm.printers.firstOrNull()?.id) }
     val printer = vm.printers.firstOrNull { it.id == chosen } ?: vm.printers.firstOrNull()
     val first = photos.firstOrNull()
+    // Ask the printer what's loaded and select it, so the size is right without picking it by hand.
+    var detecting by remember { mutableStateOf(false) }
+    var detected by remember { mutableStateOf<MediaDetect.Result?>(null) }
+    LaunchedEffect(printer?.id) {
+        detected = null
+        val p = printer ?: return@LaunchedEffect
+        if (p.model == PrinterModel.EPSON) return@LaunchedEffect
+        detecting = true
+        val r = vm.detectMedia(p)
+        detecting = false
+        detected = r
+        r?.media?.let { m -> vm.printers.firstOrNull { it.id == p.id }?.takeIf { it.mediaId != m.id }?.let { vm.savePrinter(it.copy(mediaId = m.id)) } }
+    }
     val preview by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, first, printer?.media, vm.printDarkness, vm.frame, vm.frameSpec, vm.customFrame) {
         value = if (first == null || printer == null) null else withContext(Dispatchers.Default) { dotsBitmap(vm.printPreview(first, printer.media)) }
     }
@@ -610,6 +623,16 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                             PxChip(m.id == printer.media.id, { vm.savePrinter(printer.copy(mediaId = m.id)) }, { Text(m.label) })
                         }
                     }
+                    val d = detected
+                    if (printer.model != PrinterModel.EPSON) Text(
+                        when {
+                            detecting -> "Asking the printer what's loaded…"
+                            d == null -> "Couldn't ask the printer what's loaded, so check the size above."
+                            d.media != null -> "Detected in the printer: ${d.reported}"
+                            else -> "The printer has \"${d.reported}\" loaded, which CamDump has no layout for. Pick the closest size."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                     val b = preview
                     Box(Modifier.fillMaxWidth().background(Color.White).border(1.dp, MaterialTheme.colorScheme.outline).padding(8.dp), contentAlignment = Alignment.Center) {
                         if (b == null) Box(Modifier.fillMaxWidth(0.6f).height(40.dp), contentAlignment = Alignment.Center) { PxProgress(null) }
