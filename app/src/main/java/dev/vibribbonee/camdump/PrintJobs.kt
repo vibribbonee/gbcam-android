@@ -87,8 +87,9 @@ object PrintJobs {
      * Turns a Game Boy picture (any palette, with or without frame) into printer dots, the way the
      * Game Boy Printer did: every Game Boy pixel becomes a whole-dot block, and the four shades become
      * ordered-dither patterns. [maxW]/[maxH] is the space on the media (0 = unlimited).
+     * [gamma] above 1 lightens the middle shades (thermal dots bleed, so patterns print darker than they are).
      */
-    fun dither(argb: IntArray, w: Int, h: Int, maxW: Int, maxH: Int): Dots {
+    fun dither(argb: IntArray, w: Int, h: Int, maxW: Int, maxH: Int, gamma: Double = 1.0): Dots {
         var k = min(if (maxW > 0) maxW.toDouble() / w else Double.MAX_VALUE, if (maxH > 0) maxH.toDouble() / h else Double.MAX_VALUE)
         if (k >= 2) k = floor(k)                    // whole dots per pixel when there is room: crisp pixels
         val ow = max(1, (w * k).toInt()); val oh = max(1, (h * k).toInt())
@@ -104,7 +105,7 @@ object PrintJobs {
             val sy = min(h - 1, (y / k).toInt())
             for (x in 0 until ow) {
                 val sx = min(w - 1, (x / k).toInt())
-                val dark = (hi - lum[sy * w + sx]) / range
+                val dark = Math.pow((hi - lum[sy * w + sx]) / range, gamma)
                 val t = (matrix[(y % side) * side + x % side] + 0.5) / (side * side)
                 ink[y * ow + x] = dark > t
             }
@@ -128,18 +129,26 @@ object PrintJobs {
     }
 
     /** The photo as it will come out of the printer, for a preview. */
-    fun layout(argb: IntArray, w: Int, h: Int, media: PrintMedia): Dots = when (media) {
-        is QlMedia -> {
-            val margin = 24 // 2 mm white above and below on rolls
-            if (media.endless) {
-                val d = dither(argb, w, h, media.printableW, 0)
-                center(d, media.printableW, d.h + margin * 2)
-            } else center(dither(argb, w, h, media.printableW, media.printableH), media.printableW, media.printableH)
+    fun layout(argb: IntArray, w: Int, h: Int, media: PrintMedia, darkness: Int = DARKNESS_DEFAULT): Dots {
+        val g = DARKNESS_GAMMA[(darkness - 1).coerceIn(0, DARKNESS_GAMMA.lastIndex)]
+        return when (media) {
+            is QlMedia -> {
+                val margin = 24 // 2 mm white above and below on rolls
+                if (media.endless) {
+                    val d = dither(argb, w, h, media.printableW, 0, g)
+                    center(d, media.printableW, d.h + margin * 2)
+                } else center(dither(argb, w, h, media.printableW, media.printableH, g), media.printableW, media.printableH)
+            }
+            // On tape the picture runs along the tape: rows = tape width.
+            is PtTape -> dither(argb, w, h, 0, media.printPins, g).let { center(it, it.w + 8, media.printPins) }
+            is ReceiptPaper -> dither(argb, w, h, media.dots, 0, g).let { center(it, media.dots, it.h) }
         }
-        // On tape the picture runs along the tape: rows = tape width.
-        is PtTape -> dither(argb, w, h, 0, media.printPins).let { center(it, it.w + 8, media.printPins) }
-        is ReceiptPaper -> dither(argb, w, h, media.dots, 0).let { center(it, media.dots, it.h) }
     }
+
+    /** Print darkness steps 1 (lightest) to 5; the middle one makes up a little for thermal dot gain. */
+    const val DARKNESS_STEPS = 5
+    const val DARKNESS_DEFAULT = 3
+    private val DARKNESS_GAMMA = doubleArrayOf(1.9, 1.5, 1.25, 1.0, 0.8)
 
     // ---------------------------------------------------------------- Brother QL raster (port of brother_ql)
 

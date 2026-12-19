@@ -158,6 +158,30 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         sfx(Sfx.SAVED); message = "All photos deleted. A backup was saved to Download/CamDump first."
     }
 
+    /**
+     * Deletes one photo from the camera's album, like the camera's own delete. Reads the camera first: if its
+     * album no longer matches what is shown, nothing is written. Backs the save up before writing.
+     */
+    fun deletePhoto(photo: CameraSave.Photo) {
+        val shown = save ?: return
+        if (photo.slot < 0 || photo.deleted) return
+        runOp("Deleting ${photo.title}…") { cam ->
+            cam.checkCamera()
+            val backup = cam.readSave(onProgress())
+            val current = CameraSave(backup)
+            if (!current.sameAlbumAs(shown)) {
+                throw java.io.IOException("The photos on the camera changed since they were read. Read them again, then try once more.")
+            }
+            Storage.saveSav(ctx, backup, "GBCamera-backup-${Storage.stamp()}")
+            progress = null
+            val album = current.albumWithout(photo.slot)
+            cam.writeAlbum(album)
+            save = CameraSave(backup.copyOf().also { album.copyInto(it, 0x11B2); album.copyInto(it, 0x11D7) })
+            saveSource = "Read from cartridge"
+            sfx(Sfx.SAVED); message = "${photo.title} deleted from the camera. A backup was saved to Download/CamDump first."
+        }
+    }
+
     /** FlashGBX-style full erase: wipes everything incl. Game Face and settings. Backs up first. */
     fun eraseEverything() = runOp("Erasing save data…") { cam ->
         cam.checkCamera()
@@ -263,13 +287,23 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stopDiscovery() { discoverJob?.cancel(); discoverJob = null }
 
-    /** The picture that gets printed: the plain 1× photo with its frame (no screen effect, that is for screens). */
-    fun printSource(photo: CameraSave.Photo): Bitmap = PhotoRenderer.export(photo, palette, 1, frame, customFrame, flashgbxFrame, frameSpec)
+    private companion object {
+        val PRINT_GRAYS = Palette("Print", listOf(0xFFFFFF, 0xAAAAAA, 0x555555, 0x000000), "Print")
+    }
+
+    /**
+     * The picture that gets printed: the plain 1× photo with its frame (no screen effect, that is for screens),
+     * always in evenly spaced grays whatever palette is shown, so each of the four shades gets its own dot pattern.
+     */
+    fun printSource(photo: CameraSave.Photo): Bitmap = PhotoRenderer.export(photo, PRINT_GRAYS, 1, frame, customFrame, flashgbxFrame, frameSpec)
+
+    var printDarkness by mutableStateOf(prefs.getInt("printDarkness", PrintJobs.DARKNESS_DEFAULT)); private set
+    fun updatePrintDarkness(v: Int) { printDarkness = v.coerceIn(1, PrintJobs.DARKNESS_STEPS); prefs.edit().putInt("printDarkness", printDarkness).apply() }
 
     fun printPreview(photo: CameraSave.Photo, media: PrintMedia): Dots {
         val b = printSource(photo)
         val px = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
-        return PrintJobs.layout(px, b.width, b.height, media)
+        return PrintJobs.layout(px, b.width, b.height, media, printDarkness)
     }
 
     fun print(photos: List<CameraSave.Photo>, printer: SavedPrinter) = viewModelScope.launch {

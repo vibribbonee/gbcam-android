@@ -8,6 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -155,7 +156,12 @@ fun CamScreen(vm: CamViewModel) {
                         Text("No photos on the camera.", Modifier.padding(vertical = 24.dp), style = MaterialTheme.typography.bodyLarge)
                     }
                 }
-                items(shown, key = { it.index }) { p -> Thumb(p, vm.palette) { vm.sfx(Sfx.CLICK); viewing = p } }
+                items(shown, key = { it.index }) { p ->
+                    val canDelete = !p.deleted && p.slot >= 0 && vm.readerPresent && vm.busy == null
+                    Thumb(p, vm.palette, onLongClick = if (canDelete) ({ vm.sfx(Sfx.CLICK); confirm = ConfirmAction.DeleteOne(p) }) else null) {
+                        vm.sfx(Sfx.CLICK); viewing = p
+                    }
+                }
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                         OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { viewing = save.gameFace }) { Text("Game Face") }
@@ -182,6 +188,7 @@ fun CamScreen(vm: CamViewModel) {
                     confirm = null
                     when (action) {
                         ConfirmAction.DeletePhotos -> vm.deleteAllPhotos()
+                        is ConfirmAction.DeleteOne -> vm.deletePhoto(action.photo)
                         ConfirmAction.EraseAll -> vm.eraseEverything()
                         is ConfirmAction.Restore -> vm.restoreSave(action.uri)
                     }
@@ -197,6 +204,11 @@ private sealed class ConfirmAction(val title: String, val text: String, val butt
         "Delete all photos?",
         "All 30 photo slots on the camera are marked free, so you can take new pictures. Your Game Face and settings stay.\n\nCamDump saves a full backup to Download/CamDump first.",
         "Delete photos",
+    )
+    class DeleteOne(val photo: CameraSave.Photo) : ConfirmAction(
+        "Delete ${photo.title}?",
+        "It's removed from the camera, like deleting it on the camera itself, and the photos after it move up one.\n\nCamDump saves a full backup to Download/CamDump first.",
+        "Delete",
     )
     data object EraseAll : ConfirmAction(
         "Erase all save data?",
@@ -353,9 +365,10 @@ private fun LcdOptions(vm: CamViewModel) {
 }
 
 @Composable
-private fun Thumb(p: CameraSave.Photo, palette: Palette, onClick: () -> Unit) {
+private fun Thumb(p: CameraSave.Photo, palette: Palette, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val bmp = remember(p, palette) { PhotoRenderer.render(p, palette).asImageBitmap() }
-    Box(Modifier.clip(pxShape(6.dp)).border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp)).clickable(onClick = onClick)) {
+    Box(Modifier.clip(pxShape(6.dp)).border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp))
+        .combinedClickable(onLongClickLabel = onLongClick?.let { "Delete from camera" }, onLongClick = onLongClick, onClick = onClick)) {
         Image(
             bmp, p.title,
             modifier = Modifier.fillMaxWidth().aspectRatio(128f / 112f)
@@ -572,7 +585,7 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
     var chosen by remember { mutableStateOf(vm.printers.firstOrNull()?.id) }
     val printer = vm.printers.firstOrNull { it.id == chosen } ?: vm.printers.firstOrNull()
     val first = photos.firstOrNull()
-    val preview by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, first, printer?.media, vm.palette, vm.frame, vm.frameSpec, vm.customFrame) {
+    val preview by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, first, printer?.media, vm.printDarkness, vm.frame, vm.frameSpec, vm.customFrame) {
         value = if (first == null || printer == null) null else withContext(Dispatchers.Default) { dotsBitmap(vm.printPreview(first, printer.media)) }
     }
     AlertDialog(
@@ -603,7 +616,9 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                         else Image(b, "Print preview", Modifier.fillMaxWidth().aspectRatio(b.width.toFloat() / b.height).heightIn(max = 360.dp),
                             contentScale = ContentScale.Fit, filterQuality = FilterQuality.Medium)
                     }
-                    Text("Prints in black dots like the Game Boy Printer: each shade becomes a dot pattern.", style = MaterialTheme.typography.bodySmall)
+                    Text("Darkness", style = MaterialTheme.typography.titleSmall)
+                    PxSteps(vm.printDarkness, PrintJobs.DARKNESS_STEPS) { vm.updatePrintDarkness(it) }
+                    Text("Prints in black dots like the Game Boy Printer: each shade becomes a dot pattern. Labels print a bit darker than the preview, so go lighter if the middle shades fill in.", style = MaterialTheme.typography.bodySmall)
                 }
             }
         },

@@ -11,6 +11,8 @@ class CameraSave(val data: ByteArray) {
     class Photo(
         /** Album position 0..29, or GAME_FACE / LAST_SEEN. */
         val index: Int,
+        /** Storage slot 0..29 the picture lives in; -1 for the Game Face and Last Seen Image. */
+        val slot: Int,
         val width: Int,
         val height: Int,
         val pixels: ByteArray,
@@ -54,13 +56,29 @@ class CameraSave(val data: ByteArray) {
 
         photos = ordered.mapIndexed { position, slot ->
             val px = decode(0x2000 + slot * 0x1000, lastSeen = false)
-            Photo(position, 128, 112, px, deleted = position >= active, empty = px.all { it.toInt() == 0 })
+            Photo(position, slot, 128, 112, px, deleted = position >= active, empty = px.all { it.toInt() == 0 })
         }
-        gameFace = decode(0x11FC, false).let { Photo(GAME_FACE, 128, 112, it, false, it.all { p -> p.toInt() == 0 }) }
-        lastSeen = decode(0, true).let { Photo(LAST_SEEN, 128, 123, it, false, it.all { p -> p.toInt() == 0 }) }
+        gameFace = decode(0x11FC, false).let { Photo(GAME_FACE, -1, 128, 112, it, false, it.all { p -> p.toInt() == 0 }) }
+        lastSeen = decode(0, true).let { Photo(LAST_SEEN, -1, 128, 123, it, false, it.all { p -> p.toInt() == 0 }) }
     }
 
     val activeCount: Int get() = photos.count { !it.deleted }
+
+    /** True if both saves have the same album state (which photo is where). */
+    fun sameAlbumAs(other: CameraSave): Boolean =
+        data.copyOfRange(ALBUM_START, ALBUM_END).contentEquals(other.data.copyOfRange(ALBUM_START, ALBUM_END))
+
+    /**
+     * The album state block with the photo in [slot] removed, as the camera's own delete does: its slot
+     * becomes free and the photos after it move up one position.
+     */
+    fun albumWithout(slot: Int): ByteArray {
+        require(slot in 0 until 30)
+        // The remaining photos keep their album order, numbered 0, 1, 2… without gaps.
+        val order = ByteArray(30) { 0xFF.toByte() }
+        photos.filter { !it.deleted && it.slot != slot }.forEachIndexed { position, p -> order[p.slot] = position.toByte() }
+        return albumBlock(order)
+    }
 
     /** 2bpp Game Boy tiles → one byte per pixel. */
     private fun decode(offset: Int, lastSeen: Boolean): ByteArray {
@@ -99,8 +117,22 @@ class CameraSave(val data: ByteArray) {
             return b
         }
 
-        /** 30 × 0xFF (every slot free) + "Magic" + checksum, as FlashGBX writes it. */
-        val ALBUM_EMPTY_BLOCK: ByteArray = ByteArray(30) { 0xFF.toByte() } +
-            "Magic".toByteArray(Charsets.US_ASCII) + byteArrayOf(0x11, 0x15)
+        /** The album state block and its backup copy, back to back. */
+        const val ALBUM_START = 0x11B2
+        const val ALBUM_END = 0x11D7 + 37
+
+        /**
+         * One album state block: 30 order bytes (slot i holds album position order[i], 0xFF = free), "Magic"
+         * and the camera's checksum (0x2F + sum of the order bytes, 0x15 xor them), as checked on a real save.
+         */
+        fun albumBlock(order: ByteArray): ByteArray {
+            require(order.size == 30)
+            var sum = 0x2F; var xor = 0x15
+            for (b in order) { sum += b.toInt() and 0xFF; xor = xor xor (b.toInt() and 0xFF) }
+            return order + "Magic".toByteArray(Charsets.US_ASCII) + byteArrayOf(sum.toByte(), xor.toByte())
+        }
+
+        /** 30 × 0xFF (every slot free) + "Magic" + checksum. */
+        val ALBUM_EMPTY_BLOCK: ByteArray = albumBlock(ByteArray(30) { 0xFF.toByte() })
     }
 }

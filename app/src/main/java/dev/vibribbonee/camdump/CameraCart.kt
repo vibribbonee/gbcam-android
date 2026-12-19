@@ -84,8 +84,12 @@ class CameraCart(private val cart: GbxCart) {
      * Marks every album slot free (both copies of the album state block in bank 0) and leaves the picture
      * data, Game Face and settings alone. The camera then treats all 30 slots as available.
      */
-    fun deleteAllPhotos() {
-        val block = CameraSave.ALBUM_EMPTY_BLOCK + CameraSave.ALBUM_EMPTY_BLOCK
+    fun deleteAllPhotos() = writeAlbum(CameraSave.ALBUM_EMPTY_BLOCK)
+
+    /** Writes [album] (one state block from [CameraSave.albumBlock]) to both copies in bank 0 and verifies it. */
+    fun writeAlbum(album: ByteArray) {
+        require(album.size == 37)
+        val block = album + album
         cart.beginRamAccess()
         try {
             cart.selectRamBank(0)

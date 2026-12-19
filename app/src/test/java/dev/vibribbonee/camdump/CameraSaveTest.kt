@@ -14,6 +14,35 @@ class CameraSaveTest {
         return b
     }
 
+    private fun hex(s: String) = ByteArray(s.length / 2) { s.substring(it * 2, it * 2 + 2).toInt(16).toByte() }
+
+    // Album order as a real camera stored it: 9 photos in slots 0-2 and 6-11, slots 3-5 free.
+    private val realOrder = hex("000708ffffff010203040506" + "ff".repeat(18))
+
+    @Test fun checksumMatchesARealCamera() {
+        val block = CameraSave.albumBlock(realOrder)
+        assertEquals("Magic", String(block, 30, 5, Charsets.US_ASCII))
+        assertArrayEquals(hex("3ee2"), block.copyOfRange(35, 37))
+        assertArrayEquals(byteArrayOf(0x11, 0x15), CameraSave.ALBUM_EMPTY_BLOCK.copyOfRange(35, 37))
+    }
+
+    @Test fun deletingAPhotoFreesItsSlotAndMovesLaterOnesUp() {
+        val data = CameraSave.erasedImage()
+        CameraSave.albumBlock(realOrder).let { it.copyInto(data, 0x11B2); it.copyInto(data, 0x11D7) }
+        val save = CameraSave(data.copyOf())
+        val second = save.photos.first { it.index == 1 }
+        assertEquals(6, second.slot)
+
+        val album = save.albumWithout(second.slot)
+        assertArrayEquals(CameraSave.albumBlock(hex("000607ffffffff0102030405" + "ff".repeat(18))), album)
+
+        album.copyInto(data, 0x11B2); album.copyInto(data, 0x11D7)
+        val after = CameraSave(data)
+        assertEquals(8, after.activeCount)
+        assertEquals(listOf(0, 7, 8, 9, 10, 11, 1, 2), after.photos.filter { !it.deleted }.map { it.slot })
+        assertFalse(after.sameAlbumAs(save))
+    }
+
     @Test fun erasedSaveHasNoActivePhotos() {
         val s = CameraSave(CameraSave.erasedImage())
         assertEquals(30, s.photos.size)
