@@ -86,6 +86,26 @@ class CameraCart(private val cart: GbxCart) {
      */
     fun deleteAllPhotos() = writeAlbum(CameraSave.ALBUM_EMPTY_BLOCK)
 
+    /** Writes [bytes] at save offset [offset] (inside one bank) and verifies them. */
+    fun writeRange(offset: Int, bytes: ByteArray) {
+        val bank = offset / BANK_SIZE
+        val pos = offset % BANK_SIZE
+        require(pos + bytes.size <= BANK_SIZE)
+        cart.beginRamAccess()
+        try {
+            cart.selectRamBank(bank)
+            var done = 0
+            while (done < bytes.size) {
+                val n = minOf(CHUNK, bytes.size - done)
+                cart.writeRam(pos + done, bytes.copyOfRange(done, done + n))
+                done += n
+            }
+            if (!cart.readRam(pos, bytes.size).contentEquals(bytes)) throw IOException("Verify failed. Clean the cartridge contacts and try again.")
+        } finally {
+            cart.endRamAccess()
+        }
+    }
+
     /** Writes [album] (one state block from [CameraSave.albumBlock]) to both copies in bank 0 and verifies it. */
     fun writeAlbum(album: ByteArray) {
         require(album.size == 37)

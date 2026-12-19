@@ -18,10 +18,27 @@ class Haptics(context: Context) {
         runCatching { v.vibrate(effect(s)) }
     }
 
+    /** One pulse of the charge-up: faint at the start of a load, strong near the end. */
+    fun charge(level: Float) {
+        val v = vibrator ?: return
+        runCatching {
+            if (v.hasAmplitudeControl()) {
+                val l = level.coerceIn(0f, 1f)
+                v.vibrate(VibrationEffect.createOneShot((14 + 26 * l).toLong(), (12 + 243 * l * l).toInt().coerceIn(1, 255)))
+            } else if (level > 0.5f) v.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK))
+        }
+    }
+
     private fun effect(s: Sfx): VibrationEffect = when (s) {
         Sfx.CLICK -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
         Sfx.OPEN, Sfx.CLOSE, Sfx.DETECTED -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
-        Sfx.SHUTTER, Sfx.DELETED -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+        // The release after the charge-up: one big hit that rings out.
+        Sfx.SHUTTER -> VibrationEffect.createWaveform(longArrayOf(0, 70, 50, 60, 80), intArrayOf(0, 255, 150, 70, 25), -1)
+        Sfx.DELETED -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
+        // A gentle swell that rises and floats away.
+        Sfx.HEAVENLY -> VibrationEffect.createWaveform(longArrayOf(0, 120, 120, 120, 200, 300), intArrayOf(0, 20, 45, 80, 50, 15), -1)
+        // A faint build-up under the whine, the blast, and the rumble dying away.
+        Sfx.EXPLODE -> VibrationEffect.createWaveform(longArrayOf(0, 180, 40, 90, 110, 160), intArrayOf(0, 30, 255, 170, 80, 25), -1)
         Sfx.SAVED -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK)
         // Short-short-long, like the fanfare.
         Sfx.PRINT -> VibrationEffect.createWaveform(longArrayOf(0, 30, 60, 30, 60, 120), intArrayOf(0, 140, 0, 160, 0, 220), -1)

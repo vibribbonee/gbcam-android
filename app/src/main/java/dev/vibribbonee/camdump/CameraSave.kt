@@ -80,6 +80,20 @@ class CameraSave(val data: ByteArray) {
         return albumBlock(order)
     }
 
+    /** The album state block with the deleted photo in [slot] put back, as the newest photo at the end of the album. */
+    fun albumWith(slot: Int): ByteArray {
+        require(slot in 0 until 30)
+        val order = ByteArray(30) { 0xFF.toByte() }
+        val kept = photos.filter { !it.deleted && it.slot != slot }
+        kept.forEachIndexed { position, p -> order[p.slot] = position.toByte() }
+        order[slot] = kept.size.toByte()
+        return albumBlock(order)
+    }
+
+    /** A copy with the picture and thumbnail of [slot] wiped (all white), its info block left as it was. */
+    fun withSlotWiped(slot: Int): CameraSave =
+        CameraSave(data.copyOf().also { java.util.Arrays.fill(it, slotOffset(slot), slotOffset(slot) + SLOT_PICTURE_BYTES, 0) })
+
     /** 2bpp Game Boy tiles → one byte per pixel. */
     private fun decode(offset: Int, lastSeen: Boolean): ByteArray {
         val tilesHigh = if (lastSeen) 16 else 14
@@ -103,6 +117,10 @@ class CameraSave(val data: ByteArray) {
 
     companion object {
         const val SAVE_SIZE = 128 * 1024
+        /** Where photo [slot] starts: 4 KiB each from 0x2000. */
+        fun slotOffset(slot: Int) = 0x2000 + slot * 0x1000
+        /** The picture (0xE00) and its thumbnail (0x100); the info block after it is left alone. */
+        const val SLOT_PICTURE_BYTES = 0xF00
         const val GAME_FACE = 30
         const val LAST_SEEN = 31
 

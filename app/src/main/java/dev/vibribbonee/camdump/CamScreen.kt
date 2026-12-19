@@ -124,7 +124,8 @@ fun CamScreen(vm: CamViewModel) {
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
         val save = vm.save
-        val shown = save?.photos?.filter { vm.showDeleted || !it.deleted } ?: emptyList()
+        // Deleted photos wiped for good are blank, so they aren't shown at all.
+        val shown = save?.photos?.filter { !it.deleted || (vm.showDeleted && !it.empty) } ?: emptyList()
         LazyVerticalGrid(
             columns = GridCells.Adaptive(104.dp),
             contentPadding = PaddingValues(16.dp, pad.calculateTopPadding() + 8.dp, 16.dp, pad.calculateBottomPadding() + 24.dp),
@@ -178,7 +179,8 @@ fun CamScreen(vm: CamViewModel) {
                 }
                 items(shown, key = { it.index }) { p ->
                     val canDelete = !p.deleted && p.slot >= 0 && vm.readerPresent && vm.busy == null
-                    Thumb(p, vm.palette, onLongClick = if (canDelete) ({ vm.sfx(Sfx.CLICK); confirm = ConfirmAction.DeleteOne(p) }) else null) {
+                    val boomAt = vm.exploding.sorted().indexOf(p.index)
+                    Thumb(p, vm.palette, exploding = boomAt >= 0, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = vm.reviving == p.index, onLongClick = if (canDelete) ({ vm.sfx(Sfx.CLICK); confirm = ConfirmAction.DeleteOne(p) }) else null) {
                         vm.sfx(Sfx.OPEN); viewing = p
                     }
                 }
@@ -192,7 +194,11 @@ fun CamScreen(vm: CamViewModel) {
         }
     }
 
-    viewing?.let { PhotoDialog(vm, it, onPrint = { printing = listOf(it) }) { vm.sfx(Sfx.CLOSE); viewing = null } }
+    viewing?.let {
+        PhotoDialog(vm, it, onPrint = { printing = listOf(it) },
+            onRecover = { viewing = null; vm.recoverPhoto(it) },
+            onForget = { confirm = ConfirmAction.Forget(it); viewing = null }) { vm.sfx(Sfx.CLOSE); viewing = null }
+    }
     // No printer yet: go straight to finding one; once one is added the print dialog takes over.
     printing?.let { list ->
         if (vm.printers.isEmpty()) PrintersDialog(vm) { if (vm.printers.isEmpty()) printing = null }
@@ -202,6 +208,7 @@ fun CamScreen(vm: CamViewModel) {
     if (managePrinters) PrintersDialog(vm) { managePrinters = false }
     if (editBorder) BorderEditor(vm) { editBorder = false }
     editColor?.let { slot -> ColorDialog(vm.palette.colors[slot], onDismiss = { editColor = null }) { vm.setCustomColor(slot, it); editColor = null } }
+    var eraseBackup by remember { mutableStateOf(false) }
     confirm?.let { action ->
         // Its own warning tone, so a confirmation that changes the camera never sounds like an ordinary tap.
         LaunchedEffect(action) { vm.sfx(Sfx.WARNING) }
@@ -209,14 +216,23 @@ fun CamScreen(vm: CamViewModel) {
             onDismissRequest = { confirm = null },
             icon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.Warning, null) }),
             title = { Text(action.title) },
-            text = { Text(action.text) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(action.text)
+                    if (action == ConfirmAction.EraseAll) Row(verticalAlignment = Alignment.CenterVertically) {
+                        PxCheckbox(eraseBackup, { eraseBackup = !eraseBackup })
+                        Text("Save a backup to Download/CamDump first", Modifier.clickable { eraseBackup = !eraseBackup })
+                    }
+                }
+            },
             confirmButton = {
                 Button(shape = btnShape(), onClick = {
                     confirm = null
                     when (action) {
                         ConfirmAction.DeletePhotos -> vm.deleteAllPhotos()
                         is ConfirmAction.DeleteOne -> vm.deletePhoto(action.photo)
-                        ConfirmAction.EraseAll -> vm.eraseEverything()
+                        ConfirmAction.EraseAll -> vm.eraseEverything(eraseBackup)
+                        is ConfirmAction.Forget -> vm.forgetPhoto(action.photo)
                         is ConfirmAction.Restore -> vm.restoreSave(action.uri)
                     }
                 }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text(action.button) }
@@ -229,18 +245,23 @@ fun CamScreen(vm: CamViewModel) {
 internal sealed class ConfirmAction(val title: String, val text: String, val button: String) {
     data object DeletePhotos : ConfirmAction(
         "Delete all photos?",
-        "All 30 photo slots on the camera are marked free, so you can take new pictures. Your Game Face and settings stay.\n\nCamDump saves a full backup to Download/CamDump first.",
+        "All 30 photo slots on the camera are marked free, so you can take new pictures. Your Game Face and settings stay.\n\nUntil you take new ones, the old photos can still be seen under Show deleted photos.",
         "Delete photos",
     )
     class DeleteOne(val photo: CameraSave.Photo) : ConfirmAction(
         "Delete ${photo.title}?",
-        "It's removed from the camera, like deleting it on the camera itself, and the photos after it move up one.\n\nCamDump saves a full backup to Download/CamDump first.",
+        "It's removed from the camera, like deleting it on the camera itself, and the photos after it move up one.",
         "Delete",
     )
     data object EraseAll : ConfirmAction(
         "Erase all save data?",
-        "Everything on the camera is wiped: photos, Game Face, settings and scores, like FlashGBX's \"Erase cartridge save data\".\n\nCamDump saves a full backup to Download/CamDump first.",
+        "Everything on the camera is wiped: photos, Game Face, settings and scores, like FlashGBX's \"Erase cartridge save data\".",
         "Erase everything",
+    )
+    class Forget(val photo: CameraSave.Photo) : ConfirmAction(
+        "Delete ${photo.title} forever?",
+        "The picture is wiped from the camera, so it can't be recovered any more.",
+        "Delete forever",
     )
     class Restore(val uri: android.net.Uri) : ConfirmAction(
         "Write this save to the camera?",
@@ -279,9 +300,66 @@ private fun ReaderCard(vm: CamViewModel) {
 }
 
 @Composable
-private fun Thumb(p: CameraSave.Photo, palette: Palette, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = false, explodeDelay: Long = 0, reviving: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val bmp = remember(p, palette) { PhotoRenderer.render(p, palette).asImageBitmap() }
-    Box(Modifier.clip(pxShape(6.dp)).border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp))
+    // Explosion: a quick shake, then the picture flashes, shrinks away and bursts into palette-coloured pixels.
+    val boom = remember(p.index) { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(exploding) {
+        if (exploding) { kotlinx.coroutines.delay(explodeDelay); boom.animateTo(1f, androidx.compose.animation.core.tween(EXPLODE_MS.toInt() - 50, easing = androidx.compose.animation.core.LinearEasing)) }
+        else boom.snapTo(0f)
+    }
+    val t = boom.value
+    // Recovery: a beam of light, the picture fading in from white, and sparkles drifting up.
+    val glow = remember(p.index) { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(reviving) {
+        if (reviving) { glow.snapTo(0f); glow.animateTo(1f, androidx.compose.animation.core.tween(REVIVE_MS.toInt(), easing = androidx.compose.animation.core.LinearEasing)) }
+        else glow.snapTo(0f)
+    }
+    val g = glow.value
+    val shards = remember(p.index) {
+        val r = java.util.Random(p.index * 7919L)
+        List(28) { floatArrayOf(r.nextFloat() * 6.283f, 0.5f + r.nextFloat(), r.nextInt(4).toFloat(), 0.5f + r.nextFloat()) }
+    }
+    Box(Modifier
+        .graphicsLayer {
+            val shake = if (t in 0.001f..0.3f) kotlin.math.sin(t * 90f) * 6f * (1f - t / 0.3f) else 0f
+            translationX = shake
+        }
+        .drawWithContent {
+            drawContent()
+            if (g > 0f && g < 1f) {
+                // White wash fading off the picture, a soft beam, and rising sparkles.
+                drawRect(Color.White.copy(alpha = (1f - g / 0.6f).coerceIn(0f, 1f) * 0.9f))
+                val beam = (if (g < 0.3f) g / 0.3f else (1f - g) / 0.7f).coerceIn(0f, 1f)
+                drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFFFFF4C0).copy(alpha = 0.7f * beam), Color.Transparent)),
+                    Offset(size.width * 0.2f, 0f), androidx.compose.ui.geometry.Size(size.width * 0.6f, size.height))
+                shards.forEach { (ang, speed, _, sz) ->
+                    val x = size.width * (0.5f + kotlin.math.cos(ang) * 0.4f)
+                    val y = size.height * (1f - ((g * speed + sz * 0.3f) % 1f))
+                    val a = kotlin.math.sin(g * 3.1416f) * (0.5f + 0.5f * kotlin.math.sin(g * 20f + ang * 3))
+                    val s = size.width / 28 * sz
+                    drawRect(Color.White.copy(alpha = a.coerceIn(0f, 1f)), Offset(x - s / 2, y - s / 2), androidx.compose.ui.geometry.Size(s, s))
+                }
+            }
+            if (t > 0f) {
+                // Flash over the picture, then shards flying out and fading.
+                if (t < 0.45f) drawRect(Color.White.copy(alpha = (if (t < 0.3f) t / 0.3f else (0.45f - t) / 0.15f).coerceIn(0f, 1f) * 0.8f))
+                if (t >= 0.3f) {
+                    val q = (t - 0.3f) / 0.7f
+                    val c = Offset(size.width / 2, size.height / 2)
+                    val px = size.width / 16
+                    shards.forEach { (ang, speed, slot, sz) ->
+                        val d = q * speed * size.width * 0.75f
+                        val pos = c + Offset(kotlin.math.cos(ang) * d, kotlin.math.sin(ang) * d + q * q * size.height * 0.3f)
+                        val s = px * sz * (1f - q * 0.5f)
+                        drawRect(Color(0xFF000000 or palette.colors[slot.toInt()].toLong()).copy(alpha = 1f - q), pos - Offset(s / 2, s / 2), androidx.compose.ui.geometry.Size(s, s))
+                    }
+                }
+            }
+        }) {
+    Box(Modifier
+        .graphicsLayer { val sc = if (t < 0.3f) 1f else (1f - (t - 0.3f) / 0.2f).coerceIn(0f, 1f); scaleX = sc; scaleY = sc; alpha = sc }
+        .clip(pxShape(6.dp)).border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp))
         .combinedClickable(onLongClickLabel = onLongClick?.let { "Delete from camera" }, onLongClick = onLongClick, onClick = onClick)) {
         Image(
             bmp, p.title,
@@ -303,11 +381,12 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, onLongClick: (() -> Uni
             modifier = Modifier.align(Alignment.BottomEnd).background(Color(0x99000000)).padding(horizontal = 4.dp),
         )
     }
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PhotoDialog(vm: CamViewModel, p: CameraSave.Photo, onPrint: () -> Unit, onDismiss: () -> Unit) {
+private fun PhotoDialog(vm: CamViewModel, p: CameraSave.Photo, onPrint: () -> Unit, onRecover: () -> Unit, onForget: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     // The LCD look takes a moment to draw, so the preview is made off the main thread.
     // Drawn at the save size, so zooming in shows exactly what gets saved, dot grid and all.
@@ -333,8 +412,20 @@ private fun PhotoDialog(vm: CamViewModel, p: CameraSave.Photo, onPrint: () -> Un
                         PxChip(l.grain, { vm.updateLcd(l.copy(grain = !l.grain)) }, { Text("Grain") })
                         PxChip(l.bezel, { vm.updateLcd(l.copy(bezel = !l.bezel)) }, { Text("Edge shade") })
                     }
+                    // Frame: tap to step through them (My frame image only once one is picked in Settings).
+                    PxChip(vm.frame != FrameMode.NONE, {
+                        val modes = FrameMode.entries.filter { it != FrameMode.CUSTOM || vm.customFrame != null }
+                        vm.sfx(Sfx.CLICK); vm.updateFrame(modes[(modes.indexOf(vm.frame) + 1) % modes.size])
+                    }, { Text(vm.frame.label) })
                 }
-                if (p.deleted) Text("Marked deleted on the camera; it gets overwritten when you take new pictures.", style = MaterialTheme.typography.bodySmall)
+                if (p.deleted) {
+                    Text("Deleted on the camera, but still there until you take new pictures.", style = MaterialTheme.typography.bodySmall)
+                    if (p.slot >= 0) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(shape = btnShape(), enabled = vm.readerPresent && vm.busy == null, onClick = onRecover) { GbIcon(Icons.Default.Restore); Text("Recover") }
+                        OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.readerPresent && vm.busy == null, onClick = onForget,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete forever…") }
+                    }
+                }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Button(shape = btnShape(), onClick = { vm.savePhoto(p) }) { GbIcon(Icons.Default.Download); Text("Save") }
                     OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = {

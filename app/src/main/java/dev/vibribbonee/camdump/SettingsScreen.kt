@@ -175,7 +175,7 @@ internal fun SettingsScreen(
                         }
                     }
                     SettingsPage.CARTRIDGE -> {
-                        Text("These change what's on the camera. CamDump saves a full backup to Download/CamDump first.", style = MaterialTheme.typography.bodySmall)
+                        Text("These change what's on the camera. Writing and erasing save a full backup to Download/CamDump first; deleted photos stay viewable until you take new ones.", style = MaterialTheme.typography.bodySmall)
                         val danger = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
                         OutlinedButton(shape = btnShape(), border = outlineBorder(), colors = danger, enabled = vm.busy == null,
                             onClick = { onConfirm(ConfirmAction.DeletePhotos) }, modifier = Modifier.fillMaxWidth()) { Text("Delete all photos on camera…") }

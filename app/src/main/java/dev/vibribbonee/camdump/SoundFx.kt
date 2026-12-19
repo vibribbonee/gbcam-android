@@ -8,7 +8,9 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /** CamDump's own little chiptune sounds, made from square waves and noise the way the Game Boy's sound chip does. */
-enum class Sfx { CLICK, OPEN, CLOSE, SHUTTER, SAVED, DELETED, DETECTED, PRINT, WARNING, ERROR }
+enum class Sfx { CLICK, OPEN, CLOSE, SHUTTER, SAVED, DELETED, EXPLODE, HEAVENLY, DETECTED, PRINT, WARNING, ERROR }
+
+private const val CHARGE_STEPS = 24
 
 class SoundFx {
     private val rate = 22050
@@ -23,7 +25,23 @@ class SoundFx {
         }
     }
 
-    fun release() { tracks.values.forEach { runCatching { it.release() } }; tracks.clear() }
+    private val chargeTracks = HashMap<Int, AudioTrack>()
+
+    /** One blip of the charge-up while loading: [level] 0..1 climbs from a low tick to a high one. */
+    fun charge(level: Float) {
+        runCatching {
+            val step = (level.coerceIn(0f, 1f) * (CHARGE_STEPS - 1)).toInt()
+            val t = chargeTracks.getOrPut(step) {
+                val hz = 220.0 * Math.pow(2.0, step * 3.0 / (CHARGE_STEPS - 1)) // three octaves up
+                build(render(listOf(Tone(22, hz, hz * 1.06, duty = 0.125, vol = 0.12 + 0.14 * step / (CHARGE_STEPS - 1), fade = 1.0))))
+            }
+            if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.stop()
+            t.reloadStaticData()
+            t.play()
+        }
+    }
+
+    fun release() { chargeTracks.values.forEach { runCatching { it.release() } }; chargeTracks.clear(); tracks.values.forEach { runCatching { it.release() } }; tracks.clear() }
 
     private fun build(pcm: ShortArray): AudioTrack = AudioTrack.Builder()
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
@@ -48,6 +66,23 @@ class SoundFx {
             Tone(35, 1319.0, duty = 0.25, vol = 0.26, fade = 0.3),
             Tone(35, 988.0, duty = 0.25, vol = 0.26, fade = 0.3),
             Tone(70, 659.0, 440.0, duty = 0.25, vol = 0.24, fade = 1.0),
+        )
+        // A rising whine, then a crunchy noise blast that rumbles down: kaboom.
+        Sfx.EXPLODE -> listOf(
+            Tone(180, 300.0, 1400.0, duty = 0.125, vol = 0.18, fade = 0.0),
+            Tone(40, 0.0, noise = true, vol = 0.6, fade = 0.2),
+            Tone(380, 0.0, noise = true, vol = 0.5, fade = 1.0),
+        )
+        // Heavenly: a soft harp-like sweep up a major seventh chord, ending on a long shimmering high note.
+        Sfx.HEAVENLY -> listOf(
+            Tone(80, 523.0, duty = 0.5, vol = 0.16, fade = 0.5),
+            Tone(80, 659.0, duty = 0.5, vol = 0.18, fade = 0.5),
+            Tone(80, 784.0, duty = 0.5, vol = 0.20, fade = 0.5),
+            Tone(80, 988.0, duty = 0.5, vol = 0.20, fade = 0.5),
+            Tone(80, 1047.0, duty = 0.5, vol = 0.22, fade = 0.5),
+            Tone(80, 1319.0, duty = 0.5, vol = 0.22, fade = 0.5),
+            Tone(90, 1568.0, duty = 0.5, vol = 0.22, fade = 0.4),
+            Tone(600, 2093.0, 2117.0, duty = 0.5, vol = 0.20, fade = 1.0),
         )
         // Two bright pings: the app found something (the loaded roll, an update).
         Sfx.DETECTED -> listOf(

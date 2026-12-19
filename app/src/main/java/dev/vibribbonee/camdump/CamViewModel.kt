@@ -14,6 +14,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+const val EXPLODE_MS = 650L
+const val REVIVE_MS = 1300L
+
 class CamViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx get() = getApplication<Application>()
     private val prefs = app.getSharedPreferences("settings", 0)
@@ -139,7 +142,22 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun onProgress(): CameraCart.Progress = CameraCart.Progress { done, total -> progress = done.toFloat() / total }
+    /**
+     * Progress plus a charge-up: pulses (sound and buzz) that start faint and slow and get stronger and closer together
+     * as the bar fills, until the release sound when it's done.
+     */
+    private fun onProgress(): CameraCart.Progress {
+        var next = 0f
+        return CameraCart.Progress { done, total ->
+            val p = done.toFloat() / total
+            progress = p
+            if (p >= next && p < 1f) {
+                if (sounds) fx.charge(p)
+                if (haptics) buzz.charge(p)
+                next = p + 0.07f * (1f - p) + 0.012f
+            }
+        }
+    }
 
     fun readCamera() = runOp("Reading photos…") { cam ->
         cam.checkCamera()
@@ -151,15 +169,31 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Backs the save up first, then frees all 30 album slots (photos are gone from the camera's view). */
+    /** Photos bursting into pixels on the grid right now (by index); the grid clears them once the animation ends. */
+    var exploding by mutableStateOf<Set<Int>>(emptySet())
+
+    /** Plays the explosion over [indices] and only then shows [after], so the slots burst before they empty. */
+    private suspend fun explodeThen(indices: Set<Int>, after: CameraSave) {
+        withContext(Dispatchers.Main) {
+            exploding = indices
+            sfx(Sfx.EXPLODE)
+            kotlinx.coroutines.delay(EXPLODE_MS + 60L * (indices.size - 1).coerceAtMost(10))
+            save = after
+            exploding = emptySet()
+        }
+    }
+
+    // No backup here: deleting only marks slots free. The pictures stay on the camera until new ones are taken
+    // (Show deleted photos still shows them), so a .sav copy adds nothing.
     fun deleteAllPhotos() = runOp("Deleting photos…") { cam ->
         cam.checkCamera()
-        val backup = cam.readSave(onProgress())
-        Storage.saveSav(ctx, backup, "GBCamera-backup-${Storage.stamp()}")
-        progress = null
         cam.deleteAllPhotos()
-        save = CameraSave(cam.readSave(onProgress()))
+        val before = save
+        val after = before?.let { s -> CameraSave(s.data.copyOf().also { CameraSave.ALBUM_EMPTY_BLOCK.copyInto(it, 0x11B2); CameraSave.ALBUM_EMPTY_BLOCK.copyInto(it, 0x11D7) }) }
+            ?: CameraSave(cam.readSave(onProgress()))
         saveSource = "Read from cartridge"
-        sfx(Sfx.DELETED); message = "All photos deleted. A backup was saved to Download/CamDump first."
+        explodeThen(before?.photos?.filter { !it.deleted && it.slot >= 0 }?.map { it.index }?.toSet() ?: emptySet(), after)
+        message = "All photos deleted. They stay viewable under Show deleted photos until you take new ones."
     }
 
     /**
@@ -171,30 +205,83 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (photo.slot < 0 || photo.deleted) return
         runOp("Deleting ${photo.title}…") { cam ->
             cam.checkCamera()
-            val backup = cam.readSave(onProgress())
-            val current = CameraSave(backup)
+            // Read first to be sure the album is still the one on screen (charging up for the blast).
+            val fresh = cam.readSave(onProgress())
+            val current = CameraSave(fresh)
             if (!current.sameAlbumAs(shown)) {
                 throw java.io.IOException("The photos on the camera changed since they were read. Read them again, then try once more.")
             }
-            Storage.saveSav(ctx, backup, "GBCamera-backup-${Storage.stamp()}")
             progress = null
             val album = current.albumWithout(photo.slot)
             cam.writeAlbum(album)
-            save = CameraSave(backup.copyOf().also { album.copyInto(it, 0x11B2); album.copyInto(it, 0x11D7) })
             saveSource = "Read from cartridge"
-            sfx(Sfx.DELETED); message = "${photo.title} deleted from the camera. A backup was saved to Download/CamDump first."
+            explodeThen(setOf(photo.index), CameraSave(fresh.copyOf().also { album.copyInto(it, 0x11B2); album.copyInto(it, 0x11D7) }))
+            message = "${photo.title} deleted from the camera."
         }
     }
 
     /** FlashGBX-style full erase: wipes everything incl. Game Face and settings. Backs up first. */
-    fun eraseEverything() = runOp("Erasing save data…") { cam ->
+    fun eraseEverything(backup: Boolean) = runOp("Erasing save data…") { cam ->
         cam.checkCamera()
-        val backup = cam.readSave(onProgress())
-        Storage.saveSav(ctx, backup, "GBCamera-backup-${Storage.stamp()}")
+        if (backup) {
+            Storage.saveSav(ctx, cam.readSave(onProgress()), "GBCamera-backup-${Storage.stamp()}")
+            progress = null
+        }
         cam.writeSave(CameraSave.erasedImage(), onProgress())
-        save = CameraSave(CameraSave.erasedImage())
+        val before = save
         saveSource = "Read from cartridge"
-        sfx(Sfx.DELETED); message = "Save data erased. A backup was saved to Download/CamDump first."
+        explodeThen(before?.photos?.filter { !it.deleted && it.slot >= 0 }?.map { it.index }?.toSet() ?: emptySet(), CameraSave(CameraSave.erasedImage()))
+        message = if (backup) "Save data erased. A backup was saved to Download/CamDump first." else "Save data erased."
+    }
+
+    /** A recovered photo's index while its heavenly return plays on the grid. */
+    var reviving by mutableStateOf<Int?>(null)
+
+    /** Reads the camera and makes sure the album is still the one on screen, so nothing changes the wrong photo. */
+    private fun checkedRead(cam: CameraCart, shown: CameraSave): ByteArray {
+        val fresh = cam.readSave(onProgress())
+        if (!CameraSave(fresh).sameAlbumAs(shown)) {
+            throw java.io.IOException("The photos on the camera changed since they were read. Read them again, then try once more.")
+        }
+        progress = null
+        return fresh
+    }
+
+    /** Puts a deleted photo back in the album, as the newest one. Its picture never left the camera. */
+    fun recoverPhoto(photo: CameraSave.Photo) {
+        val shown = save ?: return
+        if (photo.slot < 0 || !photo.deleted) return
+        if (shown.activeCount >= 30) { sfx(Sfx.ERROR); message = "The album is full: delete a photo first."; return }
+        runOp("Recovering ${photo.title}…") { cam ->
+            cam.checkCamera()
+            val current = CameraSave(checkedRead(cam, shown))
+            val album = current.albumWith(photo.slot)
+            cam.writeAlbum(album)
+            val after = CameraSave(current.data.copyOf().also { album.copyInto(it, 0x11B2); album.copyInto(it, 0x11D7) })
+            saveSource = "Read from cartridge"
+            withContext(Dispatchers.Main) {
+                save = after
+                reviving = after.photos.first { it.slot == photo.slot }.index
+                sfx(Sfx.HEAVENLY)
+                kotlinx.coroutines.delay(REVIVE_MS)
+                reviving = null
+            }
+            message = "${photo.title} is back in the album."
+        }
+    }
+
+    /** Wipes a deleted photo's picture from the camera for good: it can't be recovered after this. */
+    fun forgetPhoto(photo: CameraSave.Photo) {
+        val shown = save ?: return
+        if (photo.slot < 0 || !photo.deleted) return
+        runOp("Deleting ${photo.title} for good…") { cam ->
+            cam.checkCamera()
+            val current = CameraSave(checkedRead(cam, shown))
+            cam.writeRange(CameraSave.slotOffset(photo.slot), ByteArray(CameraSave.SLOT_PICTURE_BYTES))
+            saveSource = "Read from cartridge"
+            explodeThen(setOf(photo.index), current.withSlotWiped(photo.slot))
+            message = "${photo.title} is gone for good."
+        }
     }
 
     fun restoreSave(uri: Uri) = viewModelScope.launch {
