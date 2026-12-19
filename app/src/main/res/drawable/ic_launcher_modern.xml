@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher icon outside GB mode: the same camera silhouette, smooth and flat. -->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_modern_background" />
+    <foreground android:drawable="@drawable/ic_modern_foreground" />
+    <monochrome android:drawable="@drawable/ic_modern_monochrome" />
+</adaptive-icon>

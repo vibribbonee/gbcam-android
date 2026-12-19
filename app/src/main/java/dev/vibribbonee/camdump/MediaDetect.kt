@@ -17,7 +17,7 @@ object MediaDetect {
     /** Printer-MIB prtInputMediaName for the first input (the roll or tape cassette). */
     const val MEDIA_NAME_OID = "1.3.6.1.2.1.43.8.2.1.12.1.1"
 
-    /** What the printer said and the matching media, if CamDump knows it. */
+    /** What the printer said and the matching media, if GBCam knows it. */
     data class Result(val reported: String, val media: PrintMedia?)
 
     /** Asks a network printer by SNMP; null if it doesn't answer. */
@@ -27,7 +27,7 @@ object MediaDetect {
     }
 
     /**
-     * Matches a reported media name such as `62mm / 2.4"`, `29mm x 90mm / 1.1" x 3.5"` or `24mm` to CamDump's media.
+     * Matches a reported media name such as `62mm / 2.4"`, `29mm x 90mm / 1.1" x 3.5"` or `24mm` to GBCam's media.
      * A name with no length is a continuous roll (or tape).
      */
     fun fromName(name: String, model: PrinterModel): PrintMedia? {

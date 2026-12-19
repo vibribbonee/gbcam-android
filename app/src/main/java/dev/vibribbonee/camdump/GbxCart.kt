@@ -267,7 +267,7 @@ class GbxCart(private val port: Link) : AutoCloseable {
                     }
                     if (n > MAX_READ) {
                         // Big transfers lost bytes: go back to the safe size until the next full read.
-                        runCatching { Log.w("CamDumpUsb", "Reads of $n bytes lost data (${e.message}); using $MAX_READ for the rest of this read") }
+                        runCatching { Log.w("GBCamUsb", "Reads of $n bytes lost data (${e.message}); using $MAX_READ for the rest of this read") }
                         fastReadsFailed = true
                         n = MAX_READ
                         drain(); setUp(address + pos, n)
@@ -352,11 +352,11 @@ class GbxCart(private val port: Link) : AutoCloseable {
          * as a short read, and then reads drop back to [MAX_READ] until the next full read.
          */
         private const val FAST_READ = 512
-        /** Off in settings ("Fast reading"), or forced off for testing with `adb shell setprop log.tag.CamDumpSlowReads DEBUG`. */
+        /** Off in settings ("Fast reading"), or forced off for testing with `adb shell setprop log.tag.GBCamSlowReads DEBUG`. */
         @Volatile var fastReads = true
         @Volatile var fastReadsFailed = false
         private val readSize get() =
-            if (fastReads && !fastReadsFailed && !runCatching { Log.isLoggable("CamDumpSlowReads", Log.DEBUG) }.getOrDefault(false)) FAST_READ else MAX_READ
+            if (fastReads && !fastReadsFailed && !runCatching { Log.isLoggable("GBCamSlowReads", Log.DEBUG) }.getOrDefault(false)) FAST_READ else MAX_READ
         private const val MAX_WRITE = 64
         private const val READ_TIMEOUT_MS = 2000
         private const val WRITE_TIMEOUT_MS = 2000

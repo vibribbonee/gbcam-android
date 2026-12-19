@@ -1,0 +1,84 @@
+package dev.vibribbonee.camdump
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+
+/**
+ * Hand-drawn 7×7 icons for GB mode, in the same style as the pixel font (smooth vector icons spoil the pixels).
+ * Keyed by the Material icon's short name, so [GbIcon] can swap any icon it has a drawing for.
+ */
+object PixelIcons {
+    private val src = mapOf(
+        "Download" to "...#... ...#... ...#... .#####. ..###.. ...#... #######",
+        "SystemUpdate" to "...#... ...#... ...#... .#####. ..###.. ...#... #######",
+        "Share" to "...#... ..###.. .#.#.#. ...#... #..#..# #.....# #######",
+        "Print" to ".#####. .#...#. ####### #.....# ####### .#...#. .#####.",
+        "Restore" to ".#..... ####... .#..##. ......# ......# .....#. .####..",
+        "Delete" to "..###.. ####### .#...#. .#.#.#. .#.#.#. .#...#. .#####.",
+        "Collections" to "..##### ..#...# #####.# #...#.# #...### #...#.. #####..",
+        "PhotoCamera" to "..##... ####### #..#..# #.###.# #..#..# ####### .......",
+        "Settings" to "..#.#.. .#####. ##...## .#...#. ##...## .#####. ..#.#..",
+        "Tune" to "##.#### ....... ####.## ....... #.##### ....... ###.###",
+        "Close" to "#.....# .#...#. ..#.#.. ...#... ..#.#.. .#...#. #.....#",
+        "Palette" to ".####.. #....#. #.#.#.# #.....# #.#..#. #...#.. .###...",
+        "Tv" to "####### #.....# #.....# #.....# ####### ..#.#.. .#####.",
+        "Layers" to "#####.. #...##. #...##. #...##. ######. .#####. .......",
+        "GridOn" to "#.#.#.# ####### #.#.#.# ####### #.#.#.# ####### #.#.#.#",
+        "Grain" to "#...#.. ..#...# #...#.. ..#...# #...#.. ..#...# #...#..",
+        "Vignette" to "####### ##...## #.....# #.....# #.....# ##...## #######",
+        "CropOriginal" to "####### #.....# #.###.# #.###.# #.###.# #.....# #######",
+        "Edit" to ".....## ....### ...###. ..###.. .###... ##..... #......",
+        "VideogameAsset" to "....... .#####. ##.#### #...#.# ##.#### .#...#. .......",
+        "MusicNote" to "...###. ...#.## ...#... ...#... .###... ####... .##....",
+        "Movie" to "#.#.#.# ####### #.....# #.....# #.....# ####### #.#.#.#",
+        "Vibration" to "#.###.# ..#.#.. #.#.#.# ..#.#.. #.#.#.# ..#.#.. #.###.#",
+        "Usb" to "...#... ..###.. #..#... ##.#.#. .###.#. ...##.. ...#...",
+        "Speed" to "..###.. .#...#. #....## #...#.# #..#..# #.....# .......",
+        "AutoAwesome" to "..#.... .###... ..#..#. ....###. .....#. #...... .......",
+        "Info" to "..###.. .#...#. #..#..# #.....# #..#..# .#.#.#. ..###..",
+    )
+    private val bits: Map<String, BooleanArray> = src.mapValues { (_, s) ->
+        val rows = s.split(" "); BooleanArray(49) { rows[it / 7].getOrElse(it % 7) { '.' } == '#' }
+    }
+    fun has(name: String) = name in bits
+    internal fun get(name: String) = bits[name]
+}
+
+private fun ImageVector.shortName() = name.substringAfterLast('.')
+
+/** A pixel icon, 7×7 font pixels: one grid cell each when the screen grid is on, so it lines up like the text. */
+@Composable fun PixelIcon(name: String, color: Color = LocalContentColor.current) {
+    val b = PixelIcons.get(name) ?: return
+    val spec = LocalScreenGrid.current
+    val side = if (spec != null) with(LocalDensity.current) { (7 * spec.cellPx).toDp() } else 14.dp
+    Canvas(Modifier.size(side)) {
+        val p = size.width / 7f
+        for (i in b.indices) if (b[i]) drawRect(color, Offset((i % 7) * p, (i / 7) * p), Size(p, p))
+    }
+}
+
+/** An icon with a gap after it: the pixel drawing in GB mode (or nothing if there isn't one), the vector icon otherwise. */
+@Composable fun GbIcon(icon: ImageVector, gap: Boolean = true) {
+    if (LocalGbLook.current) {
+        if (!PixelIcons.has(icon.shortName())) return
+        PixelIcon(icon.shortName())
+    } else Icon(icon, null)
+    if (gap) Spacer(Modifier.width(6.dp))
+}
+
+/** A small icon for chips and setting rows. */
+@Composable fun SmallIcon(icon: ImageVector, color: Color = LocalContentColor.current) {
+    if (LocalGbLook.current) PixelIcon(icon.shortName(), color) else Icon(icon, null, Modifier.size(18.dp), tint = color)
+}

@@ -18,6 +18,9 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Box
 import androidx.core.content.ContextCompat
 
 class MainActivity : ComponentActivity() {
@@ -38,21 +41,27 @@ class MainActivity : ComponentActivity() {
             },
             ContextCompat.RECEIVER_EXPORTED,
         )
-        if (savedInstanceState == null && vm.gbMode && vm.introStyle != IntroStyle.OFF) vm.playIntro()
+        if (savedInstanceState == null && vm.introOn) vm.playIntro()
+        LauncherIcon.apply(this, vm.gbMode)
         setContent {
             val dark = isSystemInDarkTheme()
             val gb = vm.gbTheme
+            val dens = androidx.compose.ui.platform.LocalDensity.current
+            val cell = gridCellPx(dens.density, dens.fontScale).toFloat()
             CompositionLocalProvider(LocalGbLook provides gb, LocalClick provides { vm.sfx(Sfx.CLICK) }) {
                 MaterialTheme(
                     colorScheme = when {
                         gb -> gameBoyScheme(vm.palette, dark)
                         else -> paletteAccentScheme(vm.palette, dark)
                     },
-                    typography = if (gb) pixelTypography() else Typography(),
+                    typography = if (gb) pixelTypography(if (vm.gbGrid) cell / (dens.density * dens.fontScale) else null) else Typography(),
                     shapes = if (gb) SquareShapes else Shapes(),
                 ) {
-                    CamScreen(vm)
-                    vm.introStartedAt?.let { IntroScreen(vm.introStyle, vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) },
+                    CompositionLocalProvider(LocalScreenGrid provides if (gb && vm.gbGrid) GridSpec(cell.toInt(), dark) else null) {
+                        Box(Modifier.fillMaxSize().screenGrid()) { CamScreen(vm) }
+                    }
+                    if (!gb) vm.introStartedAt?.let { PlainIntro(APP_NAME, it) { vm.introStartedAt = null } }
+                    else vm.introStartedAt?.let { IntroScreen(vm.introStyle, vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) },
                         palette = if (vm.introPalette) List(4) { i -> androidx.compose.ui.graphics.Color(vm.palette.argb(i)) } else null) { vm.introStartedAt = null } }
                 }
             }

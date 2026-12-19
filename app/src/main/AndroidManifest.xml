@@ -11,9 +11,9 @@
     <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <application
-        android:label="CamDump"
-        android:icon="@drawable/ic_launcher"
-        android:theme="@style/Theme.CamDump"
+        android:label="GBCam"
+        android:icon="@drawable/ic_launcher_modern"
+        android:theme="@style/Theme.GBCam"
         android:allowBackup="false">
         <activity
             android:name=".MainActivity"
@@ -21,16 +21,35 @@
             android:launchMode="singleTask"
             android:screenOrientation="portrait">
             <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-            <intent-filter>
                 <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
             </intent-filter>
             <meta-data
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/device_filter" />
         </activity>
+        <!-- Two home-screen entries for the same screen; LauncherIcon turns on the one that matches GB mode. -->
+        <activity-alias
+            android:name=".LauncherModern"
+            android:targetActivity=".MainActivity"
+            android:icon="@drawable/ic_launcher_modern"
+            android:enabled="true"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherRetro"
+            android:targetActivity=".MainActivity"
+            android:icon="@drawable/ic_launcher_retro"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

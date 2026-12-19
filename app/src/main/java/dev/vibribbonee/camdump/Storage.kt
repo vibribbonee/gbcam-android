@@ -11,9 +11,9 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** Saves into the phone's shared Pictures/CamDump and Download/CamDump folders (no permission needed on Android 10+). */
+/** Saves into the phone's shared Pictures/GBCam and Download/GBCam folders (no permission needed on Android 10+). */
 object Storage {
-    private const val FOLDER = "CamDump"
+    const val FOLDER = "GBCam"
 
     fun stamp(): String = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
 

@@ -10,6 +10,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
@@ -26,6 +28,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import kotlin.math.abs
@@ -72,6 +79,9 @@ fun CamScreen(vm: CamViewModel) {
     val snackbar = remember { SnackbarHostState() }
     var menu by remember { mutableStateOf(false) }
     var viewing by remember { mutableStateOf<CameraSave.Photo?>(null) }
+    /** A photo opened before it was read (by index): the viewer waits, then plays it in. */
+    var waiting by remember { mutableStateOf<Int?>(null) }
+    var entering by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf<ConfirmAction?>(null) }
     var editColor by remember { mutableStateOf<Int?>(null) }
     var editBorder by remember { mutableStateOf(false) }
@@ -155,12 +165,10 @@ fun CamScreen(vm: CamViewModel) {
     } else Scaffold(
         topBar = {
             TopAppBar(
-                title = { if (vm.gbTheme) PixelTitle("CamDump", vm.palette) else Text("CamDump") },
-                colors = if (vm.gbTheme) TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primary,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimary, actionIconContentColor = MaterialTheme.colorScheme.onPrimary)
-                    else TopAppBarDefaults.topAppBarColors(),
+                title = { if (vm.gbTheme) PixelTitle(APP_NAME, vm.palette) else Text(APP_NAME, maxLines = 1) },
+                colors = gbBarColors(vm.gbTheme),
                 actions = {
-                    if (LocalGbLook.current) TextButton(shape = btnShape(), onClick = { menu = true }) { Text("MENU", color = MaterialTheme.colorScheme.onPrimary) }
+                    if (LocalGbLook.current) TextButton(shape = btnShape(), onClick = { menu = true }) { Text("MENU", color = gbBarInk()) }
                     else {
                         IconButton(onClick = { settings = true }) { Icon(Icons.Default.Settings, "Settings") }
                         IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
@@ -201,11 +209,19 @@ fun CamScreen(vm: CamViewModel) {
             if (live != null) {
                 // Laid out exactly like the finished album's header, so nothing moves when the photos are in.
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    AlbumHeader("${live.photos.size} of ${live.count} photos in…", vm.showDeleted, null, null, null, null)
+                    AlbumHeader((if (picked.isNotEmpty()) "${picked.size} selected · " else "") + "${live.photos.size} of ${live.count} photos in…",
+                        vm.showDeleted, null, null, null, null)
                 }
-                // Each photo can be opened as soon as it has landed.
+                // Every square works from the start: open one before it's read and the viewer waits for it; hold to select.
                 items(live.count, key = { "live$it" }) { i ->
-                    LiveThumb(i, live.photos[i], vm.palette, vm.loadEffect, vm::loadSound, onOpen = { p -> vm.sfx(Sfx.OPEN); viewing = p })
+                    LiveThumb(i, live.photos[i], vm.palette, vm.loadEffect, vm::loadSound, picked = i in picked,
+                        onLongClick = { vm.sfx(Sfx.CLICK); picked = picked + i }) {
+                        when {
+                            picked.isNotEmpty() -> { vm.sfx(Sfx.CLICK); picked = if (i in picked) picked - i else picked + i }
+                            live.photos[i] != null -> { vm.sfx(Sfx.OPEN); entering = false; viewing = live.photos[i] }
+                            else -> { vm.sfx(Sfx.OPEN); waiting = i }
+                        }
+                    }
                 }
             } else if (save != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -281,12 +297,24 @@ fun CamScreen(vm: CamViewModel) {
         }
     }
 
-    viewing?.let {
+    // The photo being waited for: once it's off the cart the viewer shows it, playing it in.
+    waiting?.let { i ->
+        val got = vm.live?.photos?.get(i) ?: vm.save?.photos?.firstOrNull { it.index == i }
+        LaunchedEffect(got) { if (got != null) { entering = true; viewing = got; waiting = null } }
+        if (got == null && vm.live == null && vm.busy == null) LaunchedEffect(Unit) { waiting = null }
+    }
+    val open = viewing
+    if (open != null || waiting != null) {
         // Swipes go through the photos in the order the album shows them.
-        val around = if (it.index >= 30) listOf(it) else vm.live?.let { l -> l.photos.values.sortedBy { q -> q.index } } ?: vm.save?.photos?.filter { q -> !q.deleted || (vm.showDeleted && !vm.partial && !q.empty) }.orEmpty()
-        PhotoDialog(vm, it, around, onGo = { n -> viewing = n }, onPrint = { printing = listOf(it) }, onEditBorder = { editBorder = true },
-            onRecover = { viewing = null; vm.recoverPhoto(it) },
-            onForget = { confirm = ConfirmAction.Forget(it); viewing = null }) { vm.sfx(Sfx.CLOSE); viewing = null }
+        val around = when {
+            open == null -> emptyList()
+            open.index >= 30 -> listOf(open)
+            else -> vm.live?.let { l -> l.photos.values.sortedBy { q -> q.index } } ?: vm.save?.photos?.filter { q -> !q.deleted || (vm.showDeleted && !vm.partial && !q.empty) }.orEmpty()
+        }
+        PhotoDialog(vm, open, around, waitingTitle = "Photo %02d".format((waiting ?: 0) + 1), entrance = entering,
+            onGo = { n -> entering = false; viewing = n }, onPrint = { open?.let { printing = listOf(it) } }, onEditBorder = { editBorder = true },
+            onRecover = { viewing = null; open?.let { vm.recoverPhoto(it) } },
+            onForget = { open?.let { confirm = ConfirmAction.Forget(it) }; viewing = null }) { vm.sfx(Sfx.CLOSE); viewing = null; waiting = null; entering = false }
     }
     // No printer yet: go straight to finding one; once one is added the print dialog takes over.
     printing?.let { list ->
@@ -295,13 +323,15 @@ fun CamScreen(vm: CamViewModel) {
     }
     if (look) LookSheet(vm) { look = false }
     if (managePrinters) PrintersDialog(vm) { managePrinters = false }
-    if (editBorder) BorderEditor(vm) { editBorder = false }
+    // From the viewer it shows the photo being viewed; from Settings, the first photo.
+    if (editBorder) BorderEditor(vm, viewing?.takeIf { it.index != CameraSave.LAST_SEEN }) { editBorder = false }
     editColor?.let { slot -> ColorDialog(vm.palette.colors[slot], onDismiss = { editColor = null }) { vm.setCustomColor(slot, it); editColor = null } }
     var eraseBackup by remember { mutableStateOf(false) }
     confirm?.let { action ->
         // Its own warning tone, so a confirmation that changes the camera never sounds like an ordinary tap.
         LaunchedEffect(action) { vm.sfx(Sfx.WARNING) }
         AlertDialog(
+            modifier = Modifier.screenGrid(),
             onDismissRequest = { confirm = null },
             icon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.Warning, null) }),
             title = { Text(action.title) },
@@ -310,7 +340,7 @@ fun CamScreen(vm: CamViewModel) {
                     Text(action.text)
                     if (action == ConfirmAction.EraseAll) Row(verticalAlignment = Alignment.CenterVertically) {
                         PxCheckbox(eraseBackup, { eraseBackup = !eraseBackup })
-                        Text("Save a backup to Download/CamDump first", Modifier.clickable { eraseBackup = !eraseBackup })
+                        Text("Save a backup to Download/GBCam first", Modifier.clickable { eraseBackup = !eraseBackup })
                     }
                 }
             },
@@ -360,7 +390,7 @@ internal sealed class ConfirmAction(val title: String, val text: String, val but
     )
     class Restore(val uri: android.net.Uri) : ConfirmAction(
         "Write this save to the camera?",
-        "The camera's current save is replaced with the file you picked. CamDump backs the current one up to Download/CamDump first.",
+        "The camera's current save is replaced with the file you picked. GBCam backs the current one up to Download/GBCam first.",
         "Write",
     )
 }
@@ -370,7 +400,8 @@ internal sealed class ConfirmAction(val title: String, val text: String, val but
 private fun AlbumHeader(line: String, showDeleted: Boolean, onShowDeleted: (() -> Unit)?, onSaveAll: (() -> Unit)?, onShareAll: (() -> Unit)?, hint: String?) {
     Column {
         Text("Album", style = MaterialTheme.typography.titleLarge)
-        Text(line, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+        // Two lines reserved, so the big pixel font fits and nothing below moves when the text changes.
+        Text(line, style = MaterialTheme.typography.bodySmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
         Row(verticalAlignment = Alignment.CenterVertically) {
             PxCheckbox(showDeleted, { onShowDeleted?.invoke() }, enabled = onShowDeleted != null)
             Text("Show deleted photos", Modifier.clickable(enabled = onShowDeleted != null) { onShowDeleted?.invoke() },
@@ -385,7 +416,7 @@ private fun AlbumHeader(line: String, showDeleted: Boolean, onShowDeleted: (() -
                 GbIcon(Icons.Default.Share); Text("Share all")
             }
         }
-        Text(hint ?: "Hold a photo to select several.", style = MaterialTheme.typography.bodySmall, maxLines = 1)
+        Text(hint ?: "Hold a photo to select several.", style = MaterialTheme.typography.bodySmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -525,7 +556,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
         .combinedClickable(onLongClickLabel = onLongClick?.let { "Select" }, onLongClick = onLongClick, onClick = onClick)) {
         Image(
             bmp, p.title,
-            modifier = Modifier.fillMaxWidth().aspectRatio(128f / 112f)
+            modifier = Modifier.fillMaxWidth().aspectRatio(128f / 112f).noGrid()
                 .drawWithContent {
                     drawContent()
                     if (p.deleted) {
@@ -557,16 +588,27 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PhotoDialog(vm: CamViewModel, p: CameraSave.Photo, around: List<CameraSave.Photo>, onGo: (CameraSave.Photo) -> Unit, onPrint: () -> Unit, onEditBorder: () -> Unit, onRecover: () -> Unit, onForget: () -> Unit, onDismiss: () -> Unit) {
+private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List<CameraSave.Photo>, waitingTitle: String = "", entrance: Boolean = false, onGo: (CameraSave.Photo) -> Unit, onPrint: () -> Unit, onEditBorder: () -> Unit, onRecover: () -> Unit, onForget: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    // The LCD look takes a moment to draw, so the preview is made off the main thread.
-    // Drawn at the save size, so zooming in shows exactly what gets saved, dot grid and all.
-    val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p, vm.palette, vm.scale, vm.frame, vm.customFrame, vm.frameSpec, vm.lcd) {
-        value = withContext(Dispatchers.Default) { vm.exportBitmap(p).asImageBitmap() }
-    }
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
-        Card(Modifier.fillMaxWidth(0.94f)) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Card(Modifier.fillMaxWidth(0.94f).screenGrid()) { Box {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val framedShape = if (vm.frame == FrameMode.NONE) 128f / 112f else 160f / 144f
+                if (photo == null) {
+                    // Opened before it was read: an empty screen until it comes off the cart.
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(waitingTitle, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                        Spacer(Modifier.width(40.dp))
+                    }
+                    Box(Modifier.fillMaxWidth().aspectRatio(framedShape).clip(pxShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant),
+                        contentAlignment = Alignment.Center) { Text("Coming off the cart…", style = MaterialTheme.typography.bodySmall) }
+                } else {
+                val p = photo
+                // The LCD look takes a moment to draw, so the preview is made off the main thread.
+                // Drawn at the save size, so zooming in shows exactly what gets saved, dot grid and all.
+                val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p, vm.palette, vm.scale, vm.frame, vm.customFrame, vm.frameSpec, vm.lcd) {
+                    value = withContext(Dispatchers.Default) { vm.exportBitmap(p).asImageBitmap() }
+                }
                 val at = around.indexOfFirst { it.index == p.index }
                 fun go(d: Int) { around.getOrNull(at + d)?.let { vm.sfx(Sfx.SWISH); onGo(it) } }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -576,33 +618,85 @@ private fun PhotoDialog(vm: CamViewModel, p: CameraSave.Photo, around: List<Came
                         Text("${at + 1} / ${around.size}", style = MaterialTheme.typography.bodySmall)
                         TextButton(shape = btnShape(), enabled = at < around.size - 1, onClick = { go(1) }) { Text("›") }
                     }
+                    Spacer(Modifier.width(40.dp))
                 }
+                // Waited for: it plays in with the load-in effect at full size, then the finished picture takes over.
+                var playIn by remember(p.index) { mutableStateOf(entrance) }
+                if (playIn) LaunchedEffect(p.index) { kotlinx.coroutines.delay(LOAD_FX_MS + 150); playIn = false }
                 val b = bmp
-                if (b == null) Box(Modifier.fillMaxWidth().aspectRatio(160f / 144f), contentAlignment = Alignment.Center) {
-                    Box(Modifier.fillMaxWidth(0.6f)) { PxProgress(null) }
+                // The frame and screen look are there from the first moment: the same picture with a blank photo,
+                // with the photo playing in through the window (dot gaps on top when the screen look is on).
+                val shell by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p.index, vm.palette, vm.scale, vm.frame, vm.customFrame, vm.frameSpec, vm.lcd) {
+                    val blank = CameraSave.Photo(p.index, -1, 128, 112, ByteArray(128 * 112), deleted = false, empty = false)
+                    value = withContext(Dispatchers.Default) { vm.exportBitmap(blank).asImageBitmap() }
+                }
+                val sh = shell
+                if (playIn || b == null) Box(Modifier.fillMaxWidth().aspectRatio((b ?: sh)?.let { it.width.toFloat() / it.height } ?: (128f / 112f)),
+                    contentAlignment = Alignment.Center) {
+                    if (playIn && sh != null) BoxWithConstraints(Modifier.fillMaxSize()) {
+                        Image(sh, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.None)
+                        // The window in the shell: the frame is centred on the 128×112 photo, at the shell's own scale.
+                        val k = sh.width / (if (vm.lcd.enabled) maxOf(vm.scale, LcdSpec.MIN_SCALE) else vm.scale).toFloat()
+                        val fw = k; val fh = sh.height * k / sh.width
+                        val left = ((fw / 2f).toInt() - 64) / fw; val top = ((fh / 2f).toInt() - 56) / fh
+                        Box(Modifier.offset(x = maxWidth * left, y = maxHeight * top).size(maxWidth * (128f / fw), maxHeight * (112f / fh))) {
+                            LiveThumb(p.index, p, vm.palette, vm.loadEffect, vm::loadSound, bare = true)
+                            if (vm.lcd.enabled) DotGaps(Color(0xFF000000 or vm.palette.colors[0].toLong()), if (vm.lcd.boldGrid) 0.20f else 0.12f)
+                        }
+                    }
+                    else if (playIn) LiveThumb(p.index, p, vm.palette, vm.loadEffect, vm::loadSound)
+                    else Box(Modifier.fillMaxWidth(0.6f)) { PxProgress(null) }
                 } else ZoomImage(b, "${p.title}. Pinch or double-tap to zoom, swipe for the next photo.", Modifier.fillMaxWidth().aspectRatio(b.width.toFloat() / b.height), key = p,
                     onSwipe = { d -> go(d) })
-                // Quick screen-effect controls: changes show in the picture right away.
+                // Quick controls in two groups: changes show in the picture right away.
                 val l = vm.lcd
                 var palettes by remember { mutableStateOf(false) }
-                if (palettes) PaletteStrip(vm)
+                val sc = if (l.enabled) maxOf(vm.scale, LcdSpec.MIN_SCALE) else vm.scale
+                val gbLook = LocalGbLook.current
+                val frameName = if (vm.frame == FrameMode.MADE) vm.savedBorders.firstOrNull { it.spec == vm.frameSpec }?.name ?: vm.frame.label else vm.frame.label
+                GroupLabel("Picture")
+                if (gbLook) {
+                    // The palettes fold out right under their button, so the button stays where it was tapped.
+                    PxChip(palettes, { vm.sfx(Sfx.CLICK); palettes = !palettes }, { Text("Palette: ${vm.palette.short}") }, icon = Icons.Default.Palette)
+                    if (palettes) PaletteStrip(vm)
+                    // Frames fold out the same way, with this photo in each one (there can be a lot of saved borders).
+                    var frames by remember { mutableStateOf(false) }
+                    PxChip(frames, { vm.sfx(Sfx.CLICK); frames = !frames }, { Text("Frame: $frameName") }, icon = Icons.Default.CropOriginal)
+                    if (frames) FrameStrip(vm, p)
+                    if (vm.frame == FrameMode.MADE) PxChip(false, { vm.sfx(Sfx.CLICK); onEditBorder() }, { Text("Edit border") }, icon = Icons.Default.Edit)
+                    // Save size: one sideways row, like the palettes (the screen look needs ×6 or more for its dots).
+                    GroupLabel("Size")
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ((if (l.enabled) LcdSpec.MIN_SCALE else 1)..10).forEach { n ->
+                            PxChip(sc == n, { vm.sfx(Sfx.CLICK); vm.updateScale(n) }, { Text("×$n") })
+                        }
+                    }
+                } else {
+                    // Without GB mode: ordinary drop-down menus.
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        val pals = vm.palettes
+                        MenuChip("Palette: ${vm.palette.short}", Icons.Default.Palette, pals.map { it.name }, pals.indexOfFirst { it.name == vm.palette.name },
+                            leading = { i -> Row(Modifier.size(40.dp, 16.dp).clip(pxShape(3.dp))) { pals[i].colors.forEach { c -> Box(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF000000 or c.toLong()))) } } }) { vm.selectPalette(it) }
+                        val fc = frameChoices(vm)
+                        MenuChip("Frame: $frameName", Icons.Default.CropOriginal, fc.map { it.label },
+                            fc.indexOfFirst { vm.frame == it.mode && (it.spec == null || it.spec == vm.frameSpec) }) { i ->
+                            val c = fc[i]; if (c.spec != null) vm.updateFrameSpec(c.spec) else vm.updateFrame(c.mode)
+                        }
+                        val sizes = ((if (l.enabled) LcdSpec.MIN_SCALE else 1)..10).toList()
+                        MenuChip("Size: ×$sc", Icons.Default.PhotoSizeSelectLarge, sizes.map { "×$it" }, sizes.indexOf(sc)) { vm.updateScale(sizes[it]) }
+                        if (vm.frame == FrameMode.MADE) PxChip(false, { onEditBorder() }, { Text("Edit border") }, icon = Icons.Default.Edit)
+                    }
+                }
+                GroupLabel("Game Boy screen")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    PxChip(palettes, { vm.sfx(Sfx.CLICK); palettes = !palettes }, { Text("Palette: ${vm.palette.short}") })
-                    PxChip(l.enabled, { vm.updateLcd(l.copy(enabled = !l.enabled)) }, { Text("Screen") })
+                    PxChip(l.enabled, { vm.updateLcd(l.copy(enabled = !l.enabled)) }, { Text(if (l.enabled) "On" else "Off") }, icon = Icons.Default.Tv)
                     if (l.enabled) {
                         PxChip(l.shadow > 0, { vm.updateLcd(l.copy(shadow = (l.shadow + 1) % 3)) },
-                            { Text(listOf("No shadow", "Soft shadow", "Strong shadow")[l.shadow]) })
-                        PxChip(l.boldGrid, { vm.updateLcd(l.copy(boldGrid = !l.boldGrid)) }, { Text("Bold grid") })
-                        PxChip(l.grain, { vm.updateLcd(l.copy(grain = !l.grain)) }, { Text("Grain") })
-                        PxChip(l.bezel, { vm.updateLcd(l.copy(bezel = !l.bezel)) }, { Text("Edge shade") })
+                            { Text("Shadow: " + listOf("none", "soft", "strong")[l.shadow]) }, icon = Icons.Default.Layers)
+                        PxChip(l.boldGrid, { vm.updateLcd(l.copy(boldGrid = !l.boldGrid)) }, { Text("Bold grid") }, icon = Icons.Default.GridOn)
+                        PxChip(l.grain, { vm.updateLcd(l.copy(grain = !l.grain)) }, { Text("Grain") }, icon = Icons.Default.Grain)
+                        PxChip(l.bezel, { vm.updateLcd(l.copy(bezel = !l.bezel)) }, { Text("Edge shade") }, icon = Icons.Default.Vignette)
                     }
-                    // Frame: tap to step through them (My frame image only once one is picked in Settings).
-                    PxChip(vm.frame != FrameMode.NONE, {
-                        val modes = FrameMode.entries.filter { it != FrameMode.CUSTOM || vm.customFrame != null }
-                        vm.sfx(Sfx.CLICK); vm.updateFrame(modes[(modes.indexOf(vm.frame) + 1) % modes.size])
-                    }, { Text(vm.frame.label) })
-                    // The border editor opens on top, so the photo behind it shows each change.
-                    if (vm.frame == FrameMode.MADE) PxChip(false, { vm.sfx(Sfx.CLICK); onEditBorder() }, { Text("Edit border") })
                 }
                 if (p.deleted) {
                     Text("Deleted on the camera, but still there until you take new pictures.", style = MaterialTheme.typography.bodySmall)
@@ -622,13 +716,123 @@ private fun PhotoDialog(vm: CamViewModel, p: CameraSave.Photo, around: List<Came
                                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
                     }) { GbIcon(Icons.Default.Share); Text("Share") }
                     OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onPrint) { GbIcon(Icons.Default.Print); Text("Print") }
-                    TextButton(shape = btnShape(), onClick = onDismiss) { Text("Close") }
                 }
-                val sc = if (vm.lcd.enabled) maxOf(vm.scale, LcdSpec.MIN_SCALE) else vm.scale
-                Text("Saves at $sc×, ${if (vm.frame == FrameMode.NONE || p.index == CameraSave.LAST_SEEN) "no frame" else vm.frame.label}${if (vm.lcd.enabled) ", Game Boy screen" else ""}.", style = MaterialTheme.typography.bodySmall)
+                // The saved file's real size: the picture (framed or not) times the size picked.
+                val noFrame = vm.frame == FrameMode.NONE || p.index == CameraSave.LAST_SEEN ||
+                    (vm.frame == FrameMode.CUSTOM && vm.customFrame == null) || (vm.frame == FrameMode.FLASHGBX && vm.flashgbxFrame == null)
+                val (fw, fh) = when {
+                    noFrame -> 128 to 112
+                    vm.frame == FrameMode.CUSTOM -> vm.customFrame!!.let { it.width to it.height }
+                    vm.frame == FrameMode.FLASHGBX -> vm.flashgbxFrame!!.let { it.width to it.height }
+                    else -> 160 to 144
+                }
+                Text("Saves ${fw * sc} × ${fh * sc} px to Pictures/${Storage.FOLDER}. ${if (noFrame) "No frame" else vm.frame.label}${if (l.enabled) ", Game Boy screen" else ""}.",
+                    style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            // Pinned: stays at the top right however far the viewer is scrolled.
+            Box(Modifier.align(Alignment.TopEnd).padding(6.dp).clip(pxShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.9f))) {
+                CloseButton(onDismiss)
+            }
+        } }
+    }
+}
+
+/** A symbol drawn with the border's own pixel font, 2 dp per font pixel, so the button shows exactly what goes on the picture. */
+@Composable
+private fun FontGlyph(c: String) {
+    val ink = LocalContentColor.current
+    val w = PixelFont.width(c, 1).coerceAtLeast(1)
+    androidx.compose.foundation.Canvas(Modifier.size((w * 2).dp, 14.dp).semantics { contentDescription = c }) {
+        val p = size.height / 7f
+        PixelFont.draw(c, 0, 0, 1) { x, y -> drawRect(ink, Offset(x * p, y * p), androidx.compose.ui.geometry.Size(p, p)) }
+    }
+}
+
+/** Thin lines in the screen's own colour between the pixels, like the Game Boy screen look's dot grid. */
+@Composable
+private fun DotGaps(paper: Color, share: Float) {
+    androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+        val cw = size.width / 128f; val ch = size.height / 112f
+        val gw = cw * share; val gh = ch * share
+        for (x in 0..128) drawRect(paper, Offset(x * cw - gw / 2, 0f), androidx.compose.ui.geometry.Size(gw, size.height))
+        for (y in 0..112) drawRect(paper, Offset(0f, y * ch - gh / 2), androidx.compose.ui.geometry.Size(size.width, gh))
+    }
+}
+
+private class FrameChoice(val label: String, val mode: FrameMode, val spec: FrameSpec?)
+
+/** Every frame to pick from: no frame, the built-in ones, the border being edited, every saved border, your own frame image. */
+private fun frameChoices(vm: CamViewModel): List<FrameChoice> = buildList {
+    val saved = vm.savedBorders
+    add(FrameChoice("No frame", FrameMode.NONE, null))
+    if (vm.flashgbxFrame != null) add(FrameChoice(FrameMode.FLASHGBX.label, FrameMode.FLASHGBX, null))
+    // The border being edited, when it isn't one of the saved ones.
+    if (saved.none { it.spec == vm.frameSpec }) add(FrameChoice(FrameMode.MADE.label, FrameMode.MADE, vm.frameSpec))
+    saved.forEach { add(FrameChoice(it.name, FrameMode.MADE, it.spec)) }
+    if (vm.customFrame != null) add(FrameChoice(FrameMode.CUSTOM.label, FrameMode.CUSTOM, null))
+}
+
+/** A chip that opens an ordinary drop-down menu of [items], the picked one ticked. */
+@Composable
+private fun MenuChip(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, items: List<String>, selected: Int,
+                     leading: (@Composable (Int) -> Unit)? = null, onPick: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        FilterChip(open, { open = true }, { Text(label) }, leadingIcon = { Icon(icon, null, Modifier.size(18.dp)) },
+            trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) })
+        DropdownMenu(open, { open = false }) {
+            items.forEachIndexed { i, t ->
+                DropdownMenuItem(text = { Text(t) }, onClick = { open = false; onPick(i) },
+                    leadingIcon = leading?.let { f -> { f(i) } },
+                    trailingIcon = if (i == selected) ({ Icon(Icons.Default.Check, "Picked") }) else null)
             }
         }
     }
+}
+
+/** One sideways row of frames, like the palettes: no frame, the built-in ones, every saved border, your own frame image. */
+@Composable
+private fun FrameStrip(vm: CamViewModel, p: CameraSave.Photo) {
+    val choices = frameChoices(vm)
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        choices.forEach { c ->
+            val sel = vm.frame == c.mode && (c.spec == null || c.spec == vm.frameSpec)
+            val thumb by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p, vm.palette, c.mode, c.spec, vm.customFrame) {
+                value = withContext(Dispatchers.Default) {
+                    PhotoRenderer.export(p, vm.palette, 1, c.mode, vm.customFrame, vm.flashgbxFrame, c.spec ?: vm.frameSpec, LcdSpec()).asImageBitmap()
+                }
+            }
+            Column(
+                Modifier.clip(pxShape(10.dp))
+                    .border(if (sel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), pxShape(10.dp))
+                    .clickable {
+                        vm.sfx(Sfx.CLICK)
+                        if (c.spec != null) vm.updateFrameSpec(c.spec) else vm.updateFrame(c.mode)
+                    }
+                    .padding(6.dp).width(88.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(Modifier.fillMaxWidth().aspectRatio(160f / 144f), contentAlignment = Alignment.Center) {
+                    thumb?.let { Image(it, null, Modifier.fillMaxWidth().aspectRatio(it.width.toFloat() / it.height).noGrid(), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.None) }
+                }
+                Text(c.label, style = MaterialTheme.typography.labelSmall, maxLines = 2, minLines = 2,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 2.dp))
+            }
+        }
+    }
+}
+
+/** ✕ at the top right of a pop-up. */
+@Composable
+private fun CloseButton(onClick: () -> Unit) {
+    IconButton(onClick = onClick) { SmallIcon(Icons.Default.Close) }
+}
+
+/** A small heading over a group of controls. */
+@Composable
+private fun GroupLabel(text: String) {
+    Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp))
 }
 
 @Composable
@@ -638,6 +842,7 @@ private fun ColorDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Un
     var b by remember { mutableFloatStateOf((initial and 0xFF).toFloat()) }
     val rgb = (r.toInt() shl 16) or (g.toInt() shl 8) or b.toInt()
     AlertDialog(
+        modifier = Modifier.screenGrid(),
         onDismissRequest = onDismiss,
         title = { Text("Custom color") },
         text = {
@@ -662,55 +867,70 @@ private fun ColorDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Un
 /** Make your own 160×144 border: background, pattern, outline and pixel text above and below the photo. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BorderEditor(vm: CamViewModel, onDismiss: () -> Unit) {
+private fun BorderEditor(vm: CamViewModel, photo: CameraSave.Photo? = null, onDismiss: () -> Unit) {
     var spec by remember { mutableStateOf(vm.frameSpec) }
     val focus = LocalFocusManager.current
-    val sample = remember(vm.save) {
-        vm.save?.photos?.firstOrNull { !it.deleted && !it.empty } ?: vm.save?.gameFace
+    val sample = remember(vm.save, photo) {
+        photo ?: vm.save?.photos?.firstOrNull { !it.deleted && !it.empty } ?: vm.save?.gameFace
     }
-    val preview = remember(spec, vm.palette, sample) {
-        val frame = PhotoRenderer.madeFrame(spec, vm.palette)
-        if (sample != null) PhotoRenderer.export(sample, vm.palette, 1, FrameMode.MADE, null, null, spec) else frame.also {
-            // No photo loaded: show the window as a mid-grey checker so the border is easy to judge.
-            for (y in 16 until 128) for (x in 16 until 144) it.setPixel(x, y, vm.palette.argb(if (((x / 8) + (y / 8)) % 2 == 0) 1 else 2))
+    // Drawn like the saved picture: at the save size with the screen look that's on (dots, shadow, grain, edge
+    // shade), off the main thread; the last one stays up while the next is drawn.
+    var preview by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    LaunchedEffect(spec, vm.palette, sample, vm.scale, vm.lcd) {
+        preview = withContext(Dispatchers.Default) {
+            val shown = sample ?: CameraSave.Photo(0, -1, 128, 112, ByteArray(128 * 112) { i -> if ((((i % 128) / 8) + ((i / 128) / 8)) % 2 == 0) 1 else 2 }, deleted = false, empty = false)
+            PhotoRenderer.export(shown, vm.palette, vm.scale, FrameMode.MADE, null, null, spec, vm.lcd).asImageBitmap()
         }
-    }.asImageBitmap()
+    }
 
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
-        Card(Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.92f)) {
+        Card(Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.92f).screenGrid()) {
             Column(Modifier.padding(16.dp)) {
                 Text("My border", style = MaterialTheme.typography.titleLarge)
-                Image(
-                    preview, "Border preview",
-                    modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth(0.62f).align(Alignment.CenterHorizontally).aspectRatio(160f / 144f),
-                    contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.None,
-                )
+                Box(Modifier.padding(vertical = 8.dp).fillMaxWidth(0.62f).align(Alignment.CenterHorizontally).aspectRatio(160f / 144f).noGrid()) {
+                    preview?.let { Image(it, "Border preview", Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.Low) }
+                }
+                // Saved borders: tap one to load it; save the one on screen as a new one, or remove the one picked.
+                val same = vm.savedBorders.firstOrNull { it.spec == spec }
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.padding(bottom = 8.dp)) {
+                    vm.savedBorders.forEach { b -> PxChip(b === same, { vm.sfx(Sfx.CLICK); spec = b.spec }, { Text(b.name) }) }
+                    if (same == null) PxChip(false, { vm.saveBorder(spec) }, { Text("Save as new") })
+                    else PxChip(false, { vm.deleteBorder(same.name) }, { Text("Remove ${same.name}") })
+                }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     val max = FrameSpec.maxChars(spec.bigText)
+                    var editingTop by remember { mutableStateOf(false) }
                     OutlinedTextField(
-                        spec.top, { spec = spec.copy(top = it.replace("\n", "").take(max)) },
+                        spec.top, { spec = spec.copy(top = takeLetters(it.replace("\n", ""), max)) },
                         label = { Text("Text above the photo") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }), modifier = Modifier.fillMaxWidth(),
-                        supportingText = { Text("${spec.top.length}/$max") },
+                        keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+                        modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) editingTop = true },
+                        supportingText = { Text("${PixelFont.length(spec.top)}/$max") },
                     )
                     OutlinedTextField(
-                        spec.bottom, { spec = spec.copy(bottom = it.replace("\n", "").take(max)) },
+                        spec.bottom, { spec = spec.copy(bottom = takeLetters(it.replace("\n", ""), max)) },
                         label = { Text("Text below the photo") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }), modifier = Modifier.fillMaxWidth(),
-                        supportingText = { Text("${spec.bottom.length}/$max") },
+                        keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+                        modifier = Modifier.fillMaxWidth().onFocusChanged { if (it.isFocused) editingTop = false },
+                        supportingText = { Text("${PixelFont.length(spec.bottom)}/$max") },
                     )
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Add:", style = MaterialTheme.typography.bodySmall)
+                    // Symbols go into whichever line was edited last (the bottom one to start with).
+                    Text("Add a symbol ${if (editingTop) "above" else "below"}:", style = MaterialTheme.typography.bodySmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         PixelFont.symbols.forEach { c ->
-                            TextButton(shape = btnShape(), onClick = { if (spec.bottom.length < max) spec = spec.copy(bottom = spec.bottom + c) }) { Text("$c below") }
+                            TextButton(shape = btnShape(), contentPadding = PaddingValues(horizontal = 6.dp), modifier = Modifier.defaultMinSize(minWidth = 40.dp), onClick = {
+                                vm.sfx(Sfx.CLICK)
+                                spec = if (editingTop) { if (PixelFont.length(spec.top) < max) spec.copy(top = spec.top + c) else spec }
+                                    else { if (PixelFont.length(spec.bottom) < max) spec.copy(bottom = spec.bottom + c) else spec }
+                            }) { FontGlyph(c) }
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         PxSwitch(spec.bigText, { big ->
                             val m = FrameSpec.maxChars(big)
-                            spec = spec.copy(bigText = big, top = spec.top.take(m), bottom = spec.bottom.take(m))
+                            spec = spec.copy(bigText = big, top = takeLetters(spec.top, m), bottom = takeLetters(spec.bottom, m))
                         })
                         Text("Big text", Modifier.padding(start = 8.dp))
                     }
@@ -743,21 +963,25 @@ private fun BorderEditor(vm: CamViewModel, onDismiss: () -> Unit) {
     }
 }
 
+/** The first [n] letters of [s], never splitting an emoji. */
+private fun takeLetters(s: String, n: Int): String = if (PixelFont.length(s) <= n) s else s.substring(0, s.offsetByCodePoints(0, n))
+
 @Composable
 private fun SlotPicker(label: String, selected: Int, palette: Palette, onPick: (Int) -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(110.dp))
         palette.colors.forEachIndexed { i, c ->
+            val col = Color(0xFF000000 or c.toLong())
+            // The picked one gets a ✓ in whichever palette shade stands out on it, so even the lightest shows.
+            val mark = Color(0xFF000000 or (if (col.luminance() > 0.45f) palette.colors[3] else palette.colors[0]).toLong())
             Box(
                 Modifier.padding(end = 8.dp).size(36.dp).clip(pxShape(8.dp))
-                    .background(Color(0xFF000000 or c.toLong()))
-                    .border(
-                        if (i == selected) 3.dp else 1.dp,
-                        if (i == selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                        pxShape(8.dp),
-                    )
-                    .clickable { onPick(i) },
-            )
+                    .background(col)
+                    .border(if (i == selected) 3.dp else 1.dp, if (i == selected) mark else MaterialTheme.colorScheme.outline, pxShape(8.dp))
+                    .clickable { onPick(i) }
+                    .semantics { if (i == selected) contentDescription = "Picked" },
+                contentAlignment = Alignment.Center,
+            ) { if (i == selected) Text("✓", color = mark, style = MaterialTheme.typography.titleMedium) }
         }
     }
 }
@@ -801,6 +1025,7 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
         value = if (first == null || printer == null) null else withContext(Dispatchers.Default) { dotsBitmap(vm.printPreview(first, printer.media)) }
     }
     AlertDialog(
+        modifier = Modifier.screenGrid(),
         onDismissRequest = { vm.sfx(Sfx.CLOSE); onDismiss() },
         title = { Text(if (photos.size == 1) "Print ${photos[0].title}" else "Print ${photos.size} photos") },
         text = {
@@ -909,6 +1134,7 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
     var manualModel by remember { mutableStateOf(PrinterModel.QL) }
     val focus = LocalFocusManager.current
     AlertDialog(
+        modifier = Modifier.screenGrid(),
         onDismissRequest = { vm.sfx(Sfx.CLOSE); onDismiss() },
         title = { Text("Printers") },
         text = {
@@ -940,7 +1166,7 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(m?.label ?: UsbPrinter.name(d))
-                                Text(if (m == null) "Not a printer CamDump knows" else "USB", style = MaterialTheme.typography.bodySmall)
+                                Text(if (m == null) "Not a printer GBCam knows" else "USB", style = MaterialTheme.typography.bodySmall)
                             }
                             m?.let { model ->
                                 Button(shape = btnShape(), onClick = { vm.addPrinter(SavedPrinter(model, UsbPrinter.key(d), "usb", 0, model.media.first().id)) }) { Text("Add") }
@@ -959,7 +1185,7 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(f.model?.label ?: f.serviceName)
-                            Text(if (f.model == null) "Not a printer CamDump knows" else f.host, style = MaterialTheme.typography.bodySmall)
+                            Text(if (f.model == null) "Not a printer GBCam knows" else f.host, style = MaterialTheme.typography.bodySmall)
                         }
                         f.model?.let { m ->
                             Button(shape = btnShape(), onClick = { vm.addPrinter(SavedPrinter(m, f.serviceName, f.host, f.port, m.media.first().id)) }) { Text("Add") }
@@ -1012,7 +1238,7 @@ private fun UpdateCard(r: Release, progress: Float?, onUpdate: () -> Unit, onLat
 private fun ZoomImage(b: androidx.compose.ui.graphics.ImageBitmap, description: String, modifier: Modifier, key: Any? = null, onSwipe: ((Int) -> Unit)? = null) {
     var zoom by remember(key, b.width, b.height) { mutableStateOf(1f) }
     var pan by remember(key, b.width, b.height) { mutableStateOf(Offset.Zero) }
-    BoxWithConstraints(modifier.clipToBounds()) {
+    BoxWithConstraints(modifier.clipToBounds().noGrid()) {
         val boxW = constraints.maxWidth.toFloat(); val boxH = constraints.maxHeight.toFloat()
         fun clampPan(o: Offset, z: Float) = Offset(
             o.x.coerceIn(-boxW * (z - 1) / 2, boxW * (z - 1) / 2),
@@ -1058,10 +1284,13 @@ private const val WAVE_SPEED_DP = 2200f
  * stack from the bottom up, Shuffle slides scattered tiles home, Pop springs the whole photo in.
  */
 @Composable
-private fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effect: LoadEffect, sound: (Sfx?, Float) -> Unit, onOpen: (CameraSave.Photo) -> Unit = {}) {
-    var landed by remember(index) { mutableStateOf(false) }
-    Box(Modifier.fillMaxWidth().aspectRatio(128f / 112f).clip(pxShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
-        .then(if (p != null && landed) Modifier.clickable { onOpen(p) } else Modifier)) {
+private fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effect: LoadEffect, sound: (Sfx?, Float) -> Unit,
+                      picked: Boolean = false, bare: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: (() -> Unit)? = null) {
+    Box(Modifier.fillMaxWidth().aspectRatio(128f / 112f).noGrid()
+        .graphicsLayer { if (picked) { scaleX = 0.86f; scaleY = 0.86f } }
+        .then(if (bare) Modifier else Modifier.clip(pxShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
+        .then(if (onClick != null) Modifier.combinedClickable(onLongClickLabel = onLongClick?.let { "Select" }, onLongClick = onLongClick, onClick = onClick) else Modifier)
+        .then(if (picked) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, pxShape(6.dp)) else Modifier)) {
         if (p != null) {
             val bmp = remember(p, palette) { PhotoRenderer.render(p, palette).asImageBitmap() }
             val a = remember(index) { androidx.compose.animation.core.Animatable(0f) }
@@ -1082,7 +1311,6 @@ private fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effect
                     }
                 }
                 sound(Sfx.POP, 0f)
-                landed = true
             }
             Canvas(Modifier.matchParentSize()) {
                 val v = a.value

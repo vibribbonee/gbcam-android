@@ -1,23 +1,26 @@
-# CamDump: notes for the next AI
+# GBCam Manager: notes for the next AI
 
 Read this before you change anything. It covers what the app is, how the pieces fit, the hardware facts learned the hard way, what has been tried on real hardware and what hasn't, and the open question about read speed.
 
 ## What it is
 
-CamDump is an Android app (package `dev.vibribbonee.camdump`, Kotlin + Jetpack Compose, minSdk 29, targetSdk 36). It reads Game Boy Camera saves through a **GBxCart RW** cart reader plugged in over USB OTG, shows the 30 album photos (plus Game Face and Last Seen Image), saves or shares them as PNGs, edits the camera's album (delete, recover, erase), and prints to Brother QL / PT label printers or an Epson TM-T70II receipt printer over Wi-Fi or USB.
+GBCam is an Android app (package `dev.vibribbonee.camdump`, Kotlin + Jetpack Compose, minSdk 29, targetSdk 36). It reads Game Boy Camera saves through a **GBxCart RW** cart reader plugged in over USB OTG, shows the 30 album photos (plus Game Face and Last Seen Image), saves or shares them as PNGs, edits the camera's album (delete, recover, erase), and prints to Brother QL / PT label printers or an Epson TM-T70II receipt printer over Wi-Fi or USB.
 
 It is a GPL-3.0 port of the GB Camera parts of FlashGBX (USB protocol, save layout, palettes, erase pattern, the FlashGBX frame). See README "Credits and license" and keep crediting it.
 
 The app updates itself: it checks the latest GitHub release of `vibribbonee/gbcam-android` and installs the APK attached to it. Versions are compared numerically (0.2.10 > 0.2.9).
 
+Renamed from CamDump in 0.2.25: the full name is `APP_NAME` ("GBCam Manager"), the launcher label is "GBCam". The package ID stays `dev.vibribbonee.camdump` so the updater keeps installing over old versions; don't change it. Older saves are in `Pictures/CamDump` and `Download/CamDump`.
+
 ## Ground rules for this repo
 
 - **Public repo, no real data.** No real names, photos, `.sav` files, addresses, IPs, Wi-Fi names, printer serials or MAC-based printer names (`BRN…`) in code, tests, commits or READMEs. Tests use made-up data. Grep the diff before every push.
+- **Nintendo:** no Nintendo logos, wordmark styling or sounds anywhere (the intros use the user's text and our own chimes). Naming Game Boy / Game Boy Camera to say what the app works with is fine; the README has a "not affiliated" note.
 - **Stands alone.** Don't mention other projects or anyone's home setup. Examples stay generic.
 - **Devices move.** Printers are found by mDNS name and remembered by name, never by a fixed IP. Keep it that way.
 - **User-facing text** is plain, short and friendly. Sentence case, no jargon in the UI.
 - **Opt-in for anything that changes output or feels intrusive** (print grid, haptics, GB mode default off).
-- **GB mode** is one switch for the Game Boy theme, sounds and the intro (it replaced separate "Game Boy look" and "Sound effects" switches; either old pref being on turns it on). Off, the plain theme takes its accents from the palette (`paletteAccentScheme`).
+- **GB mode** is one switch for the Game Boy theme, sounds (with its own "Sounds" mute under it) and the intro (it replaced separate "Game Boy look" and "Sound effects" switches; either old pref being on turns it on). Off, the plain theme takes its accents from the palette (`paletteAccentScheme`) and a short plain splash plays (`PlainIntro.kt`, pref `plainIntro`). The screen grid (`Modifier.screenGrid()`, on by default) goes on the main screen and every pop-up; photos carry `Modifier.noGrid()` so they're cut out. Icons in GB mode are hand-drawn 7×7 (`PixelIcons.kt`, swapped in by `GbIcon` / `SmallIcon`). The launcher icon follows GB mode: two activity aliases (`LauncherRetro`, `LauncherModern`), switched by `LauncherIcon.apply`; the modern one is `ic_launcher_modern` (hand-written vectors).
 - Never install or run downloaded third-party APKs (for example Brother's own app) to "see how they do it". Read docs or public protocol libraries instead.
 
 ## Build, test, release
@@ -30,7 +33,7 @@ The app updates itself: it checks the latest GitHub release of `vibribbonee/gbca
 - Release signing reads `~/.camdump/signing.properties` (storeFile, storePassword, keyAlias, keyPassword). Without it the release build is unsigned. Every release must be signed with the **same key**, or the in-app updater can't install over the old version.
 - CI (`.github/workflows/test.yml`) runs the unit tests.
 - **Release flow:** bump `versionCode` and `versionName` in `app/build.gradle.kts` → test + build → commit → push to `main` → `gh release create vX.Y.Z <apk> --latest` → check that the release asset's sha256 digest equals the local `shasum -a 256` of the APK. The updater only sees releases marked latest.
-- `tools/check_print_jobs.py` compares CamDump's Brother jobs with the brother_ql / ptouch Python libraries. `tools/make_pixel_font.py` rebuilds the pixel font.
+- `tools/check_print_jobs.py` compares GBCam's Brother jobs with the brother_ql / ptouch Python libraries. `tools/make_pixel_font.py` rebuilds the pixel font; `tools/make_icon.py app/src/main/res` redraws the launcher icon (a pixel Game Boy Camera silhouette, our own drawing).
 
 ## Source map (`app/src/main/java/dev/vibribbonee/camdump/`)
 
@@ -42,7 +45,7 @@ The app updates itself: it checks the latest GitHub release of `vibribbonee/gbca
 | `CameraSave.kt` | Parses a 128 KB save: photos, album order, deleted flags, Game Face, Last Seen. Builds new album blocks: `albumWithout(slots)`, `albumWith(slot)`, `withAlbum(block)`, `withSlotWiped(slot)`. |
 | `PhotoRenderer.kt` | 2bpp tiles → bitmaps, palettes, scale, frames (FlashGBX frame, "My border" maker, custom frame image). |
 | `LcdRenderer.kt` | "Game Boy screen" look: dot grid, ink bleed, shadow, reflector grain, edge shade (bezel). |
-| `GbLook.kt`, `PixelFont.kt` | The app's own Game Boy theme (palette colours, pixel font, pixel shapes and controls). |
+| `GbLook.kt`, `PixelFont.kt` | The app's own Game Boy theme (palette colours, pixel font, pixel shapes and controls). The 5×7 font is hand-drawn, including its symbols; it works by code point, so emoji glyphs (💡 🔒 🐟) count as one letter (`PixelFont.length`, `takeLetters` in the border editor). |
 | `CamViewModel.kt` | All state and actions: reading, saving, sharing, album edits, undo, printing, prefs, sounds/haptics, the charge-up while loading, delete/recover animations' state. |
 | `CamScreen.kt` | Main screen: reader card, palette strip, album grid with selection mode, photo viewer (zoom + quick effect chips), print dialog, printers dialog, confirm dialogs, the explosion / stamp / revive / shockwave animations. |
 | `SettingsScreen.kt` | Settings in 4 pages (Pictures, Printing, App, Cartridge), the "Shading, grid & grain" quick sheet, live preview. |
@@ -51,7 +54,7 @@ The app updates itself: it checks the latest GitHub release of `vibribbonee/gbca
 | `UsbPrinter.kt` | USB printing and Brother USB status read (`ESC i S`). |
 | `MediaDetect.kt` | Which roll/tape is loaded: Brother status bytes over USB, SNMP `prtInputMediaName` over Wi-Fi (tiny hand-written SNMPv1 GET). |
 | `SoundFx.kt`, `Haptics.kt` | Synthesised chiptune sounds and matching vibration patterns per `Sfx`. Both opt-in. Sounds are unipolar like the hardware, rendered at 4×, then the DMG's DC-blocking capacitor (charge 0.999958 per 4.19 MHz cycle) and a soft ~7.5 kHz low-pass (`SoundFx.filter`). |
-| `Storage.kt` | PNGs to `Pictures/CamDump`, backups to `Download/CamDump`, share files through the FileProvider. |
+| `Storage.kt` | PNGs to `Pictures/GBCam`, backups to `Download/GBCam`, share files through the FileProvider. |
 | `Updater.kt` | Self-update from GitHub releases. |
 | `Intro.kt` | Start-up intros, only in GB mode. Motion and timing were measured from captures of the real boot screens: Game Boy (one step per ~2.43 frames, black at once, LCD trail; on a tall phone it falls from the top edge in 80 steps of several pixels), Color (left-to-right reveal, each part yellow → red → magenta → green → blue, fade to white), Advance (small line fades in; letters chain in a beat apart, huge and faint, curl up and over into place shrinking through a rainbow, land with a squash and a slow wobble; magenta wash; glint; fade to white). Drawn as blocks on one grid of screen-pixel cells covering the whole phone; the grid is drawn last over everything. An overlay (not a dialog) so it covers the system bars; fades into the app at the end or on tap. Timed from `introStartedAt` so a rebuilt screen carries on. Original text and chimes only, never the console maker's logo or sounds. |
 
@@ -64,7 +67,7 @@ Tests live in `app/src/test/...` (save parsing, frames, protocol framing, LCD pr
 - CH340 USB-serial, VID 0x1A86 PID 0x7523, 1 000 000 baud, **no flow control**.
 - Reads and writes go in **64-byte transfers** (`MAX_READ` / `MAX_WRITE` in `GbxCart.kt`). This matches FlashGBX's limit for this reader at 1 Mbaud without flow control. See "Open question: read speed" below.
 - A missing byte means the data was lost, not that it's late: each 64-byte transfer gets 300 ms, then the line is drained, the address set again and the chunk re-read (up to 4 tries).
-- `close()` sends cart power off after every job, so pulling the cart out while CamDump is idle is safe. Don't pull it during a read or write.
+- `close()` sends cart power off after every job, so pulling the cart out while GBCam is idle is safe. Don't pull it during a read or write.
 
 ### Game Boy Camera save (128 KB, 16 banks of 8 KB)
 - Album state block at `0x11B2`, with a second copy at `0x11D7`. 37 bytes each: 30 order bytes (one per slot: position in the album, or `0xFF` = deleted/free), the text "Magic", and a 2-byte checksum. `CameraSave.albumBlock` builds it; the checksum format was matched against a real camera's stored value.
@@ -92,11 +95,11 @@ Tests live in `app/src/test/...` (save parsing, frames, protocol framing, LCD pr
 | Erase all save data | everything | optional backup checkbox (off by default) |
 | Write .sav | everything, then full verify | |
 
-- The checks exist so CamDump never acts on a stale view: if the cart was taken out and photos were taken or deleted on the Game Boy, the album list or the picture differs and CamDump stops with "The photos on the camera changed since they were read. Read them again, then try once more."
+- The checks exist so GBCam never acts on a stale view: if the cart was taken out and photos were taken or deleted on the Game Boy, the album list or the picture differs and GBCam stops with "The photos on the camera changed since they were read. Read them again, then try once more."
 - The picture check covers the one case where the album list comes out identical (last photo deleted, new one taken into the same slot).
 - **Recover from the phone's copy:** if the album or the photo's picture changed, the phone still has the photo from the last read. It's written into a free slot (preferring slots that were empty at the last read, so no other deleted picture is overwritten when it needn't be), added to the camera's current album, and then the whole save is read again because the phone's copy is out of date.
 - Deletes don't make backups anymore (the user asked: if you delete it you've already saved it). Erase has an optional backup checkbox.
-- **Not yet confirmed on a real Game Boy:** that the Game Boy accepts an album list written by CamDump (the checksum matched a real camera's, so it should), and the free-slot recovery path. If someone reports an odd album on the Game Boy, start there.
+- **Not yet confirmed on a real Game Boy:** that the Game Boy accepts an album list written by GBCam (the checksum matched a real camera's, so it should), and the free-slot recovery path. If someone reports an odd album on the Game Boy, start there.
 
 ### Album UI
 - Long-press a photo to start selecting; taps add/remove. Selected photos shrink with a ring and ✓ badge in the theme colours. The bar offers Save, Share, Print, and Recover (for deleted ones) / Delete (for the rest). Back or Cancel leaves selection.
@@ -105,7 +108,7 @@ Tests live in `app/src/test/...` (save parsing, frames, protocol framing, LCD pr
   - **Explosion** (delete forever, erase): shake, flash, shrink, palette-coloured shards.
   - **Shockwave** (both): starts at the impact frame, travels at `WAVE_SPEED_DP`; each photo is flung away from the hit when the wave reaches it (closer = sooner and harder) and springs back with a damped wobble.
   - **Revive** (recover/undo): the photo lifts off with a shadow, bobs while a light beam and sparkles heal it, then settles.
-- Photo viewer: pinch / double-tap zoom, quick chips (Screen, Shadow, Bold grid, Grain, Edge shade, Frame), Print, Save, Share, and Recover / Delete forever for deleted photos.
+- Photo viewer: pinch / double-tap zoom, swipe; a pinned ✕ at the top right; groups Picture (palette and frame fold out as sideways rows, the frame row with this photo in every frame and saved border; Edit border on this photo), Size (one sideways row of ×N; the line under the buttons shows the real pixel size and folder) and Game Boy screen. Without GB mode, palette, frame and size are ordinary drop-down menus (`MenuChip`). While a photo plays in, the frame and screen look are drawn around it from the start (a blank-photo export plus `DotGaps`); Print, Save, Share, and Recover / Delete forever for deleted photos. The Pictures settings page only keeps what the viewer doesn't have (palette editing, your own frame image, screen look details).
 
 ### Printing
 - Pipeline in `PrintJobs.kt`: the photo is rendered, scaled to whole dots per pixel, then ordered-dithered (Bayer). Darkness is a gamma step (`[1.9, 1.5, 1.25, 1.0, 0.8]`).
@@ -118,14 +121,14 @@ Tests live in `app/src/test/...` (save parsing, frames, protocol framing, LCD pr
 
 Tested: reading, saving, sharing, deleting on the reader, printing on a QL-710W over Wi-Fi (plain, grid, fill, Smooth), SNMP roll detection, self-update, sounds.
 
-Not yet tested on real hardware: the Game Boy accepting CamDump's album edits, recover / delete forever / free-slot recovery on a real cart, haptics feel, zoom gestures, USB status detection on a QL, the PT-E550W and its detection, die-cut label names.
+Not yet tested on real hardware: the Game Boy accepting GBCam's album edits, recover / delete forever / free-slot recovery on a real cart, haptics feel, zoom gestures, USB status detection on a QL, the PT-E550W and its detection, die-cut label names.
 
 ## Backlog
 
 - Ideas the owner raised (not started): GBxCart Live View with the phone's flashlight as a light; phone camera photos turned into Game Boy Camera pictures and written into free slots; Joey Jr / GBFlash support; a small tracker for making sounds; reader firmware updates (risky: a failed flash can leave the reader needing a desktop to recover).
 
-- **Other camera boards** (checked from their docs, not on hardware): HDR's Gameboy-Camera-Flashcart, the PCBWay Game Boy Mini Camera and Boichot's Mini Flashable Camera all use a real MAC-GBD with FRAM, so through a GBxCart they look like a stock camera; `checkCamera` only tests cart type 0xFC (not the title), so other camera ROMs (Hello Kitty, Photo!) should pass. Gaps: Photo! keeps up to 7 extra rolls of 30 in flash ROM past 128 KB, which CamDump doesn't read; dual-ROM boards show whichever ROM the switch selects.
-- **Printer-emulator adapters** (for example the RP2040 "gameboy-camera-adapter"): the Game Boy "prints" to it over the link cable; it offers USB CDC serial with a documented text protocol (photos as Base64 chunks). A possible second way into CamDump without a cart reader.
+- **Other camera boards** (checked from their docs, not on hardware): HDR's Gameboy-Camera-Flashcart, the PCBWay Game Boy Mini Camera and Boichot's Mini Flashable Camera all use a real MAC-GBD with FRAM, so through a GBxCart they look like a stock camera; `checkCamera` only tests cart type 0xFC (not the title), so other camera ROMs (Hello Kitty, Photo!) should pass. Gaps: Photo! keeps up to 7 extra rolls of 30 in flash ROM past 128 KB, which GBCam doesn't read; dual-ROM boards show whichever ROM the switch selects.
+- **Printer-emulator adapters** (for example the RP2040 "gameboy-camera-adapter"): the Game Boy "prints" to it over the link cable; it offers USB CDC serial with a documented text protocol (photos as Base64 chunks). A possible second way into GBCam without a cart reader.
 
 - **Combine R/G/B:** merge three photos taken through red, green and blue filters into one colour picture (people do this with filter gels on the camera). GBxCAM-Viewer's `rgb_merge.rs` is a reference for the method.
 - **Load-in effects** and **fast reads** shipped in 0.2.21 but the effects haven't been watched on the phone yet: ask how they look and sound.
@@ -137,8 +140,8 @@ Not yet tested on real hardware: the Game Boy accepting CamDump's album edits, r
 - Measured on the real reader: 64-byte reads 5.3 s, 512-byte reads 4.7–5.3 s, **identical CRC32** of the whole save. The gain is small because the reader itself only pulls about 46 KB/s off the cart; ~3 s is the floor whatever the chunk size. Don't promise "2 s" again.
 - **Reading a whole 8 KB bank in one request (address set only once) returned wrong data** on the real reader (different checksums). Don't do it.
 - Fallback: a chunk with no reply gets one more try at 512, then the rest of that read uses 64. Every full read starts at 512 again. "Fast reading" in Cartridge settings turns it off.
-- Debug knobs: `adb logcat -s CamDumpUsb` shows "Read N bytes in X ms … CRC32" after every full read. `adb shell setprop log.tag.CamDumpSlowReads DEBUG` forces 64-byte reads (set back to INFO after). `setprop log.tag.CamDumpUsb DEBUG` turns on a byte-by-byte trace that slows reads a lot; leave it at INFO normally.
-- Unexplained: once during testing the save's checksum changed between reads without the cart being touched, then stayed stable. CamDump doesn't write during a read. If it happens again, keep copies of the reads and diff them.
+- Debug knobs: `adb logcat -s GBCamUsb` shows "Read N bytes in X ms … CRC32" after every full read. `adb shell setprop log.tag.GBCamSlowReads DEBUG` forces 64-byte reads (set back to INFO after). `setprop log.tag.GBCamUsb DEBUG` turns on a byte-by-byte trace that slows reads a lot; leave it at INFO normally.
+- Unexplained: once during testing the save's checksum changed between reads without the cart being touched, then stayed stable. GBCam doesn't write during a read. If it happens again, keep copies of the reads and diff them.
 
 ## Load-in effects (v0.2.21)
 

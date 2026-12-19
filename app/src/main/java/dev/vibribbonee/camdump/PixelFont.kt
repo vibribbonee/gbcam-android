@@ -76,22 +76,64 @@ object PixelFont {
         '♥' to "..... .#.#. ##### ##### .###. ..#.. .....",
         '★' to "..#.. ..#.. ##### .###. .###. .#.#. #...#",
         '♪' to "..##. ..#.# ..#.. ..#.. ###.. ###.. .....",
+        // Symbols in the spirit of the old chat-room alt codes, drawn to fit the 5×7 grid.
+        '♡' to "..... .#.#. #.#.# #...# .#.#. ..#.. .....",
+        '♫' to ".#### .#..# .#..# .#..# ##.## ##.## .....",
+        '♦' to "..... ..#.. .###. ##### .###. ..#.. .....",
+        '♠' to "..#.. .###. ##### ##### #.#.# ..#.. .###.",
+        '♣' to ".###. .###. ##.## ##### ##.## ..#.. .###.",
+        '♂' to "..### ...## ..#.# .##.. #..#. #..#. .##..",
+        '♀' to ".###. #...# #...# .###. ..#.. .###. ..#..",
+        '☺' to ".###. ##### #.#.# ##### #...# .###. .....",
+        '☠' to ".###. ##### #.#.# ##### .###. .#.#. .....",
+        '☕' to "..#.# .#.#. ..... ####. ##### ####. .##..",
+        '☀' to "..... #.#.# .###. ##### .###. #.#.# .....",
+        '☂' to "..... .###. ##### ..#.. ..#.. #.#.. .#...",
+        '✿' to "..... .#.#. ##.## ..#.. ##.## .#.#. .....",
+        '⌂' to "..#.. .###. ##### #...# #.#.# #.#.# #####",
+        '°' to ".##.. #..#. .##.. ..... ..... ..... .....",
+        '€' to "..### .#... ####. .#... ####. .#... ..###",
+        '§' to ".#### #.... .###. #...# .###. ....# ####.",
+        '¶' to ".#### ###.# ###.# .##.# ..#.# ..#.# ..#.#",
+        '¢' to "..#.. .###. #.#.. #.#.. #.#.. .###. ..#..",
+        '¡' to "..#.. ..... ..#.. ..#.. ..#.. ..#.. ..#..",
+        '¿' to "..#.. ..... ..#.. .#... #.... #...# .###.",
+        'Ä' to ".#.#. ..... .###. #...# ##### #...# #...#",
+        'Ö' to ".#.#. ..... .###. #...# #...# #...# .###.",
+        'Ü' to ".#.#. ..... #...# #...# #...# #...# .###.",
+        'Ñ' to ".##.# #..#. #...# ##..# #.#.# #..## #...#",
+        'É' to "...#. ..#.. ##### #.... ####. #.... #####",
+        'Ç' to ".###. #...# #.... #...# .###. ..#.. .#...",
+        'ß' to ".###. #...# #..#. #.#.. #..#. #...# #.##.",
+        'Æ' to ".#### #.#.. #.#.. ##### #.#.. #.#.. #.###",
     )
 
-    private val glyphs: Map<Char, BooleanArray> = src.mapValues { (_, s) ->
-        val rows = s.split(" ")
-        BooleanArray(W * H) { rows[it / W][it % W] == '#' }
-    }
+    /** Emoji have no single-character form, so they're keyed by the whole string (their code point). */
+    private val emoji = mapOf(
+        "💡" to ".###. #...# #...# #...# .#.#. .###. .###.",
+        "🔒" to ".###. #...# #...# ##### ##.## ##.## #####",
+        "🐟" to "..... .##.# #.### ##### .##.# ..... .....",
+    )
 
-    val symbols = listOf('♥', '★', '♪')
+    private fun bits(s: String): BooleanArray { val rows = s.split(" "); return BooleanArray(W * H) { rows[it / W][it % W] == '#' } }
+    /** By code point, so emoji (two chars in a String) are one glyph. */
+    private val glyphs: Map<Int, BooleanArray> = src.entries.associate { (c, s) -> c.code to bits(s) } +
+        emoji.entries.associate { (e, s) -> e.codePointAt(0) to bits(s) }
 
-    fun width(text: String, size: Int): Int = if (text.isEmpty()) 0 else (text.length * ADVANCE - 1) * size
+    /** The symbols offered as buttons in the border editor (everything here can also be typed). */
+    val symbols: List<String> = listOf("♥", "♡", "★", "♪", "♫", "♦", "♠", "♣", "♂", "♀", "☺", "☠", "☕", "☀", "☂", "✿", "⌂", "💡", "🔒", "🐟",
+        "°", "€", "§", "¶", "¢", "¡", "¿")
+
+    /** Letters in [text], counting an emoji as one. */
+    fun length(text: String): Int = text.codePointCount(0, text.length)
+
+    fun width(text: String, size: Int): Int = if (text.isEmpty()) 0 else (length(text) * ADVANCE - 1) * size
 
     /** Calls [plot] for every lit pixel of [text] starting at (x, y), each font pixel [size]×[size]. */
     fun draw(text: String, x: Int, y: Int, size: Int, plot: (Int, Int) -> Unit) {
         var cx = x
-        for (ch in text) {
-            val g = glyphs[ch.uppercaseChar()] ?: glyphs[ch]
+        text.codePoints().forEach { cp ->
+            val g = glyphs[Character.toUpperCase(cp)] ?: glyphs[cp]
             if (g != null) for (i in g.indices) if (g[i]) {
                 val px = cx + (i % W) * size
                 val py = y + (i / W) * size

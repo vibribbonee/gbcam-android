@@ -1,28 +1,28 @@
-# CamDump
+# GBCam Manager
 
-Get your Game Boy Camera photos onto an Android phone over USB, using a **GBxCart RW** cart reader.
+Get your Game Boy Camera photos onto an Android phone over USB, using a **GBxCart RW** cart reader. (Called CamDump until version 0.2.24; photos saved back then stay in `Pictures/CamDump` and `Download/CamDump`, new ones go to the `GBCam` folders.)
 
 It does what the GB Camera tools in [FlashGBX](https://github.com/Lesserkuma/FlashGBX) do, on your phone:
 
 - Read all 30 album photos, plus the Game Face and Last Seen Image
 - Show or hide photos marked as deleted
-- **Reads by itself** when the reader is plugged in with a camera in it, or is there when CamDump opens (Settings → Cartridge). Photos can be opened as soon as each one is in
-- Photo viewer: pinch to zoom, swipe to the next photo, and quick chips for the palette, screen look and frame
+- **Reads by itself** when the reader is plugged in with a camera in it, or is there when GBCam opens (Settings → Cartridge). Photos can be opened as soon as each one is in
+- Photo viewer: pinch to zoom, swipe to the next photo, and grouped controls for the palette, frame, save size (×1 to ×10, with the size in pixels shown) and screen look
 - Color palettes: Grayscale, Original Game Boy, Pocket, Light, Super Game Boy, the Game Boy Color palettes, palettes by pixel artists, and your own: edit any palette's colors and save it as one of yours
 - Save at 1×–10× with sharp pixels (nearest-neighbour), with or without a frame:
   - the FlashGBX frame
-  - **My border**: make your own, with a border color, a pattern (dots, stripes, checker, grid), a line around the photo, and pixel text above and below (♥ ★ ♪ too). It uses the palette's colors, so it changes with the palette
+  - **My border**: make your own, with a border color, a pattern (dots, stripes, checker, grid), a line around the photo, and pixel text above and below, with symbols (♥ ♡ ★ ♪ ♫ ♦ ♠ ♣ ☺ ☠ ☕ ✿ 💡 🔒 🐟 € § ¿ and more). It uses the palette's colors, so it changes with the palette. Save as many borders as you like and switch between them, also from the photo viewer
   - your own frame picture, any size: it is fitted around the photo at 160×144 (the photo itself stays 128×112). If the picture is see-through in the middle, the photo goes underneath, so the frame's art can overlap its edges
-- Save one photo or all of them to `Pictures/CamDump`, or share one or all of them
-- **GB mode** (Settings → App, off by default): the whole app in the four colors of the palette you picked (dark in dark mode), with a pixel font, square corners and pixel-style controls, CamDump's own chiptune sounds (filtered the way the Game Boy's own sound circuit does it) and a start-up intro. Without it CamDump is a plain app that still takes its accent colors from the palette
+- Save one photo or all of them to `Pictures/GBCam`, or share one or all of them
+- **GB mode** (Settings → App, off by default): the whole app in the four colors of the palette you picked (dark in dark mode), with a pixel font, square corners and pixel-style controls, GBCam's own chiptune sounds (filtered the way the Game Boy's own sound circuit does it; they can be muted on their own) a start-up intro, pixel icons and an optional screen grid over the app (on by default; photos stay clean). The home-screen icon switches to a pixel version too. Without it GBCam is a plain app that still takes its accent colors from the palette, with a short splash you can turn off
 - **Game Boy screen**: saved photos look like the original Game Boy's reflective screen: the dot grid, ink bleeding into the gaps, a soft shadow under dark pixels (none, soft or strong), the fine grain of the reflector and a little shade at the edges. Saves at 6× or more so the grid shows
 - **Print** to a Brother QL-710W (DK rolls and labels), a Brother PT-E550W (TZe tape) or an Epson TM-T70II receipt printer, over Wi-Fi or plugged in by USB (also through a hub, next to the GBxCart). Photos print in dot patterns like the Game Boy Printer, with a preview first. Printers on the Wi-Fi are found automatically and remembered by name, so they keep working when their IP address changes
-- **Start-up intro** (in GB mode) in the style of the Game Boy, Color or Advance boot screen, timed from captures of the real ones and filling the whole screen like a pixel grid, with your own name and an optional second line. The Game Boy one can use your palette, and all three have a dark version. Tap to skip
+- **Start-up intro** (in GB mode) in the style of the Game Boy, Color (the default) or Advance boot screen, timed from captures of the real ones and filling the whole screen like a pixel grid, with your own name and an optional second line. The Game Boy one can use your palette, and all three have a dark version. Tap to skip
 - **Delete all photos** on the camera (frees all 30 slots and keeps your Game Face and settings)
 - **Erase all save data**, the same as FlashGBX's "Erase cartridge save data"
 - Save a `.sav` backup, open a `.sav` file without the reader, or write a `.sav` back to the camera
 
-Before any change, CamDump checks that the photos on the camera are still the ones on screen. Deleting only takes photos out of the album, like the camera does, so you can Undo it or recover them later. Erasing can save a full backup to `Download/CamDump` first. Writes are read back and checked.
+Before any change, GBCam checks that the photos on the camera are still the ones on screen. Deleting only takes photos out of the album, like the camera does, so you can Undo it or recover them later. Erasing can save a full backup to `Download/GBCam` first. Writes are read back and checked.
 
 ## What you need
 
@@ -33,7 +33,7 @@ Before any change, CamDump checks that the photos on the camera are still the on
 ## Use
 
 1. Plug the GBxCart RW into the phone with the camera inserted.
-2. Open CamDump and tap **Read photos from camera**. Allow USB access when Android asks. The album's photos come off first; after that CamDump reads the rest of the save (deleted photos and empty slots) for Show deleted, Recover and backups.
+2. Open GBCam and tap **Read photos from camera**. Allow USB access when Android asks. The album's photos come off first; after that GBCam reads the rest of the save (deleted photos and empty slots) for Show deleted, Recover and backups.
 3. Choose a palette, a scale and a frame, then **Save all**, or tap a photo to save or share it.
 
 Delete, erase, `.sav` backup and `.sav` restore are in the ⋮ menu. So are **Printers…** (add a printer) and **Print all photos…**; to print one photo, tap it and choose **Print**.
@@ -48,12 +48,16 @@ Printing over USB: read the photos first, then plug the printer in instead of th
 
 The APK is written to `app/build/outputs/apk/release/app-release.apk`.
 
-`tools/check_print_jobs.py` compares CamDump's Brother print jobs with the brother_ql and ptouch Python libraries (instructions inside). `tools/make_pixel_font.py` rebuilds the pixel font from `PixelFont.kt`.
+`tools/check_print_jobs.py` compares GBCam's Brother print jobs with the brother_ql and ptouch Python libraries (instructions inside). `tools/make_pixel_font.py` rebuilds the pixel font from `PixelFont.kt`.
+
+## Not affiliated with Nintendo
+
+GBCam Manager is a free fan-made tool. It isn't affiliated with, endorsed by or sponsored by Nintendo. Game Boy and Game Boy Camera are trademarks of Nintendo, used here only to say what the app works with.
 
 ## Credits and license
 
 The USB protocol, save layout, palettes, erase pattern and the FlashGBX photo frame (`app/src/main/assets/flashgbx_frame.png`) come from [FlashGBX](https://github.com/Lesserkuma/FlashGBX) by Lesserkuma. That makes this a derived work, so it is licensed under GPL-3.0 like FlashGBX (see `LICENSE`). USB serial uses [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android) (MIT).
 
-The Brother print jobs follow [brother_ql](https://github.com/pklaus/brother_ql) (GPL-3.0; the DK label table comes from it) and [ptouch](https://pypi.org/project/ptouch/) (LGPL-2.1+; the TZe pin table comes from it). The Game Boy screen look is CamDump's own code; its method follows Harlequin's Game Boy shader for libretro, and the grain size and strength follow the measurements published for the Brick Boy emulator. The sound effects are made from scratch.
+The Brother print jobs follow [brother_ql](https://github.com/pklaus/brother_ql) (GPL-3.0; the DK label table comes from it) and [ptouch](https://pypi.org/project/ptouch/) (LGPL-2.1+; the TZe pin table comes from it). The Game Boy screen look is GBCam's own code; its method follows Harlequin's Game Boy shader for libretro, and the grain size and strength follow the measurements published for the Brick Boy emulator. The sound effects are made from scratch.
 
 Game Boy and Game Boy Camera are trademarks of Nintendo. This project is not affiliated with Nintendo, insideGadgets or Lesserkuma.

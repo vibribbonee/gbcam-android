@@ -59,7 +59,7 @@ fun PaletteStrip(vm: CamViewModel) {
 }
 
 private enum class SettingsPage(val title: String, val summary: String) {
-    PICTURES("Saved pictures", "Palette, colors, size, frame and Game Boy screen"),
+    PICTURES("Saved pictures", "Palettes, your own colors and frame image, screen look details"),
     PRINTING("Printing", "Printers and print darkness"),
     APP("App", "GB mode, intro, haptics and updates"),
     CARTRIDGE("Camera cartridge", "Delete all photos, write or erase the save"),
@@ -88,9 +88,7 @@ internal fun SettingsScreen(
             TopAppBar(
                 title = { Text(page?.title ?: "Settings") },
                 navigationIcon = { IconButton(onClick = { if (page != null) page = null else onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
-                colors = if (vm.gbTheme) TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primary,
-                    titleContentColor = MaterialTheme.colorScheme.onPrimary, navigationIconContentColor = MaterialTheme.colorScheme.onPrimary)
-                    else TopAppBarDefaults.topAppBarColors(),
+                colors = gbBarColors(vm.gbTheme),
             )
         },
     ) { pad ->
@@ -139,18 +137,14 @@ internal fun SettingsScreen(
                             else AssistChip(onClick = { vm.sfx(Sfx.CLICK); vm.deleteSavedPalette(vm.palette) }, border = chipBorder(),
                                 label = { Text("Remove ${vm.palette.name}") })
                         }
-                        Text("Size: ${vm.scale}× (${128 * vm.scale}×${112 * vm.scale})", style = MaterialTheme.typography.titleSmall)
-                        PxSteps(vm.scale, 10) { vm.updateScale(it) }
-
-                        Text("Frame", style = MaterialTheme.typography.titleSmall)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            FrameMode.entries.forEach { f ->
-                                PxChip(vm.frame == f, { vm.sfx(Sfx.CLICK); if (f == FrameMode.CUSTOM && vm.customFrame == null) onPickFrame() else vm.updateFrame(f) },
-                                    label = { Text(f.label) })
-                            }
-                            if (vm.frame == FrameMode.CUSTOM) AssistChip(onClick = onPickFrame, label = { Text("Change…") }, border = chipBorder())
-                            if (vm.frame == FrameMode.MADE) AssistChip(onClick = onEditBorder, label = { Text("Edit border…") }, border = chipBorder(),
-                                leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.Edit, null, Modifier.size(18.dp)) }))
+                        Text("Size, frame and the screen look are picked in the photo viewer, where you see them change.",
+                            style = MaterialTheme.typography.bodySmall)
+                        Text("Your own frame image", style = MaterialTheme.typography.titleSmall)
+                        Text("A picture at least 160 × 144. A see-through middle puts the photo underneath it.", style = MaterialTheme.typography.bodySmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AssistChip(onClick = onPickFrame, label = { Text(if (vm.customFrame == null) "Pick a picture…" else "Change…") }, border = chipBorder())
+                            if (vm.customFrame != null && vm.frame != FrameMode.CUSTOM) AssistChip(onClick = { vm.sfx(Sfx.CLICK); vm.updateFrame(FrameMode.CUSTOM) },
+                                label = { Text("Use it") }, border = chipBorder())
                         }
                         LcdOptions(vm)
                     }
@@ -173,7 +167,15 @@ internal fun SettingsScreen(
                     }
                     SettingsPage.APP -> {
                         SettingRow("GB mode", "Game Boy colors from the palette, chiptune sounds and a start-up intro") { PxSwitch(vm.gbMode, { vm.toggleGbMode() }) }
-                        if (vm.gbMode) Text("Intro when CamDump opens", style = MaterialTheme.typography.titleSmall)
+                        if (vm.gbMode) SettingRow("Screen grid", "The little gaps between pixels of a Game Boy screen, over the whole app") { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
+                        if (vm.gbMode) SettingRow("Sounds", "Chiptune blips for taps, loading, saving and printing, and the intro's chime") { PxSwitch(vm.gbSounds, { vm.toggleGbSounds() }) }
+                        if (!vm.gbMode) SettingRow("Intro", "A short splash with the app's name when GBCam opens. Tap it to skip.") {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (vm.plainIntro) TextButton(onClick = { vm.playIntro() }) { Text("Play") }
+                                PxSwitch(vm.plainIntro, { vm.togglePlainIntro() })
+                            }
+                        }
+                        if (vm.gbMode) Text("Intro when GBCam opens", style = MaterialTheme.typography.titleSmall)
                         if (vm.gbMode) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             IntroStyle.entries.forEach { st -> PxChip(vm.introStyle == st, { vm.pickIntro(st) }, label = { Text(st.label) }) }
                             if (vm.introStyle != IntroStyle.OFF) AssistChip(onClick = { vm.playIntro() }, label = { Text("Play") }, border = chipBorder())
@@ -196,17 +198,17 @@ internal fun SettingsScreen(
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             LoadEffect.entries.forEach { e -> PxChip(vm.loadEffect == e, { vm.pickLoadEffect(e) }, { Text(e.label) }) }
                         }
-                        SettingRow("Look for updates", "Checks GitHub for a new version when you open CamDump") { PxSwitch(auto, { updater.setAutomatic(it) }) }
+                        SettingRow("Look for updates", "Checks GitHub for a new version when you open GBCam") { PxSwitch(auto, { updater.setAutomatic(it) }) }
                         SettingRow("Version ${updater.installed}", null) {
                             OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { updater.check() }) { Text("Check now") }
                         }
                     }
                     SettingsPage.CARTRIDGE -> {
-                        SettingRow("Read when plugged in", "Reads the photos as soon as a reader with a camera is plugged in, or is there when CamDump opens") { PxSwitch(vm.autoRead, { vm.toggleAutoRead() }) }
+                        SettingRow("Read when plugged in", "Reads the photos as soon as a reader with a camera is plugged in, or is there when GBCam opens") { PxSwitch(vm.autoRead, { vm.toggleAutoRead() }) }
                         SettingRow("Fast reading", "Reads in bigger pieces, a little faster. If the reader drops data it slows down by itself; turn this off if reads still act up") {
                             PxSwitch(vm.fastReads, { vm.toggleFastReads() })
                         }
-                        Text("These change what's on the camera. Writing a .sav saves a full backup to Download/CamDump first, and erasing can. Deleted photos stay recoverable until you take new ones.", style = MaterialTheme.typography.bodySmall)
+                        Text("These change what's on the camera. Writing a .sav saves a full backup to Download/GBCam first, and erasing can. Deleted photos stay recoverable until you take new ones.", style = MaterialTheme.typography.bodySmall)
                         val danger = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
                         OutlinedButton(shape = btnShape(), border = outlineBorder(), colors = danger, enabled = vm.busy == null,
                             onClick = { onConfirm(ConfirmAction.DeletePhotos) }, modifier = Modifier.fillMaxWidth()) { Text("Delete all photos on camera…") }
@@ -225,7 +227,7 @@ internal fun SettingsScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LookSheet(vm: CamViewModel, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surface) {
+    ModalBottomSheet(modifier = Modifier.screenGrid(), onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surface) {
         Column(Modifier.padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             SavedPreview(vm)
             Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -257,7 +259,7 @@ private fun SavedPreview(vm: CamViewModel) {
                     TextButton(shape = btnShape(), onClick = { step(-1) }, enabled = choices.size > 1) { Text("<", style = MaterialTheme.typography.titleLarge) }
                     Image(
                         b, "Preview of a saved picture. Tap for the next photo.",
-                        Modifier.weight(1f).height(220.dp).clickable(enabled = choices.size > 1) { step(1) },
+                        Modifier.weight(1f).height(220.dp).noGrid().clickable(enabled = choices.size > 1) { step(1) },
                         contentScale = ContentScale.Fit,
                         // Smooth only when shrinking a big save; pixel-sharp when enlarging.
                         filterQuality = FilterQuality.Medium,
@@ -297,6 +299,10 @@ private fun Section(title: String) {
 @Composable
 private fun SettingRow(title: String, subtitle: String?, control: @Composable () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
+        // A small picture of what each setting does, so the rows don't all look alike.
+        settingIcons[title.substringBefore(' ').let { if (it == "Version") "Version" else title }]?.let {
+            androidx.compose.foundation.layout.Box(Modifier.padding(end = 12.dp).width(22.dp), contentAlignment = Alignment.Center) { SmallIcon(it) }
+        }
         Column(Modifier.weight(1f).padding(end = 8.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall)
@@ -304,6 +310,14 @@ private fun SettingRow(title: String, subtitle: String?, control: @Composable ()
         control()
     }
 }
+
+private val settingIcons = mapOf(
+    "Printers" to Icons.Default.Print, "Smooth prints" to Icons.Default.Grain, "Fill width" to Icons.Default.CropOriginal,
+    "Grid on prints" to Icons.Default.GridOn, "GB mode" to Icons.Default.VideogameAsset, "Screen grid" to Icons.Default.GridOn,
+    "Sounds" to Icons.Default.MusicNote, "Intro in palette colors" to Icons.Default.Palette, "Intro" to Icons.Default.Movie, "Haptics" to Icons.Default.Vibration,
+    "Look for updates" to Icons.Default.SystemUpdate, "Version" to Icons.Default.Info, "Read when plugged in" to Icons.Default.Usb,
+    "Fast reading" to Icons.Default.Speed, "Game Boy screen" to Icons.Default.Tv,
+)
 
 @Composable
 private fun chipBorder() = if (LocalGbLook.current) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else AssistChipDefaults.assistChipBorder(true)

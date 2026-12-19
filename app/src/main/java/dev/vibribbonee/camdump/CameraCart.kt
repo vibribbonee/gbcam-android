@@ -68,9 +68,9 @@ class CameraCart(private val cart: GbxCart) {
         } finally {
             cart.endRamAccess()
         }
-        // Timing and a checksum, to compare fast and slow reads: adb logcat -s CamDumpUsb
+        // Timing and a checksum, to compare fast and slow reads: adb logcat -s GBCamUsb
         val crc = java.util.zip.CRC32().apply { update(out) }.value
-        runCatching { android.util.Log.i("CamDumpUsb", "Read %d bytes in %d ms (fast reads %s), CRC32 %08X".format(
+        runCatching { android.util.Log.i("GBCamUsb", "Read %d bytes in %d ms (fast reads %s), CRC32 %08X".format(
             out.size, (System.nanoTime() - started) / 1_000_000,
             if (GbxCart.fastReads && !GbxCart.fastReadsFailed) "on" else "off", crc)) }
         return out

@@ -1,4 +1,4 @@
-"""Compare CamDump's Brother print jobs with the brother_ql and ptouch Python libraries.
+"""Compare GBCam's Brother print jobs with the brother_ql and ptouch Python libraries.
 
 Usage: PRINT_REF_OUT=<dir> ./gradlew testDebugUnitTest --tests '*PrintJobsTest*'
        <python with brother_ql + ptouch> tools/check_print_jobs.py <dir>
@@ -68,7 +68,7 @@ d = pathlib.Path(sys.argv[1]); ok = True
 for f in sorted(d.glob("ql_*.pbm")):
     label = f.stem[3:]
     img = Image.open(f).convert("RGB")
-    # rotate=0: brother_ql's "auto" turns square die-cut pictures sideways; CamDump keeps them upright.
+    # rotate=0: brother_ql's "auto" turns square die-cut pictures sideways; GBCam keeps them upright.
     ref = convert(BrotherQLRaster("QL-710W"), [img], label, cut=True, compress=True, hq=True, dither=False, rotate=0)
     ok &= compare(f.stem, (d / f"{f.stem}.bin").read_bytes(), ref)
 tapes = {"12": ptouch.Tape12mm, "24": ptouch.Tape24mm}

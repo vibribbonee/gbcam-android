@@ -105,7 +105,7 @@ os2 += struct.pack(">hhhHH", ASC, -DESC, 0, ASC, DESC) + struct.pack(">II", 1, 0
 os2 += struct.pack(">hhHHH", 4 * U, 7 * U, 0, 0x20, 0)
 
 def name_table():
-    recs = [(1, "CamDump Pixel"), (2, "Regular"), (3, "CamDump Pixel Regular"), (4, "CamDump Pixel"), (5, "Version 1.0"), (6, "CamDumpPixel-Regular")]
+    recs = [(1, "GBCam Pixel"), (2, "Regular"), (3, "GBCam Pixel Regular"), (4, "GBCam Pixel"), (5, "Version 1.0"), (6, "GBCamPixel-Regular")]
     data = b""; out = b""
     for nid, txt in recs:
         b = txt.encode("utf-16-be")

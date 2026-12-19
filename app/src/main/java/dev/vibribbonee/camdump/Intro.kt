@@ -45,7 +45,7 @@ private const val DMG_STEPS = 80
 /**
  * Start-up animations in the style of the three handhelds' boot screens: their screen, layout, motion and timing
  * (from captures of the real ones and the boot ROM disassembly), with the app's own name where the console maker's
- * logo would be and CamDump's own chimes. [w]×[h] is the console's screen in pixels.
+ * logo would be and GBCam's own chimes. [w]×[h] is the console's screen in pixels.
  */
 enum class IntroStyle(val label: String, val w: Int, val h: Int, val ms: Long, val soundAt: Long, val sound: Sfx?) {
     OFF("Off", 160, 144, 0, 0, null),
@@ -59,9 +59,9 @@ enum class IntroStyle(val label: String, val w: Int, val h: Int, val ms: Long, v
 
 /** Lit pixels of each letter of [text] in font units, with the letter's left edge. */
 private class Letters(text: String) {
-    val glyphs: List<Pair<Int, List<Pair<Int, Int>>>> = text.mapIndexed { i, ch ->
+    val glyphs: List<Pair<Int, List<Pair<Int, Int>>>> = text.codePoints().toArray().mapIndexed { i, cp ->
         val pts = ArrayList<Pair<Int, Int>>()
-        PixelFont.draw(ch.toString(), 0, 0, 1) { x, y -> pts += x to y }
+        PixelFont.draw(String(Character.toChars(cp)), 0, 0, 1) { x, y -> pts += x to y }
         i * PixelFont.ADVANCE to pts
     }
     val width = PixelFont.width(text, 1).coerceAtLeast(1)
@@ -144,7 +144,7 @@ private fun look(style: IntroStyle, dark: Boolean): Look = when (style) {
 fun IntroScreen(style: IntroStyle, text: String, subtitle: String, startedAt: Long, sfx: (Sfx) -> Unit, palette: List<Color>? = null, onDone: () -> Unit) {
     if (style == IntroStyle.OFF) { LaunchedEffect(Unit) { onDone() }; return }
     val done by rememberUpdatedState(onDone)
-    val name = remember(text) { Letters(text.ifBlank { "CamDump" }.take(16)) }
+    val name = remember(text) { Letters(text.ifBlank { "GBCam" }.take(16)) }
     val sub = remember(subtitle) { Letters(subtitle.take(26)) }
     val colors = look(style, isSystemInDarkTheme(), palette)
     var t by remember { mutableLongStateOf(0L) }

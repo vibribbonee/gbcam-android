@@ -5,7 +5,7 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 
-/** The printers CamDump can talk to. All three listen on raw TCP port 9100 and announce `_pdl-datastream._tcp`. */
+/** The printers GBCam can talk to. All three listen on raw TCP port 9100 and announce `_pdl-datastream._tcp`. */
 enum class PrinterModel(val label: String, val mdnsTy: String) {
     QL("Brother QL-710W", "ql-710w"),
     PT("Brother PT-E550W", "pt-e550w"),

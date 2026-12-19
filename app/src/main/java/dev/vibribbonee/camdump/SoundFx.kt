@@ -7,7 +7,7 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.pow
 
-/** CamDump's own little chiptune sounds, made from square waves and noise the way the Game Boy's sound chip does. */
+/** GBCam's own little chiptune sounds, made from square waves and noise the way the Game Boy's sound chip does. */
 enum class Sfx { POP, LAND, SWISH, CLICK, OPEN, CLOSE, SHUTTER, SAVED, DELETED, STAMP, EXPLODE, HEAVENLY, DETECTED, PRINT, WARNING, ERROR, BOOT_DMG, BOOT_GBC, BOOT_GBA }
 
 private const val CHARGE_STEPS = 24
@@ -137,7 +137,7 @@ class SoundFx {
             Tone(70, 784.0, duty = 0.25, vol = 0.26, fade = 0.4),
             Tone(320, 1047.0, duty = 0.25, vol = 0.30, fade = 1.0),
         )
-        // Start-up chimes (CamDump's own): a two-note ping, a sparkly run, and a bright rising chord.
+        // Start-up chimes (GBCam's own): a two-note ping, a sparkly run, and a bright rising chord.
         Sfx.BOOT_DMG -> listOf(
             Tone(90, 880.0, duty = 0.5, vol = 0.30, fade = 0.15),
             Tone(900, 1319.0, duty = 0.5, vol = 0.30, fade = 1.0),

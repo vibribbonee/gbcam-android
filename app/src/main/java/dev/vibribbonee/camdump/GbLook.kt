@@ -22,6 +22,13 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
@@ -44,10 +51,17 @@ val LocalGbLook = staticCompositionLocalOf { false }
 val PixelFamily = FontFamily(Font(R.font.pixel5x7))
 
 /** Every style in the pixel font, at sizes that are whole multiples of its 8-pixel em. */
-fun pixelTypography(): Typography {
+/**
+ * [unitSp]: with the screen grid on, one font pixel is exactly one grid cell (a whole number of screen pixels), and
+ * every size is a whole number of cells per font pixel, so the grid splits letters cleanly into their pixels.
+ * Null: the plain sizes.
+ */
+fun pixelTypography(unitSp: Float? = null): Typography {
+    // The font's em is 8 font pixels. Snapped: body text is 1 cell per font pixel, titles 2, the biggest 3.
+    fun snap(size: Int): Float = if (unitSp == null) size.toFloat() else 8f * unitSp * (if (size <= 16) 1 else if (size <= 32) 2 else 3)
     // Trim.None: keep the full line box on the first and last line too, so stacked texts never touch.
     fun s(size: Int) = TextStyle(
-        fontFamily = PixelFamily, fontSize = size.sp, lineHeight = (size * 1.5).sp, letterSpacing = 0.em,
+        fontFamily = PixelFamily, fontSize = snap(size).sp, lineHeight = (snap(size) * 1.5f).sp, letterSpacing = 0.em,
         lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
         platformStyle = PlatformTextStyle(includeFontPadding = false),
     )
@@ -70,13 +84,15 @@ val SquareShapes = Shapes(extraSmall = Sq, small = Sq, medium = Sq, large = Sq, 
 
 /** A filter chip whose selected state shows on any palette colour: solid dark when on, outlined when off. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable fun PxChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit) {
-    if (!LocalGbLook.current) { androidx.compose.material3.FilterChip(selected, onClick, label); return }
+@Composable fun PxChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, icon: ImageVector? = null) {
+    val lead: (@Composable () -> Unit)? = icon?.let { { SmallIcon(it) } }
+    if (!LocalGbLook.current) { androidx.compose.material3.FilterChip(selected, onClick, label, leadingIcon = lead); return }
     val c = MaterialTheme.colorScheme
     androidx.compose.material3.FilterChip(
-        selected, onClick, label,
+        selected, onClick, label, leadingIcon = lead,
         colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
             selectedContainerColor = c.primary, selectedLabelColor = c.onPrimary, labelColor = c.primary,
+            iconColor = c.primary, selectedLeadingIconColor = c.onPrimary,
         ),
         border = BorderStroke(2.dp, c.primary),
     )
@@ -88,13 +104,6 @@ val SquareShapes = Shapes(extraSmall = Sq, small = Sq, medium = Sq, large = Sq, 
 /** Thick outline for buttons in the Game Boy look. */
 @Composable fun pxBorder(): BorderStroke? =
     if (LocalGbLook.current) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
-
-/** An icon with a gap after it; left out in the Game Boy look (smooth vector icons spoil the pixels). */
-@Composable fun GbIcon(icon: ImageVector, gap: Boolean = true) {
-    if (LocalGbLook.current) return
-    Icon(icon, null)
-    if (gap) Spacer(Modifier.width(6.dp))
-}
 
 @Composable fun AppCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     if (LocalGbLook.current) OutlinedCard(modifier, border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary), content = content)
@@ -192,3 +201,63 @@ fun paletteAccentScheme(palette: Palette, dark: Boolean): androidx.compose.mater
 }
 
 private fun saturation(c: Color): Float { val mx = maxOf(c.red, c.green, c.blue); val mn = minOf(c.red, c.green, c.blue); return if (mx <= 0f) 0f else (mx - mn) / mx }
+
+/** Screen pixels per grid cell: one font pixel of body text, rounded to whole screen pixels. */
+fun gridCellPx(density: Float, fontScale: Float): Int = kotlin.math.max(2, kotlin.math.round(2f * density * fontScale).toInt())
+
+/** GB mode's screen grid, when it's on: the cell size in screen pixels and whether the theme is dark. */
+data class GridSpec(val cellPx: Int, val dark: Boolean)
+val LocalScreenGrid = androidx.compose.runtime.staticCompositionLocalOf<GridSpec?> { null }
+
+/** Photos on screen, by window: the grid leaves them alone so pictures always show exactly as they'll be saved. */
+private object GridHoles { val rects = androidx.compose.runtime.mutableStateMapOf<Any, Pair<android.view.View, androidx.compose.ui.geometry.Rect>>() }
+
+/** Marks a photo (or anything else that must stay clean) so [screenGrid] leaves it out. */
+@Composable fun Modifier.noGrid(): Modifier {
+    if (LocalScreenGrid.current == null) return this
+    val key = androidx.compose.runtime.remember { Any() }
+    val view = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(key) { onDispose { GridHoles.rects.remove(key) } }
+    return this.then(Modifier.onGloballyPositioned { GridHoles.rects[key] = view to it.boundsInWindow() })
+}
+
+/**
+ * The GB mode screen grid: thin gaps between cells over this surface (the main screen, a pop-up, a sheet), lighter
+ * than the screen like a reflective LCD (darker in dark mode), lined up with the window so every surface matches.
+ * Photos marked with [noGrid] are cut out. It draws nothing else and takes no touches.
+ */
+@Composable fun Modifier.screenGrid(): Modifier {
+    val spec = LocalScreenGrid.current ?: return this
+    val view = androidx.compose.ui.platform.LocalView.current
+    val origin = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+    return this.onGloballyPositioned { origin.value = it.positionInWindow() }.drawWithContent {
+        drawContent()
+        val o = origin.value
+        val cell = spec.cellPx.toFloat()
+        val gap = if (spec.dark) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.32f)
+        val g = kotlin.math.max(1f, kotlin.math.round(cell * 0.16f))
+        val holes = androidx.compose.ui.graphics.Path()
+        GridHoles.rects.values.forEach { (v, r) -> if (v === view) holes.addRect(r.translate(-o.x, -o.y)) }
+        clipPath(holes, androidx.compose.ui.graphics.ClipOp.Difference) {
+            var x = -(((o.x % cell) + cell) % cell)
+            while (x < size.width) { if (x + g > 0) drawRect(gap, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Size(g, size.height)); x += cell }
+            var y = -(((o.y % cell) + cell) % cell)
+            while (y < size.height) { if (y + g > 0) drawRect(gap, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Size(size.width, g)); y += cell }
+        }
+    }
+}
+
+/** The top bar's ink in GB mode: on the palette's darkest shade in light mode, the lightest on the dark bar in dark mode. */
+@Composable fun gbBarInk(): Color = MaterialTheme.colorScheme.let { if (it.background.luminance() < 0.5f) it.onSurface else it.onPrimary }
+
+/** GB mode's top bar: the palette's darkest shade in light mode; in dark mode it stays dark (the screen's own colour). */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable fun gbBarColors(gb: Boolean): androidx.compose.material3.TopAppBarColors {
+    if (!gb) return androidx.compose.material3.TopAppBarDefaults.topAppBarColors()
+    val c = MaterialTheme.colorScheme
+    val dark = c.background.luminance() < 0.5f
+    val bar = if (dark) c.surfaceContainerHigh else c.primary
+    val ink = gbBarInk()
+    return androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = bar, titleContentColor = ink,
+        actionIconContentColor = ink, navigationIconContentColor = ink)
+}

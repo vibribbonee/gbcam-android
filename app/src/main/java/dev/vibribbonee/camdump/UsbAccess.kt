@@ -33,12 +33,12 @@ class UsbAccess(private val context: Context) {
         val device = findDevice()
             ?: throw IOException("No GBxCart RW found. Plug it into the phone with a USB OTG cable or adapter.")
         if (!usb.hasPermission(device) && !requestPermission(device)) {
-            throw IOException("USB access was declined. Tap Read again and allow CamDump to use the GBxCart RW.")
+            throw IOException("USB access was declined. Tap Read again and allow GBCam to use the GBxCart RW.")
         }
         val driver = prober.probeDevice(device) ?: throw IOException("This USB device isn't supported.")
         val connection = usb.openDevice(device) ?: throw IOException("Couldn't open the GBxCart RW.")
         val port = driver.ports[0]
-        // Byte-level trace for diagnosing a reader: adb shell setprop log.tag.CamDumpUsb DEBUG
+        // Byte-level trace for diagnosing a reader: adb shell setprop log.tag.GBCamUsb DEBUG
         val trace = Log.isLoggable(TRACE_TAG, Log.DEBUG)
         val cart = GbxCart(object : GbxCart.Link {
             override fun open(baud: Int) {
@@ -82,7 +82,7 @@ class UsbAccess(private val context: Context) {
 
     private companion object {
         const val ACTION = "dev.vibribbonee.camdump.USB_PERMISSION"
-        const val TRACE_TAG = "CamDumpUsb"
+        const val TRACE_TAG = "GBCamUsb"
         fun hex(b: ByteArray, n: Int) = (0 until maxOf(n, 0)).joinToString("") { "%02x".format(b[it]) }.ifEmpty { "-" }
     }
 }

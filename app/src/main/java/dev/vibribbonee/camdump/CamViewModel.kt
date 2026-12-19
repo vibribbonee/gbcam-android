@@ -18,6 +18,8 @@ const val EXPLODE_MS = 650L
 const val REVIVE_MS = 1300L
 /** How long one photo's load-in effect takes. */
 const val LOAD_FX_MS = 650L
+/** The app's full name (top bar, docs). On the home screen it's just "GBCam". */
+const val APP_NAME = "GBCam Manager"
 
 /** How photos appear while the camera is read. */
 enum class LoadEffect(val label: String) { PIXELS("Pixels"), TETRIS("Tetris"), SHUFFLE("Shuffle"), OFF("Pop") }
@@ -53,6 +55,25 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun updateLcd(spec: LcdSpec) { sfx(Sfx.CLICK); lcd = spec; prefs.edit().putString("lcd", spec.encode()).apply() }
 
     var frameSpec by mutableStateOf(FrameSpec.decode(prefs.getString("frameSpec", null))); private set
+
+    /** Borders saved under a name, like saved palettes. */
+    class SavedBorder(val name: String, val spec: FrameSpec)
+    var savedBorders by mutableStateOf(loadBorders()); private set
+    private fun loadBorders(): List<SavedBorder> = runCatching {
+        val a = org.json.JSONArray(prefs.getString("savedBorders", null) ?: "[]")
+        List(a.length()) { a.getJSONObject(it).let { o -> SavedBorder(o.getString("name"), FrameSpec.decode(o.getString("spec"))) } }
+    }.getOrDefault(emptyList())
+    private fun storeBorders() = prefs.edit().putString("savedBorders", org.json.JSONArray(savedBorders.map {
+        org.json.JSONObject().put("name", it.name).put("spec", it.spec.encode())
+    }).toString()).apply()
+    /** Saves [spec] as "Border N" and returns that name. */
+    fun saveBorder(spec: FrameSpec): String {
+        val used = savedBorders.map { it.name }.toSet()
+        val name = generateSequence(1) { it + 1 }.map { "Border $it" }.first { it !in used }
+        savedBorders = savedBorders + SavedBorder(name, spec); storeBorders(); sfx(Sfx.SAVED)
+        return name
+    }
+    fun deleteBorder(name: String) { savedBorders = savedBorders.filter { it.name != name }; storeBorders(); sfx(Sfx.CLOSE) }
 
     fun updateFrameSpec(spec: FrameSpec) {
         frameSpec = spec
@@ -118,31 +139,44 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun updateScale(s: Int) { scale = s.coerceIn(1, 10); prefs.edit().putInt("scale", scale).apply() }
     fun updateFrame(f: FrameMode) { frame = f; prefs.edit().putString("frame", f.name).apply() }
     /**
-     * GB mode: the Game Boy colours, the chiptune sounds and the start-up intro, all in one switch. Off, CamDump
+     * GB mode: the Game Boy colours, the chiptune sounds and the start-up intro, all in one switch. Off, GBCam
      * looks like a plain app and opens with just the system splash. (It used to be two switches: either one on
      * turns it on.)
      */
     var gbMode by mutableStateOf(prefs.getBoolean("gbMode", prefs.getBoolean("gbTheme", false) || prefs.getBoolean("sounds", false))); private set
     val gbTheme get() = gbMode
-    val sounds get() = gbMode
+    /** Sounds in GB mode (on by default); off keeps the look and the intro but mutes taps, loading and the chimes. */
+    var gbSounds by mutableStateOf(prefs.getBoolean("gbSounds", true)); private set
+    fun toggleGbSounds() { gbSounds = !gbSounds; prefs.edit().putBoolean("gbSounds", gbSounds).apply(); if (sounds) fx.play(Sfx.SAVED) }
+    val sounds get() = gbMode && gbSounds
+    /** GB mode's screen grid over the whole app (on by default). */
+    var gbGrid by mutableStateOf(prefs.getBoolean("gbGrid", true)); private set
+    fun toggleGbGrid() { gbGrid = !gbGrid; prefs.edit().putBoolean("gbGrid", gbGrid).apply(); sfx(Sfx.CLICK) }
     private val fx = SoundFx()
-    fun toggleGbMode() { gbMode = !gbMode; prefs.edit().putBoolean("gbMode", gbMode).apply(); if (gbMode) fx.play(Sfx.SAVED) }
-    var introStyle by mutableStateOf(IntroStyle.entries.firstOrNull { it.name == prefs.getString("intro", null) } ?: IntroStyle.GBA); private set
-    var introText by mutableStateOf(prefs.getString("introText", null) ?: "CamDump"); private set
+    fun toggleGbMode() { gbMode = !gbMode; prefs.edit().putBoolean("gbMode", gbMode).apply(); if (sounds) fx.play(Sfx.SAVED); LauncherIcon.apply(ctx, gbMode) }
+    var introStyle by mutableStateOf(IntroStyle.entries.firstOrNull { it.name == prefs.getString("intro", null) } ?: IntroStyle.GBC); private set
+    var introText by mutableStateOf(prefs.getString("introText", null) ?: "GBCam"); private set
     /** When the showing intro started (uptime ms), or null: set at a cold start, or when played from Settings. */
     var introStartedAt by mutableStateOf<Long?>(null)
     /** Intro in the picked palette's colours instead of the console's own. */
     var introPalette by mutableStateOf(prefs.getBoolean("introPalette", false)); private set
     fun toggleIntroPalette() { introPalette = !introPalette; prefs.edit().putBoolean("introPalette", introPalette).apply() }
     fun playIntro() { introStartedAt = android.os.SystemClock.uptimeMillis() }
+    /** The short plain splash when GB mode is off (on by default). */
+    var plainIntro by mutableStateOf(prefs.getBoolean("plainIntro", true)); private set
+    fun togglePlainIntro() { plainIntro = !plainIntro; prefs.edit().putBoolean("plainIntro", plainIntro).apply() }
+    /** Whether an intro plays at a cold start. */
+    val introOn get() = if (gbMode) introStyle != IntroStyle.OFF else plainIntro
     fun pickIntro(s: IntroStyle) { introStyle = s; prefs.edit().putString("intro", s.name).apply(); sfx(Sfx.CLICK) }
-    var introSub by mutableStateOf(prefs.getString("introSub", null) ?: ""); private set
+    var introSub by mutableStateOf(prefs.getString("introSub", null) ?: "vibribbonee"); private set
     fun updateIntroSub(t: String) { introSub = t.take(24); prefs.edit().putString("introSub", introSub).apply() }
     fun updateIntroText(t: String) { introText = t.take(16); prefs.edit().putString("introText", introText).apply() }
     var haptics by mutableStateOf(prefs.getBoolean("haptics", false)); private set
     private val buzz by lazy { Haptics(ctx) }
-    var loadEffect by mutableStateOf(LoadEffect.entries.getOrElse(prefs.getInt("loadEffect", 0)) { LoadEffect.PIXELS }); private set
-    fun pickLoadEffect(e: LoadEffect) { loadEffect = e; prefs.edit().putInt("loadEffect", e.ordinal).apply(); sfx(Sfx.POP) }
+    /** The effect picked in Settings, or null: then Pixels in GB mode and plain Pop without it. */
+    private var pickedLoadEffect by mutableStateOf(if (prefs.contains("loadEffect")) LoadEffect.entries.getOrNull(prefs.getInt("loadEffect", 0)) else null)
+    val loadEffect: LoadEffect get() = pickedLoadEffect ?: if (gbMode) LoadEffect.PIXELS else LoadEffect.OFF
+    fun pickLoadEffect(e: LoadEffect) { pickedLoadEffect = e; prefs.edit().putInt("loadEffect", e.ordinal).apply(); sfx(Sfx.POP) }
 
     /** While reading: the album filling up as photos come off the cart (by album index). */
     class LiveRead(val count: Int) { val photos = androidx.compose.runtime.mutableStateMapOf<Int, CameraSave.Photo>() }
@@ -411,7 +445,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val before = save
         saveSource = "Read from cartridge"
         explodeThen(before?.photos?.filter { !it.deleted && it.slot >= 0 }?.map { it.index }?.toSet() ?: emptySet(), CameraSave(CameraSave.erasedImage()))
-        message = if (backup) "Save data erased. A backup was saved to Download/CamDump first." else "Save data erased."
+        message = if (backup) "Save data erased. A backup was saved to Download/GBCam first." else "Save data erased."
     }
 
     /** A recovered photo's index while its heavenly return plays on the grid. */
@@ -498,7 +532,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             cam.writeSave(data, onProgress())
             save = CameraSave(data)
             saveSource = "Read from cartridge"
-            sfx(Sfx.SAVED); message = "Save written and verified. The previous save was backed up to Download/CamDump."
+            sfx(Sfx.SAVED); message = "Save written and verified. The previous save was backed up to Download/GBCam."
         }
     }
 
@@ -517,7 +551,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val s = save ?: return@launch
         try {
             withContext(Dispatchers.IO) { Storage.saveSav(ctx, s.data, "GBCamera-${Storage.stamp()}") }
-            sfx(Sfx.SAVED); message = "Saved the .sav file to Download/CamDump."
+            sfx(Sfx.SAVED); message = "Saved the .sav file to Download/GBCam."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
 
@@ -526,7 +560,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun savePhoto(photo: CameraSave.Photo) = viewModelScope.launch {
         try {
             withContext(Dispatchers.IO) { Storage.savePng(ctx, exportBitmap(photo), "${photo.fileStem}-${Storage.stamp()}", "") }
-            sfx(Sfx.SAVED); message = "Saved ${photo.title} to Pictures/CamDump."
+            sfx(Sfx.SAVED); message = "Saved ${photo.title} to Pictures/GBCam."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
 
@@ -543,7 +577,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                     progress = (i + 1f) / list.size
                 }
             }
-            sfx(Sfx.SAVED); message = "Saved ${list.size} photos to Pictures/CamDump/$folder."
+            sfx(Sfx.SAVED); message = "Saved ${list.size} photos to Pictures/GBCam/$folder."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message } finally { busy = null; progress = null }
     }
 
