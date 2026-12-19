@@ -59,6 +59,7 @@ fun CamScreen(vm: CamViewModel) {
     var printing by remember { mutableStateOf<List<CameraSave.Photo>?>(null) }
     var managePrinters by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
+    var look by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val updater = remember { Updater.get(context) }
@@ -125,7 +126,14 @@ fun CamScreen(vm: CamViewModel) {
                 item(span = { GridItemSpan(maxLineSpan) }) { UpdateCard(r, update.progress, onUpdate = updater::install, onLater = { updateLater = true }) }
             }
             item(span = { GridItemSpan(maxLineSpan) }) { ReaderCard(vm) }
-            item(span = { GridItemSpan(maxLineSpan) }) { PaletteStrip(vm) }
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column {
+                    PaletteStrip(vm)
+                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); look = true }, modifier = Modifier.padding(top = 6.dp)) {
+                        GbIcon(Icons.Default.Tune); Text("Shading, grid & grain")
+                    }
+                }
+            }
 
             if (save != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -175,11 +183,18 @@ fun CamScreen(vm: CamViewModel) {
     }
 
     viewing?.let { PhotoDialog(vm, it, onPrint = { printing = listOf(it) }) { viewing = null } }
-    printing?.let { list -> PrintDialog(vm, list, onManage = { managePrinters = true }) { printing = null } }
+    // No printer yet: go straight to finding one; once one is added the print dialog takes over.
+    printing?.let { list ->
+        if (vm.printers.isEmpty()) PrintersDialog(vm) { if (vm.printers.isEmpty()) printing = null }
+        else PrintDialog(vm, list, onManage = { managePrinters = true }) { printing = null }
+    }
+    if (look) LookSheet(vm) { look = false }
     if (managePrinters) PrintersDialog(vm) { managePrinters = false }
     if (editBorder) BorderEditor(vm) { editBorder = false }
     editColor?.let { slot -> ColorDialog(vm.palette.colors[slot], onDismiss = { editColor = null }) { vm.setCustomColor(slot, it); editColor = null } }
     confirm?.let { action ->
+        // Its own warning tone, so a confirmation that changes the camera never sounds like an ordinary tap.
+        LaunchedEffect(action) { vm.sfx(Sfx.WARNING) }
         AlertDialog(
             onDismissRequest = { confirm = null },
             icon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.Warning, null) }),

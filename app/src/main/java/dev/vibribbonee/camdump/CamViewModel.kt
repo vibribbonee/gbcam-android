@@ -155,7 +155,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         cam.deleteAllPhotos()
         save = CameraSave(cam.readSave(onProgress()))
         saveSource = "Read from cartridge"
-        sfx(Sfx.SAVED); message = "All photos deleted. A backup was saved to Download/CamDump first."
+        sfx(Sfx.DELETED); message = "All photos deleted. A backup was saved to Download/CamDump first."
     }
 
     /**
@@ -178,7 +178,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             cam.writeAlbum(album)
             save = CameraSave(backup.copyOf().also { album.copyInto(it, 0x11B2); album.copyInto(it, 0x11D7) })
             saveSource = "Read from cartridge"
-            sfx(Sfx.SAVED); message = "${photo.title} deleted from the camera. A backup was saved to Download/CamDump first."
+            sfx(Sfx.DELETED); message = "${photo.title} deleted from the camera. A backup was saved to Download/CamDump first."
         }
     }
 
@@ -190,14 +190,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         cam.writeSave(CameraSave.erasedImage(), onProgress())
         save = CameraSave(CameraSave.erasedImage())
         saveSource = "Read from cartridge"
-        sfx(Sfx.SAVED); message = "Save data erased. A backup was saved to Download/CamDump first."
+        sfx(Sfx.DELETED); message = "Save data erased. A backup was saved to Download/CamDump first."
     }
 
     fun restoreSave(uri: Uri) = viewModelScope.launch {
         val data = try {
             withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; return@launch }
-        if (data.size != CameraSave.SAVE_SIZE) { message = "That file is ${data.size} bytes; a Game Boy Camera save is 131072 bytes."; return@launch }
+        if (data.size != CameraSave.SAVE_SIZE) { sfx(Sfx.ERROR); message = "That file is ${data.size} bytes; a Game Boy Camera save is 131072 bytes."; return@launch }
         runOp("Writing save…") { cam ->
             cam.checkCamera()
             val backup = cam.readSave(onProgress())
@@ -341,6 +341,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             sfx(Sfx.ERROR); message = "The ${printer.model.label} didn't answer. Check that it is on and on this Wi-Fi."
         } catch (e: java.io.IOException) {
             sfx(Sfx.ERROR); message = "Couldn't reach the ${printer.model.label}: ${e.message}"
+        } catch (e: Exception) {
+            sfx(Sfx.ERROR); message = "Printing failed: ${e.message ?: e.toString()}"
         } finally { busy = null; progress = null }
     }
 

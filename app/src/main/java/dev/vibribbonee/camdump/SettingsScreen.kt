@@ -14,6 +14,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,10 +58,14 @@ fun PaletteStrip(vm: CamViewModel) {
     }
 }
 
-/**
- * Everything that is set once: how saved pictures look, printing, the app itself, and the operations that change
- * the camera's save. The saved-picture preview stays at the top so every change shows right away.
- */
+private enum class SettingsPage(val title: String, val summary: String) {
+    PICTURES("Saved pictures", "Palette, colors, size, frame and Game Boy screen"),
+    PRINTING("Printing", "Printers and print darkness"),
+    APP("App", "Game Boy look, sounds and updates"),
+    CARTRIDGE("Camera cartridge", "Delete all photos, write or erase the save"),
+}
+
+/** Set-once options, grouped in four pages so each one only shows what belongs together. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsScreen(
@@ -73,14 +78,16 @@ internal fun SettingsScreen(
     onConfirm: (ConfirmAction) -> Unit,
     onWriteSav: () -> Unit,
 ) {
+    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
+    androidx.activity.compose.BackHandler(page != null) { page = null }
     val context = LocalContext.current
     val updater = remember { Updater.get(context) }
     val auto by updater.automatic.collectAsState()
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Settings") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                title = { Text(page?.title ?: "Settings") },
+                navigationIcon = { IconButton(onClick = { if (page != null) page = null else onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 colors = if (vm.gbTheme) TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primary,
                     titleContentColor = MaterialTheme.colorScheme.onPrimary, navigationIconContentColor = MaterialTheme.colorScheme.onPrimary)
                     else TopAppBarDefaults.topAppBarColors(),
@@ -88,65 +95,101 @@ internal fun SettingsScreen(
         },
     ) { pad ->
         Column(Modifier.padding(pad).fillMaxSize()) {
-            SavedPreview(vm)
-            HorizontalDivider()
+            val current = page
+            if (current == null) {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    SettingsPage.entries.forEach { pg ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { vm.sfx(Sfx.CLICK); page = pg }.padding(horizontal = 16.dp, vertical = 18.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(pg.title, style = MaterialTheme.typography.titleMedium)
+                                Text(pg.summary, style = MaterialTheme.typography.bodySmall)
+                            }
+                            Text(">", style = MaterialTheme.typography.titleMedium)
+                        }
+                        HorizontalDivider()
+                    }
+                }
+                return@Column
+            }
+            if (current == SettingsPage.PICTURES) { SavedPreview(vm); HorizontalDivider() }
             Column(
                 Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Section("Saved pictures")
+                when (current) {
+                    SettingsPage.PICTURES -> {
+                        PaletteStrip(vm)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Edit colors:", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
+                            vm.palette.colors.forEachIndexed { slot, c ->
+                                Box(
+                                    Modifier.padding(end = 6.dp).size(32.dp).clip(pxShape(6.dp))
+                                        .background(Color(0xFF000000 or c.toLong()))
+                                        .border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp))
+                                        .clickable { onEditColor(slot) },
+                                )
+                            }
+                        }
+                        Text("Size: ${vm.scale}× (${128 * vm.scale}×${112 * vm.scale})", style = MaterialTheme.typography.titleSmall)
+                        PxSteps(vm.scale, 10) { vm.updateScale(it) }
+
+                        Text("Frame", style = MaterialTheme.typography.titleSmall)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FrameMode.entries.forEach { f ->
+                                PxChip(vm.frame == f, { vm.sfx(Sfx.CLICK); if (f == FrameMode.CUSTOM && vm.customFrame == null) onPickFrame() else vm.updateFrame(f) },
+                                    label = { Text(f.label) })
+                            }
+                            if (vm.frame == FrameMode.CUSTOM) AssistChip(onClick = onPickFrame, label = { Text("Change…") }, border = chipBorder())
+                            if (vm.frame == FrameMode.MADE) AssistChip(onClick = onEditBorder, label = { Text("Edit border…") }, border = chipBorder(),
+                                leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.Edit, null, Modifier.size(18.dp)) }))
+                        }
+                        LcdOptions(vm)
+                    }
+                    SettingsPage.PRINTING -> {
+                        SettingRow("Printers", "Your Brother label printers and Epson receipt printer, on Wi-Fi or USB") {
+                            OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onPrinters) { Text("Manage…") }
+                        }
+                        Text("Darkness", style = MaterialTheme.typography.titleSmall)
+                        PxSteps(vm.printDarkness, PrintJobs.DARKNESS_STEPS) { vm.updatePrintDarkness(it) }
+                        Text("Thermal printers spread each dot a little. Lower if prints come out too dark.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    SettingsPage.APP -> {
+                        SettingRow("Game Boy look", "Colors the whole app with the palette") { PxSwitch(vm.gbTheme, { vm.toggleGbTheme() }) }
+                        SettingRow("Sound effects", "Little chiptune blips for taps, loading, saving and printing") { PxSwitch(vm.sounds, { vm.toggleSounds() }) }
+                        SettingRow("Look for updates", "Checks GitHub for a new version when you open CamDump") { PxSwitch(auto, { updater.setAutomatic(it) }) }
+                        SettingRow("Version ${updater.installed}", null) {
+                            OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { updater.check() }) { Text("Check now") }
+                        }
+                    }
+                    SettingsPage.CARTRIDGE -> {
+                        Text("These change what's on the camera. CamDump saves a full backup to Download/CamDump first.", style = MaterialTheme.typography.bodySmall)
+                        val danger = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                        OutlinedButton(shape = btnShape(), border = outlineBorder(), colors = danger, enabled = vm.busy == null,
+                            onClick = { onConfirm(ConfirmAction.DeletePhotos) }, modifier = Modifier.fillMaxWidth()) { Text("Delete all photos on camera…") }
+                        OutlinedButton(shape = btnShape(), border = outlineBorder(), colors = danger, enabled = vm.busy == null,
+                            onClick = onWriteSav, modifier = Modifier.fillMaxWidth()) { Text("Write .sav file to camera…") }
+                        OutlinedButton(shape = btnShape(), border = outlineBorder(), colors = danger, enabled = vm.busy == null,
+                            onClick = { onConfirm(ConfirmAction.EraseAll) }, modifier = Modifier.fillMaxWidth()) { Text("Erase all save data…") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Quick look options from the home screen: the Game Boy screen effect, with the preview right above it. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun LookSheet(vm: CamViewModel, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SavedPreview(vm)
+            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 PaletteStrip(vm)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Edit colors:", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
-                    vm.palette.colors.forEachIndexed { slot, c ->
-                        Box(
-                            Modifier.padding(end = 6.dp).size(32.dp).clip(pxShape(6.dp))
-                                .background(Color(0xFF000000 or c.toLong()))
-                                .border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp))
-                                .clickable { onEditColor(slot) },
-                        )
-                    }
-                }
-                Text("Size: ${vm.scale}× (${128 * vm.scale}×${112 * vm.scale})", style = MaterialTheme.typography.titleSmall)
-                PxSteps(vm.scale, 10) { vm.updateScale(it) }
-
-                Text("Frame", style = MaterialTheme.typography.titleSmall)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FrameMode.entries.forEach { f ->
-                        PxChip(vm.frame == f, { vm.sfx(Sfx.CLICK); if (f == FrameMode.CUSTOM && vm.customFrame == null) onPickFrame() else vm.updateFrame(f) },
-                            label = { Text(f.label) })
-                    }
-                    if (vm.frame == FrameMode.CUSTOM) AssistChip(onClick = onPickFrame, label = { Text("Change…") }, border = chipBorder())
-                    if (vm.frame == FrameMode.MADE) AssistChip(onClick = onEditBorder, label = { Text("Edit border…") }, border = chipBorder(),
-                        leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.Edit, null, Modifier.size(18.dp)) }))
-                }
-
                 LcdOptions(vm)
-
-                Section("Printing")
-                SettingRow("Printers", "Your Brother label printers and Epson receipt printer, on Wi-Fi or USB") {
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onPrinters) { Text("Manage…") }
-                }
-                Text("Darkness", style = MaterialTheme.typography.titleSmall)
-                PxSteps(vm.printDarkness, PrintJobs.DARKNESS_STEPS) { vm.updatePrintDarkness(it) }
-
-                Section("App")
-                SettingRow("Game Boy look", "Colors the whole app with the palette") { PxSwitch(vm.gbTheme, { vm.toggleGbTheme() }) }
-                SettingRow("Sound effects", "Little chiptune blips for taps, loading, saving and printing") { PxSwitch(vm.sounds, { vm.toggleSounds() }) }
-                SettingRow("Look for updates", "Checks GitHub for a new version when you open CamDump") { PxSwitch(auto, { updater.setAutomatic(it) }) }
-                SettingRow("Version ${updater.installed}", null) {
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { updater.check() }) { Text("Check now") }
-                }
-
-                Section("Camera cartridge")
-                Text("These change what's on the camera. CamDump saves a full backup to Download/CamDump first.", style = MaterialTheme.typography.bodySmall)
-                val danger = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                OutlinedButton(shape = btnShape(), border = outlineBorder(), colors = danger, enabled = vm.busy == null,
-                    onClick = { onConfirm(ConfirmAction.DeletePhotos) }, modifier = Modifier.fillMaxWidth()) { Text("Delete all photos on camera…") }
-                OutlinedButton(shape = btnShape(), border = outlineBorder(), colors = danger, enabled = vm.busy == null,
-                    onClick = onWriteSav, modifier = Modifier.fillMaxWidth()) { Text("Write .sav file to camera…") }
-                OutlinedButton(shape = btnShape(), border = outlineBorder(), colors = danger, enabled = vm.busy == null,
-                    onClick = { onConfirm(ConfirmAction.EraseAll) }, modifier = Modifier.fillMaxWidth()) { Text("Erase all save data…") }
             }
         }
     }
