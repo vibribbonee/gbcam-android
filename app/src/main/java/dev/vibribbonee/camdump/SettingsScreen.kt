@@ -169,13 +169,21 @@ internal fun SettingsScreen(
                         SettingRow("Game Boy look", "Colors the whole app with the palette") { PxSwitch(vm.gbTheme, { vm.toggleGbTheme() }) }
                         SettingRow("Sound effects", "Little chiptune blips for taps, loading, saving and printing") { PxSwitch(vm.sounds, { vm.toggleSounds() }) }
                         SettingRow("Haptics", "A little buzz with taps, saves, prints and warnings") { PxSwitch(vm.haptics, { vm.toggleHaptics() }) }
+                        Text("Photos appear while reading", style = MaterialTheme.typography.bodyLarge)
+                        Text("Pixels draws them as the data arrives, Tetris stacks their rows, Shuffle unscrambles their tiles, Pop just pops them in.", style = MaterialTheme.typography.bodySmall)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            LoadEffect.entries.forEach { e -> PxChip(vm.loadEffect == e, { vm.pickLoadEffect(e) }, { Text(e.label) }) }
+                        }
                         SettingRow("Look for updates", "Checks GitHub for a new version when you open CamDump") { PxSwitch(auto, { updater.setAutomatic(it) }) }
                         SettingRow("Version ${updater.installed}", null) {
                             OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { updater.check() }) { Text("Check now") }
                         }
                     }
                     SettingsPage.CARTRIDGE -> {
-                        Text("These change what's on the camera. Writing and erasing save a full backup to Download/CamDump first; deleted photos stay viewable until you take new ones.", style = MaterialTheme.typography.bodySmall)
+                        SettingRow("Fast reading", "Reads the camera in about 2 seconds. If the reader drops data it slows down by itself; turn this off if reads still act up") {
+                            PxSwitch(vm.fastReads, { vm.toggleFastReads() })
+                        }
+                        Text("These change what's on the camera. Writing a .sav saves a full backup to Download/CamDump first, and erasing can. Deleted photos stay recoverable until you take new ones.", style = MaterialTheme.typography.bodySmall)
                         val danger = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
                         OutlinedButton(shape = btnShape(), border = outlineBorder(), colors = danger, enabled = vm.busy == null,
                             onClick = { onConfirm(ConfirmAction.DeletePhotos) }, modifier = Modifier.fillMaxWidth()) { Text("Delete all photos on camera…") }

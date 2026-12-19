@@ -1,5 +1,6 @@
 package dev.vibribbonee.camdump
 
+import android.util.Log
 import java.io.IOException
 
 /**
@@ -225,9 +226,9 @@ class GbxCart(private val port: Link) : AutoCloseable {
         readChunks(address.toLong(), length, accessMode = 1) // MODE_ROM_READ
 
     /** Reads [length] bytes from the cartridge RAM window (0xA000 + [address]). */
-    fun readRam(address: Int, length: Int): ByteArray {
+    fun readRam(address: Int, length: Int, onChunk: ((Int) -> Unit)? = null): ByteArray {
         try {
-            return readChunks(0xA000L + address, length, accessMode = 3, csPulse = true) // MODE_RAM_READ
+            return readChunks(0xA000L + address, length, accessMode = 3, csPulse = true, onChunk = onChunk) // MODE_RAM_READ
         } finally {
             setVar(Var.DMG_READ_CS_PULSE, 0)
         }
@@ -237,7 +238,7 @@ class GbxCart(private val port: Link) : AutoCloseable {
      * Reads [length] bytes in [MAX_READ]-byte chunks. Without flow control a chunk can come back short;
      * then the line is cleared, the address set again and that chunk read again, up to [CHUNK_TRIES] times.
      */
-    private fun readChunks(address: Long, length: Int, accessMode: Int, csPulse: Boolean = false): ByteArray {
+    private fun readChunks(address: Long, length: Int, accessMode: Int, csPulse: Boolean = false, onChunk: ((Int) -> Unit)? = null): ByteArray {
         val out = ByteArray(length)
         var pos = 0
         var size = -1
@@ -247,10 +248,11 @@ class GbxCart(private val port: Link) : AutoCloseable {
             setVar(Var.DMG_ACCESS_MODE, accessMode.toLong())
             if (csPulse) setVar(Var.DMG_READ_CS_PULSE, 1)
         }
-        setUp(address, minOf(length, MAX_READ))
+        setUp(address, minOf(length, readSize))
         while (pos < length) {
-            val n = minOf(length - pos, MAX_READ)
+            var n = minOf(length - pos, readSize)
             var tries = 0
+            var bigTries = 0
             while (true) {
                 try {
                     if (n != size) { setVar(Var.TRANSFER_SIZE, n.toLong()); size = n }
@@ -258,6 +260,19 @@ class GbxCart(private val port: Link) : AutoCloseable {
                     System.arraycopy(read(n, CHUNK_TIMEOUT_MS), 0, out, pos, n)
                     break
                 } catch (e: IOException) {
+                    if (n > MAX_READ && ++bigTries < 2) {
+                        // One hiccup at the big size: clear the line and try that chunk once more.
+                        drain(); setUp(address + pos, n)
+                        continue
+                    }
+                    if (n > MAX_READ) {
+                        // Big transfers lost bytes: go back to the safe size until the next full read.
+                        runCatching { Log.w("CamDumpUsb", "Reads of $n bytes lost data (${e.message}); using $MAX_READ for the rest of this read") }
+                        fastReadsFailed = true
+                        n = MAX_READ
+                        drain(); setUp(address + pos, n)
+                        continue
+                    }
                     if (++tries >= CHUNK_TRIES) {
                         throw IOException("Reading at 0x%04X failed ${tries}x: ${e.message}".format(address + pos), e)
                     }
@@ -266,6 +281,7 @@ class GbxCart(private val port: Link) : AutoCloseable {
                 }
             }
             pos += n
+            onChunk?.invoke(pos)
         }
         return out
     }
@@ -331,6 +347,16 @@ class GbxCart(private val port: Link) : AutoCloseable {
 
         // At 1 Mbaud without flow control FlashGBX limits GBxCart RW save transfers to 64-byte reads.
         private const val MAX_READ = 64
+        /**
+         * Reads try bigger transfers (far fewer round trips: a full save in about 2 s instead of 6). Lost bytes show up
+         * as a short read, and then reads drop back to [MAX_READ] until the next full read.
+         */
+        private const val FAST_READ = 512
+        /** Off in settings ("Fast reading"), or forced off for testing with `adb shell setprop log.tag.CamDumpSlowReads DEBUG`. */
+        @Volatile var fastReads = true
+        @Volatile var fastReadsFailed = false
+        private val readSize get() =
+            if (fastReads && !fastReadsFailed && !runCatching { Log.isLoggable("CamDumpSlowReads", Log.DEBUG) }.getOrDefault(false)) FAST_READ else MAX_READ
         private const val MAX_WRITE = 64
         private const val READ_TIMEOUT_MS = 2000
         private const val WRITE_TIMEOUT_MS = 2000

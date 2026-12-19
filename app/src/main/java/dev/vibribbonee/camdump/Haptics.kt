@@ -31,6 +31,9 @@ class Haptics(context: Context) {
 
     private fun effect(s: Sfx): VibrationEffect = when (s) {
         Sfx.CLICK -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
+        Sfx.POP -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+        Sfx.LAND -> VibrationEffect.createOneShot(12, 90)
+        Sfx.SWISH -> VibrationEffect.createWaveform(longArrayOf(0, 40, 40, 40), intArrayOf(0, 20, 0, 35), -1)
         Sfx.OPEN, Sfx.CLOSE, Sfx.DETECTED -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
         // The release after the charge-up: one big hit that rings out.
         Sfx.SHUTTER -> VibrationEffect.createWaveform(longArrayOf(0, 70, 50, 60, 80), intArrayOf(0, 255, 150, 70, 25), -1)

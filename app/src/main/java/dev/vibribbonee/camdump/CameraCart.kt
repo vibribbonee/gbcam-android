@@ -28,22 +28,34 @@ class CameraCart(private val cart: GbxCart) {
         return header.copyOfRange(0x134, 0x144).toString(Charsets.US_ASCII).trimEnd('\u0000', ' ')
     }
 
-    fun readSave(progress: Progress): ByteArray {
+    /** Reads the whole save. [onData] sees the buffer and how many bytes are in after each piece (same buffer: copy it). */
+    fun readSave(progress: Progress, onData: ((ByteArray, Int) -> Unit)? = null): ByteArray {
+        val started = System.nanoTime()
+        // Each full read tries big transfers again; a fallback only lasts for the read it happened in.
+        GbxCart.fastReadsFailed = false
         val out = ByteArray(CameraSave.SAVE_SIZE)
         cart.beginRamAccess()
         try {
             for (bank in 0 until BANKS) {
                 cart.selectRamBank(bank)
+                // 512 bytes per request, the address set again each time. (A whole bank in one request came back
+                // wrong on a real reader: don't rely on the address counting up across a bank.)
                 var pos = 0
                 while (pos < BANK_SIZE) {
                     cart.readRam(pos, CHUNK).copyInto(out, bank * BANK_SIZE + pos)
                     pos += CHUNK
                     progress.update(bank * BANK_SIZE + pos, CameraSave.SAVE_SIZE)
+                    onData?.invoke(out, bank * BANK_SIZE + pos)
                 }
             }
         } finally {
             cart.endRamAccess()
         }
+        // Timing and a checksum, to compare fast and slow reads: adb logcat -s CamDumpUsb
+        val crc = java.util.zip.CRC32().apply { update(out) }.value
+        runCatching { android.util.Log.i("CamDumpUsb", "Read %d bytes in %d ms (fast reads %s), CRC32 %08X".format(
+            out.size, (System.nanoTime() - started) / 1_000_000,
+            if (GbxCart.fastReads && !GbxCart.fastReadsFailed) "on" else "off", crc)) }
         return out
     }
 

@@ -122,7 +122,7 @@ class GbxCartTest {
             assertTrue(cart.firmware!!.cartPowerControl)
             val camera = CameraCart(cart)
             assertEquals("GAMEBOYCAMERA", camera.checkCamera())
-            assertArrayEquals(reader.ram, camera.readSave { _, _ -> })
+            assertArrayEquals(reader.ram, camera.readSave({ _, _ -> }))
         }
     }
 
@@ -140,7 +140,7 @@ class GbxCartTest {
             cart.open()
             val camera = CameraCart(cart)
             camera.checkCamera()
-            assertArrayEquals(reader.ram, camera.readSave { _, _ -> })
+            assertArrayEquals(reader.ram, camera.readSave({ _, _ -> }))
         }
         assertEquals(0, reader.lossyReads)
     }

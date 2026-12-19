@@ -28,6 +28,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import kotlin.math.roundToInt
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.foundation.Canvas
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.layout.boundsInRoot
@@ -198,7 +203,16 @@ fun CamScreen(vm: CamViewModel) {
                 }
             }
 
-            if (save != null) {
+            val live = vm.live
+            if (live != null) {
+                item(span = { GridItemSpan(maxLineSpan) }) {
+                    Column {
+                        Text("Album", style = MaterialTheme.typography.titleLarge)
+                        Text("${live.photos.size} of ${live.count} photos in…", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                items(live.count, key = { "live$it" }) { i -> LiveThumb(i, live.photos[i], vm.palette, vm.loadEffect, vm::loadSound) }
+            } else if (save != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column {
                         val pickedPhotos = save.photos.filter { it.index in picked }
@@ -1008,3 +1022,84 @@ private class Wave(val center: Offset, val start: Long, val strength: Float)
 private const val WAVE_LIFE_NS = 1_100_000_000L
 /** How fast a shockwave crosses the grid, in dp per second. */
 private const val WAVE_SPEED_DP = 2200f
+
+/**
+ * One album slot while the camera is being read: an empty frame until the photo has come off the cart, then the
+ * chosen entrance. Pixels lays the tiles down in the order the data arrived, Tetris drops the tile rows onto a
+ * stack from the bottom up, Shuffle slides scattered tiles home, Pop springs the whole photo in.
+ */
+@Composable
+private fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effect: LoadEffect, sound: (Sfx?, Float) -> Unit) {
+    Box(Modifier.fillMaxWidth().aspectRatio(128f / 112f).clip(pxShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+        if (p != null) {
+            val bmp = remember(p, palette) { PhotoRenderer.render(p, palette).asImageBitmap() }
+            val a = remember(index) { androidx.compose.animation.core.Animatable(0f) }
+            val scatter = remember(index) {
+                val r = java.util.Random(index * 104729L)
+                FloatArray(224 * 3) { if (it % 3 == 2) r.nextFloat() * 0.4f else r.nextFloat() }
+            }
+            LaunchedEffect(index) {
+                var step = -1
+                a.animateTo(1f, androidx.compose.animation.core.tween(LOAD_FX_MS.toInt(), easing = androidx.compose.animation.core.LinearEasing)) {
+                    when (effect) {
+                        // A tick per tile row, climbing as the photo fills in.
+                        LoadEffect.PIXELS -> { val row = (value * 14).toInt(); if (row != step && row < 14) { step = row; sound(null, row / 13f) } }
+                        // A thunk each time a row lands.
+                        LoadEffect.TETRIS -> { val landed = (0 until 14).count { k -> tetrisFall(value, k) >= 1f }; if (landed != step && landed > 0) { step = landed; sound(Sfx.LAND, 0f) } }
+                        LoadEffect.SHUFFLE -> if (step < 0) { step = 0; sound(Sfx.SWISH, 0f) }
+                        LoadEffect.OFF -> {}
+                    }
+                }
+                sound(Sfx.POP, 0f)
+            }
+            Canvas(Modifier.matchParentSize()) {
+                val v = a.value
+                val cw = size.width / 16f; val ch = size.height / 14f
+                fun tile(tx: Int, ty: Int, x: Float, y: Float) {
+                    val x0 = x.roundToInt(); val y0 = y.roundToInt()
+                    drawImage(bmp, IntOffset(tx * 8, ty * 8), IntSize(8, 8), IntOffset(x0, y0),
+                        IntSize((x + cw).roundToInt() - x0, (y + ch).roundToInt() - y0), filterQuality = FilterQuality.None)
+                }
+                when (effect) {
+                    LoadEffect.PIXELS -> {
+                        val shown = (v * 224).toInt().coerceAtMost(224)
+                        for (i in 0 until shown) tile(i % 16, i / 16, i % 16 * cw, i / 16 * ch)
+                        // The newest tiles glow for a moment, and a bright cursor sits where the next one goes.
+                        for (i in maxOf(0, shown - 16) until shown) {
+                            drawRect(Color.White.copy(alpha = 0.5f * (1f - (shown - i) / 16f)), Offset(i % 16 * cw, i / 16 * ch), Size(cw, ch))
+                        }
+                        if (shown < 224) drawRect(Color.White, Offset(shown % 16 * cw, shown / 16 * ch), Size(cw, ch))
+                    }
+                    LoadEffect.TETRIS -> for (k in 0 until 14) {
+                        val f = tetrisFall(v, k)
+                        if (f <= 0f) continue
+                        val row = 13 - k
+                        val y = row * ch - (1f - f * f) * (row * ch + ch)
+                        for (tx in 0 until 16) tile(tx, row, tx * cw, y)
+                    }
+                    LoadEffect.SHUFFLE -> for (i in 0 until 224) {
+                        val q = ((v - scatter[i * 3 + 2]) / 0.6f).coerceIn(0f, 1f)
+                        val e = 1f - (1f - q) * (1f - q) * (1f - q)
+                        val tx = i % 16; val ty = i / 16
+                        tile(tx, ty, (scatter[i * 3] * 15f + (tx - scatter[i * 3] * 15f) * e) * cw, (scatter[i * 3 + 1] * 13f + (ty - scatter[i * 3 + 1] * 13f) * e) * ch)
+                    }
+                    LoadEffect.OFF -> {
+                        val t = (v * 2f).coerceAtMost(1f) - 1f
+                        val s = 1f + 2.70158f * t * t * t + 1.70158f * t * t // spring past full size, then settle
+                        scale(s.coerceAtLeast(0.01f), Offset(size.width / 2, size.height / 2)) {
+                            drawImage(bmp, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.None)
+                        }
+                    }
+                }
+            }
+        }
+        Text("%02d".format(index + 1), color = Color.White, style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.align(Alignment.BottomEnd).background(Color(0x99000000)).padding(horizontal = 4.dp))
+    }
+}
+
+/** How far row [k] (0 = bottom row) has fallen at [v]: rows drop one after another and land, bottom first. */
+private fun tetrisFall(v: Float, k: Int): Float {
+    val fall = 0.22f
+    return ((v - k * (1f - fall) / 13f) / fall).coerceIn(0f, 1f)
+}

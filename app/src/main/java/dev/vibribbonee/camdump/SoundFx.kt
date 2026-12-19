@@ -8,7 +8,7 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /** CamDump's own little chiptune sounds, made from square waves and noise the way the Game Boy's sound chip does. */
-enum class Sfx { CLICK, OPEN, CLOSE, SHUTTER, SAVED, DELETED, STAMP, EXPLODE, HEAVENLY, DETECTED, PRINT, WARNING, ERROR }
+enum class Sfx { POP, LAND, SWISH, CLICK, OPEN, CLOSE, SHUTTER, SAVED, DELETED, STAMP, EXPLODE, HEAVENLY, DETECTED, PRINT, WARNING, ERROR }
 
 private const val CHARGE_STEPS = 24
 
@@ -55,6 +55,12 @@ class SoundFx {
 
     private fun synth(s: Sfx): ShortArray = render(when (s) {
         Sfx.CLICK -> listOf(Tone(28, 1760.0, 1320.0, duty = 0.25, vol = 0.35))
+        // A photo has landed: a quick upward chirp.
+        Sfx.POP -> listOf(Tone(26, 520.0, 1560.0, duty = 0.25, vol = 0.3), Tone(30, 1560.0, 1560.0, duty = 0.5, vol = 0.12))
+        // A row of tiles hitting the stack: a short low thunk.
+        Sfx.LAND -> listOf(Tone(18, 0.0, noise = true, vol = 0.16), Tone(26, 150.0, 90.0, duty = 0.5, vol = 0.22))
+        // Tiles flying around: a soft rising hiss.
+        Sfx.SWISH -> listOf(Tone(140, 0.0, noise = true, vol = 0.10, fade = 0.4))
         // A quick rising arpeggio: the picture pops up.
         Sfx.OPEN -> listOf(
             Tone(35, 659.0, duty = 0.25, vol = 0.28, fade = 0.3),

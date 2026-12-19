@@ -121,25 +121,18 @@ Not yet tested on real hardware: the Game Boy accepting CamDump's album edits, r
 ## Backlog
 
 - **Combine R/G/B:** merge three photos taken through red, green and blue filters into one colour picture (people do this with filter gels on the camera). GBxCAM-Viewer's `rgb_merge.rs` is a reference for the method.
-- **Faster first read:** see below.
+- **Load-in effects** and **fast reads** shipped in 0.2.21 but the effects haven't been watched on the phone yet: ask how they look and sound.
 - README is user-facing; keep it in sync when features change.
 
-## Open question: read speed (explain this to the user before changing it)
+## Read speed: what was tried (settled, v0.2.21)
 
-The first read takes about 6 seconds. The user asked whether it can be faster; **they haven't decided yet. Explain the trade-off below and ask whether they want to try it before you change anything.**
+- Reads use **512-byte transfers** (`FAST_READ` in `GbxCart.kt`), still with the address set again for every 512-byte piece (`CameraCart.readSave`). Writes stay at 64.
+- Measured on the real reader: 64-byte reads 5.3 s, 512-byte reads 4.7–5.3 s, **identical CRC32** of the whole save. The gain is small because the reader itself only pulls about 46 KB/s off the cart; ~3 s is the floor whatever the chunk size. Don't promise "2 s" again.
+- **Reading a whole 8 KB bank in one request (address set only once) returned wrong data** on the real reader (different checksums). Don't do it.
+- Fallback: a chunk with no reply gets one more try at 512, then the rest of that read uses 64. Every full read starts at 512 again. "Fast reading" in Cartridge settings turns it off.
+- Debug knobs: `adb logcat -s CamDumpUsb` shows "Read N bytes in X ms … CRC32" after every full read. `adb shell setprop log.tag.CamDumpSlowReads DEBUG` forces 64-byte reads (set back to INFO after). `setprop log.tag.CamDumpUsb DEBUG` turns on a byte-by-byte trace that slows reads a lot; leave it at INFO normally.
+- Unexplained: once during testing the save's checksum changed between reads without the cart being touched, then stayed stable. CamDump doesn't write during a read. If it happens again, keep copies of the reads and diff them.
 
-**Why it's 6 s.** The save is 128 KB. CamDump asks the reader for it 64 bytes at a time, so a full read is about 2 048 request/response round trips. The bytes themselves are quick: at 1 Mbaud the serial line moves about 100 KB/s, so the data alone is roughly 1.3 s. The rest is per-request overhead: each round trip pays for a USB write, the reader's turnaround and a USB read, about 2–3 ms each, and that repeats 2 048 times.
+## Load-in effects (v0.2.21)
 
-**What "bigger chunks" means.** Ask for more bytes per request (for example 256 or 512 instead of 64), so there are 4–8× fewer round trips. In theory the read could drop to roughly 1.5–2.5 s. The change itself is small: `MAX_READ` in `GbxCart.kt`, plus `CHUNK_TIMEOUT_MS` scaled to the size.
-
-**Why it's 64 today.** FlashGBX, which the protocol comes from, limits this reader to 64-byte save reads at 1 Mbaud because the line has **no flow control**: if the phone doesn't pull bytes off the CH340 fast enough, its small buffer overflows and bytes are silently lost. 64 bytes fit comfortably. Bigger transfers might work fine on one phone and drop bytes on another (Android USB scheduling varies, hubs add latency).
-
-**What can go wrong and how to make it safe.** Missing bytes already show up as a timeout and trigger a retry, so a lost chunk is caught. The worry would be a read that comes back short and gets retried over and over (slower than today) or, worse, a corrupted chunk that isn't caught. A safe version would:
-1. Try the bigger size, and fall back to 64 for the rest of the session at the first timeout.
-2. Keep writes at 64 (writes are verified anyway, and deleting no longer needs big writes).
-3. Optionally check a full read against a second read of the album area, or keep an "it worked" flag per reader so a failing setup never retries big chunks.
-4. Be tested on the real reader, several full reads in a row, comparing the result byte-for-byte with a 64-byte read.
-
-Another option is pipelining: sending the next request before the previous response has fully arrived, which hides the turnaround without bigger buffers. It's more complex and has the same overflow risk.
-
-**Ask the user:** do they want to try bigger chunks with automatic fallback to 64? Tell them plainly that it's a measured experiment, not a sure win, and that it needs a few test reads on their reader.
+While reading, `CameraCart.readSave(progress, onData)` hands the partial buffer to the view model. As soon as the album list is in, the grid shows the right number of empty slots (`CamViewModel.live`), and each photo appears once its slot's picture has arrived, with the effect picked in Settings → App ("Photos appear while reading"): **Pixels** (tiles laid down in data order with a cursor, rising ticks), **Tetris** (rows fall and stack bottom-first, a thunk per row), **Shuffle** (scattered tiles slide home, a swish), **Pop** (springs in). Each photo ends with a POP sound/haptic; with an effect on, the progress charge-up is muted and the effect sounds replace it. The real album replaces the live one `LOAD_FX_MS` after the read ends. Not yet watched on the phone at the time of writing.

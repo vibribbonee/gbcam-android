@@ -16,6 +16,11 @@ import kotlinx.coroutines.withContext
 
 const val EXPLODE_MS = 650L
 const val REVIVE_MS = 1300L
+/** How long one photo's load-in effect takes. */
+const val LOAD_FX_MS = 650L
+
+/** How photos appear while the camera is read. */
+enum class LoadEffect(val label: String) { PIXELS("Pixels"), TETRIS("Tetris"), SHUFFLE("Shuffle"), OFF("Pop") }
 /** The picture part of a photo slot (the thumbnail and info block after it aren't compared). */
 private const val PICTURE_BYTES = 0xE00
 
@@ -79,6 +84,23 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleSounds() { sounds = !sounds; prefs.edit().putBoolean("sounds", sounds).apply(); if (sounds) fx.play(Sfx.SAVED) }
     var haptics by mutableStateOf(prefs.getBoolean("haptics", false)); private set
     private val buzz by lazy { Haptics(ctx) }
+    var loadEffect by mutableStateOf(LoadEffect.entries.getOrElse(prefs.getInt("loadEffect", 0)) { LoadEffect.PIXELS }); private set
+    fun pickLoadEffect(e: LoadEffect) { loadEffect = e; prefs.edit().putInt("loadEffect", e.ordinal).apply(); sfx(Sfx.POP) }
+
+    /** While reading: the album filling up as photos come off the cart (by album index). */
+    class LiveRead(val count: Int) { val photos = androidx.compose.runtime.mutableStateMapOf<Int, CameraSave.Photo>() }
+    var live by mutableStateOf<LiveRead?>(null)
+
+    private var lastLoadSound = 0L
+    /** Sounds of the load-in effects. Ticks and thunks are spaced out so several photos at once don't turn to noise. */
+    fun loadSound(s: Sfx?, level: Float = 0f) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if (s != Sfx.POP) { if (now - lastLoadSound < 40) return; lastLoadSound = now }
+        if (s == null) { if (sounds) fx.charge(0.15f + 0.7f * level); if (haptics) buzz.charge(0.1f + 0.3f * level) } else sfx(s)
+    }
+
+    var fastReads by mutableStateOf(prefs.getBoolean("fastReads", true).also { GbxCart.fastReads = it }); private set
+    fun toggleFastReads() { fastReads = !fastReads; GbxCart.fastReads = fastReads; GbxCart.fastReadsFailed = false; prefs.edit().putBoolean("fastReads", fastReads).apply() }
     fun toggleHaptics() { haptics = !haptics; prefs.edit().putBoolean("haptics", haptics).apply(); if (haptics) buzz.play(Sfx.SAVED) }
     /** Plays the sound and the matching buzz, each if switched on. */
     fun sfx(s: Sfx) { if (sounds) fx.play(s); if (haptics) buzz.play(s) }
@@ -148,12 +170,12 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      * Progress plus a charge-up: pulses (sound and buzz) that start faint and slow and get stronger and closer together
      * as the bar fills, until the release sound when it's done.
      */
-    private fun onProgress(): CameraCart.Progress {
+    private fun onProgress(quiet: Boolean = false): CameraCart.Progress {
         var next = 0f
         return CameraCart.Progress { done, total ->
             val p = done.toFloat() / total
             progress = p
-            if (p >= next && p < 1f) {
+            if (!quiet && p >= next && p < 1f) {
                 if (sounds) fx.charge(p)
                 if (haptics) buzz.charge(p)
                 next = p + 0.07f * (1f - p) + 0.012f
@@ -163,9 +185,33 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     fun readCamera() = runOp("Reading photos…") { cam ->
         cam.checkCamera()
-        val data = cam.readSave(onProgress())
+        // Photos show up as they come off the cart: the album list arrives first, then each slot in turn.
+        var order: List<CameraSave.Photo>? = null
+        var lr: LiveRead? = null
+        val ui = kotlinx.coroutines.CoroutineScope(Dispatchers.Main)
+        val data = try {
+            cam.readSave(onProgress(quiet = loadEffect != LoadEffect.OFF)) { buf, done ->
+                if (order == null && done >= CameraSave.ALBUM_END) {
+                    order = CameraSave(buf.copyOf()).photos.filter { !it.deleted }
+                    val r = LiveRead(order!!.size).also { lr = it }
+                    ui.launch { live = r }
+                }
+                val o = order ?: return@readSave
+                val r = lr!!
+                val ready = o.filter { it.index !in r.photos && CameraSave.slotOffset(it.slot) + PICTURE_BYTES <= done }
+                if (ready.isNotEmpty()) {
+                    val snap = CameraSave(buf.copyOf())
+                    val got = ready.map { w -> snap.photos.first { it.index == w.index } }
+                    ui.launch { got.forEach { r.photos[it.index] = it } }
+                }
+            }
+        } catch (e: Exception) {
+            withContext(Dispatchers.Main) { live = null }; throw e
+        }
         val s = CameraSave(data)
-        save = s
+        // Let the last photos finish their entrance before the real album takes over.
+        if (lr != null) kotlinx.coroutines.delay(LOAD_FX_MS + 150)
+        withContext(Dispatchers.Main) { save = s; live = null }
         saveSource = "Read from cartridge"
         sfx(Sfx.SHUTTER); message = "Read ${s.activeCount} photo${if (s.activeCount == 1) "" else "s"} from the camera."
     }
