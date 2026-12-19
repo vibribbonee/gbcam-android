@@ -104,11 +104,14 @@ object PrintJobs {
         val ink = BooleanArray(ow * oh)
         // LCD-style grid: a white line of one dot between Game Boy pixels, only when a pixel has dots to spare.
         val gridOn = grid && k >= GRID_MIN_DOTS
+        // The grid takes away the last row and column of each pixel (7 of 16 dots at 4 per pixel), so the dots inside
+        // carry that tone: shades keep their darkness instead of the whole print going pale.
+        val gridBoost = if (gridOn) (k * k) / ((k - 1) * (k - 1)) else 1.0
         for (y in 0 until oh) {
             val sy = min(h - 1, (y / k).toInt())
             for (x in 0 until ow) {
                 val sx = min(w - 1, (x / k).toInt())
-                val dark = Math.pow((hi - lum[sy * w + sx]) / range, gamma)
+                val dark = Math.pow((hi - lum[sy * w + sx]) / range, gamma) * gridBoost
                 val t = (matrix[(y % side) * side + x % side] + 0.5) / (side * side)
                 // The grid line is the last dot of each pixel, which also works when pixels are uneven (fill).
                 val edge = gridOn && (((x + 1) / k).toInt() != sx || ((y + 1) / k).toInt() != sy)

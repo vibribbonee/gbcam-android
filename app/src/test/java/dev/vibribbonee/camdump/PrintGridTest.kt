@@ -39,3 +39,14 @@ class PrintFillTest {
         assertEquals(696, fill.w)
     }
 }
+
+class PrintGridToneTest {
+    @Test fun gridKeepsMiddleShadesAboutAsDarkAsWithout() {
+        val gray = IntArray(16 * 16) { if (it == 0) 0xFFFFFF else if (it == 1) 0x000000 else 0x555555 }
+        fun coverage(d: Dots) = d.ink.count { it }.toDouble() / d.ink.size
+        val plain = coverage(PrintJobs.dither(gray, 16, 16, 64, 0))
+        val grid = coverage(PrintJobs.dither(gray, 16, 16, 64, 0, grid = true))
+        // At most 9 of 16 dots can ink under a grid, so dark shades top out there; without the boost this was ~55% of plain.
+        assertTrue("grid $grid vs plain $plain", grid > plain * 0.8)
+    }
+}
