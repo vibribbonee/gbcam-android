@@ -36,10 +36,20 @@ class GbxCartTest {
         override fun open(baud: Int) { assertEquals(1_000_000, baud) }
         override fun close() {}
 
-        override fun read(buffer: ByteArray, timeoutMs: Int): Int {
+        /**
+         * Like a USB bulk read from a CH340 (32-byte packets): it ends at [length] bytes or on a short packet.
+         * If everything waiting is whole packets and [length] asks for more, the read times out and Android
+         * drops what came in, as a real phone does.
+         */
+        override fun read(buffer: ByteArray, length: Int, timeoutMs: Int): Int {
             if (out.isEmpty()) { Thread.sleep(minOf(timeoutMs, 2).toLong()); return 0 }
+            val want = minOf(length, buffer.size)
+            if (out.size < want && out.size % 32 == 0) {
+                repeat(out.size) { out.removeFirst() }
+                Thread.sleep(minOf(timeoutMs, 2).toLong()); return 0
+            }
             var n = 0
-            while (n < buffer.size && out.isNotEmpty()) buffer[n++] = out.removeFirst()
+            while (n < want && out.isNotEmpty()) buffer[n++] = out.removeFirst()
             return n
         }
 

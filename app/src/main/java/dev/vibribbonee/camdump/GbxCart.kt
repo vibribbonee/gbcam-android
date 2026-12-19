@@ -15,8 +15,12 @@ class GbxCart(private val port: Link) : AutoCloseable {
         /** Opens the port at [baud], 8N1. */
         fun open(baud: Int)
         fun write(data: ByteArray, timeoutMs: Int)
-        /** Reads what has arrived into [buffer], waiting up to [timeoutMs]; returns 0 on timeout. */
-        fun read(buffer: ByteArray, timeoutMs: Int): Int
+        /**
+         * Reads up to [length] bytes into [buffer], waiting up to [timeoutMs]; returns 0 on timeout.
+         * Over USB a read only ends early on a short packet, so asking for more than will come loses a reply
+         * that is a whole number of packets (64 bytes = two 32-byte CH340 packets). Callers ask for what they expect.
+         */
+        fun read(buffer: ByteArray, length: Int, timeoutMs: Int): Int
         fun close()
     }
 
@@ -65,7 +69,8 @@ class GbxCart(private val port: Link) : AutoCloseable {
         while (have < count) {
             val left = (deadline - System.currentTimeMillis()).toInt()
             if (left <= 0) throw IOException("Timed out: got $have of $count bytes from the GBxCart RW")
-            val n = port.read(rx, left.coerceAtLeast(1))
+            // Exactly what is still missing (at least one packet), so the USB read ends when it has arrived.
+            val n = port.read(rx, (count - have).coerceIn(PACKET, rx.size), left.coerceAtLeast(1))
             if (n <= 0) continue
             val take = minOf(n, count - have)
             System.arraycopy(rx, 0, out, have, take)
@@ -83,7 +88,7 @@ class GbxCart(private val port: Link) : AutoCloseable {
     /** Discards anything waiting on the line. */
     private fun drain(quietMs: Int = 50) {
         pending.reset()
-        while (port.read(rx, quietMs) > 0) { /* discard */ }
+        while (port.read(rx, PACKET, quietMs) > 0) { /* discard */ }
     }
 
     private fun waitAck() {
@@ -131,8 +136,7 @@ class GbxCart(private val port: Link) : AutoCloseable {
             val nameLen = read1()
             if (nameLen > 0) name = String(read(nameLen), Charsets.UTF_8).replace("\u0000", "").trim()
             powerCtrl = (read1() and 1) == 1
-            // Newer firmware adds a bootloader/serial-number byte here; L16 (as FlashGBX installs it on a
-            // GBxCart RW v1.4a) doesn't send it, so waiting for it was what made every read time out.
+            // Bootloader/serial-number flags. Firmware before this byte existed doesn't send it, so don't insist.
             val boot = readOptional1(OPTIONAL_BYTE_MS)
             if (boot and 2 != 0 && fwVer >= 16) {
                 // Device serial number follows; read and ignore it.
@@ -191,7 +195,7 @@ class GbxCart(private val port: Link) : AutoCloseable {
         var last = -1
         var tries = 10
         while (tries-- > 0) {
-            val n = port.read(rx, 100)
+            val n = port.read(rx, PACKET, 100)
             if (n > 0) { last = rx[n - 1].toInt() and 0xFF; if (last == 1) break }
             else if (last != -1) { write(QUERY_CART_PWR); Thread.sleep(50) }
         }
@@ -334,6 +338,8 @@ class GbxCart(private val port: Link) : AutoCloseable {
         private const val CHUNK_TIMEOUT_MS = 300
         private const val CHUNK_TRIES = 4
         private const val OPTIONAL_BYTE_MS = 100
+        /** CH340 bulk packet size. */
+        private const val PACKET = 32
 
         private const val OFW_FW_VER = 0x56
         private const val OFW_PCB_VER = 0x68
