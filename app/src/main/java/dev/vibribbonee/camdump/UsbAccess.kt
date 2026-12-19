@@ -10,6 +10,7 @@ import android.hardware.usb.UsbManager
 import androidx.core.content.ContextCompat
 import com.hoho.android.usbserial.driver.Ch34xSerialDriver
 import com.hoho.android.usbserial.driver.ProbeTable
+import com.hoho.android.usbserial.driver.UsbSerialPort
 import com.hoho.android.usbserial.driver.UsbSerialProber
 import kotlinx.coroutines.suspendCancellableCoroutine
 import java.io.IOException
@@ -35,11 +36,20 @@ class UsbAccess(private val context: Context) {
         }
         val driver = prober.probeDevice(device) ?: throw IOException("This USB device isn't supported.")
         val connection = usb.openDevice(device) ?: throw IOException("Couldn't open the GBxCart RW.")
-        val cart = GbxCart(driver.ports[0], connection)
+        val port = driver.ports[0]
+        val cart = GbxCart(object : GbxCart.Link {
+            override fun open(baud: Int) {
+                port.open(connection)
+                port.setParameters(baud, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+            }
+            override fun write(data: ByteArray, timeoutMs: Int) = port.write(data, timeoutMs)
+            override fun read(buffer: ByteArray, timeoutMs: Int): Int = port.read(buffer, timeoutMs)
+            override fun close() = port.close()
+        })
         try {
             cart.open()
         } catch (e: Exception) {
-            try { driver.ports[0].close() } catch (_: Exception) {}
+            try { port.close() } catch (_: Exception) {}
             throw e
         }
         return cart

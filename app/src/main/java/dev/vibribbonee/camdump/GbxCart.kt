@@ -1,7 +1,5 @@
 package dev.vibribbonee.camdump
 
-import android.hardware.usb.UsbDeviceConnection
-import com.hoho.android.usbserial.driver.UsbSerialPort
 import java.io.IOException
 
 /**
@@ -10,7 +8,17 @@ import java.io.IOException
  *
  * Only the Game Boy (DMG) cartridge RAM operations a Game Boy Camera needs are here.
  */
-class GbxCart(private val port: UsbSerialPort, private val connection: UsbDeviceConnection) : AutoCloseable {
+class GbxCart(private val port: Link) : AutoCloseable {
+
+    /** The serial line to the reader (a USB serial port in the app, a fake reader in tests). */
+    interface Link {
+        /** Opens the port at [baud], 8N1. */
+        fun open(baud: Int)
+        fun write(data: ByteArray, timeoutMs: Int)
+        /** Reads what has arrived into [buffer], waiting up to [timeoutMs]; returns 0 on timeout. */
+        fun read(buffer: ByteArray, timeoutMs: Int): Int
+        fun close()
+    }
 
     data class Firmware(
         val pcbVersion: Int,
@@ -69,6 +77,9 @@ class GbxCart(private val port: UsbSerialPort, private val connection: UsbDevice
 
     private fun read1(timeoutMs: Int = READ_TIMEOUT_MS): Int = read(1, timeoutMs)[0].toInt() and 0xFF
 
+    /** Reads one byte the firmware may or may not send; 0 if nothing arrives within [timeoutMs]. */
+    private fun readOptional1(timeoutMs: Int): Int = try { read1(timeoutMs) } catch (_: IOException) { 0 }
+
     /** Discards anything waiting on the line. */
     private fun drain(quietMs: Int = 50) {
         pending.reset()
@@ -85,8 +96,7 @@ class GbxCart(private val port: UsbSerialPort, private val connection: UsbDevice
     // ---------- connection ----------
 
     fun open() {
-        port.open(connection)
-        port.setParameters(BAUD, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+        port.open(BAUD)
         // GBxCartSerial.Synchronize(): flush any half-finished command in the firmware.
         write(byteArrayOf(0xFF.toByte(), 0x18, 0xFF.toByte(), 0x18, 0xFF.toByte(), 0x18))
         Thread.sleep(200)
@@ -121,7 +131,9 @@ class GbxCart(private val port: UsbSerialPort, private val connection: UsbDevice
             val nameLen = read1()
             if (nameLen > 0) name = String(read(nameLen), Charsets.UTF_8).replace("\u0000", "").trim()
             powerCtrl = (read1() and 1) == 1
-            val boot = read1()
+            // Newer firmware adds a bootloader/serial-number byte here; L16 (as FlashGBX installs it on a
+            // GBxCart RW v1.4a) doesn't send it, so waiting for it was what made every read time out.
+            val boot = readOptional1(OPTIONAL_BYTE_MS)
             if (boot and 2 != 0 && fwVer >= 16) {
                 // Device serial number follows; read and ignore it.
                 write(GET_DEVICE_SERIAL)
@@ -185,6 +197,10 @@ class GbxCart(private val port: UsbSerialPort, private val connection: UsbDevice
         }
         pending.reset()
         if (last != 1) drain()
+        // FlashGBX then confirms the power state and resets the mapper before the first access.
+        write(QUERY_CART_PWR)
+        readOptional1(READ_TIMEOUT_MS)
+        cmdAck(DMG_MBC_RESET)
     }
 
     fun cartPowerOff() {
@@ -201,35 +217,50 @@ class GbxCart(private val port: UsbSerialPort, private val connection: UsbDevice
         waitAck()
     }
 
-    fun readRom(address: Int, length: Int): ByteArray {
-        setVar(Var.TRANSFER_SIZE, minOf(length, MAX_READ).toLong())
-        setVar(Var.ADDRESS, address.toLong())
-        setVar(Var.DMG_ACCESS_MODE, 1) // MODE_ROM_READ
-        return readChunks(length)
-    }
+    fun readRom(address: Int, length: Int): ByteArray =
+        readChunks(address.toLong(), length, accessMode = 1) // MODE_ROM_READ
 
     /** Reads [length] bytes from the cartridge RAM window (0xA000 + [address]). */
     fun readRam(address: Int, length: Int): ByteArray {
-        setVar(Var.TRANSFER_SIZE, minOf(length, MAX_READ).toLong())
-        setVar(Var.ADDRESS, 0xA000L + address)
-        setVar(Var.DMG_ACCESS_MODE, 3) // MODE_RAM_READ
-        setVar(Var.DMG_READ_CS_PULSE, 1)
         try {
-            return readChunks(length)
+            return readChunks(0xA000L + address, length, accessMode = 3, csPulse = true) // MODE_RAM_READ
         } finally {
             setVar(Var.DMG_READ_CS_PULSE, 0)
         }
     }
 
-    private fun readChunks(length: Int): ByteArray {
+    /**
+     * Reads [length] bytes in [MAX_READ]-byte chunks. Without flow control a chunk can come back short;
+     * then the line is cleared, the address set again and that chunk read again, up to [CHUNK_TRIES] times.
+     */
+    private fun readChunks(address: Long, length: Int, accessMode: Int, csPulse: Boolean = false): ByteArray {
         val out = ByteArray(length)
         var pos = 0
-        var size = minOf(length, MAX_READ)
+        var size = -1
+        fun setUp(at: Long, n: Int) {
+            setVar(Var.TRANSFER_SIZE, n.toLong()); size = n
+            setVar(Var.ADDRESS, at)
+            setVar(Var.DMG_ACCESS_MODE, accessMode.toLong())
+            if (csPulse) setVar(Var.DMG_READ_CS_PULSE, 1)
+        }
+        setUp(address, minOf(length, MAX_READ))
         while (pos < length) {
             val n = minOf(length - pos, MAX_READ)
-            if (n != size) { setVar(Var.TRANSFER_SIZE, n.toLong()); size = n }
-            write(DMG_CART_READ)
-            System.arraycopy(read(n), 0, out, pos, n)
+            var tries = 0
+            while (true) {
+                try {
+                    if (n != size) { setVar(Var.TRANSFER_SIZE, n.toLong()); size = n }
+                    write(DMG_CART_READ)
+                    System.arraycopy(read(n, CHUNK_TIMEOUT_MS), 0, out, pos, n)
+                    break
+                } catch (e: IOException) {
+                    if (++tries >= CHUNK_TRIES) {
+                        throw IOException("Reading at 0x%04X failed ${tries}x: ${e.message}".format(address + pos), e)
+                    }
+                    drain()
+                    setUp(address + pos, n)
+                }
+            }
             pos += n
         }
         return out
@@ -299,6 +330,10 @@ class GbxCart(private val port: UsbSerialPort, private val connection: UsbDevice
         private const val MAX_WRITE = 64
         private const val READ_TIMEOUT_MS = 2000
         private const val WRITE_TIMEOUT_MS = 2000
+        // 64 bytes take under 1 ms at 1 Mbaud; anything still missing after this is lost, not late.
+        private const val CHUNK_TIMEOUT_MS = 300
+        private const val CHUNK_TRIES = 4
+        private const val OPTIONAL_BYTE_MS = 100
 
         private const val OFW_FW_VER = 0x56
         private const val OFW_PCB_VER = 0x68
