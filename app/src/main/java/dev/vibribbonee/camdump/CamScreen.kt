@@ -27,6 +27,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -300,11 +305,12 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, onLongClick: (() -> Uni
 private fun PhotoDialog(vm: CamViewModel, p: CameraSave.Photo, onPrint: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     // The LCD look takes a moment to draw, so the preview is made off the main thread.
-    val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p, vm.palette, vm.frame, vm.customFrame, vm.frameSpec, vm.lcd) {
-        value = withContext(Dispatchers.Default) {
-            PhotoRenderer.export(p, vm.palette, 1, vm.frame, vm.customFrame, vm.flashgbxFrame, vm.frameSpec, vm.lcd).asImageBitmap()
-        }
+    // Drawn at the save size, so zooming in shows exactly what gets saved, dot grid and all.
+    val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p, vm.palette, vm.scale, vm.frame, vm.customFrame, vm.frameSpec, vm.lcd) {
+        value = withContext(Dispatchers.Default) { vm.exportBitmap(p).asImageBitmap() }
     }
+    var zoom by remember(p) { mutableStateOf(1f) }
+    var pan by remember(p) { mutableStateOf(Offset.Zero) }
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
         Card(Modifier.fillMaxWidth(0.94f)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -312,13 +318,40 @@ private fun PhotoDialog(vm: CamViewModel, p: CameraSave.Photo, onPrint: () -> Un
                 val b = bmp
                 if (b == null) Box(Modifier.fillMaxWidth().aspectRatio(160f / 144f), contentAlignment = Alignment.Center) {
                     Box(Modifier.fillMaxWidth(0.6f)) { PxProgress(null) }
-                } else Image(
-                    b, p.title,
-                    modifier = Modifier.fillMaxWidth().aspectRatio(b.width.toFloat() / b.height),
-                    contentScale = ContentScale.FillBounds,
-                    // The LCD look is already drawn at screen resolution; smooth scaling keeps its grid even.
-                    filterQuality = if (vm.lcd.enabled) FilterQuality.Medium else FilterQuality.None,
-                )
+                } else BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(b.width.toFloat() / b.height).clipToBounds()) {
+                    val boxW = constraints.maxWidth.toFloat(); val boxH = constraints.maxHeight.toFloat()
+                    fun clampPan(o: Offset, z: Float) = Offset(
+                        o.x.coerceIn(-boxW * (z - 1) / 2, boxW * (z - 1) / 2),
+                        o.y.coerceIn(-boxH * (z - 1) / 2, boxH * (z - 1) / 2))
+                    Image(
+                        b, "${p.title}. Pinch or double-tap to zoom.",
+                        modifier = Modifier.fillMaxSize()
+                            .pointerInput(p) {
+                                detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 3f; pan = Offset.Zero })
+                            }
+                            .pointerInput(p) {
+                                detectTransformGestures { _, move, gesture, _ ->
+                                    zoom = (zoom * gesture).coerceIn(1f, 8f)
+                                    pan = clampPan(pan + move, zoom)
+                                }
+                            }
+                            .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y },
+                        contentScale = ContentScale.FillBounds,
+                        // Pixel-sharp when zoomed in; smooth when shrunk so the LCD grid stays even.
+                        filterQuality = if (zoom * boxW >= b.width) FilterQuality.None else FilterQuality.Medium,
+                    )
+                }
+                // Quick screen-effect controls: changes show in the picture right away.
+                val l = vm.lcd
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    PxChip(l.enabled, { vm.updateLcd(l.copy(enabled = !l.enabled)) }, { Text("Screen") })
+                    if (l.enabled) {
+                        PxChip(l.shadow > 0, { vm.updateLcd(l.copy(shadow = (l.shadow + 1) % 3)) },
+                            { Text(listOf("No shadow", "Soft shadow", "Strong shadow")[l.shadow]) })
+                        PxChip(l.boldGrid, { vm.updateLcd(l.copy(boldGrid = !l.boldGrid)) }, { Text("Bold grid") })
+                        PxChip(l.grain, { vm.updateLcd(l.copy(grain = !l.grain)) }, { Text("Grain") })
+                    }
+                }
                 if (p.deleted) Text("Marked deleted on the camera; it gets overwritten when you take new pictures.", style = MaterialTheme.typography.bodySmall)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Button(shape = btnShape(), onClick = { vm.savePhoto(p) }) { GbIcon(Icons.Default.Download); Text("Save") }
@@ -502,7 +535,7 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
         detected = r
         r?.media?.let { m -> vm.printers.firstOrNull { it.id == p.id }?.takeIf { it.mediaId != m.id }?.let { vm.savePrinter(it.copy(mediaId = m.id)) } }
     }
-    val preview by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, first, printer?.media, vm.printDarkness, vm.frame, vm.frameSpec, vm.customFrame) {
+    val preview by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, first, printer?.media, vm.printDarkness, vm.printGrid, vm.frame, vm.frameSpec, vm.customFrame) {
         value = if (first == null || printer == null) null else withContext(Dispatchers.Default) { dotsBitmap(vm.printPreview(first, printer.media)) }
     }
     AlertDialog(
@@ -545,6 +578,15 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                     }
                     Text("Darkness", style = MaterialTheme.typography.titleSmall)
                     PxSteps(vm.printDarkness, PrintJobs.DARKNESS_STEPS) { vm.updatePrintDarkness(it) }
+                    val fits = PrintJobs.gridFits(printer.media)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text("Grid", style = MaterialTheme.typography.titleSmall)
+                            Text(if (fits) "Thin white lines between pixels, like the Game Boy screen. Also prints a little lighter."
+                                else "This size is too small for a grid: it would eat the picture.", style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (fits) PxSwitch(vm.printGrid, { vm.updatePrintGrid(it) })
+                    }
                     Text("Prints in black dots like the Game Boy Printer: each shade becomes a dot pattern. Labels print a bit darker than the preview, so go lighter if the middle shades fill in.", style = MaterialTheme.typography.bodySmall)
                 }
             }

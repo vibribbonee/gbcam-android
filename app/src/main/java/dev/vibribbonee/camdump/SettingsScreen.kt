@@ -154,6 +154,9 @@ internal fun SettingsScreen(
                         }
                         Text("Darkness", style = MaterialTheme.typography.titleSmall)
                         PxSteps(vm.printDarkness, PrintJobs.DARKNESS_STEPS) { vm.updatePrintDarkness(it) }
+                        SettingRow("Grid on prints", "Thin white lines between pixels, like the Game Boy screen. Only on wide enough labels; check it in the print preview.") {
+                            PxSwitch(vm.printGrid, { vm.updatePrintGrid(it) })
+                        }
                         Text("Thermal printers spread each dot a little. Lower if prints come out too dark.", style = MaterialTheme.typography.bodySmall)
                     }
                     SettingsPage.APP -> {
@@ -198,7 +201,11 @@ fun LookSheet(vm: CamViewModel, onDismiss: () -> Unit) {
 /** A photo exactly as it would be saved with the current settings, at the top of the settings. */
 @Composable
 private fun SavedPreview(vm: CamViewModel) {
-    val photo = remember(vm.save) { vm.save?.photos?.firstOrNull { !it.deleted && !it.empty } ?: vm.save?.gameFace }
+    // Every photo can be the test picture: the album, then Game Face and Last Seen. Shared by the sheet and the page.
+    val choices = remember(vm.save) { vm.save?.let { s -> s.photos.filter { !it.deleted && !it.empty } + listOfNotNull(s.gameFace, s.lastSeen) } ?: emptyList() }
+    val at = if (choices.isEmpty()) 0 else vm.previewPhoto.mod(choices.size)
+    val photo = choices.getOrNull(at)
+    fun step(d: Int) { vm.sfx(Sfx.CLICK); vm.previewPhoto = at + d }
     val bmp by produceState<ImageBitmap?>(null, photo, vm.palette, vm.scale, vm.frame, vm.frameSpec, vm.customFrame, vm.lcd) {
         value = photo?.let { p -> withContext(Dispatchers.Default) { vm.exportBitmap(p).asImageBitmap() } }
     }
@@ -207,13 +214,20 @@ private fun SavedPreview(vm: CamViewModel) {
         when {
             photo == null -> Text("Read photos from the camera to preview how saved pictures look.", style = MaterialTheme.typography.bodySmall)
             b == null -> Box(Modifier.height(200.dp), contentAlignment = Alignment.Center) { PxProgress(null) }
-            else -> Image(
-                b, "Preview of a saved picture",
-                Modifier.fillMaxWidth().height(220.dp),
-                contentScale = ContentScale.Fit,
-                // Smooth only when shrinking a big save; pixel-sharp when enlarging.
-                filterQuality = FilterQuality.Medium,
-            )
+            else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(shape = btnShape(), onClick = { step(-1) }, enabled = choices.size > 1) { Text("<", style = MaterialTheme.typography.titleLarge) }
+                    Image(
+                        b, "Preview of a saved picture. Tap for the next photo.",
+                        Modifier.weight(1f).height(220.dp).clickable(enabled = choices.size > 1) { step(1) },
+                        contentScale = ContentScale.Fit,
+                        // Smooth only when shrinking a big save; pixel-sharp when enlarging.
+                        filterQuality = FilterQuality.Medium,
+                    )
+                    TextButton(shape = btnShape(), onClick = { step(1) }, enabled = choices.size > 1) { Text(">", style = MaterialTheme.typography.titleLarge) }
+                }
+                Text("${photo?.title} · ${at + 1} of ${choices.size}", style = MaterialTheme.typography.labelSmall)
+            }
         }
     }
 }
