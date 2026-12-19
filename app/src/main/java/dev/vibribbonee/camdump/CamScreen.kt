@@ -75,6 +75,7 @@ fun CamScreen(vm: CamViewModel) {
     val update by updater.status.collectAsState()
     var updateLater by remember { mutableStateOf(false) }
     LaunchedEffect(update.message) { update.message?.let { snackbar.showSnackbar(it, withDismissAction = true) } }
+    LaunchedEffect(update.newer?.version) { if (update.newer != null) vm.sfx(Sfx.DETECTED) }
 
     val openSav = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::openSaveFile) }
     val restoreSav = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -330,6 +331,7 @@ private fun PhotoDialog(vm: CamViewModel, p: CameraSave.Photo, onPrint: () -> Un
                             { Text(listOf("No shadow", "Soft shadow", "Strong shadow")[l.shadow]) })
                         PxChip(l.boldGrid, { vm.updateLcd(l.copy(boldGrid = !l.boldGrid)) }, { Text("Bold grid") })
                         PxChip(l.grain, { vm.updateLcd(l.copy(grain = !l.grain)) }, { Text("Grain") })
+                        PxChip(l.bezel, { vm.updateLcd(l.copy(bezel = !l.bezel)) }, { Text("Edge shade") })
                     }
                 }
                 if (p.deleted) Text("Marked deleted on the camera; it gets overwritten when you take new pictures.", style = MaterialTheme.typography.bodySmall)
@@ -501,6 +503,7 @@ private fun PixelTitle(text: String, palette: Palette) {
 private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onManage: () -> Unit, onDismiss: () -> Unit) {
     var chosen by remember { mutableStateOf(vm.printers.firstOrNull()?.id) }
     var pickSize by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { vm.sfx(Sfx.OPEN) }
     val printer = vm.printers.firstOrNull { it.id == chosen } ?: vm.printers.firstOrNull()
     val first = photos.firstOrNull()
     // Ask the printer what's loaded and select it, so the size is right without picking it by hand.
@@ -514,13 +517,14 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
         val r = vm.detectMedia(p)
         detecting = false
         detected = r
+        if (r?.media != null) vm.sfx(Sfx.DETECTED)
         r?.media?.let { m -> vm.printers.firstOrNull { it.id == p.id }?.takeIf { it.mediaId != m.id }?.let { vm.savePrinter(it.copy(mediaId = m.id)) } }
     }
     val preview by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, first, printer?.media, vm.printDarkness, vm.printGrid, vm.printFill, vm.printSmooth, vm.lcd, vm.frame, vm.frameSpec, vm.customFrame) {
         value = if (first == null || printer == null) null else withContext(Dispatchers.Default) { dotsBitmap(vm.printPreview(first, printer.media)) }
     }
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { vm.sfx(Sfx.CLOSE); onDismiss() },
         title = { Text(if (photos.size == 1) "Print ${photos[0].title}" else "Print ${photos.size} photos") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -558,7 +562,7 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                     }
                     if (pickSize) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         printer.model.media.forEach { m ->
-                            PxChip(m.id == printer.media.id, { vm.savePrinter(printer.copy(mediaId = m.id)); pickSize = false }, { Text(m.label) })
+                            PxChip(m.id == printer.media.id, { vm.sfx(Sfx.CLICK); vm.savePrinter(printer.copy(mediaId = m.id)); pickSize = false }, { Text(m.label) })
                         }
                     }
                     val b = preview
@@ -604,7 +608,7 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
         confirmButton = {
             Button(shape = btnShape(), enabled = printer != null && vm.busy == null, onClick = { printer?.let { vm.print(photos, it) }; onDismiss() }) { Text("Print") }
         },
-        dismissButton = { TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); onDismiss() }) { Text("Cancel") } },
     )
 }
 
@@ -622,12 +626,13 @@ private fun dotsBitmap(d: Dots): androidx.compose.ui.graphics.ImageBitmap {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
+    LaunchedEffect(Unit) { vm.sfx(Sfx.OPEN) }
     DisposableEffect(Unit) { vm.startDiscovery(); onDispose { vm.stopDiscovery() } }
     var manualHost by remember { mutableStateOf("") }
     var manualModel by remember { mutableStateOf(PrinterModel.QL) }
     val focus = LocalFocusManager.current
     AlertDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = { vm.sfx(Sfx.CLOSE); onDismiss() },
         title = { Text("Printers") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -661,7 +666,7 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                                 Text(if (m == null) "Not a printer CamDump knows" else "USB", style = MaterialTheme.typography.bodySmall)
                             }
                             m?.let { model ->
-                                Button(shape = btnShape(), onClick = { vm.savePrinter(SavedPrinter(model, UsbPrinter.key(d), "usb", 0, model.media.first().id)) }) { Text("Add") }
+                                Button(shape = btnShape(), onClick = { vm.addPrinter(SavedPrinter(model, UsbPrinter.key(d), "usb", 0, model.media.first().id)) }) { Text("Add") }
                             }
                         }
                     }
@@ -680,7 +685,7 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                             Text(if (f.model == null) "Not a printer CamDump knows" else f.host, style = MaterialTheme.typography.bodySmall)
                         }
                         f.model?.let { m ->
-                            Button(shape = btnShape(), onClick = { vm.savePrinter(SavedPrinter(m, f.serviceName, f.host, f.port, m.media.first().id)) }) { Text("Add") }
+                            Button(shape = btnShape(), onClick = { vm.addPrinter(SavedPrinter(m, f.serviceName, f.host, f.port, m.media.first().id)) }) { Text("Add") }
                         }
                     }
                 }
@@ -697,12 +702,12 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                 )
                 OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = manualHost.isNotBlank(), onClick = {
                     val (h, port) = manualHost.split(":").let { it[0] to (it.getOrNull(1)?.toIntOrNull() ?: 9100) }
-                    vm.savePrinter(SavedPrinter(manualModel, null, h, port, manualModel.media.first().id)); manualHost = ""
+                    vm.addPrinter(SavedPrinter(manualModel, null, h, port, manualModel.media.first().id)); manualHost = ""
                 }) { Text("Add printer") }
                 Text("Printers found on the Wi-Fi are remembered by name, so they keep working when their IP address changes.", style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = { Button(shape = btnShape(), onClick = onDismiss) { Text("Done") } },
+        confirmButton = { Button(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); onDismiss() }) { Text("Done") } },
     )
 }
 

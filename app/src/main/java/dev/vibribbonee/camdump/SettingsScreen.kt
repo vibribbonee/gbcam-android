@@ -168,6 +168,7 @@ internal fun SettingsScreen(
                     SettingsPage.APP -> {
                         SettingRow("Game Boy look", "Colors the whole app with the palette") { PxSwitch(vm.gbTheme, { vm.toggleGbTheme() }) }
                         SettingRow("Sound effects", "Little chiptune blips for taps, loading, saving and printing") { PxSwitch(vm.sounds, { vm.toggleSounds() }) }
+                        SettingRow("Haptics", "A little buzz with taps, saves, prints and warnings") { PxSwitch(vm.haptics, { vm.toggleHaptics() }) }
                         SettingRow("Look for updates", "Checks GitHub for a new version when you open CamDump") { PxSwitch(auto, { updater.setAutomatic(it) }) }
                         SettingRow("Version ${updater.installed}", null) {
                             OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { updater.check() }) { Text("Check now") }

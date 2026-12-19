@@ -72,7 +72,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var sounds by mutableStateOf(prefs.getBoolean("sounds", false)); private set
     private val fx = SoundFx()
     fun toggleSounds() { sounds = !sounds; prefs.edit().putBoolean("sounds", sounds).apply(); if (sounds) fx.play(Sfx.SAVED) }
-    fun sfx(s: Sfx) { if (sounds) fx.play(s) }
+    var haptics by mutableStateOf(prefs.getBoolean("haptics", false)); private set
+    private val buzz by lazy { Haptics(ctx) }
+    fun toggleHaptics() { haptics = !haptics; prefs.edit().putBoolean("haptics", haptics).apply(); if (haptics) buzz.play(Sfx.SAVED) }
+    /** Plays the sound and the matching buzz, each if switched on. */
+    fun sfx(s: Sfx) { if (sounds) fx.play(s); if (haptics) buzz.play(s) }
     override fun onCleared() { fx.release() }
 
     /** Photos "Save all" / "Share all" act on. */
@@ -81,7 +85,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Renders every photo for the share sheet; returns content URIs, or null if there was nothing to share. */
     suspend fun shareAllUris(): ArrayList<Uri>? {
         val list = bulkPhotos()
-        if (list.isEmpty()) { message = "There are no photos to share."; return null }
+        if (list.isEmpty()) { sfx(Sfx.ERROR); message = "There are no photos to share."; return null }
         busy = "Preparing photos…"
         try {
             val files = withContext(Dispatchers.IO) { Storage.shareFiles(ctx, list.map { it.fileStem to exportBitmap(it) }) }
@@ -240,7 +244,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun saveAll() = viewModelScope.launch {
         val s = save ?: return@launch
         val list = bulkPhotos()
-        if (list.isEmpty()) { message = "There are no photos to save."; return@launch }
+        if (list.isEmpty()) { sfx(Sfx.ERROR); message = "There are no photos to save."; return@launch }
         busy = "Saving photos…"
         try {
             val folder = Storage.stamp()
@@ -266,7 +270,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun savePrinter(p: SavedPrinter) = storePrinters(printers.filter { it.id != p.id } + p)
-    fun removePrinter(p: SavedPrinter) = storePrinters(printers.filter { it.id != p.id })
+    fun removePrinter(p: SavedPrinter) { sfx(Sfx.DELETED); storePrinters(printers.filter { it.id != p.id }) }
+    /** Adding a printer by hand (not the quiet updates when it moves or its roll is detected). */
+    fun addPrinter(p: SavedPrinter) { sfx(Sfx.SAVED); savePrinter(p) }
 
     fun startDiscovery() {
         if (discoverJob?.isActive == true) return
@@ -371,6 +377,6 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     fun printAll(printer: SavedPrinter) {
         val list = bulkPhotos()
-        if (list.isEmpty()) message = "There are no photos to print." else print(list, printer)
+        if (list.isEmpty()) { sfx(Sfx.ERROR); message = "There are no photos to print." } else print(list, printer)
     }
 }
