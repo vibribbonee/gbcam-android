@@ -1,6 +1,7 @@
 package dev.vibribbonee.camdump
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -57,6 +58,7 @@ fun CamScreen(vm: CamViewModel) {
     var editBorder by remember { mutableStateOf(false) }
     var printing by remember { mutableStateOf<List<CameraSave.Photo>?>(null) }
     var managePrinters by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val updater = remember { Updater.get(context) }
@@ -74,7 +76,14 @@ fun CamScreen(vm: CamViewModel) {
         vm.message?.let { snackbar.showSnackbar(it, withDismissAction = true); vm.message = null }
     }
 
-    Scaffold(
+    if (settings) {
+        BackHandler { settings = false }
+        SettingsScreen(
+            vm, onBack = { settings = false },
+            onEditColor = { editColor = it }, onPickFrame = { pickFrame.launch("image/*") }, onEditBorder = { editBorder = true },
+            onPrinters = { managePrinters = true }, onConfirm = { confirm = it }, onWriteSav = { restoreSav.launch(arrayOf("*/*")) },
+        )
+    } else Scaffold(
         topBar = {
             TopAppBar(
                 title = { if (vm.gbTheme) PixelTitle("CamDump", vm.palette) else Text("CamDump") },
@@ -83,7 +92,10 @@ fun CamScreen(vm: CamViewModel) {
                     else TopAppBarDefaults.topAppBarColors(),
                 actions = {
                     if (LocalGbLook.current) TextButton(shape = btnShape(), onClick = { menu = true }) { Text("MENU", color = MaterialTheme.colorScheme.onPrimary) }
-                    else IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
+                    else {
+                        IconButton(onClick = { settings = true }) { Icon(Icons.Default.Settings, "Settings") }
+                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
+                    }
                     DropdownMenu(menu, { menu = false }) {
                         DropdownMenuItem({ Text("Open .sav file…") }, { menu = false; openSav.launch(arrayOf("*/*")) },
                             leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.FolderOpen, null) }))
@@ -91,17 +103,9 @@ fun CamScreen(vm: CamViewModel) {
                             leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.SaveAlt, null) }))
                         DropdownMenuItem({ Text("Print all photos…") }, { menu = false; printing = vm.bulkPhotos() }, enabled = vm.save != null,
                             leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.Print, null) }))
-                        DropdownMenuItem({ Text("Printers…") }, { menu = false; managePrinters = true },
-                            leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.Settings, null) }))
-                        DropdownMenuItem({ Text("Check for updates (v${updater.installed})") }, { menu = false; updater.check() },
-                            leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.SystemUpdate, null) }))
                         HorizontalDivider()
-                        DropdownMenuItem({ Text("Delete all photos on camera…") }, { menu = false; confirm = ConfirmAction.DeletePhotos },
-                            leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.DeleteSweep, null) }))
-                        DropdownMenuItem({ Text("Erase all save data…") }, { menu = false; confirm = ConfirmAction.EraseAll },
-                            leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.DeleteForever, null) }))
-                        DropdownMenuItem({ Text("Write .sav to camera…") }, { menu = false; restoreSav.launch(arrayOf("*/*")) },
-                            leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.Upload, null) }))
+                        DropdownMenuItem({ Text("Settings") }, { menu = false; settings = true },
+                            leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.Settings, null) }))
                     }
                 },
             )
@@ -121,15 +125,13 @@ fun CamScreen(vm: CamViewModel) {
                 item(span = { GridItemSpan(maxLineSpan) }) { UpdateCard(r, update.progress, onUpdate = updater::install, onLater = { updateLater = true }) }
             }
             item(span = { GridItemSpan(maxLineSpan) }) { ReaderCard(vm) }
-            item(span = { GridItemSpan(maxLineSpan) }) { OptionsCard(vm, onEditColor = { editColor = it }, onPickFrame = { pickFrame.launch("image/*") }, onEditBorder = { editBorder = true }) }
+            item(span = { GridItemSpan(maxLineSpan) }) { PaletteStrip(vm) }
 
             if (save != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Album", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
-                            Text("${save.activeCount}/30 · ${vm.saveSource}", style = MaterialTheme.typography.bodySmall)
-                        }
+                        Text("Album", style = MaterialTheme.typography.titleLarge)
+                        Text("${save.activeCount} of 30 photos · ${vm.saveSource}", style = MaterialTheme.typography.bodySmall)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             PxCheckbox(vm.showDeleted, { vm.toggleShowDeleted() })
                             Text("Show deleted photos", Modifier.clickable { vm.toggleShowDeleted() })
@@ -199,7 +201,7 @@ fun CamScreen(vm: CamViewModel) {
     }
 }
 
-private sealed class ConfirmAction(val title: String, val text: String, val button: String) {
+internal sealed class ConfirmAction(val title: String, val text: String, val button: String) {
     data object DeletePhotos : ConfirmAction(
         "Delete all photos?",
         "All 30 photo slots on the camera are marked free, so you can take new pictures. Your Game Face and settings stay.\n\nCamDump saves a full backup to Download/CamDump first.",
@@ -248,119 +250,6 @@ private fun ReaderCard(vm: CamViewModel) {
                 }
             }
         }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun OptionsCard(vm: CamViewModel, onEditColor: (Int) -> Unit, onPickFrame: () -> Unit, onEditBorder: () -> Unit) {
-    val context = LocalContext.current
-    OutlinedCard(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Color palette", style = MaterialTheme.typography.titleSmall)
-            Text("${vm.palettes.size} palettes, swipe for more", style = MaterialTheme.typography.bodySmall)
-            // Two rows that scroll sideways together.
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              vm.palettes.withIndex().chunked(2).forEach { pair ->
-               Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                pair.forEach { (i, pal) ->
-                    val sel = i == vm.paletteIndex
-                    Column(
-                        Modifier
-                            .clip(pxShape(10.dp))
-                            .border(if (sel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), pxShape(10.dp))
-                            .clickable { vm.sfx(Sfx.CLICK); vm.selectPalette(i) }
-                            .padding(8.dp)
-                            .width(92.dp),
-                    ) {
-                        // Outlined so a swatch the same colour as the background still shows.
-                        Row(Modifier.fillMaxWidth().height(22.dp).clip(pxShape(4.dp)).border(1.dp, MaterialTheme.colorScheme.outline, pxShape(4.dp))) {
-                            pal.colors.forEach { c -> Box(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF000000 or c.toLong()))) }
-                        }
-                        Text(if (LocalGbLook.current) pal.short else pal.name, style = MaterialTheme.typography.labelSmall, maxLines = 2, minLines = 2, modifier = Modifier.padding(top = 4.dp))
-                    }
-                }
-               }
-              }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Edit colors:", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
-                vm.palette.colors.forEachIndexed { slot, c ->
-                    Box(
-                        Modifier.padding(end = 6.dp).size(32.dp).clip(pxShape(6.dp))
-                            .background(Color(0xFF000000 or c.toLong()))
-                            .border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp))
-                            .clickable { onEditColor(slot) },
-                    )
-                }
-            }
-
-            Text("Saved picture scaling: ${vm.scale}× (${128 * vm.scale}×${112 * vm.scale})", style = MaterialTheme.typography.titleSmall)
-            PxSteps(vm.scale, 10) { vm.updateScale(it) }
-
-            LcdOptions(vm)
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Game Boy look", style = MaterialTheme.typography.titleSmall)
-                    Text("Colors the whole app with this palette", style = MaterialTheme.typography.bodySmall)
-                }
-                PxSwitch(vm.gbTheme, { vm.toggleGbTheme() })
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Sound effects", style = MaterialTheme.typography.titleSmall)
-                    Text("Little chiptune blips for taps, loading, saving and printing", style = MaterialTheme.typography.bodySmall)
-                }
-                PxSwitch(vm.sounds, { vm.toggleSounds() })
-            }
-
-            val updater = remember { Updater.get(context) }
-            val auto by updater.automatic.collectAsState()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Look for updates", style = MaterialTheme.typography.titleSmall)
-                    Text("Checks GitHub for a new version when you open CamDump", style = MaterialTheme.typography.bodySmall)
-                }
-                PxSwitch(auto, { updater.setAutomatic(it) })
-            }
-
-            Text("Frame", style = MaterialTheme.typography.titleSmall)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FrameMode.entries.forEach { f ->
-                    PxChip(vm.frame == f, { vm.sfx(Sfx.CLICK); if (f == FrameMode.CUSTOM && vm.customFrame == null) onPickFrame() else vm.updateFrame(f) },
-                        label = { Text(f.label) },
-                    )
-                }
-                if (vm.frame == FrameMode.CUSTOM) AssistChip(onClick = onPickFrame, label = { Text("Change…") }, border = if (LocalGbLook.current) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else AssistChipDefaults.assistChipBorder(true))
-                if (vm.frame == FrameMode.MADE) AssistChip(onClick = onEditBorder, label = { Text("Edit border…") }, border = if (LocalGbLook.current) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else AssistChipDefaults.assistChipBorder(true),
-                    leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.Edit, null, Modifier.size(18.dp)) }))
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun LcdOptions(vm: CamViewModel) {
-    val l = vm.lcd
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Game Boy screen", style = MaterialTheme.typography.titleSmall)
-            Text("Saved pictures look like the original Game Boy's screen: dot grid, shadow, grain", style = MaterialTheme.typography.bodySmall)
-        }
-        PxSwitch(l.enabled, { vm.updateLcd(l.copy(enabled = it)) })
-    }
-    if (!l.enabled) return
-    if (vm.scale < LcdSpec.MIN_SCALE) Text("Saves at ${LcdSpec.MIN_SCALE}× or more so the dot grid shows.", style = MaterialTheme.typography.bodySmall)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        listOf("No shadow", "Soft shadow", "Strong shadow").forEachIndexed { i, name ->
-            PxChip(l.shadow == i, { vm.updateLcd(l.copy(shadow = i)) }, { Text(name) })
-        }
-        PxChip(l.boldGrid, { vm.updateLcd(l.copy(boldGrid = !l.boldGrid)) }, { Text("Bold grid") })
-        PxChip(l.grain, { vm.updateLcd(l.copy(grain = !l.grain)) }, { Text("Grain") })
-        PxChip(l.bezel, { vm.updateLcd(l.copy(bezel = !l.bezel)) }, { Text("Edge shade") })
     }
 }
 
