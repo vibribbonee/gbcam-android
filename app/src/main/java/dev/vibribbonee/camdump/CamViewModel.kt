@@ -28,7 +28,12 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var readerLabel by mutableStateOf<String?>(null); private set
     var readerPresent by mutableStateOf(false); private set
 
-    var paletteIndex by mutableStateOf(prefs.getInt("palette", Palettes.DEFAULT_INDEX)); private set
+    // Remembered by name, so adding palettes never changes which one is picked. Before 0.2.0 it was a list
+    // position, with the custom palette right after the six built-in ones.
+    private var paletteName by mutableStateOf(prefs.getString("paletteName", null) ?: prefs.getInt("palette", Palettes.DEFAULT_INDEX).let {
+        if (it == 6) Palettes.defaultCustom.name else Palettes.builtIn.getOrElse(it) { Palettes.builtIn[Palettes.DEFAULT_INDEX] }.name
+    })
+    val paletteIndex: Int get() = palettes.indexOfFirst { it.name == paletteName }.takeIf { it >= 0 } ?: Palettes.DEFAULT_INDEX
     var customPalette by mutableStateOf(loadCustom()); private set
     var scale by mutableStateOf(prefs.getInt("scale", 4)); private set
     var frame by mutableStateOf(runCatching { FrameMode.valueOf(prefs.getString("frame", "NONE")!!.replace("PLAIN", "MADE")) }.getOrDefault(FrameMode.NONE)); private set
@@ -53,7 +58,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshReader() { readerPresent = usb.findDevice() != null }
 
     // ----- settings -----
-    fun selectPalette(i: Int) { paletteIndex = i; prefs.edit().putInt("palette", i).apply() }
+    fun selectPalette(i: Int) { paletteName = palettes[i].name; prefs.edit().putString("paletteName", paletteName).apply() }
     fun setCustomColor(slot: Int, rgb: Int) {
         customPalette = customPalette.copy(colors = customPalette.colors.toMutableList().also { it[slot] = rgb })
         prefs.edit().putString("custom", customPalette.colors.joinToString(",")).apply()

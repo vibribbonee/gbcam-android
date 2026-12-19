@@ -58,6 +58,10 @@ fun CamScreen(vm: CamViewModel) {
     var managePrinters by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val updater = remember { Updater.get(context) }
+    val update by updater.status.collectAsState()
+    var updateLater by remember { mutableStateOf(false) }
+    LaunchedEffect(update.message) { update.message?.let { snackbar.showSnackbar(it, withDismissAction = true) } }
 
     val openSav = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::openSaveFile) }
     val restoreSav = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -88,6 +92,8 @@ fun CamScreen(vm: CamViewModel) {
                             leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.Print, null) }))
                         DropdownMenuItem({ Text("Printers…") }, { menu = false; managePrinters = true },
                             leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.Settings, null) }))
+                        DropdownMenuItem({ Text("Check for updates (v${updater.installed})") }, { menu = false; updater.check() },
+                            leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.SystemUpdate, null) }))
                         HorizontalDivider()
                         DropdownMenuItem({ Text("Delete all photos on camera…") }, { menu = false; confirm = ConfirmAction.DeletePhotos },
                             leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.DeleteSweep, null) }))
@@ -110,6 +116,9 @@ fun CamScreen(vm: CamViewModel) {
             verticalArrangement = Arrangement.spacedBy(8.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
+            update.newer?.takeIf { !updateLater }?.let { r ->
+                item(span = { GridItemSpan(maxLineSpan) }) { UpdateCard(r, update.progress, onUpdate = updater::install, onLater = { updateLater = true }) }
+            }
             item(span = { GridItemSpan(maxLineSpan) }) { ReaderCard(vm) }
             item(span = { GridItemSpan(maxLineSpan) }) { OptionsCard(vm, onEditColor = { editColor = it }, onPickFrame = { pickFrame.launch("image/*") }, onEditBorder = { editBorder = true }) }
 
@@ -233,11 +242,16 @@ private fun ReaderCard(vm: CamViewModel) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun OptionsCard(vm: CamViewModel, onEditColor: (Int) -> Unit, onPickFrame: () -> Unit, onEditBorder: () -> Unit) {
+    val context = LocalContext.current
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Color palette", style = MaterialTheme.typography.titleSmall)
+            Text("${vm.palettes.size} palettes, swipe for more", style = MaterialTheme.typography.bodySmall)
+            // Two rows that scroll sideways together.
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                vm.palettes.forEachIndexed { i, pal ->
+              vm.palettes.withIndex().chunked(2).forEach { pair ->
+               Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEach { (i, pal) ->
                     val sel = i == vm.paletteIndex
                     Column(
                         Modifier
@@ -251,9 +265,11 @@ private fun OptionsCard(vm: CamViewModel, onEditColor: (Int) -> Unit, onPickFram
                         Row(Modifier.fillMaxWidth().height(22.dp).clip(pxShape(4.dp)).border(1.dp, MaterialTheme.colorScheme.outline, pxShape(4.dp))) {
                             pal.colors.forEach { c -> Box(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF000000 or c.toLong()))) }
                         }
-                        Text(if (LocalGbLook.current) pal.short else pal.name, style = MaterialTheme.typography.labelSmall, maxLines = 2, modifier = Modifier.padding(top = 4.dp))
+                        Text(if (LocalGbLook.current) pal.short else pal.name, style = MaterialTheme.typography.labelSmall, maxLines = 2, minLines = 2, modifier = Modifier.padding(top = 4.dp))
                     }
                 }
+               }
+              }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Edit colors:", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
@@ -286,6 +302,16 @@ private fun OptionsCard(vm: CamViewModel, onEditColor: (Int) -> Unit, onPickFram
                     Text("Little chiptune blips for taps, loading, saving and printing", style = MaterialTheme.typography.bodySmall)
                 }
                 PxSwitch(vm.sounds, { vm.toggleSounds() })
+            }
+
+            val updater = remember { Updater.get(context) }
+            val auto by updater.automatic.collectAsState()
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Look for updates", style = MaterialTheme.typography.titleSmall)
+                    Text("Checks GitHub for a new version when you open CamDump", style = MaterialTheme.typography.bodySmall)
+                }
+                PxSwitch(auto, { updater.setAutomatic(it) })
             }
 
             Text("Frame", style = MaterialTheme.typography.titleSmall)
@@ -684,4 +710,20 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
         },
         confirmButton = { Button(shape = btnShape(), onClick = onDismiss) { Text("Done") } },
     )
+}
+
+
+@Composable
+private fun UpdateCard(r: Release, progress: Float?, onUpdate: () -> Unit, onLater: () -> Unit) {
+    AppCard(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("New version ${r.version}", style = MaterialTheme.typography.titleMedium)
+            if (r.notes.isNotBlank()) Text(r.notes, style = MaterialTheme.typography.bodySmall, maxLines = 6, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            if (progress != null) PxProgress(progress)
+            else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(shape = btnShape(), onClick = onUpdate) { GbIcon(Icons.Default.SystemUpdate); Text("Update") }
+                TextButton(shape = btnShape(), onClick = onLater) { Text("Later") }
+            }
+        }
+    }
 }

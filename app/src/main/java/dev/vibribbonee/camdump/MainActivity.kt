@@ -59,6 +59,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vm.refreshReader()
+        Updater.get(this).opened()
     }
 
     override fun onNewIntent(intent: Intent) {

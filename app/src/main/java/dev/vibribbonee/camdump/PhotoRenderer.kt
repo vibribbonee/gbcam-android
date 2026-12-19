@@ -18,6 +18,23 @@ object Palettes {
         Palette("Game Boy Color (JPN)", listOf(0xF0F0F0, 0xDAC46A, 0x705834, 0x1E1E1E), "GBC JP"),
         Palette("Game Boy Color (USA Gold)", listOf(0xF0F0F0, 0xDCA0A0, 0x884E4E, 0x1E1E1E), "GBC Gold"),
         Palette("Game Boy Color (USA/EUR)", listOf(0xF0F0F0, 0x86C864, 0x3A6084, 0x1E1E1E), "GBC US"),
+        // Other Game Boy screens.
+        Palette("Game Boy Pocket", listOf(0xC4CFA1, 0x8B956D, 0x4D533C, 0x1F1F1F), "Pocket"),
+        Palette("Game Boy Light (backlight)", listOf(0x00B581, 0x009A71, 0x00694A, 0x004F3B), "Light"),
+        // More of the palettes a Game Boy Color picks for original games (button combo at start-up).
+        Palette("Game Boy Color: blue", listOf(0xFFFFFF, 0x63A5FF, 0x0000FF, 0x000000), "GBC Blue"),
+        Palette("Game Boy Color: dark blue", listOf(0xFFFFFF, 0x8C8CDE, 0x52528C, 0x000000), "GBC Navy"),
+        Palette("Game Boy Color: sepia", listOf(0xFFE6C5, 0xCE9C84, 0x846B29, 0x5A3108), "Sepia"),
+        Palette("Game Boy Color: yellow", listOf(0xFFFFFF, 0xFFFF00, 0x7B4A00, 0x000000), "GBC Yellow"),
+        Palette("Game Boy Color: inverted", listOf(0x000000, 0x008484, 0xFFDE00, 0xFFFFFF), "Inverted"),
+        // Palettes by pixel artists, as published on Lospec.
+        Palette("Kirokaze Gameboy (Kirokaze)", listOf(0xE2F3E4, 0x94E344, 0x46878F, 0x332C50), "Kirokaze"),
+        Palette("Ice Cream GB (Kerrie Lake)", listOf(0xFFF6D3, 0xF9A875, 0xEB6B6F, 0x7C3F58), "Ice Cream"),
+        Palette("Mist GB (Kerrie Lake)", listOf(0xC4F0C2, 0x5AB9A8, 0x1E606E, 0x2D1B00), "Mist"),
+        Palette("Rustic GB (Kerrie Lake)", listOf(0xEDB4A1, 0xA96868, 0x764462, 0x2C2137), "Rustic"),
+        Palette("2-bit Demichrome (Space Sandwich)", listOf(0xE9EFEC, 0xA0A08B, 0x555568, 0x211E20), "Demichrome"),
+        Palette("AYY4 (Polyducks)", listOf(0xF1F2DA, 0xFFCE96, 0xFF7777, 0x00303B), "AYY4"),
+        Palette("Nostalgia (WildLeoKnight)", listOf(0xD0D058, 0xA0A840, 0x708028, 0x405010), "Nostalgia"),
     )
     val defaultCustom = Palette("Custom", listOf(0xF0F0F0, 0x85B2F5, 0x514AB3, 0x1E1E1E))
     const val DEFAULT_INDEX = 3
