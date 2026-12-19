@@ -70,7 +70,7 @@ private enum class SettingsPage(val title: String, val summary: String) {
 @Composable
 internal fun SettingsScreen(
     vm: CamViewModel,
-    onBack: () -> Unit,
+    onMenu: () -> Unit,
     onEditColor: (Int) -> Unit,
     onPickFrame: () -> Unit,
     onEditBorder: () -> Unit,
@@ -87,7 +87,12 @@ internal fun SettingsScreen(
         topBar = {
             TopAppBar(
                 title = { Text(page?.title ?: "Settings") },
-                navigationIcon = { IconButton(onClick = { if (page != null) page = null else onBack() }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                // The main page has the menu like every other page; a back arrow only inside a settings page.
+                navigationIcon = {
+                    if (page != null) IconButton(onClick = { page = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                    else if (!LocalGbLook.current) NavButton(vm, onMenu)
+                },
+                actions = { if (page == null && LocalGbLook.current) NavButton(vm, onMenu) },
                 colors = gbBarColors(vm.gbTheme),
             )
         },

@@ -142,10 +142,10 @@ private fun Viewfinder(vm: CamViewModel) {
     ) {
         if (frame != null) {
             val bmp = remember(frame, vm.palette) {
-                PhotoRenderer.render(CameraSave.Photo(99, -1, GbPicture.W, GbPicture.H, frame, deleted = false, empty = false), vm.palette).asImageBitmap()
+                evenPixels(PhotoRenderer.render(CameraSave.Photo(99, -1, GbPicture.W, GbPicture.H, frame, deleted = false, empty = false), vm.palette)).asImageBitmap()
             }
             Image(bmp, "What the camera sees", Modifier.fillMaxSize().graphicsLayer { alpha = if (vm.liveRunning) 1f else 0.5f },
-                contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.None)
+                contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.Low)
         }
         if (!vm.liveRunning) Text(
             when {

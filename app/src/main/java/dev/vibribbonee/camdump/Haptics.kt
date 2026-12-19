@@ -18,6 +18,12 @@ class Haptics(context: Context) {
         runCatching { v.vibrate(effect(s)) }
     }
 
+    /** A firm knock: the menu's page hitting its stop when it slides open or lands back. */
+    fun hit() {
+        val v = vibrator ?: return
+        runCatching { v.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)) }
+    }
+
     /** One pulse of the charge-up: faint at the start of a load, strong near the end. */
     fun charge(level: Float) {
         val v = vibrator ?: return

@@ -5,6 +5,14 @@ import kotlin.math.roundToInt
 import android.graphics.Canvas
 
 /** Four colors, lightest first, as 0xRRGGBB. */
+/**
+ * A photo blown up [k] times with hard edges. Drawn at its on-screen size with smoothing (FilterQuality.Low), every
+ * photo pixel then comes out the same width: plain nearest-neighbour at an uneven scale makes some pixels a screen
+ * pixel wider than others. Only the outermost screen pixel of each photo pixel is blended.
+ */
+fun evenPixels(b: android.graphics.Bitmap, k: Int = 3): android.graphics.Bitmap =
+    android.graphics.Bitmap.createScaledBitmap(b, b.width * k, b.height * k, false)
+
 data class Palette(val name: String, val colors: List<Int>, val short: String = name) {
     init { require(colors.size == 4) }
     fun argb(i: Int): Int = 0xFF000000.toInt() or colors[i]

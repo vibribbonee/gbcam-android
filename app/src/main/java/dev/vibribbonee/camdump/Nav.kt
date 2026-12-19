@@ -128,24 +128,31 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
         if (open) {
             vm.sfx(Sfx.SWISH)
             var landed = false
-            // Overshoots, bounces back off the menu's edge with a thunk, and settles.
+            // Overshoots, bounces back off the menu's edge with a thunk and a knock, and settles.
             slide.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = 360f)) {
-                if (!landed && value >= 1f) { landed = true; vm.sfx(Sfx.LAND) }
+                if (!landed && value >= 1f) { landed = true; vm.navHit() }
             }
-        } else slide.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 520f))
+        } else if (slide.value > 0f) {
+            var landed = false
+            // Slides home and knocks against the edge of the screen.
+            slide.animateTo(0f, spring(dampingRatio = 0.55f, stiffness = 520f)) {
+                if (!landed && value <= 0f) { landed = true; vm.navHit() }
+            }
+        }
     }
     val cell = LocalScreenGrid.current?.cellPx?.toFloat()
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val panel = maxWidth * 0.7f
         val panelPx = with(LocalDensity.current) { panel.toPx() }
         // The menu behind the page, on the right; its rows slide in one after another as the page moves off.
-        if (slide.value > 0.001f) Column(
+        // The theme's text colour (this sits outside any Surface, so it would otherwise be black, unreadable in dark mode).
+        if (slide.value > 0.001f) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground) { Column(
             Modifier.align(Alignment.CenterEnd).width(panel).fillMaxHeight().statusBarsPadding().navigationBarsPadding()
                 .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            // One text size throughout, like a Game Boy menu (bigger letters would be bigger pixels).
-            Text("MENU", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 18.dp, bottom = 8.dp))
+            // No heading: the page's MENU button stays in view beside the menu (tap it, or the page, to slide back).
+            Spacer(Modifier.height(44.dp))
             var row = 0
             Page.entries.forEach { p ->
                 GbMenuRow(slide.value, row++, cell, p.icon, p.label, null, current = p == page, enabled = true) {
@@ -158,7 +165,7 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
                     vm.sfx(Sfx.CLICK); onOpenChange(false); a.onClick()
                 }
             }
-        }
+        } }
         Box(Modifier.fillMaxSize().graphicsLayer {
             var x = -slide.value * panelPx
             // Moves in whole grid cells, so the page's pixels stay on the screen grid.

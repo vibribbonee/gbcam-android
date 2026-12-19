@@ -54,10 +54,10 @@ class MainActivity : ComponentActivity() {
                         gb -> gameBoyScheme(vm.palette, dark)
                         else -> paletteAccentScheme(vm.palette, dark)
                     },
-                    typography = if (gb) pixelTypography(if (vm.gbGrid) cell / (dens.density * dens.fontScale) else null) else Typography(),
+                    typography = if (gb) pixelTypography(cell / (dens.density * dens.fontScale)) else Typography(),
                     shapes = if (gb) SquareShapes else Shapes(),
                 ) {
-                    CompositionLocalProvider(LocalScreenGrid provides if (gb && vm.gbGrid) GridSpec(cell.toInt(), dark) else null) {
+                    CompositionLocalProvider(LocalScreenGrid provides if (gb) GridSpec(cell.toInt(), dark, show = vm.gbGrid) else null) {
                         Box(Modifier.fillMaxSize().screenGrid()) { CamScreen(vm) }
                     }
                     if (!gb) vm.introStartedAt?.let { PlainIntro(APP_NAME, it) { vm.introStartedAt = null } }

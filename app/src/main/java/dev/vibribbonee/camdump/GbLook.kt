@@ -57,8 +57,9 @@ val PixelFamily = FontFamily(Font(R.font.pixel5x7))
  * Null: the plain sizes.
  */
 fun pixelTypography(unitSp: Float? = null): Typography {
-    // The font's em is 8 font pixels. Snapped: body text is 1 cell per font pixel, titles 2, the biggest 3.
-    fun snap(size: Int): Float = if (unitSp == null) size.toFloat() else 8f * unitSp * (if (size <= 16) 1 else if (size <= 32) 2 else 3)
+    // The font's em is 8 font pixels. Every text style is 1 cell per font pixel: bigger titles would mean bigger pixels
+    // next to smaller ones (mixels). Titles stand out by their place and colour instead.
+    fun snap(size: Int): Float = if (unitSp == null) 16f else 8f * unitSp
     // Trim.None: keep the full line box on the first and last line too, so stacked texts never touch.
     fun s(size: Int) = TextStyle(
         fontFamily = PixelFamily, fontSize = snap(size).sp, lineHeight = (snap(size) * 1.5f).sp, letterSpacing = 0.em,
@@ -205,8 +206,11 @@ private fun saturation(c: Color): Float { val mx = maxOf(c.red, c.green, c.blue)
 /** Screen pixels per grid cell: one font pixel of body text, rounded to whole screen pixels. */
 fun gridCellPx(density: Float, fontScale: Float): Int = kotlin.math.max(2, kotlin.math.round(2f * density * fontScale).toInt())
 
-/** GB mode's screen grid, when it's on: the cell size in screen pixels and whether the theme is dark. */
-data class GridSpec(val cellPx: Int, val dark: Boolean)
+/**
+ * GB mode's pixel size: one cell is one font pixel, in whole screen pixels, and everything pixel-drawn (text, icons, the
+ * menu's movement) uses it, so no two pixel sizes ever mix. [show]: whether the screen grid is drawn over it.
+ */
+data class GridSpec(val cellPx: Int, val dark: Boolean, val show: Boolean = true)
 val LocalScreenGrid = androidx.compose.runtime.staticCompositionLocalOf<GridSpec?> { null }
 
 /** Photos on screen, by window: the grid leaves them alone so pictures always show exactly as they'll be saved. */
@@ -214,7 +218,7 @@ private object GridHoles { val rects = androidx.compose.runtime.mutableStateMapO
 
 /** Marks a photo (or anything else that must stay clean) so [screenGrid] leaves it out. */
 @Composable fun Modifier.noGrid(): Modifier {
-    if (LocalScreenGrid.current == null) return this
+    if (LocalScreenGrid.current?.show != true) return this
     val key = androidx.compose.runtime.remember { Any() }
     val view = androidx.compose.ui.platform.LocalView.current
     androidx.compose.runtime.DisposableEffect(key) { onDispose { GridHoles.rects.remove(key) } }
@@ -227,7 +231,7 @@ private object GridHoles { val rects = androidx.compose.runtime.mutableStateMapO
  * Photos marked with [noGrid] are cut out. It draws nothing else and takes no touches.
  */
 @Composable fun Modifier.screenGrid(): Modifier {
-    val spec = LocalScreenGrid.current ?: return this
+    val spec = LocalScreenGrid.current?.takeIf { it.show } ?: return this
     val view = androidx.compose.ui.platform.LocalView.current
     val origin = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     return this.onGloballyPositioned { origin.value = it.positionInWindow() }.drawWithContent {

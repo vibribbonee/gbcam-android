@@ -229,6 +229,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleHaptics() { haptics = !haptics; prefs.edit().putBoolean("haptics", haptics).apply(); if (haptics) buzz.play(Sfx.SAVED) }
     /** Plays the sound and the matching buzz, each if switched on. */
     fun sfx(s: Sfx) { if (sounds) fx.play(s); if (haptics) buzz.play(s) }
+    /** The menu's page hitting its stop: a thunk and a firm knock. */
+    fun navHit() { if (sounds) fx.play(Sfx.LAND); if (haptics) buzz.hit() }
     override fun onCleared() { liveJob?.cancel(); lightOff(); fx.release() }
 
     // ----- Live View: the camera cart takes pictures through the reader, no Game Boy needed -----
@@ -350,10 +352,12 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
 
-    fun removeFromLibrary(p: CameraSave.Photo) = viewModelScope.launch {
-        val item = library.getOrNull(p.index - CameraSave.LIBRARY_BASE) ?: return@launch
-        library = withContext(Dispatchers.IO) { Library.remove(ctx, item.id); Library.load(ctx) }
-        sfx(Sfx.CLOSE); message = "Removed it from the library."
+    fun removeFromLibrary(p: CameraSave.Photo) = removeFromLibrary(listOf(p))
+    fun removeFromLibrary(photos: List<CameraSave.Photo>) = viewModelScope.launch {
+        val items = photos.mapNotNull { library.getOrNull(it.index - CameraSave.LIBRARY_BASE) }
+        if (items.isEmpty()) return@launch
+        library = withContext(Dispatchers.IO) { items.forEach { Library.remove(ctx, it.id) }; Library.load(ctx) }
+        sfx(Sfx.CLOSE); message = if (items.size == 1) "Removed it from the library." else "Removed ${items.size} photos from the library."
     }
 
     fun toggleShowDeleted() { showDeleted = !showDeleted; prefs.edit().putBoolean("showDeleted", showDeleted).apply() }

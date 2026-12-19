@@ -59,6 +59,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -170,14 +171,14 @@ fun CamScreen(vm: CamViewModel) {
     Page.SETTINGS -> {
         BackHandler { go(Page.ALBUM) }
         SettingsScreen(
-            vm, onBack = { go(Page.ALBUM) },
+            vm, onMenu = { navOpen = true },
             onEditColor = { editColor = it }, onPickFrame = { pickFrame.launch("image/*") }, onEditBorder = { editBorder = true },
             onPrinters = { managePrinters = true }, onConfirm = { confirm = it }, onWriteSav = { restoreSav.launch(arrayOf("*/*")) },
         )
     }
     Page.LIBRARY -> {
         BackHandler { vm.sfx(Sfx.CLOSE); go(Page.ALBUM) }
-        LibraryScreen(vm, onMenu = { navOpen = true }) { viewing = it }
+        LibraryScreen(vm, onMenu = { navOpen = true }, onPrint = { printing = it }) { viewing = it }
     }
     Page.CAMERA -> {
         BackHandler { vm.sfx(Sfx.CLOSE); go(Page.ALBUM) }
@@ -498,7 +499,7 @@ private fun ReaderCard(vm: CamViewModel) {
 @Composable
 private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = false, stamp: Boolean = false, stayInPlace: Boolean = false,
                   shove: Offset = Offset.Zero, onPlaced: (Offset) -> Unit = {}, explodeDelay: Long = 0, reviving: Boolean = false, picked: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
-    val bmp = remember(p, palette) { PhotoRenderer.render(p, palette).asImageBitmap() }
+    val bmp = remember(p, palette) { evenPixels(PhotoRenderer.render(p, palette)).asImageBitmap() }
     val gb = LocalGbLook.current
     val light = Color(0xFF000000 or palette.colors[0].toLong()); val dark = Color(0xFF000000 or palette.colors[3].toLong())
     // Explosion: a quick shake, then the picture flashes, shrinks away and bursts into palette-coloured pixels.
@@ -608,7 +609,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                     }
                 },
             contentScale = ContentScale.FillBounds,
-            filterQuality = FilterQuality.None,
+            filterQuality = FilterQuality.Low,
         )
         if (p.deleted && !gb) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).background(Color(0x99000000), pxShape(10.dp)).padding(3.dp)) {
             Icon(Icons.Default.Delete, "Deleted", Modifier.size(14.dp), tint = Color.White)
@@ -803,19 +804,31 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
 private fun FontGlyph(c: String) {
     val ink = LocalContentColor.current
     val w = PixelFont.width(c, 1).coerceAtLeast(1)
-    androidx.compose.foundation.Canvas(Modifier.size((w * 2).dp, 14.dp).semantics { contentDescription = c }) {
+    val cell = LocalScreenGrid.current?.cellPx ?: 5
+    val d = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.foundation.Canvas(Modifier.size(with(d) { (w * cell).toDp() }, with(d) { (7 * cell).toDp() }).semantics { contentDescription = c }) {
         val p = size.height / 7f
         PixelFont.draw(c, 0, 0, 1) { x, y -> drawRect(ink, Offset(x * p, y * p), androidx.compose.ui.geometry.Size(p, p)) }
     }
 }
 
 /** Photos kept on the phone: a grid like the album's, opening in the same viewer. */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
-private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onOpen: (CameraSave.Photo) -> Unit) {
+private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<CameraSave.Photo>) -> Unit, onOpen: (CameraSave.Photo) -> Unit) {
     val photos = vm.libraryPhotos
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    // Hold a photo to select several, like the album; taps then add or remove.
+    var picked by remember { mutableStateOf(setOf<String>()) }
+    var removing by remember { mutableStateOf<List<CameraSave.Photo>?>(null) }
+    BackHandler(picked.isNotEmpty()) { picked = emptySet() }
+    val pickedPhotos = photos.filter { it.fileStem in picked }
+    fun share(list: List<CameraSave.Photo>) = scope.launch {
+        val uris = vm.shareAllUris(list) ?: return@launch
+        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/png")
+            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+    }
     Scaffold(topBar = {
         TopAppBar(
             title = { Text("Library") },
@@ -832,27 +845,57 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onOpen: (CameraS
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(if (photos.size == 1) "1 photo on this phone" else "${photos.size} photos on this phone", style = MaterialTheme.typography.titleMedium)
-                    Text("Kept here even after the camera is erased. They take your palette, frame and size like the camera's photos.",
-                        style = MaterialTheme.typography.bodySmall)
-                    if (photos.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { vm.saveAll(photos) }) {
-                            GbIcon(Icons.Default.Collections); Text("Save all")
+                    if (picked.isNotEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("${picked.size} selected", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                            TextButton(shape = btnShape(), onClick = { picked = photos.map { it.fileStem }.toSet() }) { Text("All") }
+                            TextButton(shape = btnShape(), onClick = { picked = emptySet() }) { Text("Cancel") }
                         }
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = {
-                            scope.launch {
-                                val uris = vm.shareAllUris(photos) ?: return@launch
-                                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/png")
-                                    .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.busy == null,
+                                onClick = { vm.saveAll(pickedPhotos); picked = emptySet() }) { GbIcon(Icons.Default.Download); Text("Save") }
+                            FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = { share(pickedPhotos) }) { GbIcon(Icons.Default.Share); Text("Share") }
+                            FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = { onPrint(pickedPhotos) }) { GbIcon(Icons.Default.Print); Text("Print") }
+                            Button(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                onClick = { removing = pickedPhotos }) { GbIcon(Icons.Default.Delete); Text("Remove") }
+                        }
+                    } else {
+                        Text(if (photos.size == 1) "1 photo on this phone" else "${photos.size} photos on this phone", style = MaterialTheme.typography.titleMedium)
+                        Text("Kept here even after the camera is erased. They take your palette, frame and size like the camera's photos.",
+                            style = MaterialTheme.typography.bodySmall)
+                        if (photos.isNotEmpty()) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { vm.saveAll(photos) }) {
+                                    GbIcon(Icons.Default.Collections); Text("Save all")
+                                }
+                                OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { share(photos) }) {
+                                    GbIcon(Icons.Default.Share); Text("Share all")
+                                }
                             }
-                        }) { GbIcon(Icons.Default.Share); Text("Share all") }
+                            Text("Hold a photo to select several.", style = MaterialTheme.typography.bodySmall)
+                        }
                     }
-                    if (photos.isEmpty()) Text("Nothing here yet. Open a photo and tap Keep, or pick \"Keep all photos in the library\" in the menu.",
+                    if (photos.isEmpty()) Text("Nothing here yet. Open a photo and tap Keep, or pick \"Keep all in the library\" in the menu.",
                         style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 24.dp))
                 }
             }
-            items(photos, key = { it.fileStem }) { p -> Thumb(p, vm.palette) { vm.sfx(Sfx.CLICK); onOpen(p) } }
+            items(photos, key = { it.fileStem }) { p ->
+                val sel = p.fileStem in picked
+                Thumb(p, vm.palette, picked = sel, onLongClick = { vm.sfx(Sfx.CLICK); picked = picked + p.fileStem }) {
+                    if (picked.isEmpty()) { vm.sfx(Sfx.OPEN); onOpen(p) }
+                    else { vm.sfx(Sfx.CLICK); picked = if (sel) picked - p.fileStem else picked + p.fileStem }
+                }
+            }
         }
+    }
+    removing?.let { list ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text(if (list.size == 1) "Remove from the library?" else "Remove ${list.size} photos from the library?") },
+            text = { Text("They're only taken off this phone's library. Photos on the camera and pictures you saved stay.") },
+            confirmButton = { TextButton(onClick = { vm.removeFromLibrary(list); picked = emptySet(); removing = null }) { Text("Remove", color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -1117,7 +1160,10 @@ private fun PixelTitle(text: String, palette: Palette) {
         PixelFont.draw(text, 1, 1, 1) { x, y -> px[y * w + x] = palette.argb(0) }
         android.graphics.Bitmap.createBitmap(px, w, 9, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
     }
-    Image(bmp, text, Modifier.height(27.dp).aspectRatio(bmp.width / 9f), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.None)
+    // One grid cell per font pixel, like all the other text.
+    val cell = LocalScreenGrid.current?.cellPx ?: 6
+    val h = with(androidx.compose.ui.platform.LocalDensity.current) { (9 * cell).toDp() }
+    Image(bmp, text, Modifier.height(h).aspectRatio(bmp.width / 9f), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.None)
 }
 
 
@@ -1365,8 +1411,11 @@ private fun ZoomImage(b: androidx.compose.ui.graphics.ImageBitmap, description: 
         fun clampPan(o: Offset, z: Float) = Offset(
             o.x.coerceIn(-boxW * (z - 1) / 2, boxW * (z - 1) / 2),
             o.y.coerceIn(-boxH * (z - 1) / 2, boxH * (z - 1) / 2))
+        // Even pixels at the fitted size (see evenPixels); zoomed in, the pixels are big enough to draw them plainly.
+        val k = kotlin.math.ceil(boxW / b.width).toInt().coerceIn(1, 8)
+        val even = remember(b, k) { if (k == 1 && boxW.toInt() == b.width) b else evenPixels(b.asAndroidBitmap(), k).asImageBitmap() }
         Image(
-            b, description,
+            even, description,
             modifier = Modifier.fillMaxSize()
                 .pointerInput(key) { detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 3f; pan = Offset.Zero }) }
                 .pointerInput(key) {
@@ -1389,7 +1438,7 @@ private fun ZoomImage(b: androidx.compose.ui.graphics.ImageBitmap, description: 
                 }
                 .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y },
             contentScale = ContentScale.FillBounds,
-            filterQuality = if (zoom * boxW >= b.width) FilterQuality.None else FilterQuality.Medium,
+            filterQuality = if (zoom > 1.5f) FilterQuality.None else FilterQuality.Low,
         )
     }
 }
@@ -1418,6 +1467,8 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
         .then(if (picked) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, pxShape(6.dp)) else Modifier)) {
         if (p != null) {
             val bmp = remember(p, palette) { PhotoRenderer.render(p, palette).asImageBitmap() }
+            // Once in, the same even-pixel picture the album shows, so nothing changes when the album takes over.
+            val even = remember(p, palette) { evenPixels(PhotoRenderer.render(p, palette)).asImageBitmap() }
             // Mosaic: the photo in ever smaller blocks. Fade: the camera's own fade-in, one shade step at a time.
             val mosaic = remember(p, palette, effect) {
                 if (effect != LoadEffect.MOSAIC) emptyList() else {
@@ -1465,8 +1516,15 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
             }
             Canvas(Modifier.matchParentSize()) {
                 val v = a.value
+                if (v >= 1f) {
+                    drawImage(even, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Low)
+                    return@Canvas
+                }
                 val cw = size.width / 16f; val ch = size.height / 14f
-                fun tile(tx: Int, ty: Int, x: Float, y: Float) {
+                val px = size.width / 128f; val py = size.height / 112f
+                fun tile(tx: Int, ty: Int, xf: Float, yf: Float) {
+                    // Moving tiles step a whole photo pixel at a time, like Game Boy sprites (Shuffle, Tetris).
+                    val x = kotlin.math.round(xf / px) * px; val y = kotlin.math.round(yf / py) * py
                     val x0 = x.roundToInt(); val y0 = y.roundToInt()
                     drawImage(bmp, IntOffset(tx * 8, ty * 8), IntSize(8, 8), IntOffset(x0, y0),
                         IntSize((x + cw).roundToInt() - x0, (y + ch).roundToInt() - y0), filterQuality = FilterQuality.None)
