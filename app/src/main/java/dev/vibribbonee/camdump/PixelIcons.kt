@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.dp
  * Keyed by the Material icon's short name, so [GbIcon] can swap any icon it has a drawing for.
  */
 object PixelIcons {
-    private val src = mapOf(
+    internal val src = mapOf(
         "Download" to "...#... ...#... ...#... .#####. ..###.. ...#... #######",
         "SystemUpdate" to "...#... ...#... ...#... .#####. ..###.. ...#... #######",
         "Share" to "...#... ..###.. .#.#.#. ...#... #..#..# #.....# #######",
@@ -46,11 +46,14 @@ object PixelIcons {
         "Vibration" to "#.###.# ..#.#.. #.#.#.# ..#.#.. #.#.#.# ..#.#.. #.###.#",
         "Usb" to "...#... ..###.. #..#... ##.#.#. .###.#. ...##.. ...#...",
         "Speed" to "..###.. .#...#. #....## #...#.# #..#..# #.....# .......",
-        "AutoAwesome" to "..#.... .###... ..#..#. ....###. .....#. #...... .......",
+        "AutoAwesome" to "..#.... .###... ..#..#. ....### .....#. #...... .......",
+        "PhotoLibrary" to "..##### ..#...# ###.#.# #.##### #...#.. #####.. .......",
+        "LibraryAdd" to "....... ...#... ...#... #######  ...#... ...#... .......",
+        "LibraryAddCheck" to "....... ......# .....#. #...#.. .#.#... ..#.... .......",
         "Info" to "..###.. .#...#. #..#..# #.....# #..#..# .#.#.#. ..###..",
     )
     private val bits: Map<String, BooleanArray> = src.mapValues { (_, s) ->
-        val rows = s.split(" "); BooleanArray(49) { rows[it / 7].getOrElse(it % 7) { '.' } == '#' }
+        val rows = s.split(Regex(" +")); BooleanArray(49) { rows[it / 7].getOrElse(it % 7) { '.' } == '#' }
     }
     fun has(name: String) = name in bits
     internal fun get(name: String) = bits[name]

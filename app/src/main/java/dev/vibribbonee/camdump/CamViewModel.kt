@@ -220,6 +220,35 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; return null } finally { busy = null }
     }
 
+    // ----- library: photos kept on the phone -----
+
+    var library by mutableStateOf<List<Library.Item>>(emptyList()); private set
+    init { viewModelScope.launch { library = withContext(Dispatchers.IO) { Library.load(ctx) } } }
+    /** The library as photos for the grid and the viewer. */
+    val libraryPhotos: List<CameraSave.Photo> by androidx.compose.runtime.derivedStateOf { library.mapIndexed { i, it -> it.photo(i) } }
+    fun inLibrary(p: CameraSave.Photo) = p.inLibrary || library.any { it.samePicture(p) }
+
+    /** Keeps copies of [photos] on the phone (ones already there are skipped). */
+    fun addToLibrary(photos: List<CameraSave.Photo>) = viewModelScope.launch {
+        val new = photos.filter { !it.empty && !inLibrary(it) }.distinctBy { it.pixels.contentHashCode() }
+        if (new.isEmpty()) { sfx(Sfx.CLICK); message = if (photos.size == 1) "It's already in the library." else "They're all in the library already."; return@launch }
+        try {
+            library = withContext(Dispatchers.IO) {
+                val now = System.currentTimeMillis()
+                new.forEachIndexed { i, p -> Library.add(ctx, p, now + i) }
+                Library.load(ctx)
+            }
+            sfx(Sfx.SAVED)
+            message = if (new.size == 1) "Kept ${new[0].title} in the library." else "Kept ${new.size} photos in the library."
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
+    }
+
+    fun removeFromLibrary(p: CameraSave.Photo) = viewModelScope.launch {
+        val item = library.getOrNull(p.index - CameraSave.LIBRARY_BASE) ?: return@launch
+        library = withContext(Dispatchers.IO) { Library.remove(ctx, item.id); Library.load(ctx) }
+        sfx(Sfx.CLOSE); message = "Removed it from the library."
+    }
+
     fun toggleShowDeleted() { showDeleted = !showDeleted; prefs.edit().putBoolean("showDeleted", showDeleted).apply() }
 
     fun setCustomFrame(uri: Uri) = viewModelScope.launch {
@@ -589,8 +618,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun saveAll(only: List<CameraSave.Photo>? = null) = viewModelScope.launch {
-        val s = save ?: return@launch
-        val list = only ?: bulkPhotos()
+        val list = only ?: if (save != null) bulkPhotos() else return@launch
         if (list.isEmpty()) { sfx(Sfx.ERROR); message = "There are no photos to save."; return@launch }
         busy = "Saving photos…"
         try {

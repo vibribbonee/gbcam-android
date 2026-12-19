@@ -18,17 +18,23 @@ class CameraSave(val data: ByteArray) {
         val pixels: ByteArray,
         val deleted: Boolean,
         val empty: Boolean,
+        /** Name for a photo that isn't on the camera (one kept in the library). */
+        val label: String? = null,
+        /** File name for such a photo. */
+        val stem: String? = null,
     ) {
-        val title: String get() = when (index) {
+        val title: String get() = label ?: when (index) {
             GAME_FACE -> "Game Face"
             LAST_SEEN -> "Last Seen Image"
             else -> "Photo %02d".format(index + 1)
         }
-        val fileStem: String get() = when (index) {
+        val fileStem: String get() = stem ?: when (index) {
             GAME_FACE -> "GameFace"
             LAST_SEEN -> "LastSeen"
             else -> "IMG_PC%02d".format(index + 1)
         }
+        /** Whether this photo lives in the library rather than on the camera. */
+        val inLibrary: Boolean get() = index >= LIBRARY_BASE
     }
 
     val photos: List<Photo>
@@ -135,6 +141,8 @@ class CameraSave(val data: ByteArray) {
         const val SLOT_PHOTO_BYTES = 0xFB8
         const val GAME_FACE = 30
         const val LAST_SEEN = 31
+        /** Library photos are numbered from here, so they never clash with the camera's. */
+        const val LIBRARY_BASE = 1000
 
         /**
          * FlashGBX "Erase cartridge save data" for the camera's MAC-GBD mapper: all zeros, plus both copies

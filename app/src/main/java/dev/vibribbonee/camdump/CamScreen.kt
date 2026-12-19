@@ -28,6 +28,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.material3.LocalContentColor
@@ -88,6 +89,8 @@ fun CamScreen(vm: CamViewModel) {
     var printing by remember { mutableStateOf<List<CameraSave.Photo>?>(null) }
     var managePrinters by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
+    var libraryOpen by remember { mutableStateOf(false) }
+    var unkeep by remember { mutableStateOf<CameraSave.Photo?>(null) }
     var look by remember { mutableStateOf(false) }
     // Photos picked for a bulk delete (by album index). Long-press starts picking; taps add or remove.
     var picked by remember { mutableStateOf(setOf<Int>()) }
@@ -162,6 +165,9 @@ fun CamScreen(vm: CamViewModel) {
             onEditColor = { editColor = it }, onPickFrame = { pickFrame.launch("image/*") }, onEditBorder = { editBorder = true },
             onPrinters = { managePrinters = true }, onConfirm = { confirm = it }, onWriteSav = { restoreSav.launch(arrayOf("*/*")) },
         )
+    } else if (libraryOpen) {
+        BackHandler { libraryOpen = false }
+        LibraryScreen(vm, onBack = { vm.sfx(Sfx.CLOSE); libraryOpen = false }) { viewing = it }
     } else Scaffold(
         topBar = {
             TopAppBar(
@@ -180,6 +186,11 @@ fun CamScreen(vm: CamViewModel) {
                             leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.SaveAlt, null) }))
                         DropdownMenuItem({ Text("Print all photos…") }, { menu = false; printing = vm.bulkPhotos() }, enabled = vm.save != null,
                             leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.Print, null) }))
+                        HorizontalDivider()
+                        DropdownMenuItem({ Text("Library (${vm.library.size})") }, { menu = false; vm.sfx(Sfx.CLICK); libraryOpen = true },
+                            leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.PhotoLibrary, null) }))
+                        DropdownMenuItem({ Text("Keep all photos in the library") }, { menu = false; vm.addToLibrary(vm.bulkPhotos()) }, enabled = vm.save != null && !vm.partial,
+                            leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.LibraryAdd, null) }))
                         HorizontalDivider()
                         DropdownMenuItem({ Text("Settings") }, { menu = false; settings = true },
                             leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.Settings, null) }))
@@ -308,13 +319,25 @@ fun CamScreen(vm: CamViewModel) {
         // Swipes go through the photos in the order the album shows them.
         val around = when {
             open == null -> emptyList()
+            open.inLibrary -> vm.libraryPhotos
             open.index >= 30 -> listOf(open)
             else -> vm.live?.let { l -> l.photos.values.sortedBy { q -> q.index } } ?: vm.save?.photos?.filter { q -> !q.deleted || (vm.showDeleted && !vm.partial && !q.empty) }.orEmpty()
         }
         PhotoDialog(vm, open, around, waitingTitle = "Photo %02d".format((waiting ?: 0) + 1), entrance = entering,
             onGo = { n -> entering = false; viewing = n }, onPrint = { open?.let { printing = listOf(it) } }, onEditBorder = { editBorder = true },
             onRecover = { viewing = null; open?.let { vm.recoverPhoto(it) } },
-            onForget = { open?.let { confirm = ConfirmAction.Forget(it) }; viewing = null }) { vm.sfx(Sfx.CLOSE); viewing = null; waiting = null; entering = false }
+            onForget = { open?.let { confirm = ConfirmAction.Forget(it) }; viewing = null },
+            onUnkeep = { open?.let { unkeep = it } }) { vm.sfx(Sfx.CLOSE); viewing = null; waiting = null; entering = false }
+    }
+    unkeep?.let { p ->
+        AlertDialog(
+            modifier = Modifier.screenGrid(),
+            onDismissRequest = { unkeep = null },
+            title = { Text("Remove from the library?") },
+            text = { Text("${p.title} is only kept on this phone, so it's gone for good unless it's still on the camera or saved as a picture.") },
+            confirmButton = { TextButton(shape = btnShape(), onClick = { vm.removeFromLibrary(p); unkeep = null; viewing = null }) { Text("Remove") } },
+            dismissButton = { TextButton(shape = btnShape(), onClick = { unkeep = null }) { Text("Keep it") } },
+        )
     }
     // No printer yet: go straight to finding one; once one is added the print dialog takes over.
     printing?.let { list ->
@@ -568,7 +591,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
             contentScale = ContentScale.FillBounds,
             filterQuality = FilterQuality.None,
         )
-        Text(
+        if (!p.inLibrary) Text(
             "%02d".format(p.index + 1),
             color = Color.White, style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.align(Alignment.BottomEnd).background(Color(0x99000000)).padding(horizontal = 4.dp),
@@ -588,7 +611,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List<CameraSave.Photo>, waitingTitle: String = "", entrance: Boolean = false, onGo: (CameraSave.Photo) -> Unit, onPrint: () -> Unit, onEditBorder: () -> Unit, onRecover: () -> Unit, onForget: () -> Unit, onDismiss: () -> Unit) {
+private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List<CameraSave.Photo>, waitingTitle: String = "", entrance: Boolean = false, onGo: (CameraSave.Photo) -> Unit, onPrint: () -> Unit, onEditBorder: () -> Unit, onRecover: () -> Unit, onForget: () -> Unit, onUnkeep: () -> Unit = {}, onDismiss: () -> Unit) {
     val context = LocalContext.current
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
         Card(Modifier.fillMaxWidth(0.94f).screenGrid()) { Box {
@@ -718,6 +741,15 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
                     }) { GbIcon(Icons.Default.Share); Text("Share") }
                     OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onPrint) { GbIcon(Icons.Default.Print); Text("Print") }
+                    // The library keeps a copy on the phone, safe from erasing the camera.
+                    if (p.inLibrary) OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onUnkeep,
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { GbIcon(Icons.Default.Delete); Text("Remove") }
+                    else {
+                        val kept = vm.inLibrary(p)
+                        OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = !kept, onClick = { vm.addToLibrary(listOf(p)) }) {
+                            GbIcon(if (kept) Icons.Default.LibraryAddCheck else Icons.Default.LibraryAdd); Text(if (kept) "Kept" else "Keep")
+                        }
+                    }
                 }
                 // The saved file's real size: the picture (framed or not) times the size picked.
                 val noFrame = vm.frame == FrameMode.NONE || p.index == CameraSave.LAST_SEEN ||
@@ -748,6 +780,52 @@ private fun FontGlyph(c: String) {
     androidx.compose.foundation.Canvas(Modifier.size((w * 2).dp, 14.dp).semantics { contentDescription = c }) {
         val p = size.height / 7f
         PixelFont.draw(c, 0, 0, 1) { x, y -> drawRect(ink, Offset(x * p, y * p), androidx.compose.ui.geometry.Size(p, p)) }
+    }
+}
+
+/** Photos kept on the phone: a grid like the album's, opening in the same viewer. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun LibraryScreen(vm: CamViewModel, onBack: () -> Unit, onOpen: (CameraSave.Photo) -> Unit) {
+    val photos = vm.libraryPhotos
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text("Library") },
+            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            colors = gbBarColors(vm.gbTheme),
+        )
+    }) { pad ->
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(104.dp),
+            contentPadding = PaddingValues(16.dp, pad.calculateTopPadding() + 8.dp, 16.dp, pad.calculateBottomPadding() + 24.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            item(span = { GridItemSpan(maxLineSpan) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(if (photos.size == 1) "1 photo on this phone" else "${photos.size} photos on this phone", style = MaterialTheme.typography.titleMedium)
+                    Text("Kept here even after the camera is erased. They take your palette, frame and size like the camera's photos.",
+                        style = MaterialTheme.typography.bodySmall)
+                    if (photos.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { vm.saveAll(photos) }) {
+                            GbIcon(Icons.Default.Collections); Text("Save all")
+                        }
+                        OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = {
+                            scope.launch {
+                                val uris = vm.shareAllUris(photos) ?: return@launch
+                                context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/png")
+                                    .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+                            }
+                        }) { GbIcon(Icons.Default.Share); Text("Share all") }
+                    }
+                    if (photos.isEmpty()) Text("Nothing here yet. Open a photo and tap Keep, or pick \"Keep all photos in the library\" in the menu.",
+                        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 24.dp))
+                }
+            }
+            items(photos, key = { it.fileStem }) { p -> Thumb(p, vm.palette) { vm.sfx(Sfx.CLICK); onOpen(p) } }
+        }
     }
 }
 
@@ -1380,15 +1458,18 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
                         tile(tx, ty, (scatter[i * 3] * 15f + (tx - scatter[i * 3] * 15f) * e) * cw, (scatter[i * 3 + 1] * 13f + (ty - scatter[i * 3 + 1] * 13f) * e) * ch)
                     }
                     LoadEffect.PRINTER -> {
-                        // The paper comes out of the top in 16-pixel bands, each one a quick feed then a pause.
+                        // Like the printer: the paper rises out of a slot at the bottom, top of the picture first,
+                        // in 16-pixel bands, each a quick feed then a pause while the next band prints.
                         val band = printerBand(v); val within = ((v * 7f) - band).coerceIn(0f, 1f)
                         val fed = ((band + minOf(1f, within * 2.5f)) / 7f).coerceAtMost(1f)
                         val shownH = (112 * fed).roundToInt()
                         if (shownH > 0) {
                             val py = size.height / 112f
-                            drawImage(bmp, IntOffset(0, 112 - shownH), IntSize(128, shownH), IntOffset(0, 0),
-                                IntSize(size.width.roundToInt(), (shownH * py).roundToInt()), filterQuality = FilterQuality.None)
-                            if (fed < 1f) drawRect(Color.Black.copy(alpha = 0.25f), Offset(0f, shownH * py - py), Size(size.width, py))
+                            val top = size.height - shownH * py
+                            drawImage(bmp, IntOffset(0, 0), IntSize(128, shownH), IntOffset(0, top.roundToInt()),
+                                IntSize(size.width.roundToInt(), size.height.roundToInt() - top.roundToInt()), filterQuality = FilterQuality.None)
+                            // The slot's shadow along the bottom while it's still printing.
+                            if (fed < 1f) drawRect(Color.Black.copy(alpha = 0.25f), Offset(0f, size.height - py), Size(size.width, py))
                         }
                     }
                     LoadEffect.MOSAIC -> {
