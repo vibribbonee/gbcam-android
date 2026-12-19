@@ -28,6 +28,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -69,6 +73,47 @@ fun CamScreen(vm: CamViewModel) {
     var managePrinters by remember { mutableStateOf(false) }
     var settings by remember { mutableStateOf(false) }
     var look by remember { mutableStateOf(false) }
+    // Photos picked for a bulk delete (by album index). Long-press starts picking; taps add or remove.
+    var picked by remember { mutableStateOf(setOf<Int>()) }
+    BackHandler(picked.isNotEmpty()) { picked = emptySet() }
+    // Shockwaves: when a photo is hit (stamped or blown up) a ring travels out through the grid and nudges the others.
+    val centers = remember { mutableStateMapOf<Int, Offset>() }
+    val waves = remember { mutableStateListOf<Wave>() }
+    var now by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(vm.exploding) {
+        val ids = vm.exploding.sorted()
+        if (ids.isEmpty()) return@LaunchedEffect
+        val hit = (EXPLODE_MS * if (vm.stamping) 0.35 else 0.3).toLong()
+        ids.forEachIndexed { i, id ->
+            launch {
+                kotlinx.coroutines.delay(60L * i.coerceAtMost(10) + hit)
+                centers[id]?.let { waves += Wave(it, System.nanoTime(), if (vm.stamping) 14f else 24f) }
+            }
+        }
+    }
+    LaunchedEffect(waves.size) {
+        while (waves.isNotEmpty()) {
+            androidx.compose.runtime.withFrameNanos { }
+            now = System.nanoTime()
+            waves.removeAll { now - it.start > WAVE_LIFE_NS }
+        }
+    }
+    val density = androidx.compose.ui.platform.LocalDensity.current.density
+    fun shove(at: Offset?): Offset {
+        if (at == null || waves.isEmpty()) return Offset.Zero
+        var out = Offset.Zero
+        for (w in waves) {
+            val el = (now - w.start) / 1e9f
+            val d = (at - w.center).getDistance()
+            if (d < 1f) continue
+            val x = el * 1600f * density / 2.6f - d          // how far the ring has passed this photo
+            val band = 90f * density
+            if (x <= 0f || x >= band) continue
+            val amp = w.strength * density * kotlin.math.sin(x / band * Math.PI.toFloat()) * (1f - el / (WAVE_LIFE_NS / 1e9f))
+            out += (at - w.center) / d * amp
+        }
+        return out
+    }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val updater = remember { Updater.get(context) }
@@ -83,6 +128,12 @@ fun CamScreen(vm: CamViewModel) {
     }
     val pickFrame = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(vm::setCustomFrame) }
 
+    LaunchedEffect(vm.undoOffer) {
+        val offer = vm.undoOffer ?: return@LaunchedEffect
+        val r = snackbar.showSnackbar(offer, actionLabel = "Undo", withDismissAction = true, duration = SnackbarDuration.Long)
+        vm.undoOffer = null
+        if (r == SnackbarResult.ActionPerformed) vm.undoDelete()
+    }
     LaunchedEffect(vm.message) {
         vm.message?.let { snackbar.showSnackbar(it, withDismissAction = true); vm.message = null }
     }
@@ -149,26 +200,49 @@ fun CamScreen(vm: CamViewModel) {
             if (save != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column {
-                        Text("Album", style = MaterialTheme.typography.titleLarge)
-                        Text("${save.activeCount} of 30 photos · ${vm.saveSource}", style = MaterialTheme.typography.bodySmall)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            PxCheckbox(vm.showDeleted, { vm.toggleShowDeleted() })
-                            Text("Show deleted photos", Modifier.clickable { vm.toggleShowDeleted() })
+                        val pickedPhotos = save.photos.filter { it.index in picked }
+                        fun share(list: List<CameraSave.Photo>?) = scope.launch {
+                            val uris = vm.shareAllUris(list) ?: return@launch
+                            context.startActivity(Intent.createChooser(
+                                Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/png")
+                                    .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
                         }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = vm::saveAll, enabled = vm.busy == null) {
-                                GbIcon(Icons.Default.Collections); Text("Save all")
+                        if (picked.isNotEmpty()) {
+                            // Selecting: the same actions, for just the picked photos.
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("${picked.size} selected", style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.weight(1f))
+                                TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); picked = emptySet() }) { Text("Cancel") }
                             }
-                            Spacer(Modifier.width(6.dp))
-                            FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = {
-                                scope.launch {
-                                    val uris = vm.shareAllUris() ?: return@launch
-                                    context.startActivity(Intent.createChooser(
-                                        Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/png")
-                                            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+                            Text("Tap photos to add or remove them.", style = MaterialTheme.typography.bodySmall)
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.busy == null,
+                                    onClick = { vm.saveAll(pickedPhotos); picked = emptySet() }) { GbIcon(Icons.Default.Download); Text("Save") }
+                                FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.busy == null,
+                                    onClick = { share(pickedPhotos) }) { GbIcon(Icons.Default.Share); Text("Share") }
+                                FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.busy == null,
+                                    onClick = { printing = pickedPhotos }) { GbIcon(Icons.Default.Print); Text("Print") }
+                                Button(shape = btnShape(), enabled = vm.readerPresent && vm.busy == null,
+                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                                    onClick = { confirm = ConfirmAction.DeleteMany(pickedPhotos) }) { GbIcon(Icons.Default.Delete); Text("Delete") }
+                            }
+                        } else {
+                            Text("Album", style = MaterialTheme.typography.titleLarge)
+                            Text("${save.activeCount} of 30 photos · ${vm.saveSource}", style = MaterialTheme.typography.bodySmall)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                PxCheckbox(vm.showDeleted, { vm.toggleShowDeleted() })
+                                Text("Show deleted photos", Modifier.clickable { vm.toggleShowDeleted() })
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = { vm.saveAll() }, enabled = vm.busy == null) {
+                                    GbIcon(Icons.Default.Collections); Text("Save all")
                                 }
-                            }, enabled = vm.busy == null) { GbIcon(Icons.Default.Share); Text("Share all") }
+                                Spacer(Modifier.width(6.dp))
+                                FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = { share(null) }, enabled = vm.busy == null) {
+                                    GbIcon(Icons.Default.Share); Text("Share all")
+                                }
+                            }
+                            Text("Hold a photo to select several.", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -180,8 +254,14 @@ fun CamScreen(vm: CamViewModel) {
                 items(shown, key = { it.index }) { p ->
                     val canDelete = !p.deleted && p.slot >= 0 && vm.readerPresent && vm.busy == null
                     val boomAt = vm.exploding.sorted().indexOf(p.index)
-                    Thumb(p, vm.palette, exploding = boomAt >= 0, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = vm.reviving == p.index, onLongClick = if (canDelete) ({ vm.sfx(Sfx.CLICK); confirm = ConfirmAction.DeleteOne(p) }) else null) {
-                        vm.sfx(Sfx.OPEN); viewing = p
+                    Thumb(p, vm.palette, exploding = boomAt >= 0, stamp = vm.stamping, stayInPlace = vm.showDeleted, shove = shove(centers[p.index]),
+                        onPlaced = { centers[p.index] = it }, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = p.index in vm.reviving,
+                        picked = p.index in picked,
+                        onLongClick = if (canDelete) ({ vm.sfx(Sfx.CLICK); picked = picked + p.index }) else null) {
+                        when {
+                            picked.isEmpty() -> { vm.sfx(Sfx.OPEN); viewing = p }
+                            canDelete -> { vm.sfx(Sfx.CLICK); picked = if (p.index in picked) picked - p.index else picked + p.index }
+                        }
                     }
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -231,6 +311,7 @@ fun CamScreen(vm: CamViewModel) {
                     when (action) {
                         ConfirmAction.DeletePhotos -> vm.deleteAllPhotos()
                         is ConfirmAction.DeleteOne -> vm.deletePhoto(action.photo)
+                        is ConfirmAction.DeleteMany -> { picked = emptySet(); vm.deletePhotos(action.photos) }
                         ConfirmAction.EraseAll -> vm.eraseEverything(eraseBackup)
                         is ConfirmAction.Forget -> vm.forgetPhoto(action.photo)
                         is ConfirmAction.Restore -> vm.restoreSave(action.uri)
@@ -247,6 +328,11 @@ internal sealed class ConfirmAction(val title: String, val text: String, val but
         "Delete all photos?",
         "All 30 photo slots on the camera are marked free, so you can take new pictures. Your Game Face and settings stay.\n\nUntil you take new ones, the old photos can still be seen under Show deleted photos.",
         "Delete photos",
+    )
+    class DeleteMany(val photos: List<CameraSave.Photo>) : ConfirmAction(
+        if (photos.size == 1) "Delete ${photos[0].title}?" else "Delete ${photos.size} photos?",
+        "They're removed from the camera, like deleting them on the camera itself, and the photos after them move up. You can undo it right after.",
+        "Delete",
     )
     class DeleteOne(val photo: CameraSave.Photo) : ConfirmAction(
         "Delete ${photo.title}?",
@@ -300,7 +386,8 @@ private fun ReaderCard(vm: CamViewModel) {
 }
 
 @Composable
-private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = false, explodeDelay: Long = 0, reviving: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = false, stamp: Boolean = false, stayInPlace: Boolean = false,
+                  shove: Offset = Offset.Zero, onPlaced: (Offset) -> Unit = {}, explodeDelay: Long = 0, reviving: Boolean = false, picked: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val bmp = remember(p, palette) { PhotoRenderer.render(p, palette).asImageBitmap() }
     // Explosion: a quick shake, then the picture flashes, shrinks away and bursts into palette-coloured pixels.
     val boom = remember(p.index) { androidx.compose.animation.core.Animatable(0f) }
@@ -321,9 +408,32 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
         List(28) { floatArrayOf(r.nextFloat() * 6.283f, 0.5f + r.nextFloat(), r.nextInt(4).toFloat(), 0.5f + r.nextFloat()) }
     }
     Box(Modifier
+        .onGloballyPositioned { onPlaced(it.boundsInRoot().center) }
         .graphicsLayer {
-            val shake = if (t in 0.001f..0.3f) kotlin.math.sin(t * 90f) * 6f * (1f - t / 0.3f) else 0f
-            translationX = shake
+            translationX = shove.x; translationY = shove.y
+            // Recovering: it lifts off, floats with a gentle bob while it heals, then settles back down.
+            if (g > 0f && g < 1f) {
+                val rise = kotlin.math.sin((g / 0.25f).coerceAtMost(1f) * Math.PI.toFloat() / 2)
+                val settle = ((g - 0.8f) / 0.2f).coerceIn(0f, 1f)
+                val lift = rise * (1f - settle * settle)
+                translationY += -lift * size.height * 0.14f + kotlin.math.sin(g * 14f) * 2.5f * lift
+                scaleX = 1f + 0.06f * lift; scaleY = 1f + 0.06f * lift
+                shadowElevation = 18f * lift
+            }
+            if (stamp) {
+                // Stamped: the X slams in (a little squash on impact); then, unless deleted photos are shown, it drops away.
+                val impact = ((t - 0.35f) / 0.15f).coerceIn(0f, 1f)
+                val squash = if (t in 0.35f..0.5f) kotlin.math.sin(impact * Math.PI.toFloat()) * 0.08f else 0f
+                scaleX = 1f + squash; scaleY = 1f - squash
+                if (!stayInPlace) {
+                    val drop = ((t - 0.6f) / 0.4f).coerceIn(0f, 1f)
+                    translationY += drop * drop * size.height * 0.5f
+                    alpha = 1f - drop
+                    rotationZ = drop * 8f
+                }
+            } else {
+                translationX += if (t in 0.001f..0.3f) kotlin.math.sin(t * 90f) * 6f * (1f - t / 0.3f) else 0f
+            }
         }
         .drawWithContent {
             drawContent()
@@ -341,7 +451,21 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                     drawRect(Color.White.copy(alpha = a.coerceIn(0f, 1f)), Offset(x - s / 2, y - s / 2), androidx.compose.ui.geometry.Size(s, s))
                 }
             }
-            if (t > 0f) {
+            if (t > 0f && stamp) {
+                // The X flies in from off-screen, huge and spinning, and slams onto the photo; grey wash after impact.
+                val k = (t / 0.35f).coerceIn(0f, 1f)
+                val scale = 1f + 5f * (1f - k) * (1f - k)
+                val spin = (1f - k) * 90f
+                if (t >= 0.35f) drawRect(Color(0x99808080).copy(alpha = ((t - 0.35f) / 0.2f).coerceIn(0f, 1f) * 0.6f))
+                val red = Color(0xFFFF0000).copy(alpha = 0.35f + 0.6f * k)
+                val c = Offset(size.width / 2, size.height / 2)
+                rotate(spin, c) {
+                    scale(scale, c) {
+                        drawLine(red, Offset.Zero, Offset(size.width, size.height), 8f / scale * 1.5f)
+                        drawLine(red, Offset(size.width, 0f), Offset(0f, size.height), 8f / scale * 1.5f)
+                    }
+                }
+            } else if (t > 0f) {
                 // Flash over the picture, then shards flying out and fading.
                 if (t < 0.45f) drawRect(Color.White.copy(alpha = (if (t < 0.3f) t / 0.3f else (0.45f - t) / 0.15f).coerceIn(0f, 1f) * 0.8f))
                 if (t >= 0.3f) {
@@ -358,9 +482,10 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
             }
         }) {
     Box(Modifier
-        .graphicsLayer { val sc = if (t < 0.3f) 1f else (1f - (t - 0.3f) / 0.2f).coerceIn(0f, 1f); scaleX = sc; scaleY = sc; alpha = sc }
+        .graphicsLayer { if (!stamp) { val sc = if (t < 0.3f) 1f else (1f - (t - 0.3f) / 0.2f).coerceIn(0f, 1f); scaleX = sc; scaleY = sc; alpha = sc } }
+        .graphicsLayer { if (picked) { scaleX = 0.86f; scaleY = 0.86f } }
         .clip(pxShape(6.dp)).border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp))
-        .combinedClickable(onLongClickLabel = onLongClick?.let { "Delete from camera" }, onLongClick = onLongClick, onClick = onClick)) {
+        .combinedClickable(onLongClickLabel = onLongClick?.let { "Select to delete" }, onLongClick = onLongClick, onClick = onClick)) {
         Image(
             bmp, p.title,
             modifier = Modifier.fillMaxWidth().aspectRatio(128f / 112f)
@@ -380,6 +505,15 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
             color = Color.White, style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.align(Alignment.BottomEnd).background(Color(0x99000000)).padding(horizontal = 4.dp),
         )
+    }
+    // Picked: a ring and a check badge in the theme's colours, so it shows in every palette.
+    if (picked) {
+        Box(Modifier.matchParentSize().border(3.dp, MaterialTheme.colorScheme.primary, pxShape(6.dp)))
+        Box(Modifier.align(Alignment.TopStart).padding(4.dp).size(22.dp).clip(pxShape(11.dp))
+            .background(MaterialTheme.colorScheme.primary).border(2.dp, MaterialTheme.colorScheme.onPrimary, pxShape(11.dp)),
+            contentAlignment = Alignment.Center) {
+            Text("✓", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelMedium)
+        }
     }
     }
 }
@@ -855,3 +989,7 @@ private fun ZoomImage(b: androidx.compose.ui.graphics.ImageBitmap, description: 
         )
     }
 }
+
+/** One shockwave going out from a hit photo. */
+private class Wave(val center: Offset, val start: Long, val strength: Float)
+private const val WAVE_LIFE_NS = 900_000_000L

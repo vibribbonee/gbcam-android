@@ -86,6 +86,19 @@ class CameraCart(private val cart: GbxCart) {
      */
     fun deleteAllPhotos() = writeAlbum(CameraSave.ALBUM_EMPTY_BLOCK)
 
+    /** Reads [length] bytes at save offset [offset] (inside one bank). */
+    fun readRange(offset: Int, length: Int): ByteArray {
+        val pos = offset % BANK_SIZE
+        require(pos + length <= BANK_SIZE)
+        cart.beginRamAccess()
+        try {
+            cart.selectRamBank(offset / BANK_SIZE)
+            return cart.readRam(pos, length)
+        } finally {
+            cart.endRamAccess()
+        }
+    }
+
     /** Writes [bytes] at save offset [offset] (inside one bank) and verifies them. */
     fun writeRange(offset: Int, bytes: ByteArray) {
         val bank = offset / BANK_SIZE

@@ -37,6 +37,8 @@ class Haptics(context: Context) {
         Sfx.DELETED -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)
         // A gentle swell that rises and floats away.
         Sfx.HEAVENLY -> VibrationEffect.createWaveform(longArrayOf(0, 120, 120, 120, 200, 300), intArrayOf(0, 20, 45, 80, 50, 15), -1)
+        // Tick, tick, thud: the two slashes and the drop.
+        Sfx.STAMP -> VibrationEffect.createWaveform(longArrayOf(0, 25, 75, 25, 110, 70), intArrayOf(0, 90, 0, 100, 0, 220), -1)
         // A faint build-up under the whine, the blast, and the rumble dying away.
         Sfx.EXPLODE -> VibrationEffect.createWaveform(longArrayOf(0, 180, 40, 90, 110, 160), intArrayOf(0, 30, 255, 170, 80, 25), -1)
         Sfx.SAVED -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK)

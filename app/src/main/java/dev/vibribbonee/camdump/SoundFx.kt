@@ -8,7 +8,7 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /** CamDump's own little chiptune sounds, made from square waves and noise the way the Game Boy's sound chip does. */
-enum class Sfx { CLICK, OPEN, CLOSE, SHUTTER, SAVED, DELETED, EXPLODE, HEAVENLY, DETECTED, PRINT, WARNING, ERROR }
+enum class Sfx { CLICK, OPEN, CLOSE, SHUTTER, SAVED, DELETED, STAMP, EXPLODE, HEAVENLY, DETECTED, PRINT, WARNING, ERROR }
 
 private const val CHARGE_STEPS = 24
 
@@ -66,6 +66,14 @@ class SoundFx {
             Tone(35, 1319.0, duty = 0.25, vol = 0.26, fade = 0.3),
             Tone(35, 988.0, duty = 0.25, vol = 0.26, fade = 0.3),
             Tone(70, 659.0, 440.0, duty = 0.25, vol = 0.24, fade = 1.0),
+        )
+        // Two quick swishes (the X being drawn) and a dull thud as it drops away.
+        Sfx.STAMP -> listOf(
+            Tone(60, 0.0, noise = true, vol = 0.22, fade = 1.0),
+            Tone(40, 0.0, vol = 0.0),
+            Tone(60, 0.0, noise = true, vol = 0.24, fade = 1.0),
+            Tone(70, 0.0, vol = 0.0),
+            Tone(120, 180.0, 90.0, duty = 0.5, vol = 0.32, fade = 1.0),
         )
         // A rising whine, then a crunchy noise blast that rumbles down: kaboom.
         Sfx.EXPLODE -> listOf(

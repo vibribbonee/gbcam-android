@@ -72,13 +72,23 @@ class CameraSave(val data: ByteArray) {
      * The album state block with the photo in [slot] removed, as the camera's own delete does: its slot
      * becomes free and the photos after it move up one position.
      */
-    fun albumWithout(slot: Int): ByteArray {
-        require(slot in 0 until 30)
+    fun albumWithout(slot: Int): ByteArray = albumWithout(setOf(slot))
+
+    /** The same for several photos at once. */
+    fun albumWithout(slots: Set<Int>): ByteArray {
+        require(slots.all { it in 0 until 30 })
         // The remaining photos keep their album order, numbered 0, 1, 2… without gaps.
         val order = ByteArray(30) { 0xFF.toByte() }
-        photos.filter { !it.deleted && it.slot != slot }.forEachIndexed { position, p -> order[p.slot] = position.toByte() }
+        photos.filter { !it.deleted && it.slot !in slots }.forEachIndexed { position, p -> order[p.slot] = position.toByte() }
         return albumBlock(order)
     }
+
+    /** The album state block as it is now (37 bytes). */
+    val albumState: ByteArray get() = data.copyOfRange(ALBUM_START, ALBUM_START + 37)
+
+    /** A copy with [album] (a state block) in both places, as the camera keeps it. */
+    fun withAlbum(album: ByteArray): CameraSave =
+        CameraSave(data.copyOf().also { album.copyInto(it, ALBUM_START); album.copyInto(it, 0x11D7) })
 
     /** The album state block with the deleted photo in [slot] put back, as the newest photo at the end of the album. */
     fun albumWith(slot: Int): ByteArray {

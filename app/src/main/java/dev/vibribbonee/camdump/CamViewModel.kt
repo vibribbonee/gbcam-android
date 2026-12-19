@@ -86,8 +86,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun bulkPhotos(): List<CameraSave.Photo> = save?.photos?.filter { !it.empty && (showDeleted || !it.deleted) } ?: emptyList()
 
     /** Renders every photo for the share sheet; returns content URIs, or null if there was nothing to share. */
-    suspend fun shareAllUris(): ArrayList<Uri>? {
-        val list = bulkPhotos()
+    suspend fun shareAllUris(only: List<CameraSave.Photo>? = null): ArrayList<Uri>? {
+        val list = only ?: bulkPhotos()
         if (list.isEmpty()) { sfx(Sfx.ERROR); message = "There are no photos to share."; return null }
         busy = "Preparing photos…"
         try {
@@ -171,12 +171,15 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Backs the save up first, then frees all 30 album slots (photos are gone from the camera's view). */
     /** Photos bursting into pixels on the grid right now (by index); the grid clears them once the animation ends. */
     var exploding by mutableStateOf<Set<Int>>(emptySet())
+    /** True while [exploding] is a soft delete: the photos get stamped and drop away instead of blowing up. */
+    var stamping by mutableStateOf(false)
 
     /** Plays the explosion over [indices] and only then shows [after], so the slots burst before they empty. */
-    private suspend fun explodeThen(indices: Set<Int>, after: CameraSave) {
+    private suspend fun explodeThen(indices: Set<Int>, after: CameraSave, soft: Boolean = false) {
         withContext(Dispatchers.Main) {
+            stamping = soft
             exploding = indices
-            sfx(Sfx.EXPLODE)
+            sfx(if (soft) Sfx.STAMP else Sfx.EXPLODE)
             kotlinx.coroutines.delay(EXPLODE_MS + 60L * (indices.size - 1).coerceAtMost(10))
             save = after
             exploding = emptySet()
@@ -185,38 +188,68 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     // No backup here: deleting only marks slots free. The pictures stay on the camera until new ones are taken
     // (Show deleted photos still shows them), so a .sav copy adds nothing.
-    fun deleteAllPhotos() = runOp("Deleting photos…") { cam ->
-        cam.checkCamera()
-        cam.deleteAllPhotos()
-        val before = save
-        val after = before?.let { s -> CameraSave(s.data.copyOf().also { CameraSave.ALBUM_EMPTY_BLOCK.copyInto(it, 0x11B2); CameraSave.ALBUM_EMPTY_BLOCK.copyInto(it, 0x11D7) }) }
-            ?: CameraSave(cam.readSave(onProgress()))
-        saveSource = "Read from cartridge"
-        explodeThen(before?.photos?.filter { !it.deleted && it.slot >= 0 }?.map { it.index }?.toSet() ?: emptySet(), after)
-        message = "All photos deleted. They stay viewable under Show deleted photos until you take new ones."
+    fun deleteAllPhotos() {
+        val shown = save
+        if (shown == null) { runOp("Deleting photos…") { cam -> cam.checkCamera(); cam.deleteAllPhotos(); save = CameraSave(cam.readSave(onProgress())) }; return }
+        deletePhotos(shown.photos.filter { !it.deleted && it.slot >= 0 })
     }
 
     /**
      * Deletes one photo from the camera's album, like the camera's own delete. Reads the camera first: if its
      * album no longer matches what is shown, nothing is written. Backs the save up before writing.
      */
-    fun deletePhoto(photo: CameraSave.Photo) {
+    /**
+     * Checks that the album on the camera is still the one on screen, by reading just the album list (74 bytes):
+     * instant, where reading the whole save takes seconds.
+     */
+    private fun checkAlbum(cam: CameraCart, shown: CameraSave) {
+        val now = cam.readRange(CameraSave.ALBUM_START, CameraSave.ALBUM_END - CameraSave.ALBUM_START)
+        if (!now.contentEquals(shown.data.copyOfRange(CameraSave.ALBUM_START, CameraSave.ALBUM_END))) {
+            throw java.io.IOException("The photos on the camera changed since they were read. Read them again, then try once more.")
+        }
+    }
+
+    /** After a delete: the album as it was, to put back with Undo, and the message offering it. */
+    private var undoAlbum: ByteArray? = null
+    private var undoSlots: Set<Int> = emptySet()
+    var undoOffer by mutableStateOf<String?>(null)
+
+    fun deletePhoto(photo: CameraSave.Photo) = deletePhotos(listOf(photo))
+
+    fun deletePhotos(list: List<CameraSave.Photo>) {
         val shown = save ?: return
-        if (photo.slot < 0 || photo.deleted) return
-        runOp("Deleting ${photo.title}…") { cam ->
+        val targets = list.filter { it.slot >= 0 && !it.deleted }
+        if (targets.isEmpty()) return
+        runOp(if (targets.size == 1) "Deleting ${targets[0].title}…" else "Deleting ${targets.size} photos…") { cam ->
             cam.checkCamera()
-            // Read first to be sure the album is still the one on screen (charging up for the blast).
-            val fresh = cam.readSave(onProgress())
-            val current = CameraSave(fresh)
-            if (!current.sameAlbumAs(shown)) {
-                throw java.io.IOException("The photos on the camera changed since they were read. Read them again, then try once more.")
-            }
-            progress = null
-            val album = current.albumWithout(photo.slot)
+            checkAlbum(cam, shown)
+            val album = shown.albumWithout(targets.map { it.slot }.toSet())
             cam.writeAlbum(album)
             saveSource = "Read from cartridge"
-            explodeThen(setOf(photo.index), CameraSave(fresh.copyOf().also { album.copyInto(it, 0x11B2); album.copyInto(it, 0x11D7) }))
-            message = "${photo.title} deleted from the camera."
+            explodeThen(targets.map { it.index }.toSet(), shown.withAlbum(album), soft = true)
+            undoAlbum = shown.albumState; undoSlots = targets.map { it.slot }.toSet()
+            undoOffer = if (targets.size == 1) "${targets[0].title} deleted from the camera." else "${targets.size} photos deleted from the camera."
+        }
+    }
+
+    /** Puts the album back as it was before the last delete. */
+    fun undoDelete() {
+        val shown = save ?: return
+        val old = undoAlbum ?: return
+        undoAlbum = null
+        runOp("Putting them back…") { cam ->
+            cam.checkCamera()
+            checkAlbum(cam, shown)
+            cam.writeAlbum(old)
+            val after = shown.withAlbum(old)
+            withContext(Dispatchers.Main) {
+                save = after
+                reviving = after.photos.filter { it.slot in undoSlots && !it.deleted }.map { it.index }.toSet()
+                sfx(Sfx.HEAVENLY)
+                kotlinx.coroutines.delay(REVIVE_MS)
+                reviving = emptySet()
+            }
+            message = "Back in the album."
         }
     }
 
@@ -235,17 +268,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** A recovered photo's index while its heavenly return plays on the grid. */
-    var reviving by mutableStateOf<Int?>(null)
+    var reviving by mutableStateOf<Set<Int>>(emptySet())
 
-    /** Reads the camera and makes sure the album is still the one on screen, so nothing changes the wrong photo. */
-    private fun checkedRead(cam: CameraCart, shown: CameraSave): ByteArray {
-        val fresh = cam.readSave(onProgress())
-        if (!CameraSave(fresh).sameAlbumAs(shown)) {
-            throw java.io.IOException("The photos on the camera changed since they were read. Read them again, then try once more.")
-        }
-        progress = null
-        return fresh
-    }
 
     /** Puts a deleted photo back in the album, as the newest one. Its picture never left the camera. */
     fun recoverPhoto(photo: CameraSave.Photo) {
@@ -254,17 +278,17 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (shown.activeCount >= 30) { sfx(Sfx.ERROR); message = "The album is full: delete a photo first."; return }
         runOp("Recovering ${photo.title}…") { cam ->
             cam.checkCamera()
-            val current = CameraSave(checkedRead(cam, shown))
-            val album = current.albumWith(photo.slot)
+            checkAlbum(cam, shown)
+            val album = shown.albumWith(photo.slot)
             cam.writeAlbum(album)
-            val after = CameraSave(current.data.copyOf().also { album.copyInto(it, 0x11B2); album.copyInto(it, 0x11D7) })
+            val after = shown.withAlbum(album)
             saveSource = "Read from cartridge"
             withContext(Dispatchers.Main) {
                 save = after
-                reviving = after.photos.first { it.slot == photo.slot }.index
+                reviving = setOf(after.photos.first { it.slot == photo.slot }.index)
                 sfx(Sfx.HEAVENLY)
                 kotlinx.coroutines.delay(REVIVE_MS)
-                reviving = null
+                reviving = emptySet()
             }
             message = "${photo.title} is back in the album."
         }
@@ -276,10 +300,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (photo.slot < 0 || !photo.deleted) return
         runOp("Deleting ${photo.title} for good…") { cam ->
             cam.checkCamera()
-            val current = CameraSave(checkedRead(cam, shown))
+            checkAlbum(cam, shown)
             cam.writeRange(CameraSave.slotOffset(photo.slot), ByteArray(CameraSave.SLOT_PICTURE_BYTES))
             saveSource = "Read from cartridge"
-            explodeThen(setOf(photo.index), current.withSlotWiped(photo.slot))
+            explodeThen(setOf(photo.index), shown.withSlotWiped(photo.slot))
             message = "${photo.title} is gone for good."
         }
     }
@@ -328,9 +352,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
 
-    fun saveAll() = viewModelScope.launch {
+    fun saveAll(only: List<CameraSave.Photo>? = null) = viewModelScope.launch {
         val s = save ?: return@launch
-        val list = bulkPhotos()
+        val list = only ?: bulkPhotos()
         if (list.isEmpty()) { sfx(Sfx.ERROR); message = "There are no photos to save."; return@launch }
         busy = "Saving photos…"
         try {
