@@ -35,6 +35,8 @@ class GbxCart(private val port: Link) : AutoCloseable {
     ) {
         val pcbName: String get() = PCB_NAMES[pcbVersion] ?: "PCB $pcbVersion"
         val label: String get() = "${name.ifBlank { "GBxCart RW" }} $pcbName · firmware R$ofwVersion+$cfwId$fwVersion"
+        /** Live View clocks the camera from the reader: firmware L16+ and a board with the CLK pin wired (FlashGBX's IsClkConnected). */
+        val canLiveView: Boolean get() = fwVersion >= 16 && pcbVersion in CLK_BOARDS
     }
 
     class UnsupportedFirmware(message: String) : IOException(message)
@@ -92,8 +94,8 @@ class GbxCart(private val port: Link) : AutoCloseable {
         while (port.read(rx, PACKET, quietMs) > 0) { /* discard */ }
     }
 
-    private fun waitAck() {
-        val v = read1()
+    private fun waitAck(timeoutMs: Int = READ_TIMEOUT_MS) {
+        val v = read1(timeoutMs)
         if (v != 0x01 && v != 0x03) throw IOException("Unexpected reply 0x%02X from the GBxCart RW".format(v))
     }
 
@@ -338,6 +340,44 @@ class GbxCart(private val port: Link) : AutoCloseable {
         DMG_READ_CS_PULSE(1, 0x08),
         DMG_WRITE_CS_PULSE(1, 0x09),
         DMG_READ_METHOD(1, 0x0B),
+        AUTO_POWEROFF_TIME(4, 0x01),
+        AUTO_POWEROFF_ENABLED(1, 0x0F),
+    }
+
+    // ---------- Live View (FlashGBX PocketCameraCapture) ----------
+
+    private fun getVar(v: Var): Long {
+        val b = ByteArray(6)
+        b[0] = GET_VARIABLE.toByte(); b[1] = v.size.toByte(); putInt(b, 2, v.key.toLong())
+        write(b)
+        val r = read(4)
+        return ((r[0].toLong() and 0xFF) shl 24) or ((r[1].toLong() and 0xFF) shl 16) or ((r[2].toLong() and 0xFF) shl 8) or (r[3].toLong() and 0xFF)
+    }
+
+    /** What [beginLive] changed, to put back afterwards. */
+    class LiveState internal constructor(internal val autoOffTime: Long, internal val autoOffEnabled: Long)
+
+    /** Keeps the cart powered (no auto power off) and sets the chip-select pulses the camera registers need. */
+    fun beginLive(): LiveState {
+        val state = LiveState(getVar(Var.AUTO_POWEROFF_TIME), getVar(Var.AUTO_POWEROFF_ENABLED))
+        setVar(Var.AUTO_POWEROFF_ENABLED, 0)
+        setVar(Var.AUTO_POWEROFF_TIME, 0)
+        setVar(Var.DMG_WRITE_CS_PULSE, 0)
+        setVar(Var.DMG_READ_CS_PULSE, 0)
+        return state
+    }
+
+    fun endLive(state: LiveState) {
+        setVar(Var.AUTO_POWEROFF_TIME, state.autoOffTime)
+        setVar(Var.AUTO_POWEROFF_ENABLED, state.autoOffEnabled)
+    }
+
+    /** Toggles the cartridge clock [count] times at [mhz] MHz (firmware L16+), and waits until it's done. */
+    fun clockToggle(count: Long, mhz: Int = 1) {
+        val b = ByteArray(6)
+        b[0] = CLK_TOGGLE.toByte(); putInt(b, 1, count); b[5] = mhz.toByte()
+        write(b)
+        waitAck(timeoutMs = (CLOCK_ACK_MS + count / (mhz.coerceAtLeast(1) * 1000L)).toInt())
     }
 
     companion object {
@@ -383,6 +423,10 @@ class GbxCart(private val port: Link) : AutoCloseable {
         private const val QUERY_CART_PWR = 0xF4
         private const val GET_DEVICE_SERIAL = 0xFD
 
+        private val CLK_BOARDS = setOf(5, 6, 101)
+        private const val CLK_TOGGLE = 0xA9
+        private const val GET_VARIABLE = 0xAD
+        private const val CLOCK_ACK_MS = 1500
         private val PCB_NAMES = mapOf(5 to "v1.4", 6 to "v1.4a/b/c", 100 to "Mini v1.0", 101 to "Mini")
     }
 }

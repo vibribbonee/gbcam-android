@@ -1,0 +1,204 @@
+package dev.vibribbonee.camdump
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.dp
+
+/** The app's pages, in menu order. */
+enum class Page(val label: String, val icon: ImageVector, val hint: String) {
+    ALBUM("Album", Icons.Default.Collections, "The photos on the camera"),
+    LIBRARY("Library", Icons.Default.Bookmarks, "Photos kept on this phone"),
+    CAMERA("Camera", Icons.Default.PhotoCamera, "See what the camera sees"),
+    SETTINGS("Settings", Icons.Default.Settings, "Pictures, printing, app, cartridge"),
+}
+
+/** Something to do from the menu that isn't a page (open a save file, print everything…). */
+class NavAction(val label: String, val icon: ImageVector, val enabled: Boolean = true, val onClick: () -> Unit)
+
+/**
+ * The menu. In GB mode the page slides away to the left with a springy bounce and a swish, and the menu sits behind
+ * it like a Game Boy menu, a cursor at the page you're on; tap the page or press back and it slides home.
+ * Without GB mode it's the ordinary navigation drawer: no bounce, no sound.
+ */
+@Composable
+fun NavShell(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Unit, page: Page, onGo: (Page) -> Unit,
+             actions: List<NavAction>, content: @Composable () -> Unit) {
+    if (LocalGbLook.current) GbNav(vm, open, onOpenChange, page, onGo, actions, content)
+    else PlainNav(open, onOpenChange, page, onGo, actions, content)
+}
+
+/** The top bar's menu button: "MENU" on the right in GB mode, the usual ☰ on the left otherwise. */
+@Composable
+fun NavButton(vm: CamViewModel, onClick: () -> Unit) {
+    if (LocalGbLook.current) TextButton(shape = btnShape(), onClick = onClick) { Text("MENU", color = gbBarInk()) }
+    else IconButton(onClick = onClick) { Icon(Icons.Default.Menu, "Menu") }
+}
+
+@Composable
+private fun PlainNav(open: Boolean, onOpenChange: (Boolean) -> Unit, page: Page, onGo: (Page) -> Unit,
+                     actions: List<NavAction>, content: @Composable () -> Unit) {
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    LaunchedEffect(open) { if (open && !drawer.isOpen) drawer.open() else if (!open && drawer.isOpen) drawer.close() }
+    LaunchedEffect(drawer) { snapshotFlow { drawer.currentValue }.collect { onOpenChange(it == DrawerValue.Open) } }
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        gesturesEnabled = drawer.isOpen,
+        drawerContent = {
+            ModalDrawerSheet {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    Text(APP_NAME, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(28.dp, 20.dp, 16.dp, 12.dp))
+                    Page.entries.forEach { p ->
+                        NavigationDrawerItem(
+                            label = { Text(p.label) }, selected = p == page, onClick = { onGo(p) },
+                            icon = { Icon(p.icon, null) }, modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                        )
+                    }
+                    HorizontalDivider(Modifier.padding(horizontal = 28.dp, vertical = 8.dp))
+                    actions.forEach { a ->
+                        NavigationDrawerItem(
+                            label = { Text(a.label, color = if (a.enabled) androidx.compose.ui.graphics.Color.Unspecified else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)) },
+                            selected = false, onClick = { if (a.enabled) { onOpenChange(false); a.onClick() } },
+                            icon = { Icon(a.icon, null, tint = if (a.enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)) },
+                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
+        },
+    ) {
+        content()
+        BackHandler(open) { onOpenChange(false) }
+    }
+}
+
+@Composable
+private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Unit, page: Page, onGo: (Page) -> Unit,
+                  actions: List<NavAction>, content: @Composable () -> Unit) {
+    val slide = remember { Animatable(0f) }
+    LaunchedEffect(open) {
+        if (open) {
+            vm.sfx(Sfx.SWISH)
+            var landed = false
+            // Overshoots, bounces back off the menu's edge with a thunk, and settles.
+            slide.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = 360f)) {
+                if (!landed && value >= 1f) { landed = true; vm.sfx(Sfx.LAND) }
+            }
+        } else slide.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 520f))
+    }
+    val cell = LocalScreenGrid.current?.cellPx?.toFloat()
+    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        val panel = maxWidth * 0.7f
+        val panelPx = with(LocalDensity.current) { panel.toPx() }
+        // The menu behind the page, on the right; its rows slide in one after another as the page moves off.
+        if (slide.value > 0.001f) Column(
+            Modifier.align(Alignment.CenterEnd).width(panel).fillMaxHeight().statusBarsPadding().navigationBarsPadding()
+                .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            // One text size throughout, like a Game Boy menu (bigger letters would be bigger pixels).
+            Text("MENU", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 18.dp, bottom = 8.dp))
+            var row = 0
+            Page.entries.forEach { p ->
+                GbMenuRow(slide.value, row++, cell, p.icon, p.label, null, current = p == page, enabled = true) {
+                    vm.sfx(Sfx.CLICK); onGo(p)
+                }
+            }
+            HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline)
+            actions.forEach { a ->
+                GbMenuRow(slide.value, row++, cell, a.icon, a.label, null, current = false, enabled = a.enabled) {
+                    vm.sfx(Sfx.CLICK); onOpenChange(false); a.onClick()
+                }
+            }
+        }
+        Box(Modifier.fillMaxSize().graphicsLayer {
+            var x = -slide.value * panelPx
+            // Moves in whole grid cells, so the page's pixels stay on the screen grid.
+            if (cell != null && cell > 0f) x = kotlin.math.round(x / cell) * cell
+            translationX = x
+            shadowElevation = if (slide.value > 0.01f) 28f else 0f
+        }) {
+            content()
+            // While the menu is out, a tap anywhere on the page slides it back.
+            if (open) Box(Modifier.matchParentSize().clickable(remember { MutableInteractionSource() }, null) {
+                vm.sfx(Sfx.CLOSE); onOpenChange(false)
+            })
+        }
+        BackHandler(open) { vm.sfx(Sfx.CLOSE); onOpenChange(false) }
+    }
+}
+
+@Composable
+private fun GbMenuRow(slide: Float, row: Int, cell: Float?, icon: ImageVector, label: String, hint: String?, current: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val density = LocalDensity.current.density
+    val alpha = if (enabled) 1f else 0.4f
+    Row(
+        Modifier.fillMaxWidth()
+            .graphicsLayer {
+                // Each row arrives a beat after the one above, from the right.
+                val k = ((slide * 1.5f) - row * 0.08f).coerceIn(0f, 1f)
+                var x = (1f - k) * 60f * density
+                if (cell != null && cell > 0f) x = kotlin.math.round(x / cell) * cell
+                translationX = x
+                this.alpha = k * alpha
+            }
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(18.dp), contentAlignment = Alignment.CenterStart) { if (current) PixelIcon("Cursor") }
+        GbIcon(icon)
+        Column {
+            Text(label, style = MaterialTheme.typography.bodyLarge)
+            if (hint != null) Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}

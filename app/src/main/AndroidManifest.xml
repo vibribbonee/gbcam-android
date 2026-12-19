@@ -27,10 +27,17 @@
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/device_filter" />
         </activity>
-        <!-- Two home-screen entries for the same screen; LauncherIcon turns on the one that matches GB mode. -->
+        <!-- The home-screen entries open this, which opens MainActivity and closes. MainActivity then never runs
+             under an entry's name, so switching the icon (which removes screens opened under the old entry) can't
+             close the app. -->
+        <activity
+            android:name=".LaunchActivity"
+            android:exported="false"
+            android:theme="@android:style/Theme.NoDisplay" />
+        <!-- Two home-screen entries; LauncherIcon turns on the one that matches GB mode. -->
         <activity-alias
             android:name=".LauncherModern"
-            android:targetActivity=".MainActivity"
+            android:targetActivity=".LaunchActivity"
             android:icon="@drawable/ic_launcher_modern"
             android:enabled="true"
             android:exported="true">
@@ -41,7 +48,7 @@
         </activity-alias>
         <activity-alias
             android:name=".LauncherRetro"
-            android:targetActivity=".MainActivity"
+            android:targetActivity=".LaunchActivity"
             android:icon="@drawable/ic_launcher_retro"
             android:enabled="false"
             android:exported="true">

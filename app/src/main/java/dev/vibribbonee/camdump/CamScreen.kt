@@ -78,7 +78,6 @@ import androidx.compose.ui.text.input.ImeAction
 @Composable
 fun CamScreen(vm: CamViewModel) {
     val snackbar = remember { SnackbarHostState() }
-    var menu by remember { mutableStateOf(false) }
     var viewing by remember { mutableStateOf<CameraSave.Photo?>(null) }
     /** A photo opened before it was read (by index): the viewer waits, then plays it in. */
     var waiting by remember { mutableStateOf<Int?>(null) }
@@ -88,8 +87,9 @@ fun CamScreen(vm: CamViewModel) {
     var editBorder by remember { mutableStateOf(false) }
     var printing by remember { mutableStateOf<List<CameraSave.Photo>?>(null) }
     var managePrinters by remember { mutableStateOf(false) }
-    var settings by remember { mutableStateOf(false) }
-    var libraryOpen by remember { mutableStateOf(false) }
+    var page by remember { mutableStateOf(Page.ALBUM) }
+    var navOpen by remember { mutableStateOf(false) }
+    fun go(to: Page) { navOpen = false; page = to }
     var unkeep by remember { mutableStateOf<CameraSave.Photo?>(null) }
     var look by remember { mutableStateOf(false) }
     // Photos picked for a bulk delete (by album index). Long-press starts picking; taps add or remove.
@@ -158,47 +158,40 @@ fun CamScreen(vm: CamViewModel) {
         vm.message?.let { snackbar.showSnackbar(it, withDismissAction = true); vm.message = null }
     }
 
-    if (settings) {
-        BackHandler { settings = false }
+    val navActions = listOf(
+        NavAction("Open .sav file…", Icons.Default.FolderOpen) { openSav.launch(arrayOf("*/*")) },
+        NavAction("Save .sav file", Icons.Default.SaveAlt, enabled = vm.save != null) { vm.exportSav() },
+        NavAction("Print all photos…", Icons.Default.Print, enabled = vm.save != null) { printing = vm.bulkPhotos() },
+        NavAction("Keep all in the library", Icons.Default.LibraryAdd, enabled = vm.save != null && !vm.partial) { vm.addToLibrary(vm.bulkPhotos()) },
+    )
+    NavShell(vm, navOpen, { navOpen = it }, page, ::go, navActions) {
+    Box(Modifier.fillMaxSize()) {
+    when (page) {
+    Page.SETTINGS -> {
+        BackHandler { go(Page.ALBUM) }
         SettingsScreen(
-            vm, onBack = { settings = false },
+            vm, onBack = { go(Page.ALBUM) },
             onEditColor = { editColor = it }, onPickFrame = { pickFrame.launch("image/*") }, onEditBorder = { editBorder = true },
             onPrinters = { managePrinters = true }, onConfirm = { confirm = it }, onWriteSav = { restoreSav.launch(arrayOf("*/*")) },
         )
-    } else if (libraryOpen) {
-        BackHandler { libraryOpen = false }
-        LibraryScreen(vm, onBack = { vm.sfx(Sfx.CLOSE); libraryOpen = false }) { viewing = it }
-    } else Scaffold(
+    }
+    Page.LIBRARY -> {
+        BackHandler { vm.sfx(Sfx.CLOSE); go(Page.ALBUM) }
+        LibraryScreen(vm, onMenu = { navOpen = true }) { viewing = it }
+    }
+    Page.CAMERA -> {
+        BackHandler { vm.sfx(Sfx.CLOSE); go(Page.ALBUM) }
+        CameraScreen(vm, onMenu = { navOpen = true })
+    }
+    Page.ALBUM -> Scaffold(
         topBar = {
             TopAppBar(
                 title = { if (vm.gbTheme) PixelTitle(APP_NAME, vm.palette) else Text(APP_NAME, maxLines = 1) },
                 colors = gbBarColors(vm.gbTheme),
-                actions = {
-                    if (LocalGbLook.current) TextButton(shape = btnShape(), onClick = { menu = true }) { Text("MENU", color = gbBarInk()) }
-                    else {
-                        IconButton(onClick = { settings = true }) { Icon(Icons.Default.Settings, "Settings") }
-                        IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
-                    }
-                    DropdownMenu(menu, { menu = false }) {
-                        DropdownMenuItem({ Text("Open .sav file…") }, { menu = false; openSav.launch(arrayOf("*/*")) },
-                            leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.FolderOpen, null) }))
-                        DropdownMenuItem({ Text("Save .sav file") }, { menu = false; vm.exportSav() }, enabled = vm.save != null,
-                            leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.SaveAlt, null) }))
-                        DropdownMenuItem({ Text("Print all photos…") }, { menu = false; printing = vm.bulkPhotos() }, enabled = vm.save != null,
-                            leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.Print, null) }))
-                        HorizontalDivider()
-                        DropdownMenuItem({ Text("Library (${vm.library.size})") }, { menu = false; vm.sfx(Sfx.CLICK); libraryOpen = true },
-                            leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.PhotoLibrary, null) }))
-                        DropdownMenuItem({ Text("Keep all photos in the library") }, { menu = false; vm.addToLibrary(vm.bulkPhotos()) }, enabled = vm.save != null && !vm.partial,
-                            leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.LibraryAdd, null) }))
-                        HorizontalDivider()
-                        DropdownMenuItem({ Text("Settings") }, { menu = false; settings = true },
-                            leadingIcon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.Settings, null) }))
-                    }
-                },
+                navigationIcon = { if (!LocalGbLook.current) NavButton(vm) { navOpen = true } },
+                actions = { if (LocalGbLook.current) NavButton(vm) { navOpen = true } },
             )
         },
-        snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
         val save = vm.save
         // Deleted photos wiped for good are blank, so they aren't shown at all.
@@ -323,6 +316,11 @@ fun CamScreen(vm: CamViewModel) {
                 }
             }
         }
+    }
+    }
+    // One place for messages, whichever page is showing.
+    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+    }
     }
 
     // The photo being waited for: once it's off the cart the viewer shows it, playing it in.
@@ -777,6 +775,10 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     vm.frame == FrameMode.FLASHGBX -> vm.flashgbxFrame!!.let { it.width to it.height }
                     else -> 160 to 144
                 }
+                // The untouched picture, for archiving or other tools.
+                TextButton(shape = btnShape(), onClick = { vm.saveOriginal(p) }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                    Text("Save original (${p.width} × ${p.height}, the camera's greys)", style = MaterialTheme.typography.bodySmall)
+                }
                 Text("Saves ${fw * sc} × ${fh * sc} px to Pictures/${Storage.FOLDER}. ${if (noFrame) "No frame" else vm.frame.label}${if (l.enabled) ", Game Boy screen" else ""}.",
                     style = MaterialTheme.typography.bodySmall)
                 }
@@ -803,14 +805,15 @@ private fun FontGlyph(c: String) {
 /** Photos kept on the phone: a grid like the album's, opening in the same viewer. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LibraryScreen(vm: CamViewModel, onBack: () -> Unit, onOpen: (CameraSave.Photo) -> Unit) {
+private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onOpen: (CameraSave.Photo) -> Unit) {
     val photos = vm.libraryPhotos
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     Scaffold(topBar = {
         TopAppBar(
             title = { Text("Library") },
-            navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+            navigationIcon = { if (!LocalGbLook.current) NavButton(vm, onMenu) },
+            actions = { if (LocalGbLook.current) NavButton(vm, onMenu) },
             colors = gbBarColors(vm.gbTheme),
         )
     }) { pad ->
@@ -943,7 +946,7 @@ private fun CloseButton(onClick: () -> Unit) {
 
 /** A small heading over a group of controls. */
 @Composable
-private fun GroupLabel(text: String) {
+internal fun GroupLabel(text: String) {
     Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp))
 }
 

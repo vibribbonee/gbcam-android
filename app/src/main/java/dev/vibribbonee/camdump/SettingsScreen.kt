@@ -320,7 +320,7 @@ private fun Section(title: String) {
 }
 
 @Composable
-private fun SettingRow(title: String, subtitle: String?, control: @Composable () -> Unit) {
+internal fun SettingRow(title: String, subtitle: String?, control: @Composable () -> Unit) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         // A small picture of what each setting does, so the rows don't all look alike.
         settingIcons[title.substringBefore(' ').let { if (it == "Version") "Version" else title }]?.let {
@@ -335,6 +335,7 @@ private fun SettingRow(title: String, subtitle: String?, control: @Composable ()
 }
 
 private val settingIcons = mapOf(
+    "Sharpen" to Icons.Default.AutoAwesome, "Phone light" to Icons.Default.FlashOn,
     "Printers" to Icons.Default.Print, "Smooth prints" to Icons.Default.Grain, "Fill width" to Icons.Default.CropOriginal,
     "Grid on prints" to Icons.Default.GridOn, "GB mode" to Icons.Default.VideogameAsset, "Screen grid" to Icons.Default.GridOn,
     "Sounds" to Icons.Default.MusicNote, "Intro in palette colors" to Icons.Default.Palette, "Intro" to Icons.Default.Movie, "Haptics" to Icons.Default.Vibration,

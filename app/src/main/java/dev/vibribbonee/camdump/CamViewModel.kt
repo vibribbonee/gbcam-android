@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -208,7 +209,89 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleHaptics() { haptics = !haptics; prefs.edit().putBoolean("haptics", haptics).apply(); if (haptics) buzz.play(Sfx.SAVED) }
     /** Plays the sound and the matching buzz, each if switched on. */
     fun sfx(s: Sfx) { if (sounds) fx.play(s); if (haptics) buzz.play(s) }
-    override fun onCleared() { fx.release() }
+    override fun onCleared() { liveJob?.cancel(); lightOff(); fx.release() }
+
+    // ----- Live View: the camera cart takes pictures through the reader, no Game Boy needed -----
+    /** The newest picture from Live View, 128 × 112 pixels 0..3, or null when it isn't running. */
+    var liveFrame by mutableStateOf<ByteArray?>(null); private set
+    var liveRunning by mutableStateOf(false); private set
+    var liveStarting by mutableStateOf(false); private set
+    var liveFps by mutableStateOf(0f); private set
+    /** Counts up with every picture taken, so the viewfinder can flash. */
+    var liveShots by mutableStateOf(0); private set
+    var liveBrightness by mutableStateOf(prefs.getInt("liveBrightness", GbPicture.DEFAULT_BRIGHTNESS)); private set
+    var liveContrast by mutableStateOf(prefs.getInt("liveContrast", GbPicture.DEFAULT_CONTRAST)); private set
+    var liveSharpen by mutableStateOf(prefs.getBoolean("liveSharpen", true)); private set
+    fun updateLiveBrightness(v: Int) { liveBrightness = v.coerceIn(1, 16); prefs.edit().putInt("liveBrightness", liveBrightness).apply() }
+    fun updateLiveContrast(v: Int) { liveContrast = v.coerceIn(1, 16); prefs.edit().putInt("liveContrast", liveContrast).apply() }
+    fun toggleLiveSharpen() { liveSharpen = !liveSharpen; prefs.edit().putBoolean("liveSharpen", liveSharpen).apply(); sfx(Sfx.CLICK) }
+    private var liveJob: kotlinx.coroutines.Job? = null
+
+    fun startLive() {
+        if (liveJob != null || busy != null || cartBusy) return
+        cartBusy = true; liveStarting = true; sfx(Sfx.CLICK)
+        liveJob = viewModelScope.launch {
+            try {
+                val cart = usb.open()
+                readerLabel = cart.firmware?.label
+                try {
+                    withContext(Dispatchers.IO) {
+                        CameraCart(cart).checkCamera()
+                        LiveCapture(cart).use { cam ->
+                            cam.start()
+                            var last = System.nanoTime()
+                            while (isActive) {
+                                val px = cam.capture(liveBrightness, liveContrast, liveSharpen)
+                                val t = System.nanoTime(); val fps = 1e9f / (t - last).coerceAtLeast(1); last = t
+                                withContext(Dispatchers.Main) {
+                                    if (!liveRunning) sfx(Sfx.DETECTED)
+                                    liveFrame = px; liveRunning = true; liveStarting = false
+                                    liveFps = if (liveFps == 0f) fps else liveFps * 0.8f + fps * 0.2f
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { cart.close() }
+                }
+            } catch (_: kotlinx.coroutines.CancellationException) {
+            } catch (e: Exception) {
+                sfx(Sfx.ERROR); message = e.message ?: e.toString()
+            } finally {
+                liveRunning = false; liveStarting = false; liveFps = 0f; liveJob = null; cartBusy = false
+                refreshReader()
+            }
+        }
+    }
+
+    fun stopLive() { if (liveJob != null) { liveJob?.cancel(); sfx(Sfx.CLOSE) } }
+
+    /** Keeps the picture in the viewfinder in the library. */
+    fun snapLive() = viewModelScope.launch {
+        val px = liveFrame ?: return@launch
+        sfx(Sfx.SHUTTER); liveShots++
+        val p = CameraSave.Photo(99, -1, GbPicture.W, GbPicture.H, px.copyOf(), deleted = false, empty = false, label = "Live View")
+        try {
+            library = withContext(Dispatchers.IO) { Library.add(ctx, p); Library.load(ctx) }
+            message = "Taken. It's in the library."
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
+    }
+
+    /** The phone's flashlight, to light up what the camera looks at. */
+    var light by mutableStateOf(false); private set
+    private fun lightId(): String? = runCatching {
+        val cm = ctx.getSystemService(android.hardware.camera2.CameraManager::class.java)
+        cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
+    }.getOrNull()
+    val hasLight: Boolean by lazy { lightId() != null }
+    fun toggleLight() {
+        val id = lightId() ?: run { message = "This phone has no light to turn on."; return }
+        try {
+            ctx.getSystemService(android.hardware.camera2.CameraManager::class.java).setTorchMode(id, !light)
+            light = !light; sfx(Sfx.CLICK)
+        } catch (e: Exception) { message = e.message }
+    }
+    fun lightOff() { if (light) toggleLight() }
 
     /** Photos "Save all" / "Share all" act on. */
     fun bulkPhotos(): List<CameraSave.Photo> = save?.photos?.filter { !it.empty && (showDeleted || !it.deleted) } ?: emptyList()
@@ -618,6 +701,17 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         try {
             withContext(Dispatchers.IO) { Storage.savePng(ctx, exportBitmap(photo), "${photo.fileStem}-${Storage.stamp()}", "") }
             sfx(Sfx.SAVED); message = "Saved ${photo.title} to Pictures/GBCam."
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
+    }
+
+    /**
+     * The photo exactly as the camera stores it: 128 × 112 (Last Seen 128 × 123) at ×1, in the camera's own four
+     * greys, with no palette, frame, scaling or screen look. For archiving or other tools.
+     */
+    fun saveOriginal(photo: CameraSave.Photo) = viewModelScope.launch {
+        try {
+            withContext(Dispatchers.IO) { Storage.savePng(ctx, PhotoRenderer.render(photo, PRINT_GRAYS), "${photo.fileStem}-original-${Storage.stamp()}", "Originals") }
+            sfx(Sfx.SAVED); message = "Saved the original ${photo.width} × ${photo.height} picture to Pictures/GBCam/Originals."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
 
