@@ -28,8 +28,17 @@ enum class LoadEffect(val label: String) {
     PIXELS("Pixels"), TETRIS("Tetris"), SHUFFLE("Shuffle"), OFF("Pop"),
     PRINTER("Printer"), MOSAIC("Mosaic"), DISSOLVE("Dissolve"), FADE("Fade"), SCANLINE("Scanline"),
     /** A plain fade, always used outside GB mode (not offered as a choice). */
-    SMOOTH("Fade in");
-    companion object { val choices get() = entries.filter { it != SMOOTH } }
+    SMOOTH("Fade in"),
+    SPIRAL("Spiral"), BLINDS("Blinds"),
+    /** Not effects themselves: a different effect for each photo, or one picked at random for each read. */
+    RANDOM_PHOTO("Random per photo"), RANDOM_READ("Random per read");
+    val random get() = this == RANDOM_PHOTO || this == RANDOM_READ
+    companion object {
+        /** What Settings offers. */
+        val choices get() = entries.filter { it != SMOOTH }
+        /** The effects random modes pick from. */
+        val playable get() = entries.filter { it != SMOOTH && !it.random }
+    }
 }
 /** The picture part of a photo slot (the thumbnail and info block after it aren't compared). */
 private const val PICTURE_BYTES = 0xE00
@@ -187,6 +196,17 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     private var pickedLoadEffect by mutableStateOf(if (prefs.contains("loadEffect")) LoadEffect.entries.getOrNull(prefs.getInt("loadEffect", 0)) else null)
     /** The playful effects are part of GB mode; outside it photos simply fade in. */
     val loadEffect: LoadEffect get() = if (!gbMode) LoadEffect.SMOOTH else pickedLoadEffect ?: LoadEffect.PIXELS
+    /** Changes with every read, so "Random per read" picks a new effect each time and "per photo" a new mix. */
+    var readSeed by mutableStateOf(System.nanoTime()); private set
+    /** The effect photo [index] plays in with. */
+    fun effectFor(index: Int): LoadEffect {
+        val all = LoadEffect.playable
+        return when (loadEffect) {
+            LoadEffect.RANDOM_READ -> all[java.util.Random(readSeed).nextInt(all.size)]
+            LoadEffect.RANDOM_PHOTO -> all[java.util.Random(readSeed * 31 + index * 7919L).nextInt(all.size)]
+            else -> loadEffect
+        }
+    }
     fun pickLoadEffect(e: LoadEffect) { pickedLoadEffect = e; prefs.edit().putInt("loadEffect", e.ordinal).apply(); sfx(Sfx.POP) }
 
     /** While reading: the album filling up as photos come off the cart (by album index). */
@@ -426,6 +446,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** [auto]: started by plugging in or opening the app; says nothing if there's no camera in the reader. */
     fun readCamera(auto: Boolean = false) = runOp("Reading photos…", quiet = auto) { cam ->
         quietLoad = auto
+        readSeed = System.nanoTime()
         cam.checkCamera()
         // Photos show up as they come off the cart: the album list arrives first, then each slot in turn.
         var order: List<CameraSave.Photo>? = null
@@ -645,18 +666,23 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Wipes a deleted photo's picture from the camera for good: it can't be recovered after this. */
-    fun forgetPhoto(photo: CameraSave.Photo) {
+    /** Wipes deleted photos' pictures from the camera for good: they can't be recovered after this. */
+    fun forgetPhotos(list: List<CameraSave.Photo>) {
         val shown = save ?: return
-        if (photo.slot < 0 || !photo.deleted) return
-        runOp("Deleting ${photo.title} for good…") { cam ->
+        val targets = list.filter { it.slot >= 0 && it.deleted }
+        if (targets.isEmpty()) return
+        runOp(if (targets.size == 1) "Deleting ${targets[0].title} for good…" else "Deleting ${targets.size} photos for good…") { cam ->
             cam.checkCamera()
             checkAlbum(cam, shown)
-            checkPictures(cam, shown, listOf(photo.slot))
-            cam.writeRange(CameraSave.slotOffset(photo.slot), ByteArray(CameraSave.SLOT_PICTURE_BYTES))
+            checkPictures(cam, shown, targets.map { it.slot })
+            var after = shown
+            for (p in targets) {
+                cam.writeRange(CameraSave.slotOffset(p.slot), ByteArray(CameraSave.SLOT_PICTURE_BYTES))
+                after = after.withSlotWiped(p.slot)
+            }
             saveSource = "Read from cartridge"
-            explodeThen(setOf(photo.index), shown.withSlotWiped(photo.slot))
-            message = "${photo.title} is gone for good."
+            explodeThen(targets.map { it.index }.toSet(), after)
+            message = if (targets.size == 1) "${targets[0].title} is gone for good." else "${targets.size} photos are gone for good."
         }
     }
 

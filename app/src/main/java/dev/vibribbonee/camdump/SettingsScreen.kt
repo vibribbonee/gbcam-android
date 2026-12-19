@@ -195,17 +195,19 @@ internal fun SettingsScreen(
                         )
                         SettingRow("Haptics", "A little buzz with taps, saves, prints and warnings") { PxSwitch(vm.haptics, { vm.toggleHaptics() }) }
                         if (vm.gbMode) Text("Photos appear while reading", style = MaterialTheme.typography.bodyLarge)
-                        if (vm.gbMode) Text("Tap one to see it on a photo. Pixels draws them as the data arrives, Tetris stacks the rows, Shuffle unscrambles the tiles, " +
-                            "Printer feeds them out in bands, Mosaic sharpens them up, Dissolve sprinkles them in, Fade brings them up shade by shade, " +
-                            "Scanline draws them row by row, Pop just pops them in.", style = MaterialTheme.typography.bodySmall)
                         var replay by remember { mutableIntStateOf(0) }
                         if (vm.gbMode) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             LoadEffect.choices.forEach { e -> PxChip(vm.loadEffect == e, { vm.pickLoadEffect(e); replay++ }, { Text(e.label) }) }
                         }
                         // A preview of the picked effect on a photo from the last read (or the Game Face).
                         val sample = vm.save?.photos?.firstOrNull { !it.deleted && !it.empty } ?: vm.save?.gameFace
-                        if (vm.gbMode && sample != null && replay > 0) androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.5f).clickable { replay++ }) {
-                            androidx.compose.runtime.key(replay, vm.loadEffect) { LiveThumb(sample.index, sample, vm.palette, vm.loadEffect, vm::loadSound) }
+                        if (vm.gbMode && sample != null && replay > 0) {
+                            // Random modes show a different effect each time, and say which one it was.
+                            val shown = remember(replay, vm.loadEffect) { if (vm.loadEffect.random) LoadEffect.playable.random() else vm.loadEffect }
+                            androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.5f).clickable { replay++ }) {
+                                androidx.compose.runtime.key(replay, vm.loadEffect) { LiveThumb(sample.index, sample, vm.palette, shown, vm::loadSound) }
+                            }
+                            Text(if (vm.loadEffect.random) "${shown.label}. Tap the photo for another." else "Tap the photo to play it again.", style = MaterialTheme.typography.bodySmall)
                         }
                         SettingRow("Look for updates", "Checks GitHub for a new version when you open GBCam") { PxSwitch(auto, { updater.setAutomatic(it) }) }
                         SettingRow("Version ${updater.installed}", null) {

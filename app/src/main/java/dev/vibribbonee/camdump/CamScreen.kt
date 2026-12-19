@@ -218,7 +218,7 @@ fun CamScreen(vm: CamViewModel) {
                 }
                 // Every square works from the start: open one before it's read and the viewer waits for it; hold to select.
                 items(live.count, key = { "live$it" }) { i ->
-                    LiveThumb(i, live.photos[i], vm.palette, vm.loadEffect, vm::loadSound, picked = i in picked,
+                    LiveThumb(i, live.photos[i], vm.palette, vm.effectFor(i), vm::loadSound, picked = i in picked,
                         onLongClick = { vm.sfx(Sfx.CLICK); picked = picked + i }) {
                         when {
                             picked.isNotEmpty() -> { vm.sfx(Sfx.CLICK); picked = if (i in picked) picked - i else picked + i }
@@ -257,6 +257,13 @@ fun CamScreen(vm: CamViewModel) {
                                 if (toRecover.isNotEmpty()) FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.readerPresent && vm.busy == null,
                                     onClick = { picked = emptySet(); vm.recoverPhotos(toRecover) }) {
                                     GbIcon(Icons.Default.Restore); Text(if (toDelete.isEmpty()) "Recover" else "Recover ${toRecover.size}")
+                                }
+                                // Deleted ones can also be wiped for good, all at once.
+                                if (toRecover.isNotEmpty()) OutlinedButton(shape = btnShape(), enabled = vm.readerPresent && vm.busy == null,
+                                    border = androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.error),
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                    onClick = { confirm = ConfirmAction.Forget(toRecover) }) {
+                                    GbIcon(Icons.Default.DeleteForever); Text(if (toDelete.isEmpty()) "Delete forever" else "Delete ${toRecover.size} forever")
                                 }
                                 if (toDelete.isNotEmpty()) Button(shape = btnShape(), enabled = vm.readerPresent && vm.busy == null,
                                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
@@ -341,7 +348,7 @@ fun CamScreen(vm: CamViewModel) {
         PhotoDialog(vm, open, around, waitingTitle = "Photo %02d".format((waiting ?: 0) + 1), entrance = entering,
             onGo = { n -> entering = false; viewing = n }, onPrint = { open?.let { printing = listOf(it) } }, onEditBorder = { editBorder = true },
             onRecover = { viewing = null; open?.let { vm.recoverPhoto(it) } },
-            onForget = { open?.let { confirm = ConfirmAction.Forget(it) }; viewing = null },
+            onForget = { open?.let { confirm = ConfirmAction.Forget(listOf(it)) }; viewing = null },
             onUnkeep = { open?.let { unkeep = it } }) { vm.sfx(Sfx.CLOSE); viewing = null; waiting = null; entering = false }
     }
     unkeep?.let { p ->
@@ -390,7 +397,7 @@ fun CamScreen(vm: CamViewModel) {
                         is ConfirmAction.DeleteOne -> vm.deletePhoto(action.photo)
                         is ConfirmAction.DeleteMany -> { picked = emptySet(); vm.deletePhotos(action.photos) }
                         ConfirmAction.EraseAll -> vm.eraseEverything(eraseBackup)
-                        is ConfirmAction.Forget -> vm.forgetPhoto(action.photo)
+                        is ConfirmAction.Forget -> { picked = emptySet(); vm.forgetPhotos(action.photos) }
                         is ConfirmAction.Restore -> vm.restoreSave(action.uri)
                     }
                 }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text(action.button) }
@@ -421,9 +428,10 @@ internal sealed class ConfirmAction(val title: String, val text: String, val but
         "Everything on the camera is wiped: photos, Game Face, settings and scores, like FlashGBX's \"Erase cartridge save data\".",
         "Erase everything",
     )
-    class Forget(val photo: CameraSave.Photo) : ConfirmAction(
-        "Delete ${photo.title} forever?",
-        "The picture is wiped from the camera, so it can't be recovered any more.",
+    class Forget(val photos: List<CameraSave.Photo>) : ConfirmAction(
+        if (photos.size == 1) "Delete ${photos[0].title} forever?" else "Delete ${photos.size} photos forever?",
+        if (photos.size == 1) "The picture is wiped from the camera, so it can't be recovered any more."
+        else "Their pictures are wiped from the camera, so they can't be recovered any more.",
         "Delete forever",
     )
     class Restore(val uri: android.net.Uri) : ConfirmAction(
@@ -491,6 +499,8 @@ private fun ReaderCard(vm: CamViewModel) {
 private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = false, stamp: Boolean = false, stayInPlace: Boolean = false,
                   shove: Offset = Offset.Zero, onPlaced: (Offset) -> Unit = {}, explodeDelay: Long = 0, reviving: Boolean = false, picked: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val bmp = remember(p, palette) { PhotoRenderer.render(p, palette).asImageBitmap() }
+    val gb = LocalGbLook.current
+    val light = Color(0xFF000000 or palette.colors[0].toLong()); val dark = Color(0xFF000000 or palette.colors[3].toLong())
     // Explosion: a quick shake, then the picture flashes, shrinks away and bursts into palette-coloured pixels.
     val boom = remember(p.index) { androidx.compose.animation.core.Animatable(0f) }
     LaunchedEffect(exploding) {
@@ -519,7 +529,6 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                 val settle = ((g - 0.8f) / 0.2f).coerceIn(0f, 1f)
                 val lift = rise * (1f - settle * settle)
                 translationY += -lift * size.height * 0.14f + kotlin.math.sin(g * 14f) * 2.5f * lift
-                scaleX = 1f + 0.06f * lift; scaleY = 1f + 0.06f * lift
                 shadowElevation = 18f * lift
             }
             if (stamp) {
@@ -528,14 +537,13 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                 if (t >= 0.35f) {
                     val dt = (t - 0.35f) * EXPLODE_MS / 1000f
                     val hitK = kotlin.math.exp(-dt * 12f) * kotlin.math.cos(dt * 45f)
-                    scaleX = 1f + 0.10f * hitK; scaleY = 1f - 0.14f * hitK
+                    // A jolt down and back, without squashing (squashing would stretch the pixels unevenly).
                     translationY += 6f * density * hitK
                 }
                 if (!stayInPlace) {
                     val drop = ((t - 0.6f) / 0.4f).coerceIn(0f, 1f)
                     translationY += drop * drop * size.height * 0.5f
                     alpha = 1f - drop
-                    rotationZ = drop * 8f
                 }
             } else {
                 translationX += if (t in 0.001f..0.3f) kotlin.math.sin(t * 90f) * 6f * (1f - t / 0.3f) else 0f
@@ -553,43 +561,39 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                     val x = size.width * (0.5f + kotlin.math.cos(ang) * 0.4f)
                     val y = size.height * (1f - ((g * speed + sz * 0.3f) % 1f))
                     val a = kotlin.math.sin(g * 3.1416f) * (0.5f + 0.5f * kotlin.math.sin(g * 20f + ang * 3))
-                    val s = size.width / 28 * sz
-                    drawRect(Color.White.copy(alpha = a.coerceIn(0f, 1f)), Offset(x - s / 2, y - s / 2), androidx.compose.ui.geometry.Size(s, s))
+                    // Whole photo pixels on the photo's own grid.
+                    val u = size.width / 128f
+                    val s = u * kotlin.math.max(1, kotlin.math.round(128f / 28f * sz).toInt())
+                    drawRect(Color.White.copy(alpha = a.coerceIn(0f, 1f)), Offset(kotlin.math.floor((x - s / 2) / u) * u, kotlin.math.floor((y - s / 2) / u) * u), androidx.compose.ui.geometry.Size(s, s))
                 }
             }
             if (t > 0f && stamp) {
-                // The X flies in from off-screen, huge and spinning, and slams onto the photo; grey wash after impact.
+                // A pixel X drops in from above, a whole photo pixel at a time, and slams down; the photo darkens.
                 val k = (t / 0.35f).coerceIn(0f, 1f)
-                val scale = 1f + 5f * (1f - k) * (1f - k)
-                val spin = (1f - k) * 90f
-                if (t >= 0.35f) drawRect(Color(0x99808080).copy(alpha = ((t - 0.35f) / 0.2f).coerceIn(0f, 1f) * 0.6f))
-                val red = Color(0xFFFF0000).copy(alpha = 0.35f + 0.6f * k)
-                val c = Offset(size.width / 2, size.height / 2)
-                rotate(spin, c) {
-                    scale(scale, c) {
-                        drawLine(red, Offset.Zero, Offset(size.width, size.height), 8f / scale * 1.5f)
-                        drawLine(red, Offset(size.width, 0f), Offset(0f, size.height), 8f / scale * 1.5f)
-                    }
-                }
+                if (t >= 0.35f) drawRect(Color.Black.copy(alpha = ((t - 0.35f) / 0.2f).coerceIn(0f, 1f) * DELETED_DIM))
+                pixelX(light, dark, -((1f - k) * (1f - k) * 96f).toInt())
             } else if (t > 0f) {
                 // Flash over the picture, then shards flying out and fading.
                 if (t < 0.45f) drawRect(Color.White.copy(alpha = (if (t < 0.3f) t / 0.3f else (0.45f - t) / 0.15f).coerceIn(0f, 1f) * 0.8f))
                 if (t >= 0.3f) {
                     val q = (t - 0.3f) / 0.7f
                     val c = Offset(size.width / 2, size.height / 2)
-                    val px = size.width / 16
+                    val u = size.width / 128f
                     shards.forEach { (ang, speed, slot, sz) ->
                         val d = q * speed * size.width * 0.75f
                         val pos = c + Offset(kotlin.math.cos(ang) * d, kotlin.math.sin(ang) * d + q * q * size.height * 0.3f)
-                        val s = px * sz * (1f - q * 0.5f)
-                        drawRect(Color(0xFF000000 or palette.colors[slot.toInt()].toLong()).copy(alpha = 1f - q), pos - Offset(s / 2, s / 2), androidx.compose.ui.geometry.Size(s, s))
+                        // Squares of whole photo pixels, on the photo's grid.
+                        val s = u * kotlin.math.max(1, kotlin.math.round(8f * sz * (1f - q * 0.5f)).toInt())
+                        drawRect(Color(0xFF000000 or palette.colors[slot.toInt()].toLong()).copy(alpha = 1f - q),
+                            Offset(kotlin.math.floor((pos.x - s / 2) / u) * u, kotlin.math.floor((pos.y - s / 2) / u) * u), androidx.compose.ui.geometry.Size(s, s))
                     }
                 }
             }
         }) {
     Box(Modifier
-        .graphicsLayer { if (!stamp) { val sc = if (t < 0.3f) 1f else (1f - (t - 0.3f) / 0.2f).coerceIn(0f, 1f); scaleX = sc; scaleY = sc; alpha = sc } }
-        .graphicsLayer { if (picked) { scaleX = 0.86f; scaleY = 0.86f } }
+        .graphicsLayer { if (!stamp) alpha = if (t < 0.3f) 1f else (1f - (t - 0.3f) / 0.2f).coerceIn(0f, 1f) }
+        // Picked photos shrink a little, except in GB mode, where the ring and tick say it (shrinking mixes pixel sizes).
+        .graphicsLayer { if (picked && !gb) { scaleX = 0.86f; scaleY = 0.86f } }
         .clip(pxShape(6.dp)).border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp))
         .combinedClickable(onLongClickLabel = onLongClick?.let { "Select" }, onLongClick = onLongClick, onClick = onClick)) {
         Image(
@@ -597,15 +601,18 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
             modifier = Modifier.fillMaxWidth().aspectRatio(128f / 112f).noGrid()
                 .drawWithContent {
                     drawContent()
+                    // Deleted: darkened; in GB mode with a pixel X in the palette's lightest shade.
                     if (p.deleted) {
-                        val red = Color(0xC0FF0000)
-                        drawLine(red, Offset.Zero, Offset(size.width, size.height), 6f)
-                        drawLine(red, Offset(0f, size.height), Offset(size.width, 0f), 6f)
+                        drawRect(Color.Black.copy(alpha = DELETED_DIM))
+                        if (gb) pixelX(light, dark)
                     }
                 },
             contentScale = ContentScale.FillBounds,
             filterQuality = FilterQuality.None,
         )
+        if (p.deleted && !gb) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).background(Color(0x99000000), pxShape(10.dp)).padding(3.dp)) {
+            Icon(Icons.Default.Delete, "Deleted", Modifier.size(14.dp), tint = Color.White)
+        }
         if (!p.inLibrary) Text(
             "%02d".format(p.index + 1),
             color = Color.White, style = MaterialTheme.typography.labelSmall,
@@ -678,11 +685,11 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                         val fw = k; val fh = sh.height * k / sh.width
                         val left = ((fw / 2f).toInt() - 64) / fw; val top = ((fh / 2f).toInt() - 56) / fh
                         Box(Modifier.offset(x = maxWidth * left, y = maxHeight * top).size(maxWidth * (128f / fw), maxHeight * (112f / fh))) {
-                            LiveThumb(p.index, p, vm.palette, vm.loadEffect, vm::loadSound, bare = true)
+                            LiveThumb(p.index, p, vm.palette, vm.effectFor(p.index), vm::loadSound, bare = true)
                             if (vm.lcd.enabled) DotGaps(Color(0xFF000000 or vm.palette.colors[0].toLong()), if (vm.lcd.boldGrid) 0.20f else 0.12f)
                         }
                     }
-                    else if (playIn) LiveThumb(p.index, p, vm.palette, vm.loadEffect, vm::loadSound)
+                    else if (playIn) LiveThumb(p.index, p, vm.palette, vm.effectFor(p.index), vm::loadSound)
                     else Box(Modifier.fillMaxWidth(0.6f)) { PxProgress(null) }
                 } else ZoomImage(b, "${p.title}. Pinch or double-tap to zoom, swipe for the next photo.", Modifier.fillMaxWidth().aspectRatio(b.width.toFloat() / b.height), key = p,
                     onSwipe = { d -> go(d) })
@@ -1401,8 +1408,9 @@ private const val WAVE_SPEED_DP = 2200f
 @Composable
 internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effect: LoadEffect, sound: (Sfx?, Float) -> Unit,
                       picked: Boolean = false, bare: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: (() -> Unit)? = null) {
+    val gb = LocalGbLook.current
     Box(Modifier.fillMaxWidth().aspectRatio(128f / 112f).noGrid()
-        .graphicsLayer { if (picked) { scaleX = 0.86f; scaleY = 0.86f } }
+        .graphicsLayer { if (picked && !gb) { scaleX = 0.86f; scaleY = 0.86f } }
         // The same outline as the finished album's photos, so nothing changes when the album takes over.
         .then(if (bare) Modifier else Modifier.clip(pxShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
             .border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp)))
@@ -1423,6 +1431,10 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
                         ByteArray(p.pixels.size) { i -> minOf(p.pixels[i].toInt(), k).toByte() }, p.deleted, p.empty), palette).asImageBitmap()
                 }
             }
+            // Pop blinks the photo in with its shades swapped, like a Game Boy screen flashing.
+            val inverted = remember(p, palette, effect) {
+                if (effect != LoadEffect.OFF) null else PhotoRenderer.render(p, palette.copy(colors = palette.colors.reversed())).asImageBitmap()
+            }
             val a = remember(index) { androidx.compose.animation.core.Animatable(0f) }
             val scatter = remember(index) {
                 val r = java.util.Random(index * 104729L)
@@ -1437,7 +1449,10 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
                         // A thunk each time a row lands.
                         LoadEffect.TETRIS -> { val landed = (0 until 14).count { k -> tetrisFall(value, k) >= 1f }; if (landed != step && landed > 0) { step = landed; sound(Sfx.LAND, 0f) } }
                         LoadEffect.SHUFFLE -> if (step < 0) { step = 0; sound(Sfx.SWISH, 0f) }
-                        LoadEffect.OFF, LoadEffect.SMOOTH -> {}
+                        LoadEffect.SMOOTH, LoadEffect.RANDOM_PHOTO, LoadEffect.RANDOM_READ -> {}
+                        LoadEffect.OFF -> { val k = popStep(value); if (k != step && k == 1) { step = k; sound(null, 1f) } }
+                        LoadEffect.SPIRAL -> { val k = (value * 14).toInt(); if (k != step && k < 14) { step = k; sound(null, k / 13f) } }
+                        LoadEffect.BLINDS -> { val k = (value * 8).toInt(); if (k != step && k < 8) { step = k; sound(null, k / 7f) } }
                         // A tick per printed band, like the printer's head stepping the paper.
                         LoadEffect.PRINTER -> { val band = printerBand(value); if (band != step && band < 7) { step = band; sound(null, band / 6f) } }
                         LoadEffect.MOSAIC -> { val k = (value * 5).toInt().coerceAtMost(4); if (k != step) { step = k; sound(null, k / 4f) } }
@@ -1532,18 +1547,83 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
                     LoadEffect.SMOOTH -> drawImage(bmp, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
                         alpha = (v * 1.6f).coerceIn(0f, 1f), filterQuality = FilterQuality.None)
                     LoadEffect.OFF -> {
-                        val t = (v * 2f).coerceAtMost(1f) - 1f
-                        val s = 1f + 2.70158f * t * t * t + 1.70158f * t * t // spring past full size, then settle
-                        scale(s.coerceAtLeast(0.01f), Offset(size.width / 2, size.height / 2)) {
-                            drawImage(bmp, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.None)
+                        // In at once, no scaling (that would mix pixel sizes): a white flash, then a couple of
+                        // blinks between the photo and its swapped shades.
+                        val dst = IntSize(size.width.roundToInt(), size.height.roundToInt())
+                        when (popStep(v)) {
+                            0 -> {}
+                            1 -> drawRect(Color.White)
+                            2, 4 -> inverted?.let { drawImage(it, dstSize = dst, filterQuality = FilterQuality.None) }
+                            else -> drawImage(bmp, dstSize = dst, filterQuality = FilterQuality.None)
                         }
                     }
+                    LoadEffect.SPIRAL -> {
+                        // Tiles laid down from the outside in, round and round.
+                        val shown = (v * 1.15f * 224).toInt().coerceAtMost(224)
+                        for (k in 0 until shown) { val i = SPIRAL_ORDER[k]; tile(i % 16, i / 16, i % 16 * cw, i / 16 * ch) }
+                        if (shown in 1 until 224) { val i = SPIRAL_ORDER[shown - 1]; drawRect(Color.White.copy(alpha = 0.6f), Offset(i % 16 * cw, i / 16 * ch), Size(cw, ch)) }
+                    }
+                    LoadEffect.BLINDS -> {
+                        // Every 8-pixel band opens from its top edge at once, like slats turning.
+                        val rows = (v * 1.1f * 8).toInt().coerceIn(0, 8)
+                        val py = size.height / 112f
+                        if (rows > 0) for (band in 0 until 14) {
+                            val y0 = (band * 8 * py).roundToInt()
+                            drawImage(bmp, IntOffset(0, band * 8), IntSize(128, rows), IntOffset(0, y0),
+                                IntSize(size.width.roundToInt(), ((band * 8 + rows) * py).roundToInt() - y0), filterQuality = FilterQuality.None)
+                        }
+                    }
+                    LoadEffect.RANDOM_PHOTO, LoadEffect.RANDOM_READ -> drawImage(bmp, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.None)
                 }
             }
         }
         Text("%02d".format(index + 1), color = Color.White, style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.align(Alignment.BottomEnd).background(Color(0x99000000)).padding(horizontal = 4.dp))
     }
+}
+
+/** How much deleted photos are darkened. */
+private const val DELETED_DIM = 0.42f
+
+/** A 40 × 40 pixel X, 3 pixels thick, and the 1-pixel outline around it, in photo pixels. */
+private val X_MASK = BooleanArray(1600) { i -> val x = i % 40; val y = i / 40; kotlin.math.abs(x - y) <= 1 || kotlin.math.abs(x + y - 39) <= 1 }
+private val X_EDGE = BooleanArray(1600) { i ->
+    val x = i % 40; val y = i / 40
+    !X_MASK[i] && (-1..1).any { dy -> (-1..1).any { dx -> val xx = x + dx; val yy = y + dy; xx in 0..39 && yy in 0..39 && X_MASK[yy * 40 + xx] } }
+}
+
+/**
+ * The deleted mark: a pixel X in the middle of a photo, drawn on the photo's own pixel grid (so it never looks
+ * finer or blurrier than the photo), [rows] photo pixels lower (negative: higher).
+ */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.pixelX(light: Color, dark: Color, rows: Int = 0) {
+    val pw = size.width / 128f; val ph = size.height / 112f
+    for (i in 0 until 1600) {
+        val c = when { X_MASK[i] -> light; X_EDGE[i] -> dark; else -> continue }
+        val x = 44 + i % 40; val y = 36 + i / 40 + rows
+        if (y < 0 || y >= 112) continue
+        val x0 = (x * pw).roundToInt(); val y0 = (y * ph).roundToInt()
+        drawRect(c, Offset(x0.toFloat(), y0.toFloat()), Size(((x + 1) * pw).roundToInt() - x0.toFloat(), ((y + 1) * ph).roundToInt() - y0.toFloat()))
+    }
+}
+
+/** Pop's steps: 0 nothing, 1 white flash, 2 swapped shades, 3 photo, 4 swapped, 5 photo. */
+private fun popStep(v: Float) = when {
+    v < 0.10f -> 0; v < 0.20f -> 1; v < 0.32f -> 2; v < 0.44f -> 3; v < 0.54f -> 4; else -> 5
+}
+
+/** The 16 × 14 photo tiles in spiral order, from the top-left corner inwards. */
+private val SPIRAL_ORDER: IntArray = run {
+    val out = ArrayList<Int>(224)
+    var top = 0; var bottom = 13; var left = 0; var right = 15
+    while (top <= bottom && left <= right) {
+        for (x in left..right) out += top * 16 + x
+        for (y in top + 1..bottom) out += y * 16 + right
+        if (top < bottom) for (x in right - 1 downTo left) out += bottom * 16 + x
+        if (left < right) for (y in bottom - 1 downTo top + 1) out += y * 16 + left
+        top++; bottom--; left++; right--
+    }
+    out.toIntArray()
 }
 
 /** Which of the printer's 7 bands (16 pixel rows each) is feeding at [v]. */
