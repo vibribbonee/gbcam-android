@@ -1,0 +1,105 @@
+package dev.vibribbonee.camdump
+
+import android.content.Context
+import android.content.Intent
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.FlowRowScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Collections
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Print
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+
+// The pieces the Album and the Library share, so both pages look and work the same: the header with Save all /
+// Share all, the selection bar (Save, Share, Print, plus each page's own actions) and sharing itself.
+
+/** Opens the share sheet with [photos] rendered the way they'd be saved. The one place GBCam shares pictures. */
+fun sharePhotos(context: Context, scope: CoroutineScope, vm: CamViewModel, photos: List<CameraSave.Photo>) = scope.launch {
+    val uris = vm.shareAllUris(photos) ?: return@launch
+    val send = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+    else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+    context.startActivity(Intent.createChooser(send.setType("image/png").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+}
+
+/** Adds [k] to the set or takes it out. */
+fun <K> Set<K>.toggled(k: K): Set<K> = if (k in this) this - k else this + k
+
+/**
+ * A page's title block. A null action shows its control greyed out, so the layout stays the same while reading.
+ * [showDeleted] null leaves the "Show deleted photos" box out (the Library has no deleted photos). [title] null when
+ * the top bar already says it.
+ */
+@Composable
+fun PhotosHeader(
+    title: String?, line: String, onSaveAll: (() -> Unit)?, onShareAll: (() -> Unit)?, hint: String?,
+    showDeleted: Boolean? = null, onShowDeleted: (() -> Unit)? = null,
+) {
+    Column {
+        if (title != null) Text(title, style = MaterialTheme.typography.titleLarge)
+        // Two lines reserved, so the big pixel font fits and nothing below moves when the text changes.
+        Text(line, style = MaterialTheme.typography.bodySmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (showDeleted != null) Row(verticalAlignment = Alignment.CenterVertically) {
+            PxCheckbox(showDeleted, { onShowDeleted?.invoke() }, enabled = onShowDeleted != null)
+            Text("Show deleted photos", Modifier.clickable(enabled = onShowDeleted != null) { onShowDeleted?.invoke() },
+                color = if (onShowDeleted != null) Color.Unspecified else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = { onSaveAll?.invoke() }, enabled = onSaveAll != null) {
+                GbIcon(Icons.Default.Collections); Text("Save all")
+            }
+            Spacer(Modifier.width(6.dp))
+            FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = { onShareAll?.invoke() }, enabled = onShareAll != null) {
+                GbIcon(Icons.Default.Share); Text("Share all")
+            }
+        }
+        Text(hint ?: "Hold a photo to select several.", style = MaterialTheme.typography.bodySmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+/**
+ * Shown instead of the header while photos are selected: the count, All / Cancel, and the actions for just those
+ * photos. Save, Share and Print are the same everywhere; [extra] adds the page's own (Recover / Delete on the
+ * Album, Remove in the Library).
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SelectionBar(
+    vm: CamViewModel, photos: List<CameraSave.Photo>, onAll: () -> Unit, onCancel: () -> Unit,
+    onShare: () -> Unit, onPrint: () -> Unit, extra: @Composable FlowRowScope.() -> Unit = {},
+) {
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("${photos.size} selected", style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.weight(1f))
+            TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); onAll() }) { Text("All") }
+            TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); onCancel() }) { Text("Cancel") }
+        }
+        Text("Tap photos to add or remove them.", style = MaterialTheme.typography.bodySmall)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            val ready = vm.busy == null
+            FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready,
+                onClick = { vm.saveAll(photos); onCancel() }) { GbIcon(Icons.Default.Download); Text("Save") }
+            FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = onShare) { GbIcon(Icons.Default.Share); Text("Share") }
+            FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = onPrint) { GbIcon(Icons.Default.Print); Text("Print") }
+            extra()
+        }
+    }
+}

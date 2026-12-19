@@ -124,9 +124,10 @@ internal fun SettingsScreen(
             ) {
                 when (current) {
                     SettingsPage.PICTURES -> {
-                        PaletteStrip(vm)
+                        Text("Palette, frame, size and the Game Boy screen look are picked in the photo viewer, where you see them change. Here you make your own.",
+                            style = MaterialTheme.typography.bodySmall)
+                        Text("Colors of ${vm.palette.name}", style = MaterialTheme.typography.titleSmall)
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Edit colors:", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 8.dp))
                             vm.palette.colors.forEachIndexed { slot, c ->
                                 Box(
                                     Modifier.padding(end = 6.dp).size(32.dp).clip(pxShape(6.dp))
@@ -142,17 +143,10 @@ internal fun SettingsScreen(
                             else AssistChip(onClick = { vm.sfx(Sfx.CLICK); vm.deleteSavedPalette(vm.palette) }, border = chipBorder(),
                                 label = { Text("Remove ${vm.palette.name}") })
                         }
-                        Text("Size, frame and the screen look are picked in the photo viewer, where you see them change.",
-                            style = MaterialTheme.typography.bodySmall)
                         Text("Your own frame image", style = MaterialTheme.typography.titleSmall)
                         Text("A picture at least 160 × 144. A see-through middle puts the photo underneath it.", style = MaterialTheme.typography.bodySmall)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            AssistChip(onClick = onPickFrame, label = { Text(if (vm.customFrame == null) "Pick a picture…" else "Change…") }, border = chipBorder())
-                            if (vm.customFrame != null && vm.frame != FrameMode.CUSTOM) AssistChip(onClick = { vm.sfx(Sfx.CLICK); vm.updateFrame(FrameMode.CUSTOM) },
-                                label = { Text("Use it") }, border = chipBorder())
-                        }
-                        if (vm.customFrame != null) FrameImageControls(vm)
-                        LcdOptions(vm)
+                        // Picking one switches the frame to it; after that it's one of the frames in the viewer.
+                        AssistChip(onClick = onPickFrame, label = { Text(if (vm.customFrame == null) "Pick a picture…" else "Change…") }, border = chipBorder())
                     }
                     SettingsPage.PRINTING -> {
                         SettingRow("Printers", "Your Brother label printers and Epson receipt printer, on Wi-Fi or USB") {
@@ -253,20 +247,6 @@ internal fun SettingsScreen(
     }
 }
 
-/** Quick look options from the home screen: the Game Boy screen effect, with the preview right above it. */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun LookSheet(vm: CamViewModel, onDismiss: () -> Unit) {
-    ModalBottomSheet(modifier = Modifier.screenGrid(), onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true), containerColor = MaterialTheme.colorScheme.surface) {
-        Column(Modifier.padding(bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SavedPreview(vm)
-            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                PaletteStrip(vm)
-                LcdOptions(vm)
-            }
-        }
-    }
-}
 
 /** A photo exactly as it would be saved with the current settings, at the top of the settings. */
 @Composable
@@ -302,24 +282,6 @@ private fun SavedPreview(vm: CamViewModel) {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun LcdOptions(vm: CamViewModel) {
-    val l = vm.lcd
-    SettingRow("Game Boy screen", "Dot grid, shadow and grain like the original Game Boy's screen") {
-        PxSwitch(l.enabled, { vm.updateLcd(l.copy(enabled = it)) })
-    }
-    if (!l.enabled) return
-    if (vm.scale < LcdSpec.MIN_SCALE) Text("Saves at ${LcdSpec.MIN_SCALE}× or more so the dot grid shows.", style = MaterialTheme.typography.bodySmall)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        listOf("No shadow", "Soft shadow", "Strong shadow").forEachIndexed { i, name ->
-            PxChip(l.shadow == i, { vm.updateLcd(l.copy(shadow = i)) }, { Text(name) })
-        }
-        PxChip(l.boldGrid, { vm.updateLcd(l.copy(boldGrid = !l.boldGrid)) }, { Text("Bold grid") })
-        PxChip(l.grain, { vm.updateLcd(l.copy(grain = !l.grain)) }, { Text("Grain") })
-        PxChip(l.bezel, { vm.updateLcd(l.copy(bezel = !l.bezel)) }, { Text("Edge shade") })
-    }
-}
 
 @Composable
 private fun Section(title: String) {

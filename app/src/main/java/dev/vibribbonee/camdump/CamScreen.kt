@@ -1,6 +1,5 @@
 package dev.vibribbonee.camdump
 
-import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -66,7 +65,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -91,8 +89,8 @@ fun CamScreen(vm: CamViewModel) {
     var page by remember { mutableStateOf(Page.ALBUM) }
     var navOpen by remember { mutableStateOf(false) }
     fun go(to: Page) { navOpen = false; page = to }
-    var unkeep by remember { mutableStateOf<CameraSave.Photo?>(null) }
-    var look by remember { mutableStateOf(false) }
+    // Library photos waiting for "Remove from the library?" (from the viewer or a Library selection).
+    var unkeep by remember { mutableStateOf<List<CameraSave.Photo>?>(null) }
     // Photos picked for a bulk delete (by album index). Long-press starts picking; taps add or remove.
     var picked by remember { mutableStateOf(setOf<Int>()) }
     BackHandler(picked.isNotEmpty()) { picked = emptySet() }
@@ -178,7 +176,7 @@ fun CamScreen(vm: CamViewModel) {
     }
     Page.LIBRARY -> {
         BackHandler { vm.sfx(Sfx.CLOSE); go(Page.ALBUM) }
-        LibraryScreen(vm, onMenu = { navOpen = true }, onPrint = { printing = it }) { viewing = it }
+        LibraryScreen(vm, onMenu = { navOpen = true }, onPrint = { printing = it }, onRemove = { unkeep = it }) { viewing = it }
     }
     Page.CAMERA -> {
         BackHandler { vm.sfx(Sfx.CLOSE); go(Page.ALBUM) }
@@ -214,15 +212,15 @@ fun CamScreen(vm: CamViewModel) {
             if (live != null) {
                 // Laid out exactly like the finished album's header, so nothing moves when the photos are in.
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    AlbumHeader((if (picked.isNotEmpty()) "${picked.size} selected · " else "") + "${live.photos.size} of ${live.count} photos in…",
-                        vm.showDeleted, null, null, null, null)
+                    PhotosHeader("Album", (if (picked.isNotEmpty()) "${picked.size} selected · " else "") + "${live.photos.size} of ${live.count} photos in…",
+                        null, null, null, showDeleted = vm.showDeleted)
                 }
                 // Every square works from the start: open one before it's read and the viewer waits for it; hold to select.
                 items(live.count, key = { "live$it" }) { i ->
                     LiveThumb(i, live.photos[i], vm.palette, vm.effectFor(i), vm::loadSound, picked = i in picked,
                         onLongClick = { vm.sfx(Sfx.CLICK); picked = picked + i }) {
                         when {
-                            picked.isNotEmpty() -> { vm.sfx(Sfx.CLICK); picked = if (i in picked) picked - i else picked + i }
+                            picked.isNotEmpty() -> { vm.sfx(Sfx.CLICK); picked = picked.toggled(i) }
                             live.photos[i] != null -> { vm.sfx(Sfx.OPEN); entering = false; viewing = live.photos[i] }
                             else -> { vm.sfx(Sfx.OPEN); waiting = i }
                         }
@@ -232,27 +230,11 @@ fun CamScreen(vm: CamViewModel) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column {
                         val pickedPhotos = save.photos.filter { it.index in picked }
-                        fun share(list: List<CameraSave.Photo>?) = scope.launch {
-                            val uris = vm.shareAllUris(list) ?: return@launch
-                            context.startActivity(Intent.createChooser(
-                                Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/png")
-                                    .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
-                        }
                         if (picked.isNotEmpty()) {
-                            // Selecting: the same actions, for just the picked photos.
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text("${picked.size} selected", style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.weight(1f))
-                                TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); picked = emptySet() }) { Text("Cancel") }
-                            }
-                            Text("Tap photos to add or remove them.", style = MaterialTheme.typography.bodySmall)
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.busy == null,
-                                    onClick = { vm.saveAll(pickedPhotos); picked = emptySet() }) { GbIcon(Icons.Default.Download); Text("Save") }
-                                FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.busy == null,
-                                    onClick = { share(pickedPhotos) }) { GbIcon(Icons.Default.Share); Text("Share") }
-                                FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.busy == null,
-                                    onClick = { printing = pickedPhotos }) { GbIcon(Icons.Default.Print); Text("Print") }
+                            // Selecting: the shared bar, plus the camera's own Recover / Delete.
+                            SelectionBar(vm, pickedPhotos, onAll = { picked = shown.filter { it.slot >= 0 && !it.empty }.map { it.index }.toSet() },
+                                onCancel = { picked = emptySet() }, onShare = { sharePhotos(context, scope, vm, pickedPhotos) },
+                                onPrint = { printing = pickedPhotos }) {
                                 val toRecover = pickedPhotos.filter { it.deleted }
                                 val toDelete = pickedPhotos.filter { !it.deleted }
                                 if (toRecover.isNotEmpty()) FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.readerPresent && vm.busy == null,
@@ -274,10 +256,11 @@ fun CamScreen(vm: CamViewModel) {
                             }
                         } else {
                             val ready = vm.busy == null
-                            AlbumHeader(if (vm.partial) "${save.activeCount} of 30 photos · reading the rest…" else "${save.activeCount} of 30 photos · ${vm.saveSource}",
-                                vm.showDeleted, onShowDeleted = if (vm.partial) null else ({ vm.toggleShowDeleted() }),
-                                onSaveAll = if (ready) ({ vm.saveAll(); Unit }) else null, onShareAll = if (ready) ({ share(null); Unit }) else null,
-                                hint = if (vm.showDeleted) "Hold a photo to select several, deleted ones too." else "Hold a photo to select several.")
+                            PhotosHeader("Album", if (vm.partial) "${save.activeCount} of 30 photos · reading the rest…" else "${save.activeCount} of 30 photos · ${vm.saveSource}",
+                                onSaveAll = if (ready) ({ vm.saveAll(); Unit }) else null,
+                                onShareAll = if (ready) ({ sharePhotos(context, scope, vm, vm.bulkPhotos()); Unit }) else null,
+                                hint = if (vm.showDeleted) "Hold a photo to select several, deleted ones too." else "Hold a photo to select several.",
+                                showDeleted = vm.showDeleted, onShowDeleted = if (vm.partial) null else ({ vm.toggleShowDeleted() }))
                         }
                     }
                 }
@@ -311,7 +294,7 @@ fun CamScreen(vm: CamViewModel) {
                         onLongClick = if (canPick) ({ vm.sfx(Sfx.CLICK); picked = picked + p.index }) else null) {
                         when {
                             picked.isEmpty() -> { vm.sfx(Sfx.OPEN); viewing = p }
-                            canPick -> { vm.sfx(Sfx.CLICK); picked = if (p.index in picked) picked - p.index else picked + p.index }
+                            canPick -> { vm.sfx(Sfx.CLICK); picked = picked.toggled(p.index) }
                         }
                     }
                     }
@@ -350,15 +333,17 @@ fun CamScreen(vm: CamViewModel) {
             onGo = { n -> entering = false; viewing = n }, onPrint = { open?.let { printing = listOf(it) } }, onEditBorder = { editBorder = true },
             onRecover = { viewing = null; open?.let { vm.recoverPhoto(it) } },
             onForget = { open?.let { confirm = ConfirmAction.Forget(listOf(it)) }; viewing = null },
-            onUnkeep = { open?.let { unkeep = it } }) { vm.sfx(Sfx.CLOSE); viewing = null; waiting = null; entering = false }
+            onUnkeep = { open?.let { unkeep = listOf(it) } }) { vm.sfx(Sfx.CLOSE); viewing = null; waiting = null; entering = false }
     }
-    unkeep?.let { p ->
+    unkeep?.let { list ->
         AlertDialog(
             modifier = Modifier.screenGrid(),
             onDismissRequest = { unkeep = null },
-            title = { Text("Remove from the library?") },
-            text = { Text("${p.title} is only kept on this phone, so it's gone for good unless it's still on the camera or saved as a picture.") },
-            confirmButton = { TextButton(shape = btnShape(), onClick = { vm.removeFromLibrary(p); unkeep = null; viewing = null }) { Text("Remove") } },
+            title = { Text(if (list.size == 1) "Remove from the library?" else "Remove ${list.size} photos from the library?") },
+            text = { Text((if (list.size == 1) "${list[0].title} is" else "They're") +
+                " only kept on this phone, so ${if (list.size == 1) "it's" else "they're"} gone for good unless still on the camera or saved as a picture.") },
+            confirmButton = { TextButton(shape = btnShape(), onClick = { vm.removeFromLibrary(list); unkeep = null; viewing = null }) {
+                Text("Remove", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(shape = btnShape(), onClick = { unkeep = null }) { Text("Keep it") } },
         )
     }
@@ -367,7 +352,6 @@ fun CamScreen(vm: CamViewModel) {
         if (vm.printers.isEmpty()) PrintersDialog(vm) { if (vm.printers.isEmpty()) printing = null }
         else PrintDialog(vm, list, onManage = { managePrinters = true }) { printing = null }
     }
-    if (look) LookSheet(vm) { look = false }
     if (managePrinters) PrintersDialog(vm) { managePrinters = false }
     // From the viewer it shows the photo being viewed; from Settings, the first photo.
     if (editBorder) BorderEditor(vm, viewing?.takeIf { it.index != CameraSave.LAST_SEEN }) { editBorder = false }
@@ -442,30 +426,6 @@ internal sealed class ConfirmAction(val title: String, val text: String, val but
     )
 }
 
-/** The album's title block. A null action shows its control greyed out, so the layout is the same while reading. */
-@Composable
-private fun AlbumHeader(line: String, showDeleted: Boolean, onShowDeleted: (() -> Unit)?, onSaveAll: (() -> Unit)?, onShareAll: (() -> Unit)?, hint: String?) {
-    Column {
-        Text("Album", style = MaterialTheme.typography.titleLarge)
-        // Two lines reserved, so the big pixel font fits and nothing below moves when the text changes.
-        Text(line, style = MaterialTheme.typography.bodySmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            PxCheckbox(showDeleted, { onShowDeleted?.invoke() }, enabled = onShowDeleted != null)
-            Text("Show deleted photos", Modifier.clickable(enabled = onShowDeleted != null) { onShowDeleted?.invoke() },
-                color = if (onShowDeleted != null) Color.Unspecified else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = { onSaveAll?.invoke() }, enabled = onSaveAll != null) {
-                GbIcon(Icons.Default.Collections); Text("Save all")
-            }
-            Spacer(Modifier.width(6.dp))
-            FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = { onShareAll?.invoke() }, enabled = onShareAll != null) {
-                GbIcon(Icons.Default.Share); Text("Share all")
-            }
-        }
-        Text(hint ?: "Hold a photo to select several.", style = MaterialTheme.typography.bodySmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-    }
-}
 
 @Composable
 private fun ReaderCard(vm: CamViewModel) {
@@ -636,6 +596,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
 @Composable
 private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List<CameraSave.Photo>, waitingTitle: String = "", entrance: Boolean = false, onGo: (CameraSave.Photo) -> Unit, onPrint: () -> Unit, onEditBorder: () -> Unit, onRecover: () -> Unit, onForget: () -> Unit, onUnkeep: () -> Unit = {}, onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
         Card(Modifier.fillMaxWidth(0.94f).screenGrid()) { Box {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -756,13 +717,9 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Button(shape = btnShape(), onClick = { vm.savePhoto(p) }) { GbIcon(Icons.Default.Download); Text("Save") }
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = {
-                        val f = Storage.shareFile(context, vm.exportBitmap(p), p.fileStem)
-                        val uri = FileProvider.getUriForFile(context, context.packageName + ".files", f)
-                        context.startActivity(Intent.createChooser(
-                            Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri)
-                                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
-                    }) { GbIcon(Icons.Default.Share); Text("Share") }
+                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { sharePhotos(context, scope, vm, listOf(p)) }) {
+                        GbIcon(Icons.Default.Share); Text("Share")
+                    }
                     OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onPrint) { GbIcon(Icons.Default.Print); Text("Print") }
                     // The library keeps a copy on the phone, safe from erasing the camera.
                     if (p.inLibrary) OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onUnkeep,
@@ -813,22 +770,19 @@ private fun FontGlyph(c: String) {
 }
 
 /** Photos kept on the phone: a grid like the album's, opening in the same viewer. */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<CameraSave.Photo>) -> Unit, onOpen: (CameraSave.Photo) -> Unit) {
+private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<CameraSave.Photo>) -> Unit,
+                          onRemove: (List<CameraSave.Photo>) -> Unit, onOpen: (CameraSave.Photo) -> Unit) {
     val photos = vm.libraryPhotos
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     // Hold a photo to select several, like the album; taps then add or remove.
     var picked by remember { mutableStateOf(setOf<String>()) }
-    var removing by remember { mutableStateOf<List<CameraSave.Photo>?>(null) }
+    // Removed photos drop out of the selection.
+    LaunchedEffect(photos) { picked = picked.filter { s -> photos.any { it.fileStem == s } }.toSet() }
     BackHandler(picked.isNotEmpty()) { picked = emptySet() }
     val pickedPhotos = photos.filter { it.fileStem in picked }
-    fun share(list: List<CameraSave.Photo>) = scope.launch {
-        val uris = vm.shareAllUris(list) ?: return@launch
-        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/png")
-            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
-    }
     Scaffold(topBar = {
         TopAppBar(
             title = { Text("Library") },
@@ -844,58 +798,28 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (picked.isNotEmpty()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("${picked.size} selected", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                            TextButton(shape = btnShape(), onClick = { picked = photos.map { it.fileStem }.toSet() }) { Text("All") }
-                            TextButton(shape = btnShape(), onClick = { picked = emptySet() }) { Text("Cancel") }
-                        }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.busy == null,
-                                onClick = { vm.saveAll(pickedPhotos); picked = emptySet() }) { GbIcon(Icons.Default.Download); Text("Save") }
-                            FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = { share(pickedPhotos) }) { GbIcon(Icons.Default.Share); Text("Share") }
-                            FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = { onPrint(pickedPhotos) }) { GbIcon(Icons.Default.Print); Text("Print") }
-                            Button(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                                onClick = { removing = pickedPhotos }) { GbIcon(Icons.Default.Delete); Text("Remove") }
-                        }
-                    } else {
-                        Text(if (photos.size == 1) "1 photo on this phone" else "${photos.size} photos on this phone", style = MaterialTheme.typography.titleMedium)
-                        Text("Kept here even after the camera is erased. They take your palette, frame and size like the camera's photos.",
-                            style = MaterialTheme.typography.bodySmall)
-                        if (photos.isNotEmpty()) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { vm.saveAll(photos) }) {
-                                    GbIcon(Icons.Default.Collections); Text("Save all")
-                                }
-                                OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { share(photos) }) {
-                                    GbIcon(Icons.Default.Share); Text("Share all")
-                                }
-                            }
-                            Text("Hold a photo to select several.", style = MaterialTheme.typography.bodySmall)
-                        }
-                    }
-                    if (photos.isEmpty()) Text("Nothing here yet. Open a photo and tap Keep, or pick \"Keep all in the library\" in the menu.",
-                        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 24.dp))
+                if (picked.isNotEmpty()) SelectionBar(vm, pickedPhotos, onAll = { picked = photos.map { it.fileStem }.toSet() },
+                    onCancel = { picked = emptySet() }, onShare = { sharePhotos(context, scope, vm, pickedPhotos) }, onPrint = { onPrint(pickedPhotos) }) {
+                    Button(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        onClick = { onRemove(pickedPhotos) }) { GbIcon(Icons.Default.Delete); Text("Remove") }
+                }
+                else {
+                    val ready = vm.busy == null && photos.isNotEmpty()
+                    PhotosHeader(null,
+                        (if (photos.size == 1) "1 photo on this phone" else "${photos.size} photos on this phone") + ". Kept even after the camera is erased.",
+                        onSaveAll = if (ready) ({ vm.saveAll(photos); Unit }) else null,
+                        onShareAll = if (ready) ({ sharePhotos(context, scope, vm, photos); Unit }) else null,
+                        hint = if (photos.isEmpty()) "Nothing here yet. Open a photo and tap Keep, or pick \"Keep all in the library\" in the menu." else null)
                 }
             }
             items(photos, key = { it.fileStem }) { p ->
                 val sel = p.fileStem in picked
                 Thumb(p, vm.palette, picked = sel, onLongClick = { vm.sfx(Sfx.CLICK); picked = picked + p.fileStem }) {
                     if (picked.isEmpty()) { vm.sfx(Sfx.OPEN); onOpen(p) }
-                    else { vm.sfx(Sfx.CLICK); picked = if (sel) picked - p.fileStem else picked + p.fileStem }
+                    else { vm.sfx(Sfx.CLICK); picked = picked.toggled(p.fileStem) }
                 }
             }
         }
-    }
-    removing?.let { list ->
-        AlertDialog(
-            onDismissRequest = { removing = null },
-            title = { Text(if (list.size == 1) "Remove from the library?" else "Remove ${list.size} photos from the library?") },
-            text = { Text("They're only taken off this phone's library. Photos on the camera and pictures you saved stay.") },
-            confirmButton = { TextButton(onClick = { vm.removeFromLibrary(list); picked = emptySet(); removing = null }) { Text("Remove", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { removing = null }) { Text("Cancel") } },
-        )
     }
 }
 

@@ -51,12 +51,6 @@ object Storage {
         return uri
     }
 
-    /** Temporary PNG for the share sheet. */
-    fun shareFile(context: Context, bitmap: Bitmap, name: String): File {
-        val dir = File(context.cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
-        return File(dir, "$name.png").also { f -> f.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } }
-    }
-
     /** Several PNGs for one share sheet; replaces whatever was shared before. */
     fun shareFiles(context: Context, items: List<Pair<String, Bitmap>>): List<File> {
         val dir = File(context.cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
