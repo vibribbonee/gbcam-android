@@ -136,6 +136,18 @@ object PrintJobs {
         return Dots(cw, ch, out)
     }
 
+    /**
+     * The screen look puts grain and shading over white paper too (border, text background). Anything closer to white
+     * than to the light gray (0xAA) becomes clean white, so only the picture's own shades get dots.
+     */
+    fun cleanWhites(argb: IntArray, threshold: Int = 0xD4) {
+        for (i in argb.indices) {
+            val c = argb[i]
+            val lum = (2126 * ((c shr 16) and 255) + 7152 * ((c shr 8) and 255) + 722 * (c and 255)) / 10000
+            if (lum >= threshold) argb[i] = 0xFFFFFFFF.toInt()
+        }
+    }
+
     /** How many border pixels a framed picture may lose at each side: the frame is 16 wide around the 128-pixel photo. */
     const val MAX_TRIM = 16
 

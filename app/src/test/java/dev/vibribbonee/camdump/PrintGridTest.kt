@@ -60,3 +60,12 @@ class PrintGridToneTest {
         assertTrue("grid $grid vs plain $plain", grid > plain * 0.92)
     }
 }
+
+class CleanWhitesTest {
+    @Test fun grainOnPaperGoesWhiteButLightGrayStays() {
+        val px = intArrayOf(0xF2F2F2, 0xE0E6DA, 0xAAAAAA, 0xB4B4B4, 0x000000)
+        PrintJobs.cleanWhites(px)
+        assertEquals(0xFFFFFFFF.toInt(), px[0]); assertEquals(0xFFFFFFFF.toInt(), px[1])
+        assertEquals(0xAAAAAA, px[2]); assertEquals(0xB4B4B4, px[3]); assertEquals(0, px[4])
+    }
+}

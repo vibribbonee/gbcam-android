@@ -328,6 +328,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun printPreview(photo: CameraSave.Photo, media: PrintMedia): Dots {
         val b = printSource(photo)
         val px = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+        if (printSmooth) PrintJobs.cleanWhites(px)
         return PrintJobs.layout(px, b.width, b.height, media, printDarkness, printGrid && !printSmooth, printFill)
     }
 

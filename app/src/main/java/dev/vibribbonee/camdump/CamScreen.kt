@@ -594,8 +594,19 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                         Text("Smooth", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                         PxSwitch(vm.printSmooth, { vm.updatePrintSmooth(it) })
                     }
-                    Text(if (vm.printSmooth) "Prints the Game Boy screen look (shadow, grain, dot grid) in fine dots. Shadow prints darker, so try a lower darkness."
+                    Text(if (vm.printSmooth) "Prints the Game Boy screen look in fine dots. Shadow prints darker, so try a lower darkness."
                         else "Each pixel as a block of dots, like the Game Boy Printer.", style = MaterialTheme.typography.bodySmall)
+                    // The same effect switches as the photo viewer; the print preview above follows them.
+                    if (vm.printSmooth) {
+                        val l = vm.lcd
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            PxChip(l.shadow > 0, { vm.updateLcd(l.copy(enabled = true, shadow = (l.shadow + 1) % 3)) },
+                                { Text(listOf("No shadow", "Soft shadow", "Strong shadow")[l.shadow]) })
+                            PxChip(l.boldGrid, { vm.updateLcd(l.copy(enabled = true, boldGrid = !l.boldGrid)) }, { Text("Bold grid") })
+                            PxChip(l.grain, { vm.updateLcd(l.copy(enabled = true, grain = !l.grain)) }, { Text("Grain") })
+                            PxChip(l.bezel, { vm.updateLcd(l.copy(enabled = true, bezel = !l.bezel)) }, { Text("Edge shade") })
+                        }
+                    }
                     if (!vm.printSmooth) Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Fill width", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                         PxSwitch(vm.printFill, { vm.updatePrintFill(it) })
