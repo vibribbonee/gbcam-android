@@ -28,6 +28,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import kotlin.math.abs
 import kotlin.math.roundToInt
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.IntSize
@@ -182,7 +183,8 @@ fun CamScreen(vm: CamViewModel) {
     ) { pad ->
         val save = vm.save
         // Deleted photos wiped for good are blank, so they aren't shown at all.
-        val shown = save?.photos?.filter { !it.deleted || (vm.showDeleted && !it.empty) } ?: emptyList()
+        // Deleted photos only once the whole save is in.
+        val shown = save?.photos?.filter { !it.deleted || (vm.showDeleted && !vm.partial && !it.empty) } ?: emptyList()
         LazyVerticalGrid(
             columns = GridCells.Adaptive(104.dp),
             contentPadding = PaddingValues(16.dp, pad.calculateTopPadding() + 8.dp, 16.dp, pad.calculateBottomPadding() + 24.dp),
@@ -194,24 +196,17 @@ fun CamScreen(vm: CamViewModel) {
                 item(span = { GridItemSpan(maxLineSpan) }) { UpdateCard(r, update.progress, onUpdate = updater::install, onLater = { updateLater = true }) }
             }
             item(span = { GridItemSpan(maxLineSpan) }) { ReaderCard(vm) }
-            item(span = { GridItemSpan(maxLineSpan) }) {
-                Column {
-                    PaletteStrip(vm)
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); look = true }, modifier = Modifier.padding(top = 6.dp)) {
-                        GbIcon(Icons.Default.Tune); Text("Shading, grid & grain")
-                    }
-                }
-            }
 
             val live = vm.live
             if (live != null) {
+                // Laid out exactly like the finished album's header, so nothing moves when the photos are in.
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    Column {
-                        Text("Album", style = MaterialTheme.typography.titleLarge)
-                        Text("${live.photos.size} of ${live.count} photos in…", style = MaterialTheme.typography.bodySmall)
-                    }
+                    AlbumHeader("${live.photos.size} of ${live.count} photos in…", vm.showDeleted, null, null, null, null)
                 }
-                items(live.count, key = { "live$it" }) { i -> LiveThumb(i, live.photos[i], vm.palette, vm.loadEffect, vm::loadSound) }
+                // Each photo can be opened as soon as it has landed.
+                items(live.count, key = { "live$it" }) { i ->
+                    LiveThumb(i, live.photos[i], vm.palette, vm.loadEffect, vm::loadSound, onOpen = { p -> vm.sfx(Sfx.OPEN); viewing = p })
+                }
             } else if (save != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Column {
@@ -250,22 +245,11 @@ fun CamScreen(vm: CamViewModel) {
                                 }
                             }
                         } else {
-                            Text("Album", style = MaterialTheme.typography.titleLarge)
-                            Text("${save.activeCount} of 30 photos · ${vm.saveSource}", style = MaterialTheme.typography.bodySmall)
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                PxCheckbox(vm.showDeleted, { vm.toggleShowDeleted() })
-                                Text("Show deleted photos", Modifier.clickable { vm.toggleShowDeleted() })
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = { vm.saveAll() }, enabled = vm.busy == null) {
-                                    GbIcon(Icons.Default.Collections); Text("Save all")
-                                }
-                                Spacer(Modifier.width(6.dp))
-                                FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = { share(null) }, enabled = vm.busy == null) {
-                                    GbIcon(Icons.Default.Share); Text("Share all")
-                                }
-                            }
-                            Text(if (vm.showDeleted) "Hold a photo to select several, deleted ones too." else "Hold a photo to select several.", style = MaterialTheme.typography.bodySmall)
+                            val ready = vm.busy == null
+                            AlbumHeader(if (vm.partial) "${save.activeCount} of 30 photos · reading the rest…" else "${save.activeCount} of 30 photos · ${vm.saveSource}",
+                                vm.showDeleted, onShowDeleted = if (vm.partial) null else ({ vm.toggleShowDeleted() }),
+                                onSaveAll = if (ready) ({ vm.saveAll(); Unit }) else null, onShareAll = if (ready) ({ share(null); Unit }) else null,
+                                hint = if (vm.showDeleted) "Hold a photo to select several, deleted ones too." else "Hold a photo to select several.")
                         }
                     }
                 }
@@ -298,7 +282,9 @@ fun CamScreen(vm: CamViewModel) {
     }
 
     viewing?.let {
-        PhotoDialog(vm, it, onPrint = { printing = listOf(it) }, onEditBorder = { editBorder = true },
+        // Swipes go through the photos in the order the album shows them.
+        val around = if (it.index >= 30) listOf(it) else vm.live?.let { l -> l.photos.values.sortedBy { q -> q.index } } ?: vm.save?.photos?.filter { q -> !q.deleted || (vm.showDeleted && !vm.partial && !q.empty) }.orEmpty()
+        PhotoDialog(vm, it, around, onGo = { n -> viewing = n }, onPrint = { printing = listOf(it) }, onEditBorder = { editBorder = true },
             onRecover = { viewing = null; vm.recoverPhoto(it) },
             onForget = { confirm = ConfirmAction.Forget(it); viewing = null }) { vm.sfx(Sfx.CLOSE); viewing = null }
     }
@@ -379,6 +365,30 @@ internal sealed class ConfirmAction(val title: String, val text: String, val but
     )
 }
 
+/** The album's title block. A null action shows its control greyed out, so the layout is the same while reading. */
+@Composable
+private fun AlbumHeader(line: String, showDeleted: Boolean, onShowDeleted: (() -> Unit)?, onSaveAll: (() -> Unit)?, onShareAll: (() -> Unit)?, hint: String?) {
+    Column {
+        Text("Album", style = MaterialTheme.typography.titleLarge)
+        Text(line, style = MaterialTheme.typography.bodySmall, maxLines = 1)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PxCheckbox(showDeleted, { onShowDeleted?.invoke() }, enabled = onShowDeleted != null)
+            Text("Show deleted photos", Modifier.clickable(enabled = onShowDeleted != null) { onShowDeleted?.invoke() },
+                color = if (onShowDeleted != null) Color.Unspecified else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = { onSaveAll?.invoke() }, enabled = onSaveAll != null) {
+                GbIcon(Icons.Default.Collections); Text("Save all")
+            }
+            Spacer(Modifier.width(6.dp))
+            FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = { onShareAll?.invoke() }, enabled = onShareAll != null) {
+                GbIcon(Icons.Default.Share); Text("Share all")
+            }
+        }
+        Text(hint ?: "Hold a photo to select several.", style = MaterialTheme.typography.bodySmall, maxLines = 1)
+    }
+}
+
 @Composable
 private fun ReaderCard(vm: CamViewModel) {
     AppCard(Modifier.fillMaxWidth()) {
@@ -394,13 +404,13 @@ private fun ReaderCard(vm: CamViewModel) {
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
+            // Same height busy or not, so the album below never jumps when a read starts or ends.
             val busy = vm.busy
-            if (busy != null) {
-                Text(busy, fontWeight = FontWeight.Medium)
-                val p = vm.progress
-                PxProgress(p)
-            } else {
-                Button(shape = btnShape(), onClick = vm::readCamera, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+            Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
+                if (busy != null) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(busy, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    PxProgress(vm.progress)
+                } else Button(shape = btnShape(), onClick = { vm.readCamera() }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
                     GbIcon(Icons.Default.PhotoCamera); Text("Read photos from camera")
                 }
             }
@@ -547,7 +557,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PhotoDialog(vm: CamViewModel, p: CameraSave.Photo, onPrint: () -> Unit, onEditBorder: () -> Unit, onRecover: () -> Unit, onForget: () -> Unit, onDismiss: () -> Unit) {
+private fun PhotoDialog(vm: CamViewModel, p: CameraSave.Photo, around: List<CameraSave.Photo>, onGo: (CameraSave.Photo) -> Unit, onPrint: () -> Unit, onEditBorder: () -> Unit, onRecover: () -> Unit, onForget: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     // The LCD look takes a moment to draw, so the preview is made off the main thread.
     // Drawn at the save size, so zooming in shows exactly what gets saved, dot grid and all.
@@ -557,14 +567,27 @@ private fun PhotoDialog(vm: CamViewModel, p: CameraSave.Photo, onPrint: () -> Un
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
         Card(Modifier.fillMaxWidth(0.94f)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(p.title + if (p.deleted) " (deleted)" else "", style = MaterialTheme.typography.titleMedium)
+                val at = around.indexOfFirst { it.index == p.index }
+                fun go(d: Int) { around.getOrNull(at + d)?.let { vm.sfx(Sfx.SWISH); onGo(it) } }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(p.title + if (p.deleted) " (deleted)" else "", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    if (at >= 0 && around.size > 1) {
+                        TextButton(shape = btnShape(), enabled = at > 0, onClick = { go(-1) }) { Text("‹") }
+                        Text("${at + 1} / ${around.size}", style = MaterialTheme.typography.bodySmall)
+                        TextButton(shape = btnShape(), enabled = at < around.size - 1, onClick = { go(1) }) { Text("›") }
+                    }
+                }
                 val b = bmp
                 if (b == null) Box(Modifier.fillMaxWidth().aspectRatio(160f / 144f), contentAlignment = Alignment.Center) {
                     Box(Modifier.fillMaxWidth(0.6f)) { PxProgress(null) }
-                } else ZoomImage(b, "${p.title}. Pinch or double-tap to zoom.", Modifier.fillMaxWidth().aspectRatio(b.width.toFloat() / b.height), key = p)
+                } else ZoomImage(b, "${p.title}. Pinch or double-tap to zoom, swipe for the next photo.", Modifier.fillMaxWidth().aspectRatio(b.width.toFloat() / b.height), key = p,
+                    onSwipe = { d -> go(d) })
                 // Quick screen-effect controls: changes show in the picture right away.
                 val l = vm.lcd
+                var palettes by remember { mutableStateOf(false) }
+                if (palettes) PaletteStrip(vm)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    PxChip(palettes, { vm.sfx(Sfx.CLICK); palettes = !palettes }, { Text("Palette: ${vm.palette.short}") })
                     PxChip(l.enabled, { vm.updateLcd(l.copy(enabled = !l.enabled)) }, { Text("Screen") })
                     if (l.enabled) {
                         PxChip(l.shadow > 0, { vm.updateLcd(l.copy(shadow = (l.shadow + 1) % 3)) },
@@ -986,7 +1009,7 @@ private fun UpdateCard(r: Release, progress: Float?, onUpdate: () -> Unit, onLat
  * scrolling dialog around it still scrolls. Pixel-sharp once zoomed past 1 bitmap pixel per screen pixel.
  */
 @Composable
-private fun ZoomImage(b: androidx.compose.ui.graphics.ImageBitmap, description: String, modifier: Modifier, key: Any? = null) {
+private fun ZoomImage(b: androidx.compose.ui.graphics.ImageBitmap, description: String, modifier: Modifier, key: Any? = null, onSwipe: ((Int) -> Unit)? = null) {
     var zoom by remember(key, b.width, b.height) { mutableStateOf(1f) }
     var pan by remember(key, b.width, b.height) { mutableStateOf(Offset.Zero) }
     BoxWithConstraints(modifier.clipToBounds()) {
@@ -1001,15 +1024,19 @@ private fun ZoomImage(b: androidx.compose.ui.graphics.ImageBitmap, description: 
                 .pointerInput(key) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
+                        // Not zoomed in: a sideways swipe goes to the next or previous photo.
+                        var swipe = 0f; var pinched = false
                         do {
                             val event = awaitPointerEvent()
                             val pinching = event.changes.count { it.pressed } >= 2
+                            if (pinching) pinched = true
                             if (pinching || zoom > 1f) {
                                 zoom = (zoom * event.calculateZoom()).coerceIn(1f, 8f)
                                 pan = clampPan(pan + event.calculatePan(), zoom)
                                 event.changes.forEach { if (it.positionChanged()) it.consume() }
-                            }
+                            } else swipe += event.calculatePan().x
                         } while (event.changes.any { it.pressed })
+                        if (onSwipe != null && !pinched && zoom <= 1f && abs(swipe) > boxW * 0.2f) onSwipe(if (swipe < 0) 1 else -1)
                     }
                 }
                 .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y },
@@ -1031,8 +1058,10 @@ private const val WAVE_SPEED_DP = 2200f
  * stack from the bottom up, Shuffle slides scattered tiles home, Pop springs the whole photo in.
  */
 @Composable
-private fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effect: LoadEffect, sound: (Sfx?, Float) -> Unit) {
-    Box(Modifier.fillMaxWidth().aspectRatio(128f / 112f).clip(pxShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+private fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effect: LoadEffect, sound: (Sfx?, Float) -> Unit, onOpen: (CameraSave.Photo) -> Unit = {}) {
+    var landed by remember(index) { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth().aspectRatio(128f / 112f).clip(pxShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+        .then(if (p != null && landed) Modifier.clickable { onOpen(p) } else Modifier)) {
         if (p != null) {
             val bmp = remember(p, palette) { PhotoRenderer.render(p, palette).asImageBitmap() }
             val a = remember(index) { androidx.compose.animation.core.Animatable(0f) }
@@ -1053,6 +1082,7 @@ private fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effect
                     }
                 }
                 sound(Sfx.POP, 0f)
+                landed = true
             }
             Canvas(Modifier.matchParentSize()) {
                 val v = a.value

@@ -38,23 +38,22 @@ class MainActivity : ComponentActivity() {
             },
             ContextCompat.RECEIVER_EXPORTED,
         )
-        if (savedInstanceState == null && vm.introStyle != IntroStyle.OFF) vm.playIntro()
+        if (savedInstanceState == null && vm.gbMode && vm.introStyle != IntroStyle.OFF) vm.playIntro()
         setContent {
             val dark = isSystemInDarkTheme()
-            val green = Color(0xFF306230)
             val gb = vm.gbTheme
             CompositionLocalProvider(LocalGbLook provides gb, LocalClick provides { vm.sfx(Sfx.CLICK) }) {
                 MaterialTheme(
                     colorScheme = when {
-                        gb -> gameBoyScheme(vm.palette)
-                        dark -> darkColorScheme(primary = Color(0xFF9BBC0F), onPrimary = Color(0xFF0F380F))
-                        else -> lightColorScheme(primary = green, secondary = Color(0xFF8BAC0F))
+                        gb -> gameBoyScheme(vm.palette, dark)
+                        else -> paletteAccentScheme(vm.palette, dark)
                     },
                     typography = if (gb) pixelTypography() else Typography(),
                     shapes = if (gb) SquareShapes else Shapes(),
                 ) {
                     CamScreen(vm)
-                    vm.introStartedAt?.let { IntroScreen(vm.introStyle, vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }) { vm.introStartedAt = null } }
+                    vm.introStartedAt?.let { IntroScreen(vm.introStyle, vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) },
+                        palette = if (vm.introPalette) List(4) { i -> androidx.compose.ui.graphics.Color(vm.palette.argb(i)) } else null) { vm.introStartedAt = null } }
                 }
             }
         }
@@ -78,8 +77,20 @@ class MainActivity : ComponentActivity() {
 }
 
 /** The app in the four colors of a palette: lightest as background, darkest for text and buttons. */
-private fun gameBoyScheme(p: Palette): androidx.compose.material3.ColorScheme {
+/** GB mode: the whole app in the palette's four shades; in dark mode the darkest is the background, the lightest the ink. */
+private fun gameBoyScheme(p: Palette, dark: Boolean): androidx.compose.material3.ColorScheme {
     val c0 = Color(p.argb(0)); val c1 = Color(p.argb(1)); val c2 = Color(p.argb(2)); val c3 = Color(p.argb(3))
+    if (dark) return darkColorScheme(
+        primary = c0, onPrimary = c3, primaryContainer = c2, onPrimaryContainer = c0,
+        secondary = c1, onSecondary = c3, secondaryContainer = c2, onSecondaryContainer = c0,
+        tertiary = c1, onTertiary = c3,
+        background = c3, onBackground = c0, surface = c3, onSurface = c0,
+        surfaceVariant = c2, onSurfaceVariant = c0, outline = c1, outlineVariant = c2,
+        surfaceContainerLowest = c3, surfaceContainerLow = c3, surfaceContainer = c3,
+        surfaceContainerHigh = c2, surfaceContainerHighest = c2,
+        inverseSurface = c0, inverseOnSurface = c3, inversePrimary = c2,
+        error = c0, onError = c3,
+    )
     return lightColorScheme(
         primary = c3, onPrimary = c0, primaryContainer = c1, onPrimaryContainer = c3,
         secondary = c2, onSecondary = c0, secondaryContainer = c1, onSecondaryContainer = c3,

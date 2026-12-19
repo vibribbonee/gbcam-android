@@ -61,7 +61,7 @@ fun PaletteStrip(vm: CamViewModel) {
 private enum class SettingsPage(val title: String, val summary: String) {
     PICTURES("Saved pictures", "Palette, colors, size, frame and Game Boy screen"),
     PRINTING("Printing", "Printers and print darkness"),
-    APP("App", "Game Boy look, sounds and updates"),
+    APP("App", "GB mode, intro, haptics and updates"),
     CARTRIDGE("Camera cartridge", "Delete all photos, write or erase the save"),
 }
 
@@ -172,22 +172,24 @@ internal fun SettingsScreen(
                         Text("Thermal printers spread each dot a little. Lower if prints come out too dark.", style = MaterialTheme.typography.bodySmall)
                     }
                     SettingsPage.APP -> {
-                        SettingRow("Game Boy look", "Colors the whole app with the palette") { PxSwitch(vm.gbTheme, { vm.toggleGbTheme() }) }
-                        Text("Intro when CamDump opens", style = MaterialTheme.typography.titleSmall)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        SettingRow("GB mode", "Game Boy colors from the palette, chiptune sounds and a start-up intro") { PxSwitch(vm.gbMode, { vm.toggleGbMode() }) }
+                        if (vm.gbMode) Text("Intro when CamDump opens", style = MaterialTheme.typography.titleSmall)
+                        if (vm.gbMode) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             IntroStyle.entries.forEach { st -> PxChip(vm.introStyle == st, { vm.pickIntro(st) }, label = { Text(st.label) }) }
                             if (vm.introStyle != IntroStyle.OFF) AssistChip(onClick = { vm.playIntro() }, label = { Text("Play") }, border = chipBorder())
                         }
-                        if (vm.introStyle != IntroStyle.OFF) androidx.compose.material3.OutlinedTextField(
+                        if (vm.gbMode && vm.introStyle == IntroStyle.DMG) SettingRow("Intro in palette colors", "Draws the Game Boy intro in the picked palette instead of its green") {
+                            PxSwitch(vm.introPalette, { vm.toggleIntroPalette() })
+                        }
+                        if (vm.gbMode && vm.introStyle != IntroStyle.OFF) androidx.compose.material3.OutlinedTextField(
                             value = vm.introText, onValueChange = { vm.updateIntroText(it) }, singleLine = true,
                             label = { Text("Name in the intro") }, supportingText = { Text("Up to 16 letters. Tap the intro to skip it.") },
                             modifier = Modifier.fillMaxWidth(),
                         )
-                        if (vm.introStyle != IntroStyle.OFF) androidx.compose.material3.OutlinedTextField(
+                        if (vm.gbMode && vm.introStyle != IntroStyle.OFF) androidx.compose.material3.OutlinedTextField(
                             value = vm.introSub, onValueChange = { vm.updateIntroSub(it) }, singleLine = true,
                             label = { Text("Small line below (optional)") }, modifier = Modifier.fillMaxWidth(),
                         )
-                        SettingRow("Sound effects", "Little chiptune blips for taps, loading, saving and printing") { PxSwitch(vm.sounds, { vm.toggleSounds() }) }
                         SettingRow("Haptics", "A little buzz with taps, saves, prints and warnings") { PxSwitch(vm.haptics, { vm.toggleHaptics() }) }
                         Text("Photos appear while reading", style = MaterialTheme.typography.bodyLarge)
                         Text("Pixels draws them as the data arrives, Tetris stacks their rows, Shuffle unscrambles their tiles, Pop just pops them in.", style = MaterialTheme.typography.bodySmall)
@@ -200,7 +202,8 @@ internal fun SettingsScreen(
                         }
                     }
                     SettingsPage.CARTRIDGE -> {
-                        SettingRow("Fast reading", "Reads the camera in about 2 seconds. If the reader drops data it slows down by itself; turn this off if reads still act up") {
+                        SettingRow("Read when plugged in", "Reads the photos as soon as a reader with a camera is plugged in, or is there when CamDump opens") { PxSwitch(vm.autoRead, { vm.toggleAutoRead() }) }
+                        SettingRow("Fast reading", "Reads in bigger pieces, a little faster. If the reader drops data it slows down by itself; turn this off if reads still act up") {
                             PxSwitch(vm.fastReads, { vm.toggleFastReads() })
                         }
                         Text("These change what's on the camera. Writing a .sav saves a full backup to Download/CamDump first, and erasing can. Deleted photos stay recoverable until you take new ones.", style = MaterialTheme.typography.bodySmall)

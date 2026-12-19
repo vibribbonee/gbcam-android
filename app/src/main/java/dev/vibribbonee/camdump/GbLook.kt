@@ -21,7 +21,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
@@ -111,15 +114,16 @@ val SquareShapes = Shapes(extraSmall = Sq, small = Sq, medium = Sq, large = Sq, 
 }
 
 /** A checkbox; in the Game Boy look a square box with a pixel X. */
-@Composable fun PxCheckbox(checked: Boolean, onChanged: (Boolean) -> Unit) {
+@Composable fun PxCheckbox(checked: Boolean, onChanged: (Boolean) -> Unit, enabled: Boolean = true) {
     val click = LocalClick.current
     val onChange: (Boolean) -> Unit = { click(); onChanged(it) }
-    if (!LocalGbLook.current) { Checkbox(checked, onChange); return }
+    if (!LocalGbLook.current) { Checkbox(checked, onChange, enabled = enabled); return }
     val c = MaterialTheme.colorScheme
+    val ink = if (enabled) c.primary else c.primary.copy(alpha = 0.38f)
     Box(
-        Modifier.padding(12.dp).size(24.dp).border(2.dp, c.primary).clickable { onChange(!checked) },
+        Modifier.padding(12.dp).size(24.dp).border(2.dp, ink).clickable(enabled = enabled) { onChange(!checked) },
         contentAlignment = Alignment.Center,
-    ) { if (checked) Text("×", color = c.primary) }
+    ) { if (checked) Text("×", color = ink) }
 }
 
 /** A 1..[max] picker; in the Game Boy look a row of numbered squares instead of a smooth slider. */
@@ -163,3 +167,28 @@ val SquareShapes = Shapes(extraSmall = Sq, small = Sq, medium = Sq, large = Sq, 
         }
     }
 }
+
+/**
+ * The plain (non-GB mode) theme with its accents taken from [palette]: buttons, switches and highlights get the
+ * palette shade that reads best on the background, with black or white text on top, whichever is clearer.
+ */
+fun paletteAccentScheme(palette: Palette, dark: Boolean): androidx.compose.material3.ColorScheme {
+    val shades = List(4) { Color(palette.argb(it)) }
+    fun contrast(a: Color, b: Color): Float {
+        val la = a.luminance() + 0.05f; val lb = b.luminance() + 0.05f
+        return maxOf(la, lb) / minOf(la, lb)
+    }
+    fun on(c: Color) = if (contrast(c, Color.Black) >= contrast(c, Color.White)) Color.Black else Color.White
+    val bg = if (dark) Color(0xFF141218) else Color(0xFFFEF7FF)
+    // The most readable shade on the background, preferring the more colourful ones when they're close.
+    fun pick(from: List<Color>) = from.maxBy { c -> minOf(contrast(c, bg), 4.5f) * 10 + saturation(c) }
+    val primary = pick(if (dark) shades.take(3) else shades.drop(1))
+    val secondary = pick((if (dark) shades.take(3) else shades.drop(1)) - primary).let { if (contrast(it, bg) < 2f) primary else it }
+    val container = if (dark) lerp(shades[3], bg, 0.35f) else lerp(shades[0], bg, 0.35f)
+    return if (dark) androidx.compose.material3.darkColorScheme(primary = primary, onPrimary = on(primary), secondary = secondary, onSecondary = on(secondary),
+        primaryContainer = container, onPrimaryContainer = on(container), secondaryContainer = container, onSecondaryContainer = on(container))
+    else androidx.compose.material3.lightColorScheme(primary = primary, onPrimary = on(primary), secondary = secondary, onSecondary = on(secondary),
+        primaryContainer = container, onPrimaryContainer = on(container), secondaryContainer = container, onSecondaryContainer = on(container))
+}
+
+private fun saturation(c: Color): Float { val mx = maxOf(c.red, c.green, c.blue); val mn = minOf(c.red, c.green, c.blue); return if (mx <= 0f) 0f else (mx - mn) / mx }

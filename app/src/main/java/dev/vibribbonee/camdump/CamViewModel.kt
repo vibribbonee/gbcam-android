@@ -91,7 +91,20 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
     val palette: Palette get() = palettes.getOrElse(paletteIndex) { Palettes.builtIn[Palettes.DEFAULT_INDEX] }
 
-    fun refreshReader() { readerPresent = usb.findDevice() != null }
+    var autoRead by mutableStateOf(prefs.getBoolean("autoRead", true)); private set
+    fun toggleAutoRead() { autoRead = !autoRead; prefs.edit().putBoolean("autoRead", autoRead).apply() }
+    private var everChecked = false
+
+    /**
+     * Called on resume and on USB plug events. With [autoRead], a reader that's just been plugged in (or is there
+     * when the app opens, before anything was read) gets read at once if a camera is in it.
+     */
+    fun refreshReader() {
+        val was = readerPresent
+        readerPresent = usb.findDevice() != null
+        val first = !everChecked; everChecked = true
+        if (autoRead && readerPresent && busy == null && !cartBusy && ((!was && !first) || (first && save == null))) readCamera(auto = true)
+    }
 
     // ----- settings -----
     fun selectPalette(i: Int) { paletteName = palettes[i].name; prefs.edit().putString("paletteName", paletteName).apply() }
@@ -104,16 +117,23 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun updateScale(s: Int) { scale = s.coerceIn(1, 10); prefs.edit().putInt("scale", scale).apply() }
     fun updateFrame(f: FrameMode) { frame = f; prefs.edit().putString("frame", f.name).apply() }
-    var gbTheme by mutableStateOf(prefs.getBoolean("gbTheme", false)); private set
-    fun toggleGbTheme() { gbTheme = !gbTheme; prefs.edit().putBoolean("gbTheme", gbTheme).apply() }
-
-    var sounds by mutableStateOf(prefs.getBoolean("sounds", false)); private set
+    /**
+     * GB mode: the Game Boy colours, the chiptune sounds and the start-up intro, all in one switch. Off, CamDump
+     * looks like a plain app and opens with just the system splash. (It used to be two switches: either one on
+     * turns it on.)
+     */
+    var gbMode by mutableStateOf(prefs.getBoolean("gbMode", prefs.getBoolean("gbTheme", false) || prefs.getBoolean("sounds", false))); private set
+    val gbTheme get() = gbMode
+    val sounds get() = gbMode
     private val fx = SoundFx()
-    fun toggleSounds() { sounds = !sounds; prefs.edit().putBoolean("sounds", sounds).apply(); if (sounds) fx.play(Sfx.SAVED) }
+    fun toggleGbMode() { gbMode = !gbMode; prefs.edit().putBoolean("gbMode", gbMode).apply(); if (gbMode) fx.play(Sfx.SAVED) }
     var introStyle by mutableStateOf(IntroStyle.entries.firstOrNull { it.name == prefs.getString("intro", null) } ?: IntroStyle.GBA); private set
     var introText by mutableStateOf(prefs.getString("introText", null) ?: "CamDump"); private set
     /** When the showing intro started (uptime ms), or null: set at a cold start, or when played from Settings. */
     var introStartedAt by mutableStateOf<Long?>(null)
+    /** Intro in the picked palette's colours instead of the console's own. */
+    var introPalette by mutableStateOf(prefs.getBoolean("introPalette", false)); private set
+    fun toggleIntroPalette() { introPalette = !introPalette; prefs.edit().putBoolean("introPalette", introPalette).apply() }
     fun playIntro() { introStartedAt = android.os.SystemClock.uptimeMillis() }
     fun pickIntro(s: IntroStyle) { introStyle = s; prefs.edit().putString("intro", s.name).apply(); sfx(Sfx.CLICK) }
     var introSub by mutableStateOf(prefs.getString("introSub", null) ?: ""); private set
@@ -129,8 +149,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var live by mutableStateOf<LiveRead?>(null)
 
     private var lastLoadSound = 0L
+    /** A read nobody tapped for (plugged in, app opened): photos come in silently, one chime when it's all done. */
+    private var quietLoad = false
     /** Sounds of the load-in effects. Ticks and thunks are spaced out so several photos at once don't turn to noise. */
     fun loadSound(s: Sfx?, level: Float = 0f) {
+        if (quietLoad) return
         val now = android.os.SystemClock.uptimeMillis()
         if (s != Sfx.POP) { if (now - lastLoadSound < 40) return; lastLoadSound = now }
         if (s == null) { if (sounds) fx.charge(0.15f + 0.7f * level); if (haptics) buzz.charge(0.1f + 0.3f * level) } else sfx(s)
@@ -182,8 +205,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     // ----- cartridge operations -----
 
-    private fun runOp(label: String, block: suspend (CameraCart) -> Unit) {
-        if (busy != null) return
+    /** One cartridge job at a time. Separate from [busy], which other work (preparing shares) also sets. */
+    private var cartBusy = false
+    /** The album is shown and usable while the rest of the save (deleted photos, empty slots) still loads. */
+    var partial by mutableStateOf(false); private set
+
+    private fun runOp(label: String, quiet: Boolean = false, block: suspend (CameraCart) -> Unit) {
+        if (busy != null || cartBusy) return
+        cartBusy = true
         viewModelScope.launch {
             busy = label; progress = null
             try {
@@ -195,9 +224,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                     withContext(Dispatchers.IO) { cart.close() }
                 }
             } catch (e: Exception) {
-                sfx(Sfx.ERROR); message = e.message ?: e.toString()
+                if (!quiet) { sfx(Sfx.ERROR); message = e.message ?: e.toString() }
             } finally {
-                busy = null; progress = null
+                busy = null; progress = null; cartBusy = false; partial = false; quietLoad = false
                 refreshReader()
             }
         }
@@ -220,7 +249,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun readCamera() = runOp("Reading photos…") { cam ->
+    /** [auto]: started by plugging in or opening the app; says nothing if there's no camera in the reader. */
+    fun readCamera(auto: Boolean = false) = runOp("Reading photos…", quiet = auto) { cam ->
+        quietLoad = auto
         cam.checkCamera()
         // Photos show up as they come off the cart: the album list arrives first, then each slot in turn.
         var order: List<CameraSave.Photo>? = null
@@ -229,7 +260,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val data = try {
             // Album list first, then the banks with the album's photos (in album order), then everything else.
             val firstSlots = { bank0: ByteArray -> CameraSave(bank0).photos.filter { !it.deleted }.sortedBy { it.index }.map { it.slot } }
-            cam.readSave(onProgress(quiet = loadEffect != LoadEffect.OFF), firstSlots) { buf, isRead ->
+            cam.readSave(onProgress(quiet = auto || loadEffect != LoadEffect.OFF), firstSlots) { buf, isRead ->
                 if (order == null && isRead(CameraSave.ALBUM_END - 1)) {
                     order = CameraSave(buf.copyOf()).photos.filter { !it.deleted }
                     val r = LiveRead(order!!.size).also { lr = it }
@@ -241,9 +272,16 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 if (ready.isNotEmpty()) {
                     val snap = CameraSave(buf.copyOf())
                     val got = ready.map { w -> snap.photos.first { it.index == w.index } }
+                    val snapshot = if (r.photos.size + got.size == r.count) CameraSave(buf.copyOf()) else null
                     ui.launch {
                         got.forEach { r.photos[it.index] = it }
-                        if (r.photos.size == r.count) busy = "Photos are in. Reading deleted photos and the rest…"
+                        if (snapshot != null) {
+                            busy = "Photos are in. Reading deleted photos and the rest…"
+                            // Once their entrance is done, the real album takes over: photos can be opened, saved
+                            // and shared while the rest loads. Cart actions wait for the whole save.
+                            kotlinx.coroutines.delay(LOAD_FX_MS + 150)
+                            if (live === r) { save = snapshot; partial = true; live = null }
+                        }
                     }
                 }
             }
@@ -252,8 +290,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         }
         val s = CameraSave(data)
         // Let the last photos finish their entrance before the real album takes over.
-        if (lr != null) kotlinx.coroutines.delay(LOAD_FX_MS + 150)
-        withContext(Dispatchers.Main) { save = s; live = null }
+        if (lr != null && !partial) kotlinx.coroutines.delay(LOAD_FX_MS + 150)
+        withContext(Dispatchers.Main) { save = s; live = null; partial = false }
         saveSource = "Read from cartridge"
         sfx(Sfx.SHUTTER); message = "Read ${s.activeCount} photo${if (s.activeCount == 1) "" else "s"} from the camera."
     }

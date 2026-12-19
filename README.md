@@ -6,17 +6,18 @@ It does what the GB Camera tools in [FlashGBX](https://github.com/Lesserkuma/Fla
 
 - Read all 30 album photos, plus the Game Face and Last Seen Image
 - Show or hide photos marked as deleted
+- **Reads by itself** when the reader is plugged in with a camera in it, or is there when CamDump opens (Settings → Cartridge). Photos can be opened as soon as each one is in
+- Photo viewer: pinch to zoom, swipe to the next photo, and quick chips for the palette, screen look and frame
 - Color palettes: Grayscale, Original Game Boy, Pocket, Light, Super Game Boy, the Game Boy Color palettes, palettes by pixel artists, and your own: edit any palette's colors and save it as one of yours
 - Save at 1×–10× with sharp pixels (nearest-neighbour), with or without a frame:
   - the FlashGBX frame
   - **My border**: make your own, with a border color, a pattern (dots, stripes, checker, grid), a line around the photo, and pixel text above and below (♥ ★ ♪ too). It uses the palette's colors, so it changes with the palette
   - your own frame picture, any size: it is fitted around the photo at 160×144 (the photo itself stays 128×112). If the picture is see-through in the middle, the photo goes underneath, so the frame's art can overlap its edges
 - Save one photo or all of them to `Pictures/CamDump`, or share one or all of them
-- **Game Boy look**: the whole app in the four colors of the palette you picked, with a pixel font, square corners and pixel-style controls
+- **GB mode** (Settings → App, off by default): the whole app in the four colors of the palette you picked (dark in dark mode), with a pixel font, square corners and pixel-style controls, CamDump's own chiptune sounds (filtered the way the Game Boy's own sound circuit does it) and a start-up intro. Without it CamDump is a plain app that still takes its accent colors from the palette
 - **Game Boy screen**: saved photos look like the original Game Boy's reflective screen: the dot grid, ink bleeding into the gaps, a soft shadow under dark pixels (none, soft or strong), the fine grain of the reflector and a little shade at the edges. Saves at 6× or more so the grid shows
 - **Print** to a Brother QL-710W (DK rolls and labels), a Brother PT-E550W (TZe tape) or an Epson TM-T70II receipt printer, over Wi-Fi or plugged in by USB (also through a hub, next to the GBxCart). Photos print in dot patterns like the Game Boy Printer, with a preview first. Printers on the Wi-Fi are found automatically and remembered by name, so they keep working when their IP address changes
-- **Start-up intro** in the style of the Game Boy, Color or Advance boot screen, on a pixel grid like their screens, with your own name and an optional second line (Settings → App; off there too; tap to skip)
-- **Sound effects** (off by default): CamDump's own chiptune blips for taps, loading, saving and printing, filtered the way the Game Boy's own sound circuit does it
+- **Start-up intro** (in GB mode) in the style of the Game Boy, Color or Advance boot screen, timed from captures of the real ones and filling the whole screen like a pixel grid, with your own name and an optional second line. The Game Boy one can use your palette, and all three have a dark version. Tap to skip
 - **Delete all photos** on the camera (frees all 30 slots and keeps your Game Face and settings)
 - **Erase all save data**, the same as FlashGBX's "Erase cartridge save data"
 - Save a `.sav` backup, open a `.sav` file without the reader, or write a `.sav` back to the camera

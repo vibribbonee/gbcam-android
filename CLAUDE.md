@@ -16,7 +16,8 @@ The app updates itself: it checks the latest GitHub release of `vibribbonee/gbca
 - **Stands alone.** Don't mention other projects or anyone's home setup. Examples stay generic.
 - **Devices move.** Printers are found by mDNS name and remembered by name, never by a fixed IP. Keep it that way.
 - **User-facing text** is plain, short and friendly. Sentence case, no jargon in the UI.
-- **Opt-in for anything that changes output or feels intrusive** (print grid, haptics, sounds default off).
+- **Opt-in for anything that changes output or feels intrusive** (print grid, haptics, GB mode default off).
+- **GB mode** is one switch for the Game Boy theme, sounds and the intro (it replaced separate "Game Boy look" and "Sound effects" switches; either old pref being on turns it on). Off, the plain theme takes its accents from the palette (`paletteAccentScheme`).
 - Never install or run downloaded third-party APKs (for example Brother's own app) to "see how they do it". Read docs or public protocol libraries instead.
 
 ## Build, test, release
@@ -52,7 +53,7 @@ The app updates itself: it checks the latest GitHub release of `vibribbonee/gbca
 | `SoundFx.kt`, `Haptics.kt` | Synthesised chiptune sounds and matching vibration patterns per `Sfx`. Both opt-in. Sounds are unipolar like the hardware, rendered at 4×, then the DMG's DC-blocking capacitor (charge 0.999958 per 4.19 MHz cycle) and a soft ~7.5 kHz low-pass (`SoundFx.filter`). |
 | `Storage.kt` | PNGs to `Pictures/CamDump`, backups to `Download/CamDump`, share files through the FileProvider. |
 | `Updater.kt` | Self-update from GitHub releases. |
-| `Intro.kt` | Start-up intros (Game Boy scroll with LCD ghosting, Color wave, Advance fly-in and shine). Everything is drawn on one grid of screen-pixel cells (`Screen.px` snaps), name at 2×2 cells per font pixel, optional second line at 1×1. Timed from `introStartedAt` in the view model so a rebuilt screen carries on. Original text and chimes only, never the console maker's logo or sounds. |
+| `Intro.kt` | Start-up intros, only in GB mode. Motion and timing were measured from captures of the real boot screens: Game Boy (one step per ~2.43 frames, black at once, LCD trail; on a tall phone it falls from the top edge in 80 steps of several pixels), Color (left-to-right reveal, each part yellow → red → magenta → green → blue, fade to white), Advance (small line fades in; letters chain in a beat apart, huge and faint, curl up and over into place shrinking through a rainbow, land with a squash and a slow wobble; magenta wash; glint; fade to white). Drawn as blocks on one grid of screen-pixel cells covering the whole phone; the grid is drawn last over everything. An overlay (not a dialog) so it covers the system bars; fades into the app at the end or on tap. Timed from `introStartedAt` so a rebuilt screen carries on. Original text and chimes only, never the console maker's logo or sounds. |
 
 Tests live in `app/src/test/...` (save parsing, frames, protocol framing, LCD preview, media detection, print grid/fill/smooth, updater versions).
 
@@ -78,7 +79,7 @@ Tests live in `app/src/test/...` (save parsing, frames, protocol framing, LCD pr
 ## How the main features work
 
 ### Reading
-`CameraCart.readSave` reads all 128 KB (about 5 s, see below), with a progress callback. Order: bank 0 (album list), then the banks holding the album's photos in album order (`firstSlots`), then the rest, so the album is complete early; the busy label then says "Photos are in. Reading deleted photos and the rest…". `onData` gets `isRead(offset)`, not a byte count, because the order isn't by address. While it loads, the app plays a "charge-up": sound and haptics that rise in pitch/strength with progress, and a release hit at the end.
+`CameraCart.readSave` reads all 128 KB (about 5 s, see below), with a progress callback. Order: bank 0 (album list), then the banks holding the album's photos in album order (`firstSlots`), then the rest, so the album is complete early; the busy label then says "Photos are in. Reading deleted photos and the rest…". `onData` gets `isRead(offset)`, not a byte count, because the order isn't by address. Reads start by themselves when a reader appears or is there at launch ("Read when plugged in", on by default); those reads are silent until one chime at the end. Each photo can be opened as soon as its entrance is done; once all are in, the real album (`partial = true`) takes over while the rest reads, with the header laid out identically so nothing moves. Cart actions (delete, recover, undo, Show deleted) wait for the whole save. While a tapped read loads, the app plays a "charge-up": sound and haptics that rise in pitch/strength with progress, and a release hit at the end.
 
 ### Album edits: what each action writes
 
@@ -122,6 +123,9 @@ Not yet tested on real hardware: the Game Boy accepting CamDump's album edits, r
 ## Backlog
 
 - Ideas the owner raised (not started): GBxCart Live View with the phone's flashlight as a light; phone camera photos turned into Game Boy Camera pictures and written into free slots; Joey Jr / GBFlash support; a small tracker for making sounds; reader firmware updates (risky: a failed flash can leave the reader needing a desktop to recover).
+
+- **Other camera boards** (checked from their docs, not on hardware): HDR's Gameboy-Camera-Flashcart, the PCBWay Game Boy Mini Camera and Boichot's Mini Flashable Camera all use a real MAC-GBD with FRAM, so through a GBxCart they look like a stock camera; `checkCamera` only tests cart type 0xFC (not the title), so other camera ROMs (Hello Kitty, Photo!) should pass. Gaps: Photo! keeps up to 7 extra rolls of 30 in flash ROM past 128 KB, which CamDump doesn't read; dual-ROM boards show whichever ROM the switch selects.
+- **Printer-emulator adapters** (for example the RP2040 "gameboy-camera-adapter"): the Game Boy "prints" to it over the link cable; it offers USB CDC serial with a documented text protocol (photos as Base64 chunks). A possible second way into CamDump without a cart reader.
 
 - **Combine R/G/B:** merge three photos taken through red, green and blue filters into one colour picture (people do this with filter gels on the camera). GBxCAM-Viewer's `rgb_merge.rs` is a reference for the method.
 - **Load-in effects** and **fast reads** shipped in 0.2.21 but the effects haven't been watched on the phone yet: ask how they look and sound.
