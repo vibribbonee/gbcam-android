@@ -69,3 +69,13 @@ class CleanWhitesTest {
         assertEquals(0xAAAAAA, px[2]); assertEquals(0xB4B4B4, px[3]); assertEquals(0, px[4])
     }
 }
+
+class CropWhiteSidesTest {
+    @Test fun cropsOnlyBlankColumns() {
+        val w = 10; val h = 2
+        val px = IntArray(w * h) { 0xFFFFFFFF.toInt() }.also { it[4] = 0; it[w + 6] = 0 }
+        val (out, cw) = PrintJobs.cropWhiteSides(px, w, h, margin = 0)
+        assertEquals(3, cw)
+        assertEquals(0, out[0]); assertEquals(0, out[cw + 2])
+    }
+}

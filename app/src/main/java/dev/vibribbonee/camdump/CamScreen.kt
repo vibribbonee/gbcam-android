@@ -31,7 +31,11 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -309,8 +313,6 @@ private fun PhotoDialog(vm: CamViewModel, p: CameraSave.Photo, onPrint: () -> Un
     val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p, vm.palette, vm.scale, vm.frame, vm.customFrame, vm.frameSpec, vm.lcd) {
         value = withContext(Dispatchers.Default) { vm.exportBitmap(p).asImageBitmap() }
     }
-    var zoom by remember(p) { mutableStateOf(1f) }
-    var pan by remember(p) { mutableStateOf(Offset.Zero) }
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
         Card(Modifier.fillMaxWidth(0.94f)) {
             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -318,29 +320,7 @@ private fun PhotoDialog(vm: CamViewModel, p: CameraSave.Photo, onPrint: () -> Un
                 val b = bmp
                 if (b == null) Box(Modifier.fillMaxWidth().aspectRatio(160f / 144f), contentAlignment = Alignment.Center) {
                     Box(Modifier.fillMaxWidth(0.6f)) { PxProgress(null) }
-                } else BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(b.width.toFloat() / b.height).clipToBounds()) {
-                    val boxW = constraints.maxWidth.toFloat(); val boxH = constraints.maxHeight.toFloat()
-                    fun clampPan(o: Offset, z: Float) = Offset(
-                        o.x.coerceIn(-boxW * (z - 1) / 2, boxW * (z - 1) / 2),
-                        o.y.coerceIn(-boxH * (z - 1) / 2, boxH * (z - 1) / 2))
-                    Image(
-                        b, "${p.title}. Pinch or double-tap to zoom.",
-                        modifier = Modifier.fillMaxSize()
-                            .pointerInput(p) {
-                                detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 3f; pan = Offset.Zero })
-                            }
-                            .pointerInput(p) {
-                                detectTransformGestures { _, move, gesture, _ ->
-                                    zoom = (zoom * gesture).coerceIn(1f, 8f)
-                                    pan = clampPan(pan + move, zoom)
-                                }
-                            }
-                            .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y },
-                        contentScale = ContentScale.FillBounds,
-                        // Pixel-sharp when zoomed in; smooth when shrunk so the LCD grid stays even.
-                        filterQuality = if (zoom * boxW >= b.width) FilterQuality.None else FilterQuality.Medium,
-                    )
-                }
+                } else ZoomImage(b, "${p.title}. Pinch or double-tap to zoom.", Modifier.fillMaxWidth().aspectRatio(b.width.toFloat() / b.height), key = p)
                 // Quick screen-effect controls: changes show in the picture right away.
                 val l = vm.lcd
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -584,8 +564,7 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                     val b = preview
                     Box(Modifier.fillMaxWidth().background(Color.White).border(1.dp, MaterialTheme.colorScheme.outline).padding(8.dp), contentAlignment = Alignment.Center) {
                         if (b == null) Box(Modifier.fillMaxWidth(0.6f).height(40.dp), contentAlignment = Alignment.Center) { PxProgress(null) }
-                        else Image(b, "Print preview", Modifier.fillMaxWidth().aspectRatio(b.width.toFloat() / b.height).heightIn(max = 360.dp),
-                            contentScale = ContentScale.Fit, filterQuality = FilterQuality.Medium)
+                        else ZoomImage(b, "Print preview. Pinch or double-tap to zoom.", Modifier.fillMaxWidth().aspectRatio(b.width.toFloat() / b.height))
                     }
                     Text("Darkness", style = MaterialTheme.typography.titleSmall)
                     PxSteps(vm.printDarkness, PrintJobs.DARKNESS_STEPS) { vm.updatePrintDarkness(it) }
@@ -607,11 +586,12 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                             PxChip(l.bezel, { vm.updateLcd(l.copy(enabled = true, bezel = !l.bezel)) }, { Text("Edge shade") })
                         }
                     }
-                    if (!vm.printSmooth) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Fill width", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                         PxSwitch(vm.printFill, { vm.updatePrintFill(it) })
                     }
-                    if (!vm.printSmooth) Text("Bigger even pixels to the edge the printer can reach, trimming the outer edge of the border. Needs a frame.", style = MaterialTheme.typography.bodySmall)
+                    Text(if (vm.printSmooth) "Crops the empty white at the sides so the picture reaches the edge the printer can print."
+                        else "Bigger even pixels to the edge the printer can reach, trimming the outer edge of the border. Needs a frame.", style = MaterialTheme.typography.bodySmall)
                     if (!vm.printSmooth && PrintJobs.gridFits(printer.media)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Grid", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -740,5 +720,43 @@ private fun UpdateCard(r: Release, progress: Float?, onUpdate: () -> Unit, onLat
                 TextButton(shape = btnShape(), onClick = onLater) { Text("Later") }
             }
         }
+    }
+}
+
+/**
+ * An image you can pinch or double-tap to zoom and drag around when zoomed. One finger at 1x is left alone, so a
+ * scrolling dialog around it still scrolls. Pixel-sharp once zoomed past 1 bitmap pixel per screen pixel.
+ */
+@Composable
+private fun ZoomImage(b: androidx.compose.ui.graphics.ImageBitmap, description: String, modifier: Modifier, key: Any? = null) {
+    var zoom by remember(key, b.width, b.height) { mutableStateOf(1f) }
+    var pan by remember(key, b.width, b.height) { mutableStateOf(Offset.Zero) }
+    BoxWithConstraints(modifier.clipToBounds()) {
+        val boxW = constraints.maxWidth.toFloat(); val boxH = constraints.maxHeight.toFloat()
+        fun clampPan(o: Offset, z: Float) = Offset(
+            o.x.coerceIn(-boxW * (z - 1) / 2, boxW * (z - 1) / 2),
+            o.y.coerceIn(-boxH * (z - 1) / 2, boxH * (z - 1) / 2))
+        Image(
+            b, description,
+            modifier = Modifier.fillMaxSize()
+                .pointerInput(key) { detectTapGestures(onDoubleTap = { zoom = if (zoom > 1f) 1f else 3f; pan = Offset.Zero }) }
+                .pointerInput(key) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        do {
+                            val event = awaitPointerEvent()
+                            val pinching = event.changes.count { it.pressed } >= 2
+                            if (pinching || zoom > 1f) {
+                                zoom = (zoom * event.calculateZoom()).coerceIn(1f, 8f)
+                                pan = clampPan(pan + event.calculatePan(), zoom)
+                                event.changes.forEach { if (it.positionChanged()) it.consume() }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }
+                .graphicsLayer { scaleX = zoom; scaleY = zoom; translationX = pan.x; translationY = pan.y },
+            contentScale = ContentScale.FillBounds,
+            filterQuality = if (zoom * boxW >= b.width) FilterQuality.None else FilterQuality.Medium,
+        )
     }
 }

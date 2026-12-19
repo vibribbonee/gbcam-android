@@ -148,6 +148,20 @@ object PrintJobs {
         }
     }
 
+    /** Cuts away columns at the left and right that are all white, keeping a small margin. */
+    fun cropWhiteSides(argb: IntArray, w: Int, h: Int, margin: Int = 2): Pair<IntArray, Int> {
+        val white = 0xFFFFFFFF.toInt()
+        fun blank(x: Int) = (0 until h).all { argb[it * w + x] or 0xFF000000.toInt() == white }
+        var l = 0; while (l < w - 1 && blank(l)) l++
+        var r = w - 1; while (r > l && blank(r)) r--
+        l = (l - margin).coerceAtLeast(0); r = (r + margin).coerceAtMost(w - 1)
+        val cw = r - l + 1
+        if (cw == w) return argb to w
+        val out = IntArray(cw * h)
+        for (y in 0 until h) System.arraycopy(argb, y * w + l, out, y * cw, cw)
+        return out to cw
+    }
+
     /** How many border pixels a framed picture may lose at each side: the frame is 16 wide around the 128-pixel photo. */
     const val MAX_TRIM = 16
 
