@@ -1,0 +1,105 @@
+package dev.vibribbonee.camdump
+
+import java.io.IOException
+
+/** Game Boy Camera operations on top of a connected [GbxCart]. */
+class CameraCart(private val cart: GbxCart) {
+
+    fun interface Progress { fun update(done: Int, total: Int) }
+
+    /** Checks the header says "Pocket Camera" mapper (0xFC). Returns the cartridge title. */
+    fun checkCamera(): String {
+        cart.setModeDmg()
+        var header = cart.readRom(0, 0x150)
+        if ((header[0x147].toInt() and 0xFF) != 0xFC) {
+            // First read after power-on is sometimes garbage; try once more.
+            Thread.sleep(150)
+            header = cart.readRom(0, 0x150)
+        }
+        val type = header[0x147].toInt() and 0xFF
+        if (type != 0xFC) {
+            val title = header.copyOfRange(0x134, 0x144).toString(Charsets.US_ASCII).trimEnd('\u0000', ' ')
+            throw IOException(
+                if (title.isBlank() || header.all { it == 0xFF.toByte() } || header.all { it == 0.toByte() })
+                    "No cartridge found. Reseat the Game Boy Camera and try again."
+                else "\"$title\" isn't a Game Boy Camera (cartridge type 0x%02X).".format(type)
+            )
+        }
+        return header.copyOfRange(0x134, 0x144).toString(Charsets.US_ASCII).trimEnd('\u0000', ' ')
+    }
+
+    fun readSave(progress: Progress): ByteArray {
+        val out = ByteArray(CameraSave.SAVE_SIZE)
+        cart.beginRamAccess()
+        try {
+            for (bank in 0 until BANKS) {
+                cart.selectRamBank(bank)
+                var pos = 0
+                while (pos < BANK_SIZE) {
+                    cart.readRam(pos, CHUNK).copyInto(out, bank * BANK_SIZE + pos)
+                    pos += CHUNK
+                    progress.update(bank * BANK_SIZE + pos, CameraSave.SAVE_SIZE)
+                }
+            }
+        } finally {
+            cart.endRamAccess()
+        }
+        return out
+    }
+
+    /** Writes a full 128 KiB image and reads it back to verify. */
+    fun writeSave(image: ByteArray, progress: Progress) {
+        require(image.size == CameraSave.SAVE_SIZE)
+        cart.beginRamAccess()
+        try {
+            for (bank in 0 until BANKS) {
+                cart.selectRamBank(bank)
+                var pos = 0
+                while (pos < BANK_SIZE) {
+                    val off = bank * BANK_SIZE + pos
+                    cart.writeRam(pos, image.copyOfRange(off, off + CHUNK))
+                    pos += CHUNK
+                    progress.update(off + CHUNK, CameraSave.SAVE_SIZE * 2)
+                }
+            }
+            for (bank in 0 until BANKS) {
+                cart.selectRamBank(bank)
+                var pos = 0
+                while (pos < BANK_SIZE) {
+                    val off = bank * BANK_SIZE + pos
+                    val got = cart.readRam(pos, CHUNK)
+                    for (i in 0 until CHUNK) if (got[i] != image[off + i]) {
+                        throw IOException("Verify failed at 0x%05X. Clean the cartridge contacts and try again.".format(off + i))
+                    }
+                    pos += CHUNK
+                    progress.update(CameraSave.SAVE_SIZE + off + CHUNK, CameraSave.SAVE_SIZE * 2)
+                }
+            }
+        } finally {
+            cart.endRamAccess()
+        }
+    }
+
+    /**
+     * Marks every album slot free (both copies of the album state block in bank 0) and leaves the picture
+     * data, Game Face and settings alone. The camera then treats all 30 slots as available.
+     */
+    fun deleteAllPhotos() {
+        val block = CameraSave.ALBUM_EMPTY_BLOCK + CameraSave.ALBUM_EMPTY_BLOCK
+        cart.beginRamAccess()
+        try {
+            cart.selectRamBank(0)
+            cart.writeRam(0x11B2, block)
+            val back = cart.readRam(0x11B2, block.size)
+            if (!back.contentEquals(block)) throw IOException("Verify failed. Clean the cartridge contacts and try again.")
+        } finally {
+            cart.endRamAccess()
+        }
+    }
+
+    companion object {
+        const val BANKS = 16
+        const val BANK_SIZE = 0x2000
+        const val CHUNK = 0x200
+    }
+}

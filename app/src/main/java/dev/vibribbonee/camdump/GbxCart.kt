@@ -1,0 +1,321 @@
+package dev.vibribbonee.camdump
+
+import android.hardware.usb.UsbDeviceConnection
+import com.hoho.android.usbserial.driver.UsbSerialPort
+import java.io.IOException
+
+/**
+ * GBxCart RW (insideGadgets) running Lesserkuma's "L" firmware, as FlashGBX installs it.
+ * Protocol ported from FlashGBX (LK_Device.py / hw_GBxCartRW.py, GPL-3.0).
+ *
+ * Only the Game Boy (DMG) cartridge RAM operations a Game Boy Camera needs are here.
+ */
+class GbxCart(private val port: UsbSerialPort, private val connection: UsbDeviceConnection) : AutoCloseable {
+
+    data class Firmware(
+        val pcbVersion: Int,
+        val ofwVersion: Int,
+        val cfwId: Char,
+        val fwVersion: Int,
+        val name: String,
+        val cartPowerControl: Boolean,
+    ) {
+        val pcbName: String get() = PCB_NAMES[pcbVersion] ?: "PCB $pcbVersion"
+        val label: String get() = "${name.ifBlank { "GBxCart RW" }} $pcbName · firmware R$ofwVersion+$cfwId$fwVersion"
+    }
+
+    class UnsupportedFirmware(message: String) : IOException(message)
+
+    var firmware: Firmware? = null
+        private set
+
+    private val rx = ByteArray(4096)
+    private val pending = java.io.ByteArrayOutputStream()
+
+    // ---------- raw serial ----------
+
+    private fun write(vararg bytes: Int) = write(ByteArray(bytes.size) { bytes[it].toByte() })
+
+    private fun write(data: ByteArray) {
+        port.write(data, WRITE_TIMEOUT_MS)
+    }
+
+    /** Reads exactly [count] bytes or throws. */
+    private fun read(count: Int, timeoutMs: Int = READ_TIMEOUT_MS): ByteArray {
+        val out = ByteArray(count)
+        var have = 0
+        // Drain bytes left from a previous over-read first.
+        if (pending.size() > 0) {
+            val p = pending.toByteArray()
+            val n = minOf(p.size, count)
+            System.arraycopy(p, 0, out, 0, n)
+            have = n
+            pending.reset()
+            if (p.size > n) pending.write(p, n, p.size - n)
+        }
+        val deadline = System.currentTimeMillis() + timeoutMs
+        while (have < count) {
+            val left = (deadline - System.currentTimeMillis()).toInt()
+            if (left <= 0) throw IOException("Timed out: got $have of $count bytes from the GBxCart RW")
+            val n = port.read(rx, left.coerceAtLeast(1))
+            if (n <= 0) continue
+            val take = minOf(n, count - have)
+            System.arraycopy(rx, 0, out, have, take)
+            have += take
+            if (n > take) pending.write(rx, take, n - take)
+        }
+        return out
+    }
+
+    private fun read1(timeoutMs: Int = READ_TIMEOUT_MS): Int = read(1, timeoutMs)[0].toInt() and 0xFF
+
+    /** Discards anything waiting on the line. */
+    private fun drain(quietMs: Int = 50) {
+        pending.reset()
+        while (port.read(rx, quietMs) > 0) { /* discard */ }
+    }
+
+    private fun waitAck() {
+        val v = read1()
+        if (v != 0x01 && v != 0x03) throw IOException("Unexpected reply 0x%02X from the GBxCart RW".format(v))
+    }
+
+    private fun cmdAck(cmd: Int) { write(cmd); waitAck() }
+
+    // ---------- connection ----------
+
+    fun open() {
+        port.open(connection)
+        port.setParameters(BAUD, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+        // GBxCartSerial.Synchronize(): flush any half-finished command in the firmware.
+        write(byteArrayOf(0xFF.toByte(), 0x18, 0xFF.toByte(), 0x18, 0xFF.toByte(), 0x18))
+        Thread.sleep(200)
+        drain()
+        firmware = loadFirmware()
+    }
+
+    private fun loadFirmware(): Firmware {
+        write(OFW_PCB_VER)
+        val pcb = read1(300)
+        write(OFW_FW_VER)
+        val ofw = read1()
+        if ((pcb == 2 && ofw == 2) || (pcb >= 5 && ofw == 0)) {
+            throw IOException("The connected device didn't answer like a GBxCart RW.")
+        }
+        if (pcb < 5 && ofw > 0) {
+            throw UnsupportedFirmware("Your GBxCart RW runs the original insideGadgets firmware. Update it once with FlashGBX on a computer (it installs the needed firmware), then try again.")
+        }
+
+        write(QUERY_FW_INFO)
+        val size = read1()
+        if (size != 8) {
+            throw UnsupportedFirmware("Your GBxCart RW runs the original insideGadgets firmware. Update it once with FlashGBX on a computer (it installs the needed firmware), then try again.")
+        }
+        val info = read(8)
+        val cfwId = info[0].toInt().toChar()
+        val fwVer = ((info[1].toInt() and 0xFF) shl 8) or (info[2].toInt() and 0xFF)
+        val pcbVer = info[3].toInt() and 0xFF
+        var name = ""
+        var powerCtrl = false
+        if (cfwId == 'L' && fwVer >= 12) {
+            val nameLen = read1()
+            if (nameLen > 0) name = String(read(nameLen), Charsets.UTF_8).replace("\u0000", "").trim()
+            powerCtrl = (read1() and 1) == 1
+            val boot = read1()
+            if (boot and 2 != 0 && fwVer >= 16) {
+                // Device serial number follows; read and ignore it.
+                write(GET_DEVICE_SERIAL)
+                val len = read1()
+                if (len > 0) read(len)
+            }
+        }
+        if (cfwId != 'L' || fwVer < 12) {
+            throw UnsupportedFirmware("Firmware $cfwId$fwVer is too old. Update your GBxCart RW with FlashGBX on a computer, then try again.")
+        }
+        return Firmware(pcbVer, ofw, cfwId, fwVer, name, powerCtrl)
+    }
+
+    override fun close() {
+        try { cartPowerOff() } catch (_: Exception) {}
+        try { port.close() } catch (_: Exception) {}
+    }
+
+    // ---------- firmware variables ----------
+
+    private fun setVar(v: Var, value: Long) {
+        val b = ByteArray(10)
+        b[0] = SET_VARIABLE.toByte()
+        b[1] = v.size.toByte()
+        putInt(b, 2, v.key.toLong())
+        putInt(b, 6, value)
+        write(b)
+        waitAck()
+    }
+
+    private fun putInt(b: ByteArray, at: Int, value: Long) {
+        b[at] = (value ushr 24).toByte(); b[at + 1] = (value ushr 16).toByte()
+        b[at + 2] = (value ushr 8).toByte(); b[at + 3] = value.toByte()
+    }
+
+    // ---------- cartridge ----------
+
+    fun setModeDmg() {
+        cmdAck(SET_MODE_DMG)
+        cmdAck(SET_VOLTAGE_5V)
+        setVar(Var.DMG_READ_METHOD, 1)
+        setVar(Var.CART_MODE, 1)
+        setVar(Var.ADDRESS, 0)
+        cartPowerOn()
+    }
+
+    private fun cartPowerOn() {
+        if (firmware?.cartPowerControl != true) return
+        write(QUERY_CART_PWR)
+        if (read1() != 0) return
+        cmdAck(SET_MODE_DMG)
+        // FlashGBX workaround: the GBxCart RW sometimes sends stray bytes after power-on; the last one is the ACK.
+        write(CART_PWR_ON)
+        Thread.sleep(200)
+        var last = -1
+        var tries = 10
+        while (tries-- > 0) {
+            val n = port.read(rx, 100)
+            if (n > 0) { last = rx[n - 1].toInt() and 0xFF; if (last == 1) break }
+            else if (last != -1) { write(QUERY_CART_PWR); Thread.sleep(50) }
+        }
+        pending.reset()
+        if (last != 1) drain()
+    }
+
+    fun cartPowerOff() {
+        if (firmware?.cartPowerControl == true) cmdAck(CART_PWR_OFF) else cmdAck(SET_ADDR_AS_INPUTS)
+    }
+
+    /** Write one byte to a cartridge (mapper) address. */
+    fun cartWrite(address: Int, value: Int) {
+        val b = ByteArray(6)
+        b[0] = DMG_CART_WRITE.toByte()
+        putInt(b, 1, address.toLong())
+        b[5] = value.toByte()
+        write(b)
+        waitAck()
+    }
+
+    fun readRom(address: Int, length: Int): ByteArray {
+        setVar(Var.TRANSFER_SIZE, minOf(length, MAX_READ).toLong())
+        setVar(Var.ADDRESS, address.toLong())
+        setVar(Var.DMG_ACCESS_MODE, 1) // MODE_ROM_READ
+        return readChunks(length)
+    }
+
+    /** Reads [length] bytes from the cartridge RAM window (0xA000 + [address]). */
+    fun readRam(address: Int, length: Int): ByteArray {
+        setVar(Var.TRANSFER_SIZE, minOf(length, MAX_READ).toLong())
+        setVar(Var.ADDRESS, 0xA000L + address)
+        setVar(Var.DMG_ACCESS_MODE, 3) // MODE_RAM_READ
+        setVar(Var.DMG_READ_CS_PULSE, 1)
+        try {
+            return readChunks(length)
+        } finally {
+            setVar(Var.DMG_READ_CS_PULSE, 0)
+        }
+    }
+
+    private fun readChunks(length: Int): ByteArray {
+        val out = ByteArray(length)
+        var pos = 0
+        var size = minOf(length, MAX_READ)
+        while (pos < length) {
+            val n = minOf(length - pos, MAX_READ)
+            if (n != size) { setVar(Var.TRANSFER_SIZE, n.toLong()); size = n }
+            write(DMG_CART_READ)
+            System.arraycopy(read(n), 0, out, pos, n)
+            pos += n
+        }
+        return out
+    }
+
+    fun writeRam(address: Int, data: ByteArray) {
+        var size = minOf(data.size, MAX_WRITE)
+        setVar(Var.TRANSFER_SIZE, size.toLong())
+        setVar(Var.ADDRESS, 0xA000L + address)
+        setVar(Var.DMG_ACCESS_MODE, 4) // MODE_RAM_WRITE
+        setVar(Var.DMG_WRITE_CS_PULSE, 1)
+        try {
+            var pos = 0
+            while (pos < data.size) {
+                val n = minOf(data.size - pos, MAX_WRITE)
+                if (n != size) { setVar(Var.TRANSFER_SIZE, n.toLong()); size = n }
+                write(DMG_CART_WRITE_SRAM)
+                write(data.copyOfRange(pos, pos + n))
+                waitAck()
+                pos += n
+            }
+        } finally {
+            setVar(Var.ADDRESS, 0)
+            setVar(Var.DMG_WRITE_CS_PULSE, 0)
+        }
+    }
+
+    /** Prepares the mapper for save RAM access, as FlashGBX's save backup routine does. */
+    fun beginRamAccess() {
+        setVar(Var.STATUS_REGISTER_MASK, 0x80)
+        setVar(Var.STATUS_REGISTER_VALUE, 0x80)
+        cmdAck(DMG_MBC_RESET)
+        cmdAck(SET_MODE_DMG)
+        setVar(Var.DMG_WRITE_CS_PULSE, 0)
+        setVar(Var.DMG_READ_CS_PULSE, 0)
+        cartWrite(0x0000, 0x0A) // RAM enable
+    }
+
+    fun selectRamBank(bank: Int) {
+        setVar(Var.DMG_WRITE_CS_PULSE, 0)
+        cartWrite(0x4000, bank and 0xFF)
+    }
+
+    fun endRamAccess() {
+        cartWrite(0x0000, 0x00) // RAM disable
+    }
+
+    private enum class Var(val size: Int, val key: Int) {
+        ADDRESS(4, 0x00),
+        TRANSFER_SIZE(2, 0x00),
+        STATUS_REGISTER_MASK(2, 0x05),
+        STATUS_REGISTER_VALUE(2, 0x06),
+        CART_MODE(1, 0x00),
+        DMG_ACCESS_MODE(1, 0x01),
+        DMG_READ_CS_PULSE(1, 0x08),
+        DMG_WRITE_CS_PULSE(1, 0x09),
+        DMG_READ_METHOD(1, 0x0B),
+    }
+
+    companion object {
+        const val USB_VENDOR = 0x1A86
+        const val USB_PRODUCT = 0x7523
+        const val BAUD = 1_000_000
+
+        // At 1 Mbaud without flow control FlashGBX limits GBxCart RW save transfers to 64-byte reads.
+        private const val MAX_READ = 64
+        private const val MAX_WRITE = 64
+        private const val READ_TIMEOUT_MS = 2000
+        private const val WRITE_TIMEOUT_MS = 2000
+
+        private const val OFW_FW_VER = 0x56
+        private const val OFW_PCB_VER = 0x68
+        private const val QUERY_FW_INFO = 0xA1
+        private const val SET_MODE_DMG = 0xA3
+        private const val SET_VOLTAGE_5V = 0xA5
+        private const val SET_VARIABLE = 0xA6
+        private const val SET_ADDR_AS_INPUTS = 0xA8
+        private const val DMG_CART_READ = 0xB1
+        private const val DMG_CART_WRITE = 0xB2
+        private const val DMG_CART_WRITE_SRAM = 0xB3
+        private const val DMG_MBC_RESET = 0xB4
+        private const val CART_PWR_ON = 0xF2
+        private const val CART_PWR_OFF = 0xF3
+        private const val QUERY_CART_PWR = 0xF4
+        private const val GET_DEVICE_SERIAL = 0xFD
+
+        private val PCB_NAMES = mapOf(5 to "v1.4", 6 to "v1.4a/b/c", 100 to "Mini v1.0", 101 to "Mini")
+    }
+}

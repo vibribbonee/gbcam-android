@@ -1,0 +1,69 @@
+package dev.vibribbonee.camdump
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CameraSaveTest {
+
+    private fun saveWithOrder(vararg order: Int): ByteArray {
+        val b = CameraSave.erasedImage()
+        order.forEachIndexed { slot, pos -> b[0x11D7 + slot] = pos.toByte() }
+        return b
+    }
+
+    @Test fun erasedSaveHasNoActivePhotos() {
+        val s = CameraSave(CameraSave.erasedImage())
+        assertEquals(30, s.photos.size)
+        assertEquals(0, s.activeCount)
+        assertTrue(s.photos.all { it.deleted })
+        assertTrue(s.hasMagic)
+    }
+
+    @Test fun albumOrderMapsSlotsToPositions() {
+        // Slot 0 is shown second, slot 1 first, slot 2 deleted.
+        val data = saveWithOrder(1, 0, 0xFF)
+        // Mark slot 1's first pixel row fully dark (both bitplanes set).
+        data[0x2000 + 1 * 0x1000] = 0xFF.toByte()
+        data[0x2000 + 1 * 0x1000 + 1] = 0xFF.toByte()
+        val s = CameraSave(data)
+        assertEquals(2, s.activeCount)
+        val first = s.photos[0]
+        assertFalse(first.deleted)
+        assertEquals(3, first.pixels[0].toInt())
+        assertEquals(3, first.pixels[7].toInt())
+        assertEquals(0, first.pixels[8].toInt())
+        assertEquals(0, s.photos[1].pixels[0].toInt())
+    }
+
+    @Test fun bitplaneOrderMatchesFlashGbx() {
+        val data = saveWithOrder(0)
+        // First byte = low bit, second byte = high bit.
+        data[0x2000] = 0x80.toByte()       // pixel 0 low bit
+        data[0x2000 + 1] = 0x40           // pixel 1 high bit
+        val p = CameraSave(data).photos[0].pixels
+        assertEquals(1, p[0].toInt())
+        assertEquals(2, p[1].toInt())
+    }
+
+    @Test fun duplicateOrderEntryCountsAsDeleted() {
+        val s = CameraSave(saveWithOrder(0, 0))
+        assertEquals(1, s.activeCount)
+    }
+
+    @Test fun lastSeenIs128x123() {
+        val s = CameraSave(CameraSave.erasedImage())
+        assertEquals(123, s.lastSeen.height)
+        assertEquals(128 * 123, s.lastSeen.pixels.size)
+    }
+
+    @Test fun emptyAlbumBlockMatchesFlashGbx() {
+        val expected = ByteArray(30) { 0xFF.toByte() } + byteArrayOf(0x4D, 0x61, 0x67, 0x69, 0x63, 0x11, 0x15)
+        assertArrayEquals(expected, CameraSave.ALBUM_EMPTY_BLOCK)
+        val img = CameraSave.erasedImage()
+        assertArrayEquals(expected, img.copyOfRange(0x11B2, 0x11D7))
+        assertArrayEquals(expected, img.copyOfRange(0x11D7, 0x11FC))
+    }
+}
