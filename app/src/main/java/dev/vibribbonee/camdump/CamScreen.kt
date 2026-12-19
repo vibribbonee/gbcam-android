@@ -288,14 +288,31 @@ fun CamScreen(vm: CamViewModel) {
                 items(shown, key = { it.index }) { p ->
                     val canPick = p.slot >= 0 && !p.empty && vm.readerPresent && vm.busy == null
                     val boomAt = vm.exploding.sorted().indexOf(p.index)
-                    Thumb(p, vm.palette, exploding = boomAt >= 0, stamp = vm.stamping, stayInPlace = vm.showDeleted, shove = shove(centers[p.index]),
-                        onPlaced = { centers[p.index] = it }, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = p.index in vm.reviving,
+                    // Outside GB mode it's an everyday app: deleting just fades the photo out (or dims it when deleted
+                    // photos are shown) and recovering fades it back, instead of the stamp, explosion and shockwave.
+                    val playful = vm.gbMode
+                    val fadeAlpha = remember(p.index) { androidx.compose.animation.core.Animatable(1f) }
+                    if (!playful) {
+                        val gone = boomAt >= 0
+                        val back = p.index in vm.reviving
+                        LaunchedEffect(gone, back) {
+                            when {
+                                back -> { fadeAlpha.snapTo(0f); fadeAlpha.animateTo(1f, androidx.compose.animation.core.tween(300)) }
+                                gone -> fadeAlpha.animateTo(if (vm.showDeleted && vm.stamping) 0.45f else 0f, androidx.compose.animation.core.tween(250))
+                                else -> fadeAlpha.snapTo(1f)
+                            }
+                        }
+                    }
+                    Box(Modifier.graphicsLayer { if (!playful) alpha = fadeAlpha.value }) {
+                    Thumb(p, vm.palette, exploding = playful && boomAt >= 0, stamp = vm.stamping, stayInPlace = vm.showDeleted, shove = if (playful) shove(centers[p.index]) else Offset.Zero,
+                        onPlaced = { centers[p.index] = it }, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = playful && p.index in vm.reviving,
                         picked = p.index in picked,
                         onLongClick = if (canPick) ({ vm.sfx(Sfx.CLICK); picked = picked + p.index }) else null) {
                         when {
                             picked.isEmpty() -> { vm.sfx(Sfx.OPEN); viewing = p }
                             canPick -> { vm.sfx(Sfx.CLICK); picked = if (p.index in picked) picked - p.index else picked + p.index }
                         }
+                    }
                     }
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -1383,7 +1400,9 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
                       picked: Boolean = false, bare: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: (() -> Unit)? = null) {
     Box(Modifier.fillMaxWidth().aspectRatio(128f / 112f).noGrid()
         .graphicsLayer { if (picked) { scaleX = 0.86f; scaleY = 0.86f } }
-        .then(if (bare) Modifier else Modifier.clip(pxShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant))
+        // The same outline as the finished album's photos, so nothing changes when the album takes over.
+        .then(if (bare) Modifier else Modifier.clip(pxShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+            .border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp)))
         .then(if (onClick != null) Modifier.combinedClickable(onLongClickLabel = onLongClick?.let { "Select" }, onLongClick = onLongClick, onClick = onClick) else Modifier)
         .then(if (picked) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, pxShape(6.dp)) else Modifier)) {
         if (p != null) {
@@ -1415,7 +1434,7 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
                         // A thunk each time a row lands.
                         LoadEffect.TETRIS -> { val landed = (0 until 14).count { k -> tetrisFall(value, k) >= 1f }; if (landed != step && landed > 0) { step = landed; sound(Sfx.LAND, 0f) } }
                         LoadEffect.SHUFFLE -> if (step < 0) { step = 0; sound(Sfx.SWISH, 0f) }
-                        LoadEffect.OFF -> {}
+                        LoadEffect.OFF, LoadEffect.SMOOTH -> {}
                         // A tick per printed band, like the printer's head stepping the paper.
                         LoadEffect.PRINTER -> { val band = printerBand(value); if (band != step && band < 7) { step = band; sound(null, band / 6f) } }
                         LoadEffect.MOSAIC -> { val k = (value * 5).toInt().coerceAtMost(4); if (k != step) { step = k; sound(null, k / 4f) } }
@@ -1507,6 +1526,8 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
                             drawRect(Color.White.copy(alpha = 0.25f), Offset(0f, (rows - 3) * py), Size(size.width, py * 3f))
                         }
                     }
+                    LoadEffect.SMOOTH -> drawImage(bmp, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                        alpha = (v * 1.6f).coerceIn(0f, 1f), filterQuality = FilterQuality.None)
                     LoadEffect.OFF -> {
                         val t = (v * 2f).coerceAtMost(1f) - 1f
                         val s = 1f + 2.70158f * t * t * t + 1.70158f * t * t // spring past full size, then settle

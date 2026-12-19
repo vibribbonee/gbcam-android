@@ -26,6 +26,9 @@ const val APP_NAME = "GBCam Manager"
 enum class LoadEffect(val label: String) {
     PIXELS("Pixels"), TETRIS("Tetris"), SHUFFLE("Shuffle"), OFF("Pop"),
     PRINTER("Printer"), MOSAIC("Mosaic"), DISSOLVE("Dissolve"), FADE("Fade"), SCANLINE("Scanline"),
+    /** A plain fade, always used outside GB mode (not offered as a choice). */
+    SMOOTH("Fade in");
+    companion object { val choices get() = entries.filter { it != SMOOTH } }
 }
 /** The picture part of a photo slot (the thumbnail and info block after it aren't compared). */
 private const val PICTURE_BYTES = 0xE00
@@ -181,7 +184,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     private val buzz by lazy { Haptics(ctx) }
     /** The effect picked in Settings, or null: then Pixels in GB mode and plain Pop without it. */
     private var pickedLoadEffect by mutableStateOf(if (prefs.contains("loadEffect")) LoadEffect.entries.getOrNull(prefs.getInt("loadEffect", 0)) else null)
-    val loadEffect: LoadEffect get() = pickedLoadEffect ?: if (gbMode) LoadEffect.PIXELS else LoadEffect.OFF
+    /** The playful effects are part of GB mode; outside it photos simply fade in. */
+    val loadEffect: LoadEffect get() = if (!gbMode) LoadEffect.SMOOTH else pickedLoadEffect ?: LoadEffect.PIXELS
     fun pickLoadEffect(e: LoadEffect) { pickedLoadEffect = e; prefs.edit().putInt("loadEffect", e.ordinal).apply(); sfx(Sfx.POP) }
 
     /** While reading: the album filling up as photos come off the cart (by album index). */
@@ -347,7 +351,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val data = try {
             // Album list first, then the banks with the album's photos (in album order), then everything else.
             val firstSlots = { bank0: ByteArray -> CameraSave(bank0).photos.filter { !it.deleted }.sortedBy { it.index }.map { it.slot } }
-            cam.readSave(onProgress(quiet = auto || loadEffect != LoadEffect.OFF), firstSlots) { buf, isRead ->
+            cam.readSave(onProgress(quiet = auto || loadEffect != LoadEffect.OFF || !gbMode), firstSlots) { buf, isRead ->
                 if (order == null && isRead(CameraSave.ALBUM_END - 1)) {
                     order = CameraSave(buf.copyOf()).photos.filter { !it.deleted }
                     val r = LiveRead(order!!.size).also { lr = it }

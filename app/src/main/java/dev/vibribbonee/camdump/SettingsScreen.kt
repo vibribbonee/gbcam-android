@@ -194,17 +194,17 @@ internal fun SettingsScreen(
                             label = { Text("Small line below (optional)") }, modifier = Modifier.fillMaxWidth(),
                         )
                         SettingRow("Haptics", "A little buzz with taps, saves, prints and warnings") { PxSwitch(vm.haptics, { vm.toggleHaptics() }) }
-                        Text("Photos appear while reading", style = MaterialTheme.typography.bodyLarge)
-                        Text("Tap one to see it on a photo. Pixels draws them as the data arrives, Tetris stacks the rows, Shuffle unscrambles the tiles, " +
+                        if (vm.gbMode) Text("Photos appear while reading", style = MaterialTheme.typography.bodyLarge)
+                        if (vm.gbMode) Text("Tap one to see it on a photo. Pixels draws them as the data arrives, Tetris stacks the rows, Shuffle unscrambles the tiles, " +
                             "Printer feeds them out in bands, Mosaic sharpens them up, Dissolve sprinkles them in, Fade brings them up shade by shade, " +
                             "Scanline draws them row by row, Pop just pops them in.", style = MaterialTheme.typography.bodySmall)
                         var replay by remember { mutableIntStateOf(0) }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            LoadEffect.entries.forEach { e -> PxChip(vm.loadEffect == e, { vm.pickLoadEffect(e); replay++ }, { Text(e.label) }) }
+                        if (vm.gbMode) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            LoadEffect.choices.forEach { e -> PxChip(vm.loadEffect == e, { vm.pickLoadEffect(e); replay++ }, { Text(e.label) }) }
                         }
                         // A preview of the picked effect on a photo from the last read (or the Game Face).
                         val sample = vm.save?.photos?.firstOrNull { !it.deleted && !it.empty } ?: vm.save?.gameFace
-                        if (sample != null && replay > 0) androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.5f).clickable { replay++ }) {
+                        if (vm.gbMode && sample != null && replay > 0) androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.5f).clickable { replay++ }) {
                             androidx.compose.runtime.key(replay, vm.loadEffect) { LiveThumb(sample.index, sample, vm.palette, vm.loadEffect, vm::loadSound) }
                         }
                         SettingRow("Look for updates", "Checks GitHub for a new version when you open GBCam") { PxSwitch(auto, { updater.setAutomatic(it) }) }
@@ -217,14 +217,28 @@ internal fun SettingsScreen(
                         SettingRow("Fast reading", "Reads in bigger pieces, a little faster. If the reader drops data it slows down by itself; turn this off if reads still act up") {
                             PxSwitch(vm.fastReads, { vm.toggleFastReads() })
                         }
-                        Text("These change what's on the camera. Writing a .sav saves a full backup to Download/GBCam first, and erasing can. Deleted photos stay recoverable until you take new ones.", style = MaterialTheme.typography.bodySmall)
-                        val danger = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), colors = danger, enabled = vm.busy == null,
-                            onClick = { onConfirm(ConfirmAction.DeletePhotos) }, modifier = Modifier.fillMaxWidth()) { Text("Delete all photos on camera…") }
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), colors = danger, enabled = vm.busy == null,
-                            onClick = onWriteSav, modifier = Modifier.fillMaxWidth()) { Text("Write .sav file to camera…") }
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), colors = danger, enabled = vm.busy == null,
-                            onClick = { onConfirm(ConfirmAction.EraseAll) }, modifier = Modifier.fillMaxWidth()) { Text("Erase all save data…") }
+                        // Kept apart from the switches above, in a box marked as risky, so nobody taps one by accident.
+                        val err = MaterialTheme.colorScheme.error
+                        androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth().padding(top = 16.dp), shape = pxShape(12.dp),
+                            border = BorderStroke(2.dp, err)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    SmallIcon(Icons.Default.Warning, err)
+                                    Text("Changes what's on the camera", style = MaterialTheme.typography.titleSmall, color = err, modifier = Modifier.padding(start = 8.dp))
+                                }
+                                Text("Each one asks first. Writing a .sav saves a full backup to Download/GBCam first, and erasing can. Deleted photos stay recoverable until you take new ones.",
+                                    style = MaterialTheme.typography.bodySmall)
+                                val danger = ButtonDefaults.outlinedButtonColors(contentColor = err)
+                                val dangerBorder = BorderStroke(2.dp, err)
+                                OutlinedButton(shape = btnShape(), border = dangerBorder, colors = danger, enabled = vm.busy == null,
+                                    onClick = { onConfirm(ConfirmAction.DeletePhotos) }, modifier = Modifier.fillMaxWidth()) { GbIcon(Icons.Default.Delete); Text("Delete all photos on camera…") }
+                                OutlinedButton(shape = btnShape(), border = dangerBorder, colors = danger, enabled = vm.busy == null,
+                                    onClick = onWriteSav, modifier = Modifier.fillMaxWidth()) { GbIcon(Icons.Default.Download); Text("Write .sav file to camera…") }
+                                // The one that can't be undone gets the strongest look.
+                                Button(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = err, contentColor = MaterialTheme.colorScheme.onError),
+                                    enabled = vm.busy == null, onClick = { onConfirm(ConfirmAction.EraseAll) }, modifier = Modifier.fillMaxWidth()) { GbIcon(Icons.Default.Warning); Text("Erase all save data…") }
+                            }
+                        }
                     }
                 }
             }
