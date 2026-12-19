@@ -295,7 +295,12 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      * The picture that gets printed: the plain 1× photo with its frame (no screen effect, that is for screens),
      * always in evenly spaced grays whatever palette is shown, so each of the four shades gets its own dot pattern.
      */
-    fun printSource(photo: CameraSave.Photo): Bitmap = PhotoRenderer.export(photo, PRINT_GRAYS, 1, frame, customFrame, flashgbxFrame, frameSpec)
+    private val SMOOTH_PRINT_SCALE = 5 // 800 dots wide: more than any label, so every printer dot gets its own sample
+
+    fun printSource(photo: CameraSave.Photo): Bitmap =
+        // Smooth: the saved look (Game Boy screen, shadow, grain) drawn bigger than the label and finely dithered.
+        if (printSmooth) PhotoRenderer.export(photo, PRINT_GRAYS, SMOOTH_PRINT_SCALE, frame, customFrame, flashgbxFrame, frameSpec, lcd.copy(enabled = true))
+        else PhotoRenderer.export(photo, PRINT_GRAYS, 1, frame, customFrame, flashgbxFrame, frameSpec)
 
     /** Asks the printer which roll or tape is loaded; null if it can't be asked or doesn't answer. */
     suspend fun detectMedia(p: SavedPrinter): MediaDetect.Result? = withContext(Dispatchers.IO) {
@@ -312,6 +317,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Which photo the look preview shows; wraps around the album. */
     var previewPhoto by mutableStateOf(0)
 
+    var printSmooth by mutableStateOf(prefs.getBoolean("printSmooth", false)); private set
+    fun updatePrintSmooth(on: Boolean) { printSmooth = on; prefs.edit().putBoolean("printSmooth", on).apply() }
     var printFill by mutableStateOf(prefs.getBoolean("printFill", false)); private set
     fun updatePrintFill(on: Boolean) { printFill = on; prefs.edit().putBoolean("printFill", on).apply() }
     var printGrid by mutableStateOf(prefs.getBoolean("printGrid", false)); private set
@@ -321,7 +328,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun printPreview(photo: CameraSave.Photo, media: PrintMedia): Dots {
         val b = printSource(photo)
         val px = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
-        return PrintJobs.layout(px, b.width, b.height, media, printDarkness, printGrid, printFill)
+        return PrintJobs.layout(px, b.width, b.height, media, printDarkness, printGrid && !printSmooth, printFill)
     }
 
     fun print(photos: List<CameraSave.Photo>, printer: SavedPrinter) = viewModelScope.launch {

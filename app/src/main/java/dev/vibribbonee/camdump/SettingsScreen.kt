@@ -154,7 +154,10 @@ internal fun SettingsScreen(
                         }
                         Text("Darkness", style = MaterialTheme.typography.titleSmall)
                         PxSteps(vm.printDarkness, PrintJobs.DARKNESS_STEPS) { vm.updatePrintDarkness(it) }
-                        SettingRow("Fill width", "Stretch prints to the edge the printer can reach, instead of keeping every pixel the same size") {
+                        SettingRow("Smooth prints", "Print the Game Boy screen look (shadow, grain, dot grid) in fine dots instead of pixel blocks") {
+                            PxSwitch(vm.printSmooth, { vm.updatePrintSmooth(it) })
+                        }
+                        SettingRow("Fill width", "Bigger even pixels to the edge the printer can reach, trimming the outer edge of the border (needs a frame)") {
                             PxSwitch(vm.printFill, { vm.updatePrintFill(it) })
                         }
                         SettingRow("Grid on prints", "Thin white lines between pixels, like the Game Boy screen. Only on wide enough labels; check it in the print preview.") {

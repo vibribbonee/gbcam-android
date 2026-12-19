@@ -536,7 +536,7 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
         detected = r
         r?.media?.let { m -> vm.printers.firstOrNull { it.id == p.id }?.takeIf { it.mediaId != m.id }?.let { vm.savePrinter(it.copy(mediaId = m.id)) } }
     }
-    val preview by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, first, printer?.media, vm.printDarkness, vm.printGrid, vm.printFill, vm.frame, vm.frameSpec, vm.customFrame) {
+    val preview by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, first, printer?.media, vm.printDarkness, vm.printGrid, vm.printFill, vm.printSmooth, vm.lcd, vm.frame, vm.frameSpec, vm.customFrame) {
         value = if (first == null || printer == null) null else withContext(Dispatchers.Default) { dotsBitmap(vm.printPreview(first, printer.media)) }
     }
     AlertDialog(
@@ -591,12 +591,17 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                     PxSteps(vm.printDarkness, PrintJobs.DARKNESS_STEPS) { vm.updatePrintDarkness(it) }
                     Text("Labels print a bit darker than the preview: go lighter if the middle shades fill in.", style = MaterialTheme.typography.bodySmall)
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Smooth", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        PxSwitch(vm.printSmooth, { vm.updatePrintSmooth(it) })
+                    }
+                    Text(if (vm.printSmooth) "Prints the Game Boy screen look (shadow, grain, dot grid) in fine dots. Shadow prints darker, so try a lower darkness."
+                        else "Each pixel as a block of dots, like the Game Boy Printer.", style = MaterialTheme.typography.bodySmall)
+                    if (!vm.printSmooth) Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Fill width", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                         PxSwitch(vm.printFill, { vm.updatePrintFill(it) })
                     }
-                    Text(if (vm.printFill) "Stretched to the edge the printer can reach; pixels can differ by a dot."
-                        else "Every pixel the same number of dots, so it can leave a little white at the sides.", style = MaterialTheme.typography.bodySmall)
-                    if (PrintJobs.gridFits(printer.media)) {
+                    if (!vm.printSmooth) Text("Bigger even pixels to the edge the printer can reach, trimming the outer edge of the border. Needs a frame.", style = MaterialTheme.typography.bodySmall)
+                    if (!vm.printSmooth && PrintJobs.gridFits(printer.media)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Grid", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                             PxSwitch(vm.printGrid, { vm.updatePrintGrid(it) })

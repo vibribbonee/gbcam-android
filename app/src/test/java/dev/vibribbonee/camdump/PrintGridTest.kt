@@ -11,10 +11,10 @@ class PrintGridTest {
     @Test fun gridLeavesAWhiteLineBetweenPixelsWhenThereIsRoom() {
         val d = PrintJobs.dither(black, 4, 4, 20, 0, grid = true) // 5 dots per pixel
         assertEquals(20, d.w)
-        // Pixel (1,1) is black: its 4x4 inside is inked, its last column and row are white.
+        // Pixel (1,1) is black: its inside is inked, its last column and row are dotted (every other dot white).
         assertTrue(d.ink[6 * 20 + 6])
-        assertFalse(d.ink[6 * 20 + 9])
-        assertFalse(d.ink[9 * 20 + 6])
+        assertFalse(d.ink[7 * 20 + 9]); assertTrue(d.ink[6 * 20 + 9])
+        assertFalse(d.ink[9 * 20 + 7]); assertTrue(d.ink[9 * 20 + 6])
     }
 
     @Test fun noGridWhenPixelsAreTooSmall() {
@@ -31,22 +31,32 @@ class PrintGridTest {
 }
 
 class PrintFillTest {
-    @Test fun fillUsesTheWholeWidthAndWholeDotsDoNot() {
+    @Test fun fillTrimsTheBorderInsteadOfStretching() {
         val px = IntArray(160 * 144) { if (it % 2 == 0) 0 else 0xFFFFFF }
-        val crisp = PrintJobs.dither(px, 160, 144, 696, 0)
-        val fill = PrintJobs.dither(px, 160, 144, 696, 0, fill = true)
-        assertEquals(640, crisp.w)
-        assertEquals(696, fill.w)
+        val roll = QlMedia.all.first { it.id == "62" }
+        assertEquals(640, PrintJobs.dither(px, 160, 144, roll.printableW, 0).w)
+        val (t, tw, th) = PrintJobs.trimToFill(px, 160, 144, roll.printableW, 0)
+        assertEquals(roll.printableW / 5, tw)
+        assertTrue((160 - tw) / 2 <= PrintJobs.MAX_TRIM)
+        // Whole 5-dot pixels: no mixels.
+        assertEquals(tw * 5, PrintJobs.dither(t, tw, th, roll.printableW, 0).w)
+        // A photo without a frame is never cut.
+        assertEquals(128, PrintJobs.trimToFill(IntArray(128 * 112), 128, 112, roll.printableW, 0).second)
     }
 }
 
 class PrintGridToneTest {
+    @Test fun blackStaysMostlyInkedUnderTheGrid() {
+        val black = IntArray(16 * 16) { if (it == 0) 0xFFFFFF else 0 }
+        val d = PrintJobs.dither(black, 16, 16, 64, 0, grid = true)
+        assertTrue(d.ink.count { it } > d.ink.size * 0.75)
+    }
+
     @Test fun gridKeepsMiddleShadesAboutAsDarkAsWithout() {
         val gray = IntArray(16 * 16) { if (it == 0) 0xFFFFFF else if (it == 1) 0x000000 else 0x555555 }
         fun coverage(d: Dots) = d.ink.count { it }.toDouble() / d.ink.size
         val plain = coverage(PrintJobs.dither(gray, 16, 16, 64, 0))
         val grid = coverage(PrintJobs.dither(gray, 16, 16, 64, 0, grid = true))
-        // At most 9 of 16 dots can ink under a grid, so dark shades top out there; without the boost this was ~55% of plain.
-        assertTrue("grid $grid vs plain $plain", grid > plain * 0.8)
+        assertTrue("grid $grid vs plain $plain", grid > plain * 0.92)
     }
 }
