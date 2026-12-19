@@ -298,7 +298,7 @@ fun CamScreen(vm: CamViewModel) {
     }
 
     viewing?.let {
-        PhotoDialog(vm, it, onPrint = { printing = listOf(it) },
+        PhotoDialog(vm, it, onPrint = { printing = listOf(it) }, onEditBorder = { editBorder = true },
             onRecover = { viewing = null; vm.recoverPhoto(it) },
             onForget = { confirm = ConfirmAction.Forget(it); viewing = null }) { vm.sfx(Sfx.CLOSE); viewing = null }
     }
@@ -547,7 +547,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PhotoDialog(vm: CamViewModel, p: CameraSave.Photo, onPrint: () -> Unit, onRecover: () -> Unit, onForget: () -> Unit, onDismiss: () -> Unit) {
+private fun PhotoDialog(vm: CamViewModel, p: CameraSave.Photo, onPrint: () -> Unit, onEditBorder: () -> Unit, onRecover: () -> Unit, onForget: () -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
     // The LCD look takes a moment to draw, so the preview is made off the main thread.
     // Drawn at the save size, so zooming in shows exactly what gets saved, dot grid and all.
@@ -578,6 +578,8 @@ private fun PhotoDialog(vm: CamViewModel, p: CameraSave.Photo, onPrint: () -> Un
                         val modes = FrameMode.entries.filter { it != FrameMode.CUSTOM || vm.customFrame != null }
                         vm.sfx(Sfx.CLICK); vm.updateFrame(modes[(modes.indexOf(vm.frame) + 1) % modes.size])
                     }, { Text(vm.frame.label) })
+                    // The border editor opens on top, so the photo behind it shows each change.
+                    if (vm.frame == FrameMode.MADE) PxChip(false, { vm.sfx(Sfx.CLICK); onEditBorder() }, { Text("Edit border") })
                 }
                 if (p.deleted) {
                     Text("Deleted on the camera, but still there until you take new pictures.", style = MaterialTheme.typography.bodySmall)

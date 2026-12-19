@@ -29,25 +29,42 @@ class CameraCart(private val cart: GbxCart) {
     }
 
     /** Reads the whole save. [onData] sees the buffer and how many bytes are in after each piece (same buffer: copy it). */
-    fun readSave(progress: Progress, onData: ((ByteArray, Int) -> Unit)? = null): ByteArray {
+    /**
+     * Reads the whole 128 KiB save. Bank 0 (album list, Game Face) comes first; then, if [firstSlots] names photo
+     * slots, the banks holding them, in that order, so the album is complete early; then the rest (deleted photos and
+     * empty slots, still needed for Show deleted, Recover, backups and the safety checks).
+     * [onData] gets the buffer and whether a byte offset has been read yet.
+     */
+    fun readSave(
+        progress: Progress,
+        firstSlots: ((ByteArray) -> List<Int>)? = null,
+        onData: ((ByteArray, (Int) -> Boolean) -> Unit)? = null,
+    ): ByteArray {
         val started = System.nanoTime()
         // Each full read tries big transfers again; a fallback only lasts for the read it happened in.
         GbxCart.fastReadsFailed = false
         val out = ByteArray(CameraSave.SAVE_SIZE)
+        val chunkRead = BooleanArray(CameraSave.SAVE_SIZE / CHUNK)
+        val isRead: (Int) -> Boolean = { off -> off in 0 until CameraSave.SAVE_SIZE && chunkRead[off / CHUNK] }
+        var done = 0
+        fun readBank(bank: Int) {
+            cart.selectRamBank(bank)
+            // 512 bytes per request, the address set again each time. (A whole bank in one request came back
+            // wrong on a real reader: don't rely on the address counting up across a bank.)
+            var pos = 0
+            while (pos < BANK_SIZE) {
+                cart.readRam(pos, CHUNK).copyInto(out, bank * BANK_SIZE + pos)
+                chunkRead[(bank * BANK_SIZE + pos) / CHUNK] = true
+                pos += CHUNK; done += CHUNK
+                progress.update(done, CameraSave.SAVE_SIZE)
+                onData?.invoke(out, isRead)
+            }
+        }
         cart.beginRamAccess()
         try {
-            for (bank in 0 until BANKS) {
-                cart.selectRamBank(bank)
-                // 512 bytes per request, the address set again each time. (A whole bank in one request came back
-                // wrong on a real reader: don't rely on the address counting up across a bank.)
-                var pos = 0
-                while (pos < BANK_SIZE) {
-                    cart.readRam(pos, CHUNK).copyInto(out, bank * BANK_SIZE + pos)
-                    pos += CHUNK
-                    progress.update(bank * BANK_SIZE + pos, CameraSave.SAVE_SIZE)
-                    onData?.invoke(out, bank * BANK_SIZE + pos)
-                }
-            }
+            readBank(0)
+            val first = firstSlots?.invoke(out.copyOf()).orEmpty().map { bankOf(it) }.filter { it in 1 until BANKS }.distinct()
+            (first + (1 until BANKS).filter { it !in first }).forEach(::readBank)
         } finally {
             cart.endRamAccess()
         }
@@ -147,6 +164,9 @@ class CameraCart(private val cart: GbxCart) {
     }
 
     companion object {
+        /** The RAM bank holding a photo slot (two slots per 8 KiB bank, from bank 1). */
+        fun bankOf(slot: Int) = CameraSave.slotOffset(slot) / BANK_SIZE
+
         const val BANKS = 16
         const val BANK_SIZE = 0x2000
         const val CHUNK = 0x200

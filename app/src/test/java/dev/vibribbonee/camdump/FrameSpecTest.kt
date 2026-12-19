@@ -19,3 +19,12 @@ class FrameSpecTest {
         assertEquals(154, PixelFont.width("X".repeat(FrameSpec.maxChars(true)), 2))
     }
 }
+
+class FrameWindowTest {
+    @org.junit.Test fun seeThroughMiddleCountsAsAWindow() {
+        val opaque = IntArray(100) { 0xFF336699.toInt() }
+        val holed = IntArray(100) { if (it < 40) 0x00000000 else 0xFF336699.toInt() }
+        org.junit.Assert.assertEquals(0.0, PhotoRenderer.windowShare(opaque), 0.0)
+        org.junit.Assert.assertEquals(0.4, PhotoRenderer.windowShare(holed), 1e-9)
+    }
+}

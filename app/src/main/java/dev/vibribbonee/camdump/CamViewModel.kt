@@ -62,7 +62,33 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** FlashGBX's own photo frame (res/pc_frame.png, GPL-3.0). */
     val flashgbxFrame: Bitmap? = runCatching { app.assets.open("flashgbx_frame.png").use { BitmapFactory.decodeStream(it) } }.getOrNull()
 
-    val palettes: List<Palette> get() = Palettes.builtIn + customPalette
+    /** Palettes the user saved, by name ("My palette 1", …), kept one per line as name<TAB>colors. */
+    var savedPalettes by mutableStateOf(loadSaved()); private set
+    val palettes: List<Palette> get() = Palettes.builtIn + savedPalettes + customPalette
+    fun isSaved(p: Palette) = savedPalettes.any { it.name == p.name }
+
+    /** Keeps the colours shown now as a new palette and picks it. */
+    fun saveCurrentPalette() {
+        val used = savedPalettes.map { it.name }.toSet()
+        val name = generateSequence(1) { it + 1 }.map { "My palette $it" }.first { it !in used }
+        savedPalettes = savedPalettes + Palette(name, palette.colors, name.removePrefix("My palette ").let { "Mine $it" })
+        storeSaved(); selectPalette(palettes.indexOfFirst { it.name == name }); sfx(Sfx.SAVED)
+    }
+
+    fun deleteSavedPalette(p: Palette) {
+        val wasPicked = palette.name == p.name
+        savedPalettes = savedPalettes.filter { it.name != p.name }; storeSaved()
+        if (wasPicked) selectPalette(palettes.size - 1)
+    }
+
+    private fun storeSaved() = prefs.edit().putString("savedPalettes",
+        savedPalettes.joinToString("\n") { it.name + "\t" + it.colors.joinToString(",") }).apply()
+
+    private fun loadSaved(): List<Palette> = prefs.getString("savedPalettes", null).orEmpty().lines().mapNotNull { line ->
+        val name = line.substringBefore('\t', "").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val c = line.substringAfter('\t').split(',').mapNotNull { it.trim().toIntOrNull() }
+        if (c.size == 4) Palette(name, c, name.removePrefix("My palette ").let { "Mine $it" }) else null
+    }
     val palette: Palette get() = palettes.getOrElse(paletteIndex) { Palettes.builtIn[Palettes.DEFAULT_INDEX] }
 
     fun refreshReader() { readerPresent = usb.findDevice() != null }
@@ -70,7 +96,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     // ----- settings -----
     fun selectPalette(i: Int) { paletteName = palettes[i].name; prefs.edit().putString("paletteName", paletteName).apply() }
     fun setCustomColor(slot: Int, rgb: Int) {
-        customPalette = customPalette.copy(colors = customPalette.colors.toMutableList().also { it[slot] = rgb })
+        // Editing starts from the colours on screen, so changing one colour of a built-in palette keeps the other three.
+        val base = if (palette.name == customPalette.name) customPalette.colors else palette.colors
+        customPalette = customPalette.copy(colors = base.toMutableList().also { it[slot] = rgb })
         prefs.edit().putString("custom", customPalette.colors.joinToString(",")).apply()
         selectPalette(palettes.size - 1)
     }
@@ -127,9 +155,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             val bmp = withContext(Dispatchers.IO) {
                 ctx.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it) }
             } ?: throw IllegalArgumentException("That file isn't a picture.")
-            if (bmp.width < 160 || bmp.height < 144) throw IllegalArgumentException("A frame must be at least 160×144 pixels (yours is ${bmp.width}×${bmp.height}).")
-            withContext(Dispatchers.IO) { Storage.customFrameFile(ctx).outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } }
-            customFrame = bmp
+            val fitted = PhotoRenderer.fitFrame(bmp)
+            withContext(Dispatchers.IO) { Storage.customFrameFile(ctx).outputStream().use { fitted.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+            customFrame = fitted
             updateFrame(FrameMode.CUSTOM)
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
@@ -140,7 +168,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         return if (c.size == 4) Palettes.defaultCustom.copy(colors = c) else Palettes.defaultCustom
     }
 
-    private fun loadFrame(): Bitmap? = Storage.customFrameFile(app()).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }
+    private fun loadFrame(): Bitmap? = Storage.customFrameFile(app()).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.let(PhotoRenderer::fitFrame)
     private fun app() = getApplication<Application>()
 
     // ----- cartridge operations -----
@@ -190,19 +218,24 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         var lr: LiveRead? = null
         val ui = kotlinx.coroutines.CoroutineScope(Dispatchers.Main)
         val data = try {
-            cam.readSave(onProgress(quiet = loadEffect != LoadEffect.OFF)) { buf, done ->
-                if (order == null && done >= CameraSave.ALBUM_END) {
+            // Album list first, then the banks with the album's photos (in album order), then everything else.
+            val firstSlots = { bank0: ByteArray -> CameraSave(bank0).photos.filter { !it.deleted }.sortedBy { it.index }.map { it.slot } }
+            cam.readSave(onProgress(quiet = loadEffect != LoadEffect.OFF), firstSlots) { buf, isRead ->
+                if (order == null && isRead(CameraSave.ALBUM_END - 1)) {
                     order = CameraSave(buf.copyOf()).photos.filter { !it.deleted }
                     val r = LiveRead(order!!.size).also { lr = it }
                     ui.launch { live = r }
                 }
                 val o = order ?: return@readSave
                 val r = lr!!
-                val ready = o.filter { it.index !in r.photos && CameraSave.slotOffset(it.slot) + PICTURE_BYTES <= done }
+                val ready = o.filter { it.index !in r.photos && isRead(CameraSave.slotOffset(it.slot)) && isRead(CameraSave.slotOffset(it.slot) + PICTURE_BYTES - 1) }
                 if (ready.isNotEmpty()) {
                     val snap = CameraSave(buf.copyOf())
                     val got = ready.map { w -> snap.photos.first { it.index == w.index } }
-                    ui.launch { got.forEach { r.photos[it.index] = it } }
+                    ui.launch {
+                        got.forEach { r.photos[it.index] = it }
+                        if (r.photos.size == r.count) busy = "Photos are in. Reading deleted photos and the rest…"
+                    }
                 }
             }
         } catch (e: Exception) {

@@ -143,38 +143,74 @@ class SoundFx {
         )
     })
 
+    /**
+     * Renders like the Game Boy's sound path: channels are unipolar (0 or the volume step, never negative), go
+     * through the console's DC-blocking capacitor (a high-pass with the DMG's charge factor, which makes long low
+     * notes droop), and are made at 4x the output rate and softened before being brought down, so the square
+     * waves don't alias the way naive digital squares do.
+     */
     private fun render(parts: List<Tone>): ShortArray {
-        val out = ArrayList<Short>()
+        val os = 4
+        val hi = rate * os
+        val raw = ArrayList<Double>()
         var phase = 0.0
         var lfsr = 0x7FFF
         var noiseAcc = 0.0
         var noiseOut = 1.0
         for (p in parts) {
-            val n = p.ms * rate / 1000
+            val n = p.ms * hi / 1000
             for (i in 0 until n) {
                 val t = i.toDouble() / n
                 // Volume steps in 16 levels like the hardware envelope.
                 val env = (p.vol * (1.0 - p.fade * t).coerceIn(0.0, 1.0) * 15).toInt() / 15.0
                 val v = if (p.noise) {
-                    noiseAcc += 8000.0 / rate
+                    noiseAcc += 8000.0 / hi
                     while (noiseAcc >= 1) {
                         noiseAcc -= 1
                         val bit = (lfsr xor (lfsr shr 1)) and 1
                         lfsr = (lfsr shr 1) or (bit shl 14)
-                        noiseOut = if (lfsr and 1 == 0) 1.0 else -1.0
+                        noiseOut = if (lfsr and 1 == 0) 1.0 else 0.0
                     }
                     noiseOut
                 } else {
                     val hz = p.hz * (p.toHz / p.hz).pow(t)
-                    phase = (phase + hz / rate) % 1.0
-                    if (phase < p.duty) 1.0 else -1.0
+                    phase = (phase + hz / hi) % 1.0
+                    if (phase < p.duty) 1.0 else 0.0
                 }
-                out.add((v * env * Short.MAX_VALUE * 0.6).toInt().coerceIn(-32767, 32767).toShort())
+                raw.add(v * env)
             }
         }
+        val out = filter(raw, hi, os)
         // Short fade-out so the last sample doesn't click.
         val tail = min(out.size, rate / 200)
         for (i in 0 until tail) { val k = out.size - tail + i; out[k] = (out[k] * (1.0 - i.toDouble() / tail)).toInt().toShort() }
-        return ShortArray(max(out.size, 1)) { if (it < out.size) out[it] else 0 }
+        return if (out.isEmpty()) ShortArray(1) else out
+    }
+
+    companion object {
+        /** The DMG's output capacitor: charge factor per 4.194304 MHz cycle (about a 28 Hz high-pass). */
+        private const val DMG_CHARGE = 0.999958
+        private const val CPU_HZ = 4194304.0
+        /** The small speaker and the analogue path lose the top end; one gentle corner around here. */
+        private const val TOP_HZ = 7500.0
+
+        /** High-pass (capacitor), two one-pole low-passes, then average down by [os]. Visible for tests. */
+        internal fun filter(raw: List<Double>, hiRate: Int, os: Int): ShortArray {
+            val charge = DMG_CHARGE.pow(CPU_HZ / hiRate)
+            val a = 1.0 - kotlin.math.exp(-2.0 * Math.PI * TOP_HZ / hiRate)
+            var cap = 0.0; var l1 = 0.0; var l2 = 0.0
+            val n = raw.size / os
+            val out = ShortArray(n)
+            var acc = 0.0
+            for (i in 0 until n * os) {
+                val x = raw[i]
+                val y = x - cap
+                cap = x - y * charge
+                l1 += a * (y - l1); l2 += a * (l1 - l2)
+                acc += l2
+                if (i % os == os - 1) { out[i / os] = (acc / os * Short.MAX_VALUE * 1.1).toInt().coerceIn(-32767, 32767).toShort(); acc = 0.0 }
+            }
+            return out
+        }
     }
 }

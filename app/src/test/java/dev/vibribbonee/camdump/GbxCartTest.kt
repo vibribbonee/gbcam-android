@@ -144,4 +144,24 @@ class GbxCartTest {
         }
         assertEquals(0, reader.lossyReads)
     }
+
+    @Test fun albumPhotosAreReadFirstAndTheSaveIsStillWhole() {
+        val reader = FakeReader()
+        GbxCart(reader).use { cart ->
+            cart.open()
+            val camera = CameraCart(cart)
+            camera.checkCamera()
+            val seen = mutableListOf<Int>()
+            var slot20AtFirstHalf = false
+            var calls = 0
+            val data = camera.readSave({ _, _ -> }, firstSlots = { listOf(20, 3) }) { _, isRead ->
+                calls++
+                if (isRead(CameraSave.slotOffset(20)) && seen.isEmpty()) { seen += 20; slot20AtFirstHalf = calls <= 2 * 16 + 16 }
+                if (isRead(CameraSave.slotOffset(3)) && 3 !in seen) seen += 3
+            }
+            assertArrayEquals(reader.ram, data)
+            assertEquals(listOf(20, 3), seen)
+            assertTrue("slot 20 came right after bank 0", slot20AtFirstHalf)
+        }
+    }
 }

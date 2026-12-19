@@ -143,12 +143,42 @@ object PhotoRenderer {
             if (base != null) {
                 val left = base.width / 2 - 64
                 val top = base.height / 2 - 56
-                Canvas(base).drawBitmap(pic, left.toFloat(), top.toFloat(), null)
-                pic = base
+                pic = if (frame == FrameMode.CUSTOM && hasWindow(base, left, top)) {
+                    // A see-through window: the photo goes underneath, so the frame's own art can overlap its edges.
+                    Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888).also { out ->
+                        Canvas(out).apply { drawColor(0xFF000000.toInt() or palette.colors[0]); drawBitmap(pic, left.toFloat(), top.toFloat(), null); drawBitmap(base, 0f, 0f, null) }
+                    }
+                } else {
+                    // Opaque where the photo goes (or a built-in frame): the photo sits on top, as if a hole was cut.
+                    Canvas(base).drawBitmap(pic, left.toFloat(), top.toFloat(), null); base
+                }
             }
         }
         if (lcd.enabled) return LcdRenderer.render(pic, palette.colors[0], lcd, maxOf(scale, LcdSpec.MIN_SCALE))
         val s = scale.coerceIn(1, 10)
         return if (s == 1) pic else Bitmap.createScaledBitmap(pic, pic.width * s, pic.height * s, false)
+    }
+
+    /** Whether a frame image is mostly see-through where the photo goes (at least a quarter of that area). */
+    private fun hasWindow(frame: Bitmap, left: Int, top: Int): Boolean {
+        val px = IntArray(128 * 112)
+        frame.getPixels(px, 0, 128, left, top, 128, 112)
+        return windowShare(px) >= 0.25
+    }
+
+    /** Share of pixels that are mostly transparent. Visible for tests. */
+    internal fun windowShare(argb: IntArray): Double = argb.count { (it ushr 24) < 128 }.toDouble() / argb.size.coerceAtLeast(1)
+
+    /**
+     * Any picture as a Game Boy frame: scaled to cover 160×144 (the size of a framed Game Boy Camera picture) and
+     * centred, cropping what sticks out. Big pictures are smoothed down; small ones are blown up in whole pixels.
+     */
+    fun fitFrame(src: Bitmap): Bitmap {
+        if (src.width == 160 && src.height == 144) return src
+        val k = maxOf(160.0 / src.width, 144.0 / src.height)
+        val w = kotlin.math.ceil(src.width * k).toInt().coerceAtLeast(160)
+        val h = kotlin.math.ceil(src.height * k).toInt().coerceAtLeast(144)
+        val scaled = Bitmap.createScaledBitmap(src, w, h, k < 1.0)
+        return Bitmap.createBitmap(scaled, (w - 160) / 2, (h - 144) / 2, 160, 144)
     }
 }

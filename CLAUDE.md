@@ -49,7 +49,7 @@ The app updates itself: it checks the latest GitHub release of `vibribbonee/gbca
 | `PrinterNet.kt` | mDNS discovery, TCP 9100 printing, remembered printers. |
 | `UsbPrinter.kt` | USB printing and Brother USB status read (`ESC i S`). |
 | `MediaDetect.kt` | Which roll/tape is loaded: Brother status bytes over USB, SNMP `prtInputMediaName` over Wi-Fi (tiny hand-written SNMPv1 GET). |
-| `SoundFx.kt`, `Haptics.kt` | Synthesised chiptune sounds and matching vibration patterns per `Sfx`. Both opt-in. |
+| `SoundFx.kt`, `Haptics.kt` | Synthesised chiptune sounds and matching vibration patterns per `Sfx`. Both opt-in. Sounds are unipolar like the hardware, rendered at 4×, then the DMG's DC-blocking capacitor (charge 0.999958 per 4.19 MHz cycle) and a soft ~7.5 kHz low-pass (`SoundFx.filter`). |
 | `Storage.kt` | PNGs to `Pictures/CamDump`, backups to `Download/CamDump`, share files through the FileProvider. |
 | `Updater.kt` | Self-update from GitHub releases. |
 
@@ -77,7 +77,7 @@ Tests live in `app/src/test/...` (save parsing, frames, protocol framing, LCD pr
 ## How the main features work
 
 ### Reading
-`CameraCart.readSave` reads all 128 KB (about 6 s, see below), with a progress callback. While it loads, the app plays a "charge-up": sound and haptics that rise in pitch/strength with progress, and a release hit at the end.
+`CameraCart.readSave` reads all 128 KB (about 5 s, see below), with a progress callback. Order: bank 0 (album list), then the banks holding the album's photos in album order (`firstSlots`), then the rest, so the album is complete early; the busy label then says "Photos are in. Reading deleted photos and the rest…". `onData` gets `isRead(offset)`, not a byte count, because the order isn't by address. While it loads, the app plays a "charge-up": sound and haptics that rise in pitch/strength with progress, and a release hit at the end.
 
 ### Album edits: what each action writes
 
@@ -119,6 +119,8 @@ Tested: reading, saving, sharing, deleting on the reader, printing on a QL-710W 
 Not yet tested on real hardware: the Game Boy accepting CamDump's album edits, recover / delete forever / free-slot recovery on a real cart, haptics feel, zoom gestures, USB status detection on a QL, the PT-E550W and its detection, die-cut label names.
 
 ## Backlog
+
+- Ideas the owner raised (not started): GBxCart Live View with the phone's flashlight as a light; phone camera photos turned into Game Boy Camera pictures and written into free slots; Joey Jr / GBFlash support; a small tracker for making sounds; reader firmware updates (risky: a failed flash can leave the reader needing a desktop to recover).
 
 - **Combine R/G/B:** merge three photos taken through red, green and blue filters into one colour picture (people do this with filter gels on the camera). GBxCAM-Viewer's `rgb_merge.rs` is a reference for the method.
 - **Load-in effects** and **fast reads** shipped in 0.2.21 but the effects haven't been watched on the phone yet: ask how they look and sound.
