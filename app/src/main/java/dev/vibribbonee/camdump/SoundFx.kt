@@ -8,7 +8,7 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /** CamDump's own little chiptune sounds, made from square waves and noise the way the Game Boy's sound chip does. */
-enum class Sfx { POP, LAND, SWISH, CLICK, OPEN, CLOSE, SHUTTER, SAVED, DELETED, STAMP, EXPLODE, HEAVENLY, DETECTED, PRINT, WARNING, ERROR }
+enum class Sfx { POP, LAND, SWISH, CLICK, OPEN, CLOSE, SHUTTER, SAVED, DELETED, STAMP, EXPLODE, HEAVENLY, DETECTED, PRINT, WARNING, ERROR, BOOT_DMG, BOOT_GBC, BOOT_GBA }
 
 private const val CHARGE_STEPS = 24
 
@@ -136,6 +136,21 @@ class SoundFx {
             Tone(200, 1047.0, duty = 0.25, vol = 0.30, fade = 0.3),
             Tone(70, 784.0, duty = 0.25, vol = 0.26, fade = 0.4),
             Tone(320, 1047.0, duty = 0.25, vol = 0.30, fade = 1.0),
+        )
+        // Start-up chimes (CamDump's own): a two-note ping, a sparkly run, and a bright rising chord.
+        Sfx.BOOT_DMG -> listOf(
+            Tone(90, 880.0, duty = 0.5, vol = 0.30, fade = 0.15),
+            Tone(900, 1319.0, duty = 0.5, vol = 0.30, fade = 1.0),
+        )
+        Sfx.BOOT_GBC -> listOf(
+            Tone(85, 784.0, duty = 0.5, vol = 0.30, fade = 0.3),
+            Tone(850, 1568.0, duty = 0.5, vol = 0.30, fade = 1.0),
+        )
+        Sfx.BOOT_GBA -> listOf(
+            Tone(120, 392.0, 523.0, duty = 0.5, vol = 0.22, fade = 0.3),
+            Tone(110, 659.0, duty = 0.25, vol = 0.22, fade = 0.4),
+            Tone(110, 784.0, duty = 0.25, vol = 0.22, fade = 0.4),
+            Tone(900, 1047.0, 1052.0, duty = 0.5, vol = 0.24, fade = 1.0),
         )
         Sfx.ERROR -> listOf(
             Tone(110, 330.0, duty = 0.5, vol = 0.32, fade = 0.5),

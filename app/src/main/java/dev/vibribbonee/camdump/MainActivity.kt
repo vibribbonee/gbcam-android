@@ -38,6 +38,7 @@ class MainActivity : ComponentActivity() {
             },
             ContextCompat.RECEIVER_EXPORTED,
         )
+        if (savedInstanceState == null && vm.introStyle != IntroStyle.OFF) vm.playIntro()
         setContent {
             val dark = isSystemInDarkTheme()
             val green = Color(0xFF306230)
@@ -51,7 +52,10 @@ class MainActivity : ComponentActivity() {
                     },
                     typography = if (gb) pixelTypography() else Typography(),
                     shapes = if (gb) SquareShapes else Shapes(),
-                ) { CamScreen(vm) }
+                ) {
+                    CamScreen(vm)
+                    vm.introStartedAt?.let { IntroScreen(vm.introStyle, vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }) { vm.introStartedAt = null } }
+                }
             }
         }
     }

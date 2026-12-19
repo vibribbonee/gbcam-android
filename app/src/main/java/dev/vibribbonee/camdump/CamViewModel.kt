@@ -110,6 +110,15 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var sounds by mutableStateOf(prefs.getBoolean("sounds", false)); private set
     private val fx = SoundFx()
     fun toggleSounds() { sounds = !sounds; prefs.edit().putBoolean("sounds", sounds).apply(); if (sounds) fx.play(Sfx.SAVED) }
+    var introStyle by mutableStateOf(IntroStyle.entries.firstOrNull { it.name == prefs.getString("intro", null) } ?: IntroStyle.GBA); private set
+    var introText by mutableStateOf(prefs.getString("introText", null) ?: "CamDump"); private set
+    /** When the showing intro started (uptime ms), or null: set at a cold start, or when played from Settings. */
+    var introStartedAt by mutableStateOf<Long?>(null)
+    fun playIntro() { introStartedAt = android.os.SystemClock.uptimeMillis() }
+    fun pickIntro(s: IntroStyle) { introStyle = s; prefs.edit().putString("intro", s.name).apply(); sfx(Sfx.CLICK) }
+    var introSub by mutableStateOf(prefs.getString("introSub", null) ?: ""); private set
+    fun updateIntroSub(t: String) { introSub = t.take(24); prefs.edit().putString("introSub", introSub).apply() }
+    fun updateIntroText(t: String) { introText = t.take(16); prefs.edit().putString("introText", introText).apply() }
     var haptics by mutableStateOf(prefs.getBoolean("haptics", false)); private set
     private val buzz by lazy { Haptics(ctx) }
     var loadEffect by mutableStateOf(LoadEffect.entries.getOrElse(prefs.getInt("loadEffect", 0)) { LoadEffect.PIXELS }); private set
@@ -399,7 +408,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                     // Prefer a slot that was empty when read, so no deleted picture gets overwritten when it needn't be.
                     val s = free.minBy { s -> if (shown.photos.firstOrNull { it.slot == s }?.empty == true) 0 else 1 }
                     val from = CameraSave.slotOffset(p.slot)
-                    cam.writeRange(CameraSave.slotOffset(s), shown.data.copyOfRange(from, from + 0x1000))
+                    // Only the photo's own bytes (picture, thumbnail, its info block and copy). The rest of a slot is
+                    // shared camera data (owner info in slot 0, sensor calibration in others); overwriting it with
+                    // another slot's bytes can make the camera wipe the save at its next start.
+                    cam.writeRange(CameraSave.slotOffset(s), shown.data.copyOfRange(from, from + CameraSave.SLOT_PHOTO_BYTES))
                     copied = true
                     s
                 }

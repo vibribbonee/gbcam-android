@@ -52,6 +52,7 @@ The app updates itself: it checks the latest GitHub release of `vibribbonee/gbca
 | `SoundFx.kt`, `Haptics.kt` | Synthesised chiptune sounds and matching vibration patterns per `Sfx`. Both opt-in. Sounds are unipolar like the hardware, rendered at 4×, then the DMG's DC-blocking capacitor (charge 0.999958 per 4.19 MHz cycle) and a soft ~7.5 kHz low-pass (`SoundFx.filter`). |
 | `Storage.kt` | PNGs to `Pictures/CamDump`, backups to `Download/CamDump`, share files through the FileProvider. |
 | `Updater.kt` | Self-update from GitHub releases. |
+| `Intro.kt` | Start-up intros (Game Boy scroll with LCD ghosting, Color wave, Advance fly-in and shine). Everything is drawn on one grid of screen-pixel cells (`Screen.px` snaps), name at 2×2 cells per font pixel, optional second line at 1×1. Timed from `introStartedAt` in the view model so a rebuilt screen carries on. Original text and chimes only, never the console maker's logo or sounds. |
 
 Tests live in `app/src/test/...` (save parsing, frames, protocol framing, LCD preview, media detection, print grid/fill/smooth, updater versions).
 

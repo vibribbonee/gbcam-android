@@ -131,6 +131,8 @@ class CameraSave(val data: ByteArray) {
         fun slotOffset(slot: Int) = 0x2000 + slot * 0x1000
         /** The picture (0xE00) and its thumbnail (0x100); the info block after it is left alone. */
         const val SLOT_PICTURE_BYTES = 0xF00
+        /** The photo's own bytes in a slot: picture, thumbnail and its info block with its copy (0x000..0xFB7). */
+        const val SLOT_PHOTO_BYTES = 0xFB8
         const val GAME_FACE = 30
         const val LAST_SEEN = 31
 

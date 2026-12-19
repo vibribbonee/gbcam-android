@@ -173,6 +173,20 @@ internal fun SettingsScreen(
                     }
                     SettingsPage.APP -> {
                         SettingRow("Game Boy look", "Colors the whole app with the palette") { PxSwitch(vm.gbTheme, { vm.toggleGbTheme() }) }
+                        Text("Intro when CamDump opens", style = MaterialTheme.typography.titleSmall)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            IntroStyle.entries.forEach { st -> PxChip(vm.introStyle == st, { vm.pickIntro(st) }, label = { Text(st.label) }) }
+                            if (vm.introStyle != IntroStyle.OFF) AssistChip(onClick = { vm.playIntro() }, label = { Text("Play") }, border = chipBorder())
+                        }
+                        if (vm.introStyle != IntroStyle.OFF) androidx.compose.material3.OutlinedTextField(
+                            value = vm.introText, onValueChange = { vm.updateIntroText(it) }, singleLine = true,
+                            label = { Text("Name in the intro") }, supportingText = { Text("Up to 16 letters. Tap the intro to skip it.") },
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        if (vm.introStyle != IntroStyle.OFF) androidx.compose.material3.OutlinedTextField(
+                            value = vm.introSub, onValueChange = { vm.updateIntroSub(it) }, singleLine = true,
+                            label = { Text("Small line below (optional)") }, modifier = Modifier.fillMaxWidth(),
+                        )
                         SettingRow("Sound effects", "Little chiptune blips for taps, loading, saving and printing") { PxSwitch(vm.sounds, { vm.toggleSounds() }) }
                         SettingRow("Haptics", "A little buzz with taps, saves, prints and warnings") { PxSwitch(vm.haptics, { vm.toggleHaptics() }) }
                         Text("Photos appear while reading", style = MaterialTheme.typography.bodyLarge)
