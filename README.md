@@ -20,7 +20,7 @@ It does what the GB Camera tools in [FlashGBX](https://github.com/Lesserkuma/Fla
 - **Erase all save data**, the same as FlashGBX's "Erase cartridge save data"
 - Save a `.sav` backup, open a `.sav` file without the reader, or write a `.sav` back to the camera
 
-Before every delete, erase or write, CamDump saves a full backup of the camera to `Download/CamDump`. Writes are read back and checked.
+Before any change, CamDump checks that the photos on the camera are still the ones on screen. Deleting only takes photos out of the album, like the camera does, so you can Undo it or recover them later. Erasing can save a full backup to `Download/CamDump` first. Writes are read back and checked.
 
 ## What you need
 
