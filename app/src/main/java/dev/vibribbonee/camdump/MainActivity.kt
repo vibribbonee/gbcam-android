@@ -39,8 +39,11 @@ class MainActivity : ComponentActivity() {
             val dark = isSystemInDarkTheme()
             val green = Color(0xFF306230)
             MaterialTheme(
-                colorScheme = if (dark) darkColorScheme(primary = Color(0xFF9BBC0F), onPrimary = Color(0xFF0F380F))
-                else lightColorScheme(primary = green, secondary = Color(0xFF8BAC0F)),
+                colorScheme = when {
+                    vm.gbTheme -> gameBoyScheme(vm.palette)
+                    dark -> darkColorScheme(primary = Color(0xFF9BBC0F), onPrimary = Color(0xFF0F380F))
+                    else -> lightColorScheme(primary = green, secondary = Color(0xFF8BAC0F))
+                },
             ) { CamScreen(vm) }
         }
     }
@@ -59,4 +62,20 @@ class MainActivity : ComponentActivity() {
         unregisterReceiver(usbEvents)
         super.onDestroy()
     }
+}
+
+/** The app in the four colors of a palette: lightest as background, darkest for text and buttons. */
+private fun gameBoyScheme(p: Palette): androidx.compose.material3.ColorScheme {
+    val c0 = Color(p.argb(0)); val c1 = Color(p.argb(1)); val c2 = Color(p.argb(2)); val c3 = Color(p.argb(3))
+    return lightColorScheme(
+        primary = c3, onPrimary = c0, primaryContainer = c1, onPrimaryContainer = c3,
+        secondary = c2, onSecondary = c0, secondaryContainer = c1, onSecondaryContainer = c3,
+        tertiary = c2, onTertiary = c0,
+        background = c0, onBackground = c3, surface = c0, onSurface = c3,
+        surfaceVariant = c1, onSurfaceVariant = c3, outline = c2, outlineVariant = c1,
+        surfaceContainerLowest = c0, surfaceContainerLow = c0, surfaceContainer = c0,
+        surfaceContainerHigh = c1, surfaceContainerHighest = c1,
+        inverseSurface = c3, inverseOnSurface = c0, inversePrimary = c1,
+        error = c3, onError = c0,
+    )
 }

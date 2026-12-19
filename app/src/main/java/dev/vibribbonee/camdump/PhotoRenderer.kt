@@ -2,8 +2,6 @@ package dev.vibribbonee.camdump
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.Rect
 
 /** Four colors, lightest first, as 0xRRGGBB. */
 data class Palette(val name: String, val colors: List<Int>) {
@@ -25,7 +23,39 @@ object Palettes {
     const val DEFAULT_INDEX = 3
 }
 
-enum class FrameMode(val label: String) { NONE("No frame"), PLAIN("Plain border"), CUSTOM("My frame image") }
+enum class FrameMode(val label: String) { NONE("No frame"), FLASHGBX("FlashGBX frame"), MADE("My border"), CUSTOM("My frame image") }
+
+enum class FramePattern(val label: String) { NONE("Solid"), DOTS("Dots"), STRIPES("Stripes"), CHECKER("Checker"), GRID("Grid") }
+
+/** A border made in the app. Colors are palette slots (0 = lightest … 3 = darkest), so it follows the palette. */
+data class FrameSpec(
+    val border: Int = 0,
+    val pattern: FramePattern = FramePattern.NONE,
+    val patternColor: Int = 1,
+    val outline: Boolean = true,
+    val outlineColor: Int = 3,
+    val top: String = "",
+    val bottom: String = "",
+    val textColor: Int = 3,
+    val bigText: Boolean = false,
+) {
+    fun encode(): String = listOf(border, pattern.name, patternColor, outline, outlineColor, textColor, bigText).joinToString(",") +
+        "\n" + top + "\n" + bottom
+
+    companion object {
+        /** Characters per line at each text size. */
+        fun maxChars(big: Boolean) = if (big) 13 else 26
+
+        fun decode(s: String?): FrameSpec {
+            if (s == null) return FrameSpec()
+            return runCatching {
+                val (head, top, bottom) = s.split("\n", limit = 3).let { Triple(it[0], it.getOrElse(1) { "" }, it.getOrElse(2) { "" }) }
+                val f = head.split(",")
+                FrameSpec(f[0].toInt(), FramePattern.valueOf(f[1]), f[2].toInt(), f[3].toBoolean(), f[4].toInt(), top, bottom, f[5].toInt(), f[6].toBoolean())
+            }.getOrDefault(FrameSpec())
+        }
+    }
+}
 
 object PhotoRenderer {
 
@@ -33,6 +63,42 @@ object PhotoRenderer {
     fun render(photo: CameraSave.Photo, palette: Palette): Bitmap {
         val px = IntArray(photo.width * photo.height) { palette.argb(photo.pixels[it].toInt()) }
         return Bitmap.createBitmap(px, photo.width, photo.height, Bitmap.Config.ARGB_8888)
+    }
+
+    /** 160×144 border from a [FrameSpec], with the photo window (16,16)–(144,128) left for the picture. */
+    fun madeFrame(spec: FrameSpec, palette: Palette): Bitmap {
+        val w = 160; val h = 144
+        val px = IntArray(w * h)
+        val bg = palette.argb(spec.border)
+        // A pattern in the border's own color would be invisible; use the next shade instead.
+        val fg = palette.argb(if (spec.patternColor != spec.border) spec.patternColor else if (spec.border < 3) spec.border + 1 else 2)
+        for (y in 0 until h) for (x in 0 until w) {
+            val on = when (spec.pattern) {
+                FramePattern.NONE -> false
+                FramePattern.DOTS -> x % 4 == 1 && y % 4 == 1
+                FramePattern.STRIPES -> (x + y) % 6 == 0
+                FramePattern.CHECKER -> ((x / 4) + (y / 4)) % 2 == 0
+                FramePattern.GRID -> x % 8 == 0 || y % 8 == 0
+            }
+            px[y * w + x] = if (on) fg else bg
+        }
+        fun set(x: Int, y: Int, c: Int) { if (x in 0 until w && y in 0 until h) px[y * w + x] = c }
+        if (spec.outline) {
+            val c = palette.argb(spec.outlineColor)
+            for (x in 15..144) { set(x, 15, c); set(x, 128, c) }
+            for (y in 15..128) { set(15, y, c); set(144, y, c) }
+        }
+        val size = if (spec.bigText) 2 else 1
+        val textH = PixelFont.H * size
+        val tc = palette.argb(spec.textColor)
+        fun line(text: String, bandTop: Int) {
+            val t = text.take(FrameSpec.maxChars(spec.bigText))
+            val x = (w - PixelFont.width(t, size)) / 2
+            PixelFont.draw(t, x, bandTop + (15 - textH + 1) / 2, size) { a, b -> set(a, b, tc) }
+        }
+        line(spec.top, 0)
+        line(spec.bottom, 129)
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).copy(Bitmap.Config.ARGB_8888, true)
     }
 
     /**
@@ -44,27 +110,22 @@ object PhotoRenderer {
         scale: Int,
         frame: FrameMode,
         customFrame: Bitmap?,
+        flashgbxFrame: Bitmap? = null,
+        spec: FrameSpec = FrameSpec(),
     ): Bitmap {
         var pic = render(photo, palette)
         if (photo.index != CameraSave.LAST_SEEN) {
             val base: Bitmap? = when (frame) {
                 FrameMode.NONE -> null
-                FrameMode.PLAIN -> Bitmap.createBitmap(160, 144, Bitmap.Config.ARGB_8888).apply { eraseColor(palette.argb(0)) }
+                FrameMode.FLASHGBX -> flashgbxFrame?.copy(Bitmap.Config.ARGB_8888, true)
+                FrameMode.MADE -> madeFrame(spec, palette)
                 FrameMode.CUSTOM -> customFrame?.takeIf { it.width >= 160 && it.height >= 144 }
                     ?.copy(Bitmap.Config.ARGB_8888, true)
             }
             if (base != null) {
-                val canvas = Canvas(base)
                 val left = base.width / 2 - 64
                 val top = base.height / 2 - 56
-                if (frame == FrameMode.PLAIN) {
-                    // Thin dark outline around the picture.
-                    canvas.drawRect(
-                        Rect(left - 1, top - 1, left + 129, top + 113),
-                        Paint().apply { color = palette.argb(3) },
-                    )
-                }
-                canvas.drawBitmap(pic, left.toFloat(), top.toFloat(), null)
+                Canvas(base).drawBitmap(pic, left.toFloat(), top.toFloat(), null)
                 pic = base
             }
         }

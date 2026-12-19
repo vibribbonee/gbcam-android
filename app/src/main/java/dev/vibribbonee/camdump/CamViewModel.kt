@@ -30,9 +30,18 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var paletteIndex by mutableStateOf(prefs.getInt("palette", Palettes.DEFAULT_INDEX)); private set
     var customPalette by mutableStateOf(loadCustom()); private set
     var scale by mutableStateOf(prefs.getInt("scale", 4)); private set
-    var frame by mutableStateOf(runCatching { FrameMode.valueOf(prefs.getString("frame", "NONE")!!) }.getOrDefault(FrameMode.NONE)); private set
+    var frame by mutableStateOf(runCatching { FrameMode.valueOf(prefs.getString("frame", "NONE")!!.replace("PLAIN", "MADE")) }.getOrDefault(FrameMode.NONE)); private set
     var showDeleted by mutableStateOf(prefs.getBoolean("showDeleted", false)); private set
     var customFrame by mutableStateOf<Bitmap?>(loadFrame()); private set
+    var frameSpec by mutableStateOf(FrameSpec.decode(prefs.getString("frameSpec", null))); private set
+
+    fun updateFrameSpec(spec: FrameSpec) {
+        frameSpec = spec
+        prefs.edit().putString("frameSpec", spec.encode()).apply()
+        updateFrame(FrameMode.MADE)
+    }
+    /** FlashGBX's own photo frame (res/pc_frame.png, GPL-3.0). */
+    val flashgbxFrame: Bitmap? = runCatching { app.assets.open("flashgbx_frame.png").use { BitmapFactory.decodeStream(it) } }.getOrNull()
 
     val palettes: List<Palette> get() = Palettes.builtIn + customPalette
     val palette: Palette get() = palettes.getOrElse(paletteIndex) { Palettes.builtIn[Palettes.DEFAULT_INDEX] }
@@ -48,6 +57,23 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun updateScale(s: Int) { scale = s.coerceIn(1, 10); prefs.edit().putInt("scale", scale).apply() }
     fun updateFrame(f: FrameMode) { frame = f; prefs.edit().putString("frame", f.name).apply() }
+    var gbTheme by mutableStateOf(prefs.getBoolean("gbTheme", false)); private set
+    fun toggleGbTheme() { gbTheme = !gbTheme; prefs.edit().putBoolean("gbTheme", gbTheme).apply() }
+
+    /** Photos "Save all" / "Share all" act on. */
+    fun bulkPhotos(): List<CameraSave.Photo> = save?.photos?.filter { !it.empty && (showDeleted || !it.deleted) } ?: emptyList()
+
+    /** Renders every photo for the share sheet; returns content URIs, or null if there was nothing to share. */
+    suspend fun shareAllUris(): ArrayList<Uri>? {
+        val list = bulkPhotos()
+        if (list.isEmpty()) { message = "There are no photos to share."; return null }
+        busy = "Preparing photos…"
+        try {
+            val files = withContext(Dispatchers.IO) { Storage.shareFiles(ctx, list.map { it.fileStem to exportBitmap(it) }) }
+            return ArrayList(files.map { androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", it) })
+        } catch (e: Exception) { message = e.message; return null } finally { busy = null }
+    }
+
     fun toggleShowDeleted() { showDeleted = !showDeleted; prefs.edit().putBoolean("showDeleted", showDeleted).apply() }
 
     fun setCustomFrame(uri: Uri) = viewModelScope.launch {
@@ -162,7 +188,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) { message = e.message }
     }
 
-    fun exportBitmap(photo: CameraSave.Photo): Bitmap = PhotoRenderer.export(photo, palette, scale, frame, customFrame)
+    fun exportBitmap(photo: CameraSave.Photo): Bitmap = PhotoRenderer.export(photo, palette, scale, frame, customFrame, flashgbxFrame, frameSpec)
 
     fun savePhoto(photo: CameraSave.Photo) = viewModelScope.launch {
         try {
@@ -173,7 +199,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     fun saveAll() = viewModelScope.launch {
         val s = save ?: return@launch
-        val list = s.photos.filter { !it.empty && (showDeleted || !it.deleted) }
+        val list = bulkPhotos()
         if (list.isEmpty()) { message = "There are no photos to save."; return@launch }
         busy = "Saving photos…"
         try {

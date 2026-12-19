@@ -15,6 +15,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,6 +37,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -45,6 +51,9 @@ fun CamScreen(vm: CamViewModel) {
     var viewing by remember { mutableStateOf<CameraSave.Photo?>(null) }
     var confirm by remember { mutableStateOf<ConfirmAction?>(null) }
     var editColor by remember { mutableStateOf<Int?>(null) }
+    var editBorder by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     val openSav = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::openSaveFile) }
     val restoreSav = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -59,7 +68,10 @@ fun CamScreen(vm: CamViewModel) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("CamDump") },
+                title = { if (vm.gbTheme) PixelTitle("CamDump", vm.palette) else Text("CamDump") },
+                colors = if (vm.gbTheme) TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.primary,
+                    titleContentColor = MaterialTheme.colorScheme.onPrimary, actionIconContentColor = MaterialTheme.colorScheme.onPrimary)
+                    else TopAppBarDefaults.topAppBarColors(),
                 actions = {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Default.MoreVert, "More") }
                     DropdownMenu(menu, { menu = false }) {
@@ -90,7 +102,7 @@ fun CamScreen(vm: CamViewModel) {
             modifier = Modifier.fillMaxSize(),
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) { ReaderCard(vm) }
-            item(span = { GridItemSpan(maxLineSpan) }) { OptionsCard(vm, onEditColor = { editColor = it }, onPickFrame = { pickFrame.launch("image/*") }) }
+            item(span = { GridItemSpan(maxLineSpan) }) { OptionsCard(vm, onEditColor = { editColor = it }, onPickFrame = { pickFrame.launch("image/*") }, onEditBorder = { editBorder = true }) }
 
             if (save != null) {
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -102,10 +114,21 @@ fun CamScreen(vm: CamViewModel) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Checkbox(vm.showDeleted, { vm.toggleShowDeleted() })
                             Text("Show deleted photos", Modifier.clickable { vm.toggleShowDeleted() })
-                            Spacer(Modifier.weight(1f))
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
                             FilledTonalButton(onClick = vm::saveAll, enabled = vm.busy == null) {
                                 Icon(Icons.Default.Collections, null); Spacer(Modifier.width(6.dp)); Text("Save all")
                             }
+                            Spacer(Modifier.width(6.dp))
+                            FilledTonalButton(onClick = {
+                                scope.launch {
+                                    val uris = vm.shareAllUris() ?: return@launch
+                                    context.startActivity(Intent.createChooser(
+                                        Intent(Intent.ACTION_SEND_MULTIPLE).setType("image/png")
+                                            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+                                }
+                            }, enabled = vm.busy == null) { Icon(Icons.Default.Share, null); Spacer(Modifier.width(6.dp)); Text("Share all") }
                         }
                     }
                 }
@@ -126,6 +149,7 @@ fun CamScreen(vm: CamViewModel) {
     }
 
     viewing?.let { PhotoDialog(vm, it) { viewing = null } }
+    if (editBorder) BorderEditor(vm) { editBorder = false }
     editColor?.let { slot -> ColorDialog(vm.palette.colors[slot], onDismiss = { editColor = null }) { vm.setCustomColor(slot, it); editColor = null } }
     confirm?.let { action ->
         AlertDialog(
@@ -198,7 +222,7 @@ private fun ReaderCard(vm: CamViewModel) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun OptionsCard(vm: CamViewModel, onEditColor: (Int) -> Unit, onPickFrame: () -> Unit) {
+private fun OptionsCard(vm: CamViewModel, onEditColor: (Int) -> Unit, onPickFrame: () -> Unit, onEditBorder: () -> Unit) {
     OutlinedCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Color palette", style = MaterialTheme.typography.titleSmall)
@@ -235,6 +259,14 @@ private fun OptionsCard(vm: CamViewModel, onEditColor: (Int) -> Unit, onPickFram
             Text("Saved picture scaling: ${vm.scale}× (${128 * vm.scale}×${112 * vm.scale})", style = MaterialTheme.typography.titleSmall)
             Slider(value = vm.scale.toFloat(), onValueChange = { vm.updateScale(it.toInt()) }, valueRange = 1f..10f, steps = 8)
 
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Game Boy look", style = MaterialTheme.typography.titleSmall)
+                    Text("Colors the whole app with this palette", style = MaterialTheme.typography.bodySmall)
+                }
+                Switch(vm.gbTheme, { vm.toggleGbTheme() })
+            }
+
             Text("Frame", style = MaterialTheme.typography.titleSmall)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FrameMode.entries.forEach { f ->
@@ -245,6 +277,8 @@ private fun OptionsCard(vm: CamViewModel, onEditColor: (Int) -> Unit, onPickFram
                     )
                 }
                 if (vm.frame == FrameMode.CUSTOM) AssistChip(onClick = onPickFrame, label = { Text("Change…") })
+                if (vm.frame == FrameMode.MADE) AssistChip(onClick = onEditBorder, label = { Text("Edit border…") },
+                    leadingIcon = { Icon(Icons.Default.Edit, null, Modifier.size(18.dp)) })
             }
         }
     }
@@ -253,7 +287,7 @@ private fun OptionsCard(vm: CamViewModel, onEditColor: (Int) -> Unit, onPickFram
 @Composable
 private fun Thumb(p: CameraSave.Photo, palette: Palette, onClick: () -> Unit) {
     val bmp = remember(p, palette) { PhotoRenderer.render(p, palette).asImageBitmap() }
-    Box(Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onClick)) {
+    Box(Modifier.clip(RoundedCornerShape(6.dp)).border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(6.dp)).clickable(onClick = onClick)) {
         Image(
             bmp, p.title,
             modifier = Modifier.fillMaxWidth().aspectRatio(128f / 112f)
@@ -279,8 +313,8 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, onClick: () -> Unit) {
 @Composable
 private fun PhotoDialog(vm: CamViewModel, p: CameraSave.Photo, onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val bmp = remember(p, vm.palette, vm.frame, vm.customFrame) {
-        PhotoRenderer.export(p, vm.palette, 1, vm.frame, vm.customFrame).asImageBitmap()
+    val bmp = remember(p, vm.palette, vm.frame, vm.customFrame, vm.frameSpec) {
+        PhotoRenderer.export(p, vm.palette, 1, vm.frame, vm.customFrame, vm.flashgbxFrame, vm.frameSpec).asImageBitmap()
     }
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
         Card(Modifier.fillMaxWidth(0.94f)) {
@@ -304,7 +338,7 @@ private fun PhotoDialog(vm: CamViewModel, p: CameraSave.Photo, onDismiss: () -> 
                     Spacer(Modifier.weight(1f))
                     TextButton(onDismiss) { Text("Close") }
                 }
-                Text("Saves at ${vm.scale}×, ${if (vm.frame == FrameMode.NONE || p.index == CameraSave.LAST_SEEN) "no frame" else vm.frame.label.lowercase()}.", style = MaterialTheme.typography.bodySmall)
+                Text("Saves at ${vm.scale}×, ${if (vm.frame == FrameMode.NONE || p.index == CameraSave.LAST_SEEN) "no frame" else vm.frame.label}.", style = MaterialTheme.typography.bodySmall)
             }
         }
     }
@@ -336,4 +370,119 @@ private fun ColorDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Un
         confirmButton = { Button({ onPick(rgb) }) { Text("Use") } },
         dismissButton = { TextButton(onDismiss) { Text("Cancel") } },
     )
+}
+
+/** Make your own 160×144 border: background, pattern, outline and pixel text above and below the photo. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BorderEditor(vm: CamViewModel, onDismiss: () -> Unit) {
+    var spec by remember { mutableStateOf(vm.frameSpec) }
+    val focus = LocalFocusManager.current
+    val sample = remember(vm.save) {
+        vm.save?.photos?.firstOrNull { !it.deleted && !it.empty } ?: vm.save?.gameFace
+    }
+    val preview = remember(spec, vm.palette, sample) {
+        val frame = PhotoRenderer.madeFrame(spec, vm.palette)
+        if (sample != null) PhotoRenderer.export(sample, vm.palette, 1, FrameMode.MADE, null, null, spec) else frame.also {
+            // No photo loaded: show the window as a mid-grey checker so the border is easy to judge.
+            for (y in 16 until 128) for (x in 16 until 144) it.setPixel(x, y, vm.palette.argb(if (((x / 8) + (y / 8)) % 2 == 0) 1 else 2))
+        }
+    }.asImageBitmap()
+
+    Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
+        Card(Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.92f)) {
+            Column(Modifier.padding(16.dp)) {
+                Text("My border", style = MaterialTheme.typography.titleLarge)
+                Image(
+                    preview, "Border preview",
+                    modifier = Modifier.padding(vertical = 8.dp).fillMaxWidth(0.62f).align(Alignment.CenterHorizontally).aspectRatio(160f / 144f),
+                    contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.None,
+                )
+                Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    val max = FrameSpec.maxChars(spec.bigText)
+                    OutlinedTextField(
+                        spec.top, { spec = spec.copy(top = it.replace("\n", "").take(max)) },
+                        label = { Text("Text above the photo") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }), modifier = Modifier.fillMaxWidth(),
+                        supportingText = { Text("${spec.top.length}/$max") },
+                    )
+                    OutlinedTextField(
+                        spec.bottom, { spec = spec.copy(bottom = it.replace("\n", "").take(max)) },
+                        label = { Text("Text below the photo") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }), modifier = Modifier.fillMaxWidth(),
+                        supportingText = { Text("${spec.bottom.length}/$max") },
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Add:", style = MaterialTheme.typography.bodySmall)
+                        PixelFont.symbols.forEach { c ->
+                            TextButton({ if (spec.bottom.length < max) spec = spec.copy(bottom = spec.bottom + c) }) { Text("$c below") }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(spec.bigText, { big ->
+                            val m = FrameSpec.maxChars(big)
+                            spec = spec.copy(bigText = big, top = spec.top.take(m), bottom = spec.bottom.take(m))
+                        })
+                        Text("Big text", Modifier.padding(start = 8.dp))
+                    }
+                    SlotPicker("Text color", spec.textColor, vm.palette) { spec = spec.copy(textColor = it) }
+                    SlotPicker("Border color", spec.border, vm.palette) { spec = spec.copy(border = it) }
+                    Text("Pattern", style = MaterialTheme.typography.titleSmall)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FramePattern.entries.forEach { p ->
+                            FilterChip(spec.pattern == p, { spec = spec.copy(pattern = p) }, label = { Text(p.label) })
+                        }
+                    }
+                    if (spec.pattern != FramePattern.NONE) {
+                        SlotPicker("Pattern color", spec.patternColor, vm.palette) { spec = spec.copy(patternColor = it) }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Switch(spec.outline, { spec = spec.copy(outline = it) })
+                        Text("Line around the photo", Modifier.padding(start = 8.dp))
+                    }
+                    if (spec.outline) SlotPicker("Line color", spec.outlineColor, vm.palette) { spec = spec.copy(outlineColor = it) }
+                    Text("Colors come from the palette you pick, so the border changes with it.", style = MaterialTheme.typography.bodySmall)
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
+                    TextButton({ spec = FrameSpec() }) { Text("Reset") }
+                    Spacer(Modifier.weight(1f))
+                    TextButton(onDismiss) { Text("Cancel") }
+                    Button({ vm.updateFrameSpec(spec); onDismiss() }) { Text("Use border") }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SlotPicker(label: String, selected: Int, palette: Palette, onPick: (Int) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(110.dp))
+        palette.colors.forEachIndexed { i, c ->
+            Box(
+                Modifier.padding(end = 8.dp).size(36.dp).clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xFF000000 or c.toLong()))
+                    .border(
+                        if (i == selected) 3.dp else 1.dp,
+                        if (i == selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                        RoundedCornerShape(8.dp),
+                    )
+                    .clickable { onPick(i) },
+            )
+        }
+    }
+}
+
+/** The app name drawn with the pixel font, for the Game Boy look. */
+@Composable
+private fun PixelTitle(text: String, palette: Palette) {
+    val bmp = remember(text, palette) {
+        val w = PixelFont.width(text, 1) + 2
+        val px = IntArray(w * 9)
+        PixelFont.draw(text, 1, 1, 1) { x, y -> px[y * w + x] = palette.argb(0) }
+        android.graphics.Bitmap.createBitmap(px, w, 9, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+    }
+    Image(bmp, text, Modifier.height(27.dp).aspectRatio(bmp.width / 9f), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.None)
 }
