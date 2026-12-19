@@ -583,7 +583,6 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                                 { Text(listOf("No shadow", "Soft shadow", "Strong shadow")[l.shadow]) })
                             PxChip(l.boldGrid, { vm.updateLcd(l.copy(enabled = true, boldGrid = !l.boldGrid)) }, { Text("Bold grid") })
                             PxChip(l.grain, { vm.updateLcd(l.copy(enabled = true, grain = !l.grain)) }, { Text("Grain") })
-                            PxChip(l.bezel, { vm.updateLcd(l.copy(enabled = true, bezel = !l.bezel)) }, { Text("Edge shade") })
                         }
                     }
                     Row(verticalAlignment = Alignment.CenterVertically) {

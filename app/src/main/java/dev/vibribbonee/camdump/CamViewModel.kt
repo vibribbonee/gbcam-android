@@ -299,7 +299,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     fun printSource(photo: CameraSave.Photo): Bitmap =
         // Smooth: the saved look (Game Boy screen, shadow, grain) drawn bigger than the label and finely dithered.
-        if (printSmooth) PhotoRenderer.export(photo, PRINT_GRAYS, SMOOTH_PRINT_SCALE, frame, customFrame, flashgbxFrame, frameSpec, lcd.copy(enabled = true))
+        // No edge shade: it is the casing's shadow on the screen, and on paper it greys the border so it can't be cropped.
+        if (printSmooth) PhotoRenderer.export(photo, PRINT_GRAYS, SMOOTH_PRINT_SCALE, frame, customFrame, flashgbxFrame, frameSpec, lcd.copy(enabled = true, bezel = false))
         else PhotoRenderer.export(photo, PRINT_GRAYS, 1, frame, customFrame, flashgbxFrame, frameSpec)
 
     /** Asks the printer which roll or tape is loaded; null if it can't be asked or doesn't answer. */
