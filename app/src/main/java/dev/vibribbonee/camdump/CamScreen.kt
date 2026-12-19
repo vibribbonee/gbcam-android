@@ -178,20 +178,20 @@ fun CamScreen(vm: CamViewModel) {
                 items(shown, key = { it.index }) { p ->
                     val canDelete = !p.deleted && p.slot >= 0 && vm.readerPresent && vm.busy == null
                     Thumb(p, vm.palette, onLongClick = if (canDelete) ({ vm.sfx(Sfx.CLICK); confirm = ConfirmAction.DeleteOne(p) }) else null) {
-                        vm.sfx(Sfx.CLICK); viewing = p
+                        vm.sfx(Sfx.OPEN); viewing = p
                     }
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { viewing = save.gameFace }) { Text("Game Face") }
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { viewing = save.lastSeen }) { Text("Last Seen Image") }
+                        OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.OPEN); viewing = save.gameFace }) { Text("Game Face") }
+                        OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.OPEN); viewing = save.lastSeen }) { Text("Last Seen Image") }
                     }
                 }
             }
         }
     }
 
-    viewing?.let { PhotoDialog(vm, it, onPrint = { printing = listOf(it) }) { viewing = null } }
+    viewing?.let { PhotoDialog(vm, it, onPrint = { printing = listOf(it) }) { vm.sfx(Sfx.CLOSE); viewing = null } }
     // No printer yet: go straight to finding one; once one is added the print dialog takes over.
     printing?.let { list ->
         if (vm.printers.isEmpty()) PrintersDialog(vm) { if (vm.printers.isEmpty()) printing = null }

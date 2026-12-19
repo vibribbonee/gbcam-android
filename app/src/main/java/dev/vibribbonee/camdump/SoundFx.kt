@@ -8,7 +8,7 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /** CamDump's own little chiptune sounds, made from square waves and noise the way the Game Boy's sound chip does. */
-enum class Sfx { CLICK, SHUTTER, SAVED, DELETED, PRINT, WARNING, ERROR }
+enum class Sfx { CLICK, OPEN, CLOSE, SHUTTER, SAVED, DELETED, PRINT, WARNING, ERROR }
 
 class SoundFx {
     private val rate = 22050
@@ -37,6 +37,18 @@ class SoundFx {
 
     private fun synth(s: Sfx): ShortArray = render(when (s) {
         Sfx.CLICK -> listOf(Tone(28, 1760.0, 1320.0, duty = 0.25, vol = 0.35))
+        // A quick rising arpeggio: the picture pops up.
+        Sfx.OPEN -> listOf(
+            Tone(35, 659.0, duty = 0.25, vol = 0.28, fade = 0.3),
+            Tone(35, 988.0, duty = 0.25, vol = 0.28, fade = 0.3),
+            Tone(70, 1319.0, 1760.0, duty = 0.125, vol = 0.26, fade = 1.0),
+        )
+        // The same, falling: it tucks away.
+        Sfx.CLOSE -> listOf(
+            Tone(35, 1319.0, duty = 0.25, vol = 0.26, fade = 0.3),
+            Tone(35, 988.0, duty = 0.25, vol = 0.26, fade = 0.3),
+            Tone(70, 659.0, 440.0, duty = 0.25, vol = 0.24, fade = 1.0),
+        )
         Sfx.SHUTTER -> listOf(
             Tone(18, 0.0, noise = true, vol = 0.55, fade = 0.6),
             Tone(70, 0.0, noise = true, vol = 0.35, fade = 1.0),
@@ -61,10 +73,14 @@ class SoundFx {
             Tone(80, 880.0, duty = 0.5, vol = 0.30),
             Tone(110, 660.0, duty = 0.5, vol = 0.30, fade = 1.0),
         )
+        // A little victory fanfare: C-E-G up to a held high C, a step back, and the high C again to finish.
         Sfx.PRINT -> listOf(
-            Tone(60, 523.0, 659.0, duty = 0.5, vol = 0.28, fade = 0.3),
-            Tone(60, 659.0, 784.0, duty = 0.5, vol = 0.28, fade = 0.3),
-            Tone(110, 1047.0, duty = 0.25, vol = 0.28, fade = 1.0),
+            Tone(70, 523.0, duty = 0.5, vol = 0.28, fade = 0.4),
+            Tone(70, 659.0, duty = 0.5, vol = 0.28, fade = 0.4),
+            Tone(70, 784.0, duty = 0.5, vol = 0.28, fade = 0.4),
+            Tone(200, 1047.0, duty = 0.25, vol = 0.30, fade = 0.3),
+            Tone(70, 784.0, duty = 0.25, vol = 0.26, fade = 0.4),
+            Tone(320, 1047.0, duty = 0.25, vol = 0.30, fade = 1.0),
         )
         Sfx.ERROR -> listOf(
             Tone(110, 330.0, duty = 0.5, vol = 0.32, fade = 0.5),
