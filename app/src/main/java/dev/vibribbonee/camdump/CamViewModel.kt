@@ -22,7 +22,11 @@ const val LOAD_FX_MS = 650L
 const val APP_NAME = "GBCam Manager"
 
 /** How photos appear while the camera is read. */
-enum class LoadEffect(val label: String) { PIXELS("Pixels"), TETRIS("Tetris"), SHUFFLE("Shuffle"), OFF("Pop") }
+/** How a photo appears while it's read. Stored by position, so new ones go at the end. */
+enum class LoadEffect(val label: String) {
+    PIXELS("Pixels"), TETRIS("Tetris"), SHUFFLE("Shuffle"), OFF("Pop"),
+    PRINTER("Printer"), MOSAIC("Mosaic"), DISSOLVE("Dissolve"), FADE("Fade"), SCANLINE("Scanline"),
+}
 /** The picture part of a photo slot (the thumbnail and info block after it aren't compared). */
 private const val PICTURE_BYTES = 0xE00
 
@@ -50,6 +54,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var scale by mutableStateOf(prefs.getInt("scale", 4)); private set
     var frame by mutableStateOf(runCatching { FrameMode.valueOf(prefs.getString("frame", "NONE")!!.replace("PLAIN", "MADE")) }.getOrDefault(FrameMode.NONE)); private set
     var showDeleted by mutableStateOf(prefs.getBoolean("showDeleted", false)); private set
+    /** The picked frame picture as picked (before zoom). */
+    private var frameSource: Bitmap? = runCatching { Storage.customFrameFile(app).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) } }.getOrNull()
     var customFrame by mutableStateOf<Bitmap?>(loadFrame()); private set
     var lcd by mutableStateOf(LcdSpec.decode(prefs.getString("lcd", null))); private set
     fun updateLcd(spec: LcdSpec) { sfx(Sfx.CLICK); lcd = spec; prefs.edit().putString("lcd", spec.encode()).apply() }
@@ -221,9 +227,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             val bmp = withContext(Dispatchers.IO) {
                 ctx.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it) }
             } ?: throw IllegalArgumentException("That file isn't a picture.")
-            val fitted = PhotoRenderer.fitFrame(bmp)
-            withContext(Dispatchers.IO) { Storage.customFrameFile(ctx).outputStream().use { fitted.compress(Bitmap.CompressFormat.PNG, 100, it) } }
-            customFrame = fitted
+            // The picture itself is kept (at most 1024 on its long side), so its zoom can change later.
+            val keep = withContext(Dispatchers.Default) {
+                val k = 1024f / maxOf(bmp.width, bmp.height)
+                if (k < 1f) Bitmap.createScaledBitmap(bmp, (bmp.width * k).toInt().coerceAtLeast(160), (bmp.height * k).toInt().coerceAtLeast(144), true) else bmp
+            }
+            withContext(Dispatchers.IO) { Storage.customFrameFile(ctx).outputStream().use { keep.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+            frameSource = keep
+            updateFrameZoom(1f)
             updateFrame(FrameMode.CUSTOM)
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
@@ -234,7 +245,20 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         return if (c.size == 4) Palettes.defaultCustom.copy(colors = c) else Palettes.defaultCustom
     }
 
-    private fun loadFrame(): Bitmap? = Storage.customFrameFile(app()).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.let(PhotoRenderer::fitFrame)
+    private fun loadFrame(): Bitmap? = frameSource?.let { PhotoRenderer.fitFrame(it, prefs.getFloat("frameZoom", 1f)) }
+
+    /** How far your own frame picture is zoomed in (1 = the whole picture just covers the frame). */
+    var frameZoom by mutableStateOf(prefs.getFloat("frameZoom", 1f)); private set
+    private var zoomJob: kotlinx.coroutines.Job? = null
+    fun updateFrameZoom(z: Float) {
+        frameZoom = z.coerceIn(1f, 4f); prefs.edit().putFloat("frameZoom", frameZoom).apply()
+        val src = frameSource ?: return
+        zoomJob?.cancel()
+        zoomJob = viewModelScope.launch { customFrame = withContext(Dispatchers.Default) { PhotoRenderer.fitFrame(src, frameZoom) } }
+    }
+    /** Your own frame picture redrawn in the palette's four shades. */
+    var frameMatch by mutableStateOf(prefs.getBoolean("frameMatch", false)); private set
+    fun toggleFrameMatch() { frameMatch = !frameMatch; prefs.edit().putBoolean("frameMatch", frameMatch).apply(); sfx(Sfx.CLICK) }
     private fun app() = getApplication<Application>()
 
     // ----- cartridge operations -----
@@ -555,7 +579,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
 
-    fun exportBitmap(photo: CameraSave.Photo): Bitmap = PhotoRenderer.export(photo, palette, scale, frame, customFrame, flashgbxFrame, frameSpec, lcd)
+    fun exportBitmap(photo: CameraSave.Photo): Bitmap = PhotoRenderer.export(photo, palette, scale, frame, customFrame, flashgbxFrame, frameSpec, lcd, frameMatch)
 
     fun savePhoto(photo: CameraSave.Photo) = viewModelScope.launch {
         try {
@@ -629,8 +653,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun printSource(photo: CameraSave.Photo): Bitmap =
         // Smooth: the saved look (Game Boy screen, shadow, grain) drawn bigger than the label and finely dithered.
         // No edge shade: it is the casing's shadow on the screen, and on paper it greys the border so it can't be cropped.
-        if (printSmooth) PhotoRenderer.export(photo, PRINT_GRAYS, SMOOTH_PRINT_SCALE, frame, customFrame, flashgbxFrame, frameSpec, lcd.copy(enabled = true, bezel = false))
-        else PhotoRenderer.export(photo, PRINT_GRAYS, 1, frame, customFrame, flashgbxFrame, frameSpec)
+        if (printSmooth) PhotoRenderer.export(photo, PRINT_GRAYS, SMOOTH_PRINT_SCALE, frame, customFrame, flashgbxFrame, frameSpec, lcd.copy(enabled = true, bezel = false), frameMatch)
+        else PhotoRenderer.export(photo, PRINT_GRAYS, 1, frame, customFrame, flashgbxFrame, frameSpec, matchFrame = frameMatch)
 
     /** Asks the printer which roll or tape is loaded; null if it can't be asked or doesn't answer. */
     suspend fun detectMedia(p: SavedPrinter): MediaDetect.Result? = withContext(Dispatchers.IO) {

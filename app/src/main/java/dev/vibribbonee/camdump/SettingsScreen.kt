@@ -146,6 +146,7 @@ internal fun SettingsScreen(
                             if (vm.customFrame != null && vm.frame != FrameMode.CUSTOM) AssistChip(onClick = { vm.sfx(Sfx.CLICK); vm.updateFrame(FrameMode.CUSTOM) },
                                 label = { Text("Use it") }, border = chipBorder())
                         }
+                        if (vm.customFrame != null) FrameImageControls(vm)
                         LcdOptions(vm)
                     }
                     SettingsPage.PRINTING -> {
@@ -194,9 +195,17 @@ internal fun SettingsScreen(
                         )
                         SettingRow("Haptics", "A little buzz with taps, saves, prints and warnings") { PxSwitch(vm.haptics, { vm.toggleHaptics() }) }
                         Text("Photos appear while reading", style = MaterialTheme.typography.bodyLarge)
-                        Text("Pixels draws them as the data arrives, Tetris stacks their rows, Shuffle unscrambles their tiles, Pop just pops them in.", style = MaterialTheme.typography.bodySmall)
+                        Text("Tap one to see it on a photo. Pixels draws them as the data arrives, Tetris stacks the rows, Shuffle unscrambles the tiles, " +
+                            "Printer feeds them out in bands, Mosaic sharpens them up, Dissolve sprinkles them in, Fade brings them up shade by shade, " +
+                            "Scanline draws them row by row, Pop just pops them in.", style = MaterialTheme.typography.bodySmall)
+                        var replay by remember { mutableIntStateOf(0) }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            LoadEffect.entries.forEach { e -> PxChip(vm.loadEffect == e, { vm.pickLoadEffect(e) }, { Text(e.label) }) }
+                            LoadEffect.entries.forEach { e -> PxChip(vm.loadEffect == e, { vm.pickLoadEffect(e); replay++ }, { Text(e.label) }) }
+                        }
+                        // A preview of the picked effect on a photo from the last read (or the Game Face).
+                        val sample = vm.save?.photos?.firstOrNull { !it.deleted && !it.empty } ?: vm.save?.gameFace
+                        if (sample != null && replay > 0) androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.5f).clickable { replay++ }) {
+                            androidx.compose.runtime.key(replay, vm.loadEffect) { LiveThumb(sample.index, sample, vm.palette, vm.loadEffect, vm::loadSound) }
                         }
                         SettingRow("Look for updates", "Checks GitHub for a new version when you open GBCam") { PxSwitch(auto, { updater.setAutomatic(it) }) }
                         SettingRow("Version ${updater.installed}", null) {

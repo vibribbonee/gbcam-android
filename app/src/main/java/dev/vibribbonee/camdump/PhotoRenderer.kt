@@ -1,6 +1,7 @@
 package dev.vibribbonee.camdump
 
 import android.graphics.Bitmap
+import kotlin.math.roundToInt
 import android.graphics.Canvas
 
 /** Four colors, lightest first, as 0xRRGGBB. */
@@ -130,6 +131,8 @@ object PhotoRenderer {
         flashgbxFrame: Bitmap? = null,
         spec: FrameSpec = FrameSpec(),
         lcd: LcdSpec = LcdSpec(),
+        /** Your own frame image redrawn in the palette's four shades. */
+        matchFrame: Boolean = false,
     ): Bitmap {
         var pic = render(photo, palette)
         if (photo.index != CameraSave.LAST_SEEN) {
@@ -138,7 +141,7 @@ object PhotoRenderer {
                 FrameMode.FLASHGBX -> flashgbxFrame?.copy(Bitmap.Config.ARGB_8888, true)
                 FrameMode.MADE -> madeFrame(spec, palette)
                 FrameMode.CUSTOM -> customFrame?.takeIf { it.width >= 160 && it.height >= 144 }
-                    ?.copy(Bitmap.Config.ARGB_8888, true)
+                    ?.let { if (matchFrame) toPalette(it, palette) else it.copy(Bitmap.Config.ARGB_8888, true) }
             }
             if (base != null) {
                 val left = base.width / 2 - 64
@@ -159,6 +162,25 @@ object PhotoRenderer {
         return if (s == 1) pic else Bitmap.createScaledBitmap(pic, pic.width * s, pic.height * s, false)
     }
 
+    /**
+     * A picture in the palette's four shades by brightness (lightest to the palette's first colour), with a fine 4×4
+     * ordered dither so gradients keep their shape. See-through pixels stay see-through.
+     */
+    fun toPalette(src: Bitmap, palette: Palette): Bitmap {
+        val w = src.width; val h = src.height
+        val px = IntArray(w * h); src.getPixels(px, 0, w, 0, 0, w, h)
+        val bayer = intArrayOf(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
+        for (i in px.indices) {
+            val c = px[i]; val a = c ushr 24
+            if (a < 128) { px[i] = 0; continue }
+            val lum = (0.299 * ((c shr 16) and 0xFF) + 0.587 * ((c shr 8) and 0xFF) + 0.114 * (c and 0xFF)) / 255.0
+            val t = (bayer[(i / w % 4) * 4 + i % w % 4] + 0.5) / 16.0 - 0.5
+            val shade = ((1.0 - lum) * 3.0 + t).roundToInt().coerceIn(0, 3)
+            px[i] = (0xFF shl 24) or palette.colors[shade]
+        }
+        return Bitmap.createBitmap(px, w, h, Bitmap.Config.ARGB_8888).copy(Bitmap.Config.ARGB_8888, true)
+    }
+
     /** Whether a frame image is mostly see-through where the photo goes (at least a quarter of that area). */
     private fun hasWindow(frame: Bitmap, left: Int, top: Int): Boolean {
         val px = IntArray(128 * 112)
@@ -173,9 +195,10 @@ object PhotoRenderer {
      * Any picture as a Game Boy frame: scaled to cover 160×144 (the size of a framed Game Boy Camera picture) and
      * centred, cropping what sticks out. Big pictures are smoothed down; small ones are blown up in whole pixels.
      */
-    fun fitFrame(src: Bitmap): Bitmap {
-        if (src.width == 160 && src.height == 144) return src
-        val k = maxOf(160.0 / src.width, 144.0 / src.height)
+    fun fitFrame(src: Bitmap, zoom: Float = 1f): Bitmap {
+        if (src.width == 160 && src.height == 144 && zoom <= 1f) return src
+        // [zoom] above 1 blows the picture up further, so less of it shows (it always covers the whole frame).
+        val k = maxOf(160.0 / src.width, 144.0 / src.height) * zoom.coerceIn(1f, 4f)
         val w = kotlin.math.ceil(src.width * k).toInt().coerceAtLeast(160)
         val h = kotlin.math.ceil(src.height * k).toInt().coerceAtLeast(144)
         val scaled = Bitmap.createScaledBitmap(src, w, h, k < 1.0)

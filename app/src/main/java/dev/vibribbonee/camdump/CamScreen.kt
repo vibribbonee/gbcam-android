@@ -606,7 +606,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 val p = photo
                 // The LCD look takes a moment to draw, so the preview is made off the main thread.
                 // Drawn at the save size, so zooming in shows exactly what gets saved, dot grid and all.
-                val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p, vm.palette, vm.scale, vm.frame, vm.customFrame, vm.frameSpec, vm.lcd) {
+                val bmp by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p, vm.palette, vm.scale, vm.frame, vm.customFrame, vm.frameSpec, vm.lcd, vm.frameMatch) {
                     value = withContext(Dispatchers.Default) { vm.exportBitmap(p).asImageBitmap() }
                 }
                 val at = around.indexOfFirst { it.index == p.index }
@@ -626,7 +626,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 val b = bmp
                 // The frame and screen look are there from the first moment: the same picture with a blank photo,
                 // with the photo playing in through the window (dot gaps on top when the screen look is on).
-                val shell by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p.index, vm.palette, vm.scale, vm.frame, vm.customFrame, vm.frameSpec, vm.lcd) {
+                val shell by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p.index, vm.palette, vm.scale, vm.frame, vm.customFrame, vm.frameSpec, vm.lcd, vm.frameMatch) {
                     val blank = CameraSave.Photo(p.index, -1, 128, 112, ByteArray(128 * 112), deleted = false, empty = false)
                     value = withContext(Dispatchers.Default) { vm.exportBitmap(blank).asImageBitmap() }
                 }
@@ -664,6 +664,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     PxChip(frames, { vm.sfx(Sfx.CLICK); frames = !frames }, { Text("Frame: $frameName") }, icon = Icons.Default.CropOriginal)
                     if (frames) FrameStrip(vm, p)
                     if (vm.frame == FrameMode.MADE) PxChip(false, { vm.sfx(Sfx.CLICK); onEditBorder() }, { Text("Edit border") }, icon = Icons.Default.Edit)
+                    if (vm.frame == FrameMode.CUSTOM) FrameImageControls(vm)
                     // Save size: one sideways row, like the palettes (the screen look needs ×6 or more for its dots).
                     GroupLabel("Size")
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -686,6 +687,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                         MenuChip("Size: ×$sc", Icons.Default.PhotoSizeSelectLarge, sizes.map { "×$it" }, sizes.indexOf(sc)) { vm.updateScale(sizes[it]) }
                         if (vm.frame == FrameMode.MADE) PxChip(false, { onEditBorder() }, { Text("Edit border") }, icon = Icons.Default.Edit)
                     }
+                    if (vm.frame == FrameMode.CUSTOM) FrameImageControls(vm)
                 }
                 GroupLabel("Game Boy screen")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -760,6 +762,21 @@ private fun DotGaps(paper: Color, share: Float) {
     }
 }
 
+/** Zoom and palette matching for your own frame picture; the picture above changes as you go. */
+@Composable
+internal fun FrameImageControls(vm: CamViewModel) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Zoom ×${"%.1f".format(vm.frameZoom)}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(96.dp))
+            Slider(vm.frameZoom, { vm.updateFrameZoom(it) }, valueRange = 1f..4f, modifier = Modifier.weight(1f))
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Match the palette", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+            PxSwitch(vm.frameMatch, { vm.toggleFrameMatch() })
+        }
+    }
+}
+
 private class FrameChoice(val label: String, val mode: FrameMode, val spec: FrameSpec?)
 
 /** Every frame to pick from: no frame, the built-in ones, the border being edited, every saved border, your own frame image. */
@@ -798,9 +815,9 @@ private fun FrameStrip(vm: CamViewModel, p: CameraSave.Photo) {
     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         choices.forEach { c ->
             val sel = vm.frame == c.mode && (c.spec == null || c.spec == vm.frameSpec)
-            val thumb by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p, vm.palette, c.mode, c.spec, vm.customFrame) {
+            val thumb by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p, vm.palette, c.mode, c.spec, vm.customFrame, vm.frameMatch) {
                 value = withContext(Dispatchers.Default) {
-                    PhotoRenderer.export(p, vm.palette, 1, c.mode, vm.customFrame, vm.flashgbxFrame, c.spec ?: vm.frameSpec, LcdSpec()).asImageBitmap()
+                    PhotoRenderer.export(p, vm.palette, 1, c.mode, vm.customFrame, vm.flashgbxFrame, c.spec ?: vm.frameSpec, LcdSpec(), vm.frameMatch).asImageBitmap()
                 }
             }
             Column(
@@ -1284,7 +1301,7 @@ private const val WAVE_SPEED_DP = 2200f
  * stack from the bottom up, Shuffle slides scattered tiles home, Pop springs the whole photo in.
  */
 @Composable
-private fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effect: LoadEffect, sound: (Sfx?, Float) -> Unit,
+internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effect: LoadEffect, sound: (Sfx?, Float) -> Unit,
                       picked: Boolean = false, bare: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: (() -> Unit)? = null) {
     Box(Modifier.fillMaxWidth().aspectRatio(128f / 112f).noGrid()
         .graphicsLayer { if (picked) { scaleX = 0.86f; scaleY = 0.86f } }
@@ -1293,6 +1310,19 @@ private fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effect
         .then(if (picked) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, pxShape(6.dp)) else Modifier)) {
         if (p != null) {
             val bmp = remember(p, palette) { PhotoRenderer.render(p, palette).asImageBitmap() }
+            // Mosaic: the photo in ever smaller blocks. Fade: the camera's own fade-in, one shade step at a time.
+            val mosaic = remember(p, palette, effect) {
+                if (effect != LoadEffect.MOSAIC) emptyList() else {
+                    val full = PhotoRenderer.render(p, palette)
+                    listOf(16, 8, 4, 2).map { b -> android.graphics.Bitmap.createScaledBitmap(full, 128 / b, 112 / b, true).asImageBitmap() }
+                }
+            }
+            val fades = remember(p, palette, effect) {
+                if (effect != LoadEffect.FADE) emptyList() else (0..2).map { k ->
+                    PhotoRenderer.render(CameraSave.Photo(p.index, p.slot, p.width, p.height,
+                        ByteArray(p.pixels.size) { i -> minOf(p.pixels[i].toInt(), k).toByte() }, p.deleted, p.empty), palette).asImageBitmap()
+                }
+            }
             val a = remember(index) { androidx.compose.animation.core.Animatable(0f) }
             val scatter = remember(index) {
                 val r = java.util.Random(index * 104729L)
@@ -1308,6 +1338,12 @@ private fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effect
                         LoadEffect.TETRIS -> { val landed = (0 until 14).count { k -> tetrisFall(value, k) >= 1f }; if (landed != step && landed > 0) { step = landed; sound(Sfx.LAND, 0f) } }
                         LoadEffect.SHUFFLE -> if (step < 0) { step = 0; sound(Sfx.SWISH, 0f) }
                         LoadEffect.OFF -> {}
+                        // A tick per printed band, like the printer's head stepping the paper.
+                        LoadEffect.PRINTER -> { val band = printerBand(value); if (band != step && band < 7) { step = band; sound(null, band / 6f) } }
+                        LoadEffect.MOSAIC -> { val k = (value * 5).toInt().coerceAtMost(4); if (k != step) { step = k; sound(null, k / 4f) } }
+                        LoadEffect.DISSOLVE -> { val k = (value * 10).toInt(); if (k != step && k < 10) { step = k; sound(null, k / 9f) } }
+                        LoadEffect.FADE -> { val k = (value * 4).toInt().coerceAtMost(3); if (k != step) { step = k; sound(null, k / 3f) } }
+                        LoadEffect.SCANLINE -> { val row = (value * 14).toInt(); if (row != step && row < 14) { step = row; sound(null, row / 13f) } }
                     }
                 }
                 sound(Sfx.POP, 0f)
@@ -1343,6 +1379,53 @@ private fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effect
                         val tx = i % 16; val ty = i / 16
                         tile(tx, ty, (scatter[i * 3] * 15f + (tx - scatter[i * 3] * 15f) * e) * cw, (scatter[i * 3 + 1] * 13f + (ty - scatter[i * 3 + 1] * 13f) * e) * ch)
                     }
+                    LoadEffect.PRINTER -> {
+                        // The paper comes out of the top in 16-pixel bands, each one a quick feed then a pause.
+                        val band = printerBand(v); val within = ((v * 7f) - band).coerceIn(0f, 1f)
+                        val fed = ((band + minOf(1f, within * 2.5f)) / 7f).coerceAtMost(1f)
+                        val shownH = (112 * fed).roundToInt()
+                        if (shownH > 0) {
+                            val py = size.height / 112f
+                            drawImage(bmp, IntOffset(0, 112 - shownH), IntSize(128, shownH), IntOffset(0, 0),
+                                IntSize(size.width.roundToInt(), (shownH * py).roundToInt()), filterQuality = FilterQuality.None)
+                            if (fed < 1f) drawRect(Color.Black.copy(alpha = 0.25f), Offset(0f, shownH * py - py), Size(size.width, py))
+                        }
+                    }
+                    LoadEffect.MOSAIC -> {
+                        val k = (v * 5).toInt().coerceAtMost(4)
+                        val img = if (k < 4) mosaic.getOrNull(k) else bmp
+                        if (img != null) drawImage(img, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.None)
+                    }
+                    LoadEffect.DISSOLVE -> {
+                        // 4×4-pixel cells land in a random order, each with a quick flash.
+                        val px = size.width / 128f; val py = size.height / 112f
+                        for (c in 0 until 896) {
+                            val at = scatter[(c % 224) * 3 + 2] * 2.2f + (c / 224) * 0.03f
+                            val q = ((v * 1.05f - at) / 0.12f)
+                            if (q <= 0f) continue
+                            val cx = c % 32 * 4; val cy = c / 32 * 4
+                            val x0 = (cx * px).roundToInt(); val y0 = (cy * py).roundToInt()
+                            drawImage(bmp, IntOffset(cx, cy), IntSize(4, 4), IntOffset(x0, y0),
+                                IntSize(((cx + 4) * px).roundToInt() - x0, ((cy + 4) * py).roundToInt() - y0), filterQuality = FilterQuality.None)
+                            if (q < 1f) drawRect(Color.White.copy(alpha = 0.7f * (1f - q)), Offset(x0.toFloat(), y0.toFloat()), Size(4 * px, 4 * py))
+                        }
+                    }
+                    LoadEffect.FADE -> {
+                        val k = (v * 4).toInt().coerceAtMost(3)
+                        val img = if (k < 3) fades.getOrNull(k) else bmp
+                        if (img != null) drawImage(img, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.None)
+                    }
+                    LoadEffect.SCANLINE -> {
+                        // A bright line sweeps down, drawing the photo one pixel row at a time.
+                        val rows = (v * 112f).roundToInt().coerceIn(0, 112)
+                        val py = size.height / 112f
+                        if (rows > 0) drawImage(bmp, IntOffset(0, 0), IntSize(128, rows), IntOffset(0, 0),
+                            IntSize(size.width.roundToInt(), (rows * py).roundToInt()), filterQuality = FilterQuality.None)
+                        if (rows < 112) {
+                            drawRect(Color.White.copy(alpha = 0.9f), Offset(0f, rows * py), Size(size.width, py * 1.5f))
+                            drawRect(Color.White.copy(alpha = 0.25f), Offset(0f, (rows - 3) * py), Size(size.width, py * 3f))
+                        }
+                    }
                     LoadEffect.OFF -> {
                         val t = (v * 2f).coerceAtMost(1f) - 1f
                         val s = 1f + 2.70158f * t * t * t + 1.70158f * t * t // spring past full size, then settle
@@ -1357,6 +1440,9 @@ private fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effect
             modifier = Modifier.align(Alignment.BottomEnd).background(Color(0x99000000)).padding(horizontal = 4.dp))
     }
 }
+
+/** Which of the printer's 7 bands (16 pixel rows each) is feeding at [v]. */
+private fun printerBand(v: Float) = (v * 7f).toInt().coerceIn(0, 7)
 
 /** How far row [k] (0 = bottom row) has fallen at [v]: rows drop one after another and land, bottom first. */
 private fun tetrisFall(v: Float, k: Int): Float {
