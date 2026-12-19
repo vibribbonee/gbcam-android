@@ -16,6 +16,8 @@ import kotlinx.coroutines.withContext
 
 const val EXPLODE_MS = 650L
 const val REVIVE_MS = 1300L
+/** The picture part of a photo slot (the thumbnail and info block after it aren't compared). */
+private const val PICTURE_BYTES = 0xE00
 
 class CamViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx get() = getApplication<Application>()
@@ -203,11 +205,27 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      * instant, where reading the whole save takes seconds.
      */
     private fun checkAlbum(cam: CameraCart, shown: CameraSave) {
-        val now = cam.readRange(CameraSave.ALBUM_START, CameraSave.ALBUM_END - CameraSave.ALBUM_START)
-        if (!now.contentEquals(shown.data.copyOfRange(CameraSave.ALBUM_START, CameraSave.ALBUM_END))) {
-            throw java.io.IOException("The photos on the camera changed since they were read. Read them again, then try once more.")
-        }
+        if (!albumUnchanged(cam, shown)) throw changed()
     }
+
+    private fun albumUnchanged(cam: CameraCart, shown: CameraSave) =
+        cam.readRange(CameraSave.ALBUM_START, CameraSave.ALBUM_END - CameraSave.ALBUM_START)
+            .contentEquals(shown.data.copyOfRange(CameraSave.ALBUM_START, CameraSave.ALBUM_END))
+
+    /**
+     * The album list can come out the same after photos are deleted and taken on the Game Boy (a new picture in the
+     * slot the last one left), so the pictures themselves are compared too: 3.5 KB each, a fraction of a second.
+     */
+    private fun pictureUnchanged(cam: CameraCart, shown: CameraSave, slot: Int): Boolean {
+        val at = CameraSave.slotOffset(slot)
+        return cam.readRange(at, PICTURE_BYTES).contentEquals(shown.data.copyOfRange(at, at + PICTURE_BYTES))
+    }
+
+    private fun checkPictures(cam: CameraCart, shown: CameraSave, slots: Collection<Int>) {
+        if (slots.any { !pictureUnchanged(cam, shown, it) }) throw changed()
+    }
+
+    private fun changed() = java.io.IOException("The photos on the camera changed since they were read. Read them again, then try once more.")
 
     /** After a delete: the album as it was, to put back with Undo, and the message offering it. */
     private var undoAlbum: ByteArray? = null
@@ -223,6 +241,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         runOp(if (targets.size == 1) "Deleting ${targets[0].title}…" else "Deleting ${targets.size} photos…") { cam ->
             cam.checkCamera()
             checkAlbum(cam, shown)
+            // Deleting every photo frees them all whatever they show; otherwise make sure each one is still the same.
+            if (targets.size < shown.activeCount) checkPictures(cam, shown, targets.map { it.slot })
             val album = shown.albumWithout(targets.map { it.slot }.toSet())
             cam.writeAlbum(album)
             saveSource = "Read from cartridge"
@@ -240,6 +260,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         runOp("Putting them back…") { cam ->
             cam.checkCamera()
             checkAlbum(cam, shown)
+            checkPictures(cam, shown, undoSlots)
             cam.writeAlbum(old)
             val after = shown.withAlbum(old)
             withContext(Dispatchers.Main) {
@@ -272,25 +293,52 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
 
     /** Puts a deleted photo back in the album, as the newest one. Its picture never left the camera. */
-    fun recoverPhoto(photo: CameraSave.Photo) {
+    fun recoverPhoto(photo: CameraSave.Photo) = recoverPhotos(listOf(photo))
+
+    /**
+     * Puts deleted photos back. A photo still where it was just goes back in the album list. If the camera changed
+     * since the read (its slot may hold a new picture by now), the phone still has the photo: it's copied into a
+     * free slot and added to the album the camera has now.
+     */
+    fun recoverPhotos(list: List<CameraSave.Photo>) {
         val shown = save ?: return
-        if (photo.slot < 0 || !photo.deleted) return
-        if (shown.activeCount >= 30) { sfx(Sfx.ERROR); message = "The album is full: delete a photo first."; return }
-        runOp("Recovering ${photo.title}…") { cam ->
+        val targets = list.filter { it.slot >= 0 && it.deleted && !it.empty }
+        if (targets.isEmpty()) return
+        runOp(if (targets.size == 1) "Recovering ${targets[0].title}…" else "Recovering ${targets.size} photos…") { cam ->
             cam.checkCamera()
-            checkAlbum(cam, shown)
-            val album = shown.albumWith(photo.slot)
-            cam.writeAlbum(album)
-            val after = shown.withAlbum(album)
+            val sameAlbum = albumUnchanged(cam, shown)
+            var current = if (sameAlbum) shown else shown.withAlbum(cam.readRange(CameraSave.ALBUM_START, 37))
+            val chosen = mutableListOf<Int>()
+            var copied = false
+            for (p in targets) {
+                if (current.activeCount >= 30) throw java.io.IOException("The album on the camera is full: delete a photo first.")
+                val slot = if (sameAlbum && pictureUnchanged(cam, shown, p.slot)) p.slot else {
+                    val inUse = current.photos.filter { !it.deleted }.map { it.slot }.toSet()
+                    val keep = if (sameAlbum) targets.map { it.slot }.toSet() else emptySet()
+                    val free = (0 until 30).filter { it !in inUse && it !in chosen && it !in keep }
+                    if (free.isEmpty()) throw java.io.IOException("The album on the camera is full: delete a photo first.")
+                    // Prefer a slot that was empty when read, so no deleted picture gets overwritten when it needn't be.
+                    val s = free.minBy { s -> if (shown.photos.firstOrNull { it.slot == s }?.empty == true) 0 else 1 }
+                    val from = CameraSave.slotOffset(p.slot)
+                    cam.writeRange(CameraSave.slotOffset(s), shown.data.copyOfRange(from, from + 0x1000))
+                    copied = true
+                    s
+                }
+                chosen += slot
+                current = current.withAlbum(current.albumWith(slot))
+            }
+            cam.writeAlbum(current.albumState)
+            // After copying, the rest of the phone's copy is out of date, so read the camera again.
+            val after = if (copied) CameraSave(cam.readSave(onProgress())).also { progress = null } else current
             saveSource = "Read from cartridge"
             withContext(Dispatchers.Main) {
                 save = after
-                reviving = setOf(after.photos.first { it.slot == photo.slot }.index)
+                reviving = after.photos.filter { it.slot in chosen && !it.deleted }.map { it.index }.toSet()
                 sfx(Sfx.HEAVENLY)
                 kotlinx.coroutines.delay(REVIVE_MS)
                 reviving = emptySet()
             }
-            message = "${photo.title} is back in the album."
+            message = if (targets.size == 1) "${targets[0].title} is back in the album." else "${targets.size} photos are back in the album."
         }
     }
 
@@ -301,6 +349,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         runOp("Deleting ${photo.title} for good…") { cam ->
             cam.checkCamera()
             checkAlbum(cam, shown)
+            checkPictures(cam, shown, listOf(photo.slot))
             cam.writeRange(CameraSave.slotOffset(photo.slot), ByteArray(CameraSave.SLOT_PICTURE_BYTES))
             saveSource = "Read from cartridge"
             explodeThen(setOf(photo.index), shown.withSlotWiped(photo.slot))

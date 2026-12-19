@@ -99,18 +99,19 @@ fun CamScreen(vm: CamViewModel) {
         }
     }
     val density = androidx.compose.ui.platform.LocalDensity.current.density
+    // Each wave reaches a photo after distance / speed; the photo is flung away from the hit at once, then springs
+    // back with a damped wobble. Closer photos are hit sooner and harder.
     fun shove(at: Offset?): Offset {
         if (at == null || waves.isEmpty()) return Offset.Zero
         var out = Offset.Zero
         for (w in waves) {
-            val el = (now - w.start) / 1e9f
             val d = (at - w.center).getDistance()
             if (d < 1f) continue
-            val x = el * 1600f * density / 2.6f - d          // how far the ring has passed this photo
-            val band = 90f * density
-            if (x <= 0f || x >= band) continue
-            val amp = w.strength * density * kotlin.math.sin(x / band * Math.PI.toFloat()) * (1f - el / (WAVE_LIFE_NS / 1e9f))
-            out += (at - w.center) / d * amp
+            val dt = (now - w.start) / 1e9f - d / (WAVE_SPEED_DP * density)
+            if (dt <= 0f) continue
+            val amp = w.strength * density / (1f + d / (140f * density))
+            val disp = amp * kotlin.math.exp(-dt * 7f) * kotlin.math.sin(dt * 34f + 0.35f) / kotlin.math.sin(0.35f + 0.6f)
+            out += (at - w.center) / d * disp
         }
         return out
     }
@@ -222,9 +223,17 @@ fun CamScreen(vm: CamViewModel) {
                                     onClick = { share(pickedPhotos) }) { GbIcon(Icons.Default.Share); Text("Share") }
                                 FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.busy == null,
                                     onClick = { printing = pickedPhotos }) { GbIcon(Icons.Default.Print); Text("Print") }
-                                Button(shape = btnShape(), enabled = vm.readerPresent && vm.busy == null,
+                                val toRecover = pickedPhotos.filter { it.deleted }
+                                val toDelete = pickedPhotos.filter { !it.deleted }
+                                if (toRecover.isNotEmpty()) FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.readerPresent && vm.busy == null,
+                                    onClick = { picked = emptySet(); vm.recoverPhotos(toRecover) }) {
+                                    GbIcon(Icons.Default.Restore); Text(if (toDelete.isEmpty()) "Recover" else "Recover ${toRecover.size}")
+                                }
+                                if (toDelete.isNotEmpty()) Button(shape = btnShape(), enabled = vm.readerPresent && vm.busy == null,
                                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                                    onClick = { confirm = ConfirmAction.DeleteMany(pickedPhotos) }) { GbIcon(Icons.Default.Delete); Text("Delete") }
+                                    onClick = { confirm = ConfirmAction.DeleteMany(toDelete) }) {
+                                    GbIcon(Icons.Default.Delete); Text(if (toRecover.isEmpty()) "Delete" else "Delete ${toDelete.size}")
+                                }
                             }
                         } else {
                             Text("Album", style = MaterialTheme.typography.titleLarge)
@@ -242,7 +251,7 @@ fun CamScreen(vm: CamViewModel) {
                                     GbIcon(Icons.Default.Share); Text("Share all")
                                 }
                             }
-                            Text("Hold a photo to select several.", style = MaterialTheme.typography.bodySmall)
+                            Text(if (vm.showDeleted) "Hold a photo to select several, deleted ones too." else "Hold a photo to select several.", style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -252,15 +261,15 @@ fun CamScreen(vm: CamViewModel) {
                     }
                 }
                 items(shown, key = { it.index }) { p ->
-                    val canDelete = !p.deleted && p.slot >= 0 && vm.readerPresent && vm.busy == null
+                    val canPick = p.slot >= 0 && !p.empty && vm.readerPresent && vm.busy == null
                     val boomAt = vm.exploding.sorted().indexOf(p.index)
                     Thumb(p, vm.palette, exploding = boomAt >= 0, stamp = vm.stamping, stayInPlace = vm.showDeleted, shove = shove(centers[p.index]),
                         onPlaced = { centers[p.index] = it }, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = p.index in vm.reviving,
                         picked = p.index in picked,
-                        onLongClick = if (canDelete) ({ vm.sfx(Sfx.CLICK); picked = picked + p.index }) else null) {
+                        onLongClick = if (canPick) ({ vm.sfx(Sfx.CLICK); picked = picked + p.index }) else null) {
                         when {
                             picked.isEmpty() -> { vm.sfx(Sfx.OPEN); viewing = p }
-                            canDelete -> { vm.sfx(Sfx.CLICK); picked = if (p.index in picked) picked - p.index else picked + p.index }
+                            canPick -> { vm.sfx(Sfx.CLICK); picked = if (p.index in picked) picked - p.index else picked + p.index }
                         }
                     }
                 }
@@ -422,9 +431,13 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
             }
             if (stamp) {
                 // Stamped: the X slams in (a little squash on impact); then, unless deleted photos are shown, it drops away.
-                val impact = ((t - 0.35f) / 0.15f).coerceIn(0f, 1f)
-                val squash = if (t in 0.35f..0.5f) kotlin.math.sin(impact * Math.PI.toFloat()) * 0.08f else 0f
-                scaleX = 1f + squash; scaleY = 1f - squash
+                // The moment the X lands the photo is slammed flat and kicked, then wobbles back.
+                if (t >= 0.35f) {
+                    val dt = (t - 0.35f) * EXPLODE_MS / 1000f
+                    val hitK = kotlin.math.exp(-dt * 12f) * kotlin.math.cos(dt * 45f)
+                    scaleX = 1f + 0.10f * hitK; scaleY = 1f - 0.14f * hitK
+                    translationY += 6f * density * hitK
+                }
                 if (!stayInPlace) {
                     val drop = ((t - 0.6f) / 0.4f).coerceIn(0f, 1f)
                     translationY += drop * drop * size.height * 0.5f
@@ -485,7 +498,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
         .graphicsLayer { if (!stamp) { val sc = if (t < 0.3f) 1f else (1f - (t - 0.3f) / 0.2f).coerceIn(0f, 1f); scaleX = sc; scaleY = sc; alpha = sc } }
         .graphicsLayer { if (picked) { scaleX = 0.86f; scaleY = 0.86f } }
         .clip(pxShape(6.dp)).border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp))
-        .combinedClickable(onLongClickLabel = onLongClick?.let { "Select to delete" }, onLongClick = onLongClick, onClick = onClick)) {
+        .combinedClickable(onLongClickLabel = onLongClick?.let { "Select" }, onLongClick = onLongClick, onClick = onClick)) {
         Image(
             bmp, p.title,
             modifier = Modifier.fillMaxWidth().aspectRatio(128f / 112f)
@@ -992,4 +1005,6 @@ private fun ZoomImage(b: androidx.compose.ui.graphics.ImageBitmap, description: 
 
 /** One shockwave going out from a hit photo. */
 private class Wave(val center: Offset, val start: Long, val strength: Float)
-private const val WAVE_LIFE_NS = 900_000_000L
+private const val WAVE_LIFE_NS = 1_100_000_000L
+/** How fast a shockwave crosses the grid, in dp per second. */
+private const val WAVE_SPEED_DP = 2200f

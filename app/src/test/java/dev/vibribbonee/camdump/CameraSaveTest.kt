@@ -96,3 +96,18 @@ class CameraSaveTest {
         assertArrayEquals(expected, img.copyOfRange(0x11D7, 0x11FC))
     }
 }
+
+class RecoverIntoFreeSlotTest {
+    private fun hex(s: String) = s.chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
+    @Test fun aPhotoCopiedIntoAFreeSlotJoinsTheAlbumAsTheNewest() {
+        // Two photos in slots 0 and 1; the camera has since added one in slot 2.
+        val data = ByteArray(CameraSave.SAVE_SIZE)
+        val order = hex("000102" + "ff".repeat(27))
+        val save = CameraSave(data).withAlbum(CameraSave.albumBlock(order))
+        val album = save.albumWith(5)
+        val after = save.withAlbum(album)
+        org.junit.Assert.assertEquals(4, after.activeCount)
+        org.junit.Assert.assertEquals(5, after.photos[3].slot)
+    }
+}
