@@ -61,13 +61,15 @@ fun PaletteStrip(vm: CamViewModel) {
 }
 
 private enum class SettingsPage(val title: String, val summary: String, val icon: ImageVector) {
-    PICTURES("Saved pictures", "Your own palette colors and frame image", Icons.Default.Palette),
-    PRINTING("Printing", "Your printers", Icons.Default.Print),
-    APP("App", "GB mode, intro, haptics and updates", Icons.Default.Tune),
-    CARTRIDGE("Camera cartridge", "Reading, write or erase the save", Icons.Default.VideogameAsset),
+    LOOK("Look & sound", "GB mode, sounds, haptics, intro and how photos appear", Icons.Default.VideogameAsset),
+    PICTURES("Palettes & frames", "Your own palette colors and frame image", Icons.Default.Palette),
+    /** Not a page: opens printer setup straight away. */
+    PRINTERS("Printers", "Set up label and receipt printers", Icons.Default.Print),
+    CARTRIDGE("Camera cartridge", "Reading, write or erase the save", Icons.Default.Usb),
+    ABOUT("Updates & about", "Version, updates and credits", Icons.Default.Info),
 }
 
-/** Set-once options, grouped in four pages so each one only shows what belongs together. */
+/** Set-once options, grouped by what they affect. Things you see change (palette, frame, print darkness, camera levels) stay where you see them. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun SettingsScreen(
@@ -105,7 +107,7 @@ internal fun SettingsScreen(
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     SettingsPage.entries.forEach { pg ->
                         Row(
-                            Modifier.fillMaxWidth().clickable { vm.sfx(Sfx.CLICK); page = pg }.padding(horizontal = 16.dp, vertical = 18.dp),
+                            Modifier.fillMaxWidth().clickable { vm.sfx(Sfx.CLICK); if (pg == SettingsPage.PRINTERS) onPrinters() else page = pg }.padding(horizontal = 16.dp, vertical = 18.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             RowIcon(pg.icon)
@@ -151,14 +153,8 @@ internal fun SettingsScreen(
                         // Picking one switches the frame to it; after that it's one of the frames in the viewer.
                         AssistChip(onClick = onPickFrame, label = { Text(if (vm.customFrame == null) "Pick a picture…" else "Change…") }, border = chipBorder())
                     }
-                    SettingsPage.PRINTING -> {
-                        SettingRow("Printers", icon = Icons.Default.Print, subtitle = "Your Brother label printers and Epson receipt printer, on Wi-Fi or USB") {
-                            OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onPrinters) { Text("Manage…") }
-                        }
-                        Text("Darkness, Smooth, Fill width and Grid are in the print dialog, next to the preview.",
-                            style = MaterialTheme.typography.bodySmall)
-                    }
-                    SettingsPage.APP -> {
+                    SettingsPage.PRINTERS -> {}
+                    SettingsPage.LOOK -> {
                         SettingRow("GB mode", icon = Icons.Default.VideogameAsset, subtitle = "Game Boy colors from the palette, chiptune sounds and a start-up intro") { PxSwitch(vm.gbMode, { vm.toggleGbMode() }) }
                         if (vm.gbMode) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = "The little gaps between pixels of a Game Boy screen, over the whole app") { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
                         if (vm.gbMode) SettingRow("Sounds", icon = Icons.Default.MusicNote, subtitle = "Chiptune blips for taps, loading, saving and printing, and the intro's chime") { PxSwitch(vm.gbSounds, { vm.toggleGbSounds() }) }
@@ -201,9 +197,19 @@ internal fun SettingsScreen(
                             }
                             Text(if (vm.loadEffect.random) "${shown.label}. Tap the photo for another." else "Tap the photo to play it again.", style = MaterialTheme.typography.bodySmall)
                         }
+                    }
+                    SettingsPage.ABOUT -> {
                         SettingRow("Look for updates", icon = Icons.Default.SystemUpdate, subtitle = "Checks GitHub for a new version when you open GBCam") { PxSwitch(auto, { updater.setAutomatic(it) }) }
                         SettingRow("Version ${updater.installed}", icon = Icons.Default.Info, subtitle = null) {
                             OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { updater.check() }) { Text("Check now") }
+                        }
+                        Text("Credits", style = MaterialTheme.typography.titleSmall)
+                        Text("The cart reader protocol, save layout, palettes and the FlashGBX frame come from FlashGBX by Lesserkuma, so GBCam is free software under the GPL-3.0 like it. Brother printing follows brother_ql and ptouch. Sounds and the Game Boy screen look are GBCam's own.",
+                            style = MaterialTheme.typography.bodySmall)
+                        Text("Not affiliated with Nintendo, insideGadgets or Lesserkuma.", style = MaterialTheme.typography.bodySmall)
+                        val links = androidx.compose.ui.platform.LocalUriHandler.current
+                        OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { links.openUri("https://github.com/vibribbonee/gbcam-android") }) {
+                            Text("Source code and license")
                         }
                     }
                     SettingsPage.CARTRIDGE -> {
