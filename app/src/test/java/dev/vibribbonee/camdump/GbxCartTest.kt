@@ -17,8 +17,13 @@ class GbxCartTest {
         val sendsBootByte: Boolean = false,
         /** Number of chunk reads that lose bytes on the way back. */
         var lossyReads: Int = 0,
+        /** The speed it answers at (a GBFlash or Joey Jr runs at 2 Mbaud); anything sent at another speed is lost. */
+        val speed: Int = 1_000_000,
+        /** A Joey Jr: says hello to 55 AA and only takes the firmware commands after "LK". */
+        val joey: Boolean = false,
     ) : GbxCart.Link {
-        val rom = ByteArray(0x8000).also {
+        /** 1 MB, like a Photo! flash cart. */
+        val rom = ByteArray(0x100000).also {
             "GAMEBOYCAMERA".toByteArray().copyInto(it, 0x134)
             it[0x147] = 0xFC.toByte()
         }
@@ -33,7 +38,12 @@ class GbxCartTest {
         private var cartPower = 0
         var chunkReads = 0
 
-        override fun open(baud: Int) { assertEquals(1_000_000, baud) }
+        private var baud = 0
+        private var lkMode = !joey
+        var gotKl = false
+        private var romBank = 1
+        override fun open(baud: Int) { this.baud = baud }
+        override fun baud(baud: Int) { this.baud = baud }
         override fun close() {}
 
         /**
@@ -54,6 +64,16 @@ class GbxCartTest {
         }
 
         override fun write(data: ByteArray, timeoutMs: Int) {
+            if (baud != speed) return
+            if (joey) {
+                val t = String(data, Charsets.ISO_8859_1)
+                when {
+                    data.size == 2 && u(data, 0) == 0x55 && u(data, 1) == 0xAA -> { "Joey Jr V2++".forEach { reply(it.code) }; return }
+                    t == "LK" -> { lkMode = true; return }
+                    t == "KL" -> { lkMode = false; gotKl = true; return }
+                }
+                if (!lkMode) return
+            }
             inbox.write(data)
             var buf = inbox.toByteArray()
             while (buf.isNotEmpty()) {
@@ -95,14 +115,16 @@ class GbxCartTest {
                 reply(1); 10
             }
             0xB2 -> if (b.size < 6) 0 else {
-                if (int32(b, 1) == 0x4000L) ramBank = u(b, 5)
+                val at = int32(b, 1)
+                if (at == 0x4000L) ramBank = u(b, 5)
+                if (at in 0x2000L..0x2FFFL) romBank = u(b, 5)
                 reply(1); 6
             }
             0xB1 -> {
                 chunkReads++
                 val chunk = ByteArray(transferSize) { i ->
                     val a = (address + i).toInt()
-                    if (accessMode == 3) ram[ramBank * 0x2000 + (a - 0xA000)] else rom[a]
+                    if (accessMode == 3) ram[ramBank * 0x2000 + (a - 0xA000)] else if (a < 0x4000) rom[a] else rom[romBank * 0x4000 + (a - 0x4000)]
                 }
                 address += transferSize
                 val sent = if (lossyReads > 0 && accessMode == 3) { lossyReads--; chunk.copyOf(transferSize - 5) } else chunk
@@ -162,6 +184,47 @@ class GbxCartTest {
             assertArrayEquals(reader.ram, data)
             assertEquals(listOf(20, 3), seen)
             assertTrue("slot 20 came right after bank 0", slot20AtFirstHalf)
+        }
+    }
+
+    @Test fun gbxCartAnswersAtOneMegabaud() {
+        val reader = FakeReader()
+        GbxCart(reader).use { cart -> cart.open(); assertEquals("GAMEBOYCAMERA", CameraCart(cart).checkCamera()) }
+    }
+
+    @Test fun gbFlashIsTriedAgainAtTwoMegabaud() {
+        val reader = FakeReader(speed = 2_000_000)
+        GbxCart(reader).use { cart ->
+            cart.open()
+            assertEquals('L', cart.firmware!!.cfwId)
+            assertArrayEquals(reader.ram, CameraCart(cart).readSave({ _, _ -> }))
+        }
+    }
+
+    @Test fun joeyJrSaysHelloAndSwitchesBackOnClose() {
+        val reader = FakeReader(speed = 2_000_000, joey = true)
+        GbxCart(reader).use { cart ->
+            cart.open(GbxCart.Kind.JOEY_JR)
+            assertEquals("GAMEBOYCAMERA", CameraCart(cart).checkCamera())
+        }
+        assertTrue(reader.gotKl)
+    }
+
+    @Test fun photoRollsAreReadFromFlashRom() {
+        val reader = FakeReader()
+        // Roll 2 (index 1) holds a save with two photos; the others are erased flash.
+        java.util.Arrays.fill(reader.rom, 0x20000, reader.rom.size, 0xFF.toByte())
+        val save = CameraSave.erasedImage()
+        val order = ByteArray(30) { if (it < 2) it.toByte() else 0xFF.toByte() }
+        CameraSave.albumBlock(order).let { it.copyInto(save, 0x11B2); it.copyInto(save, 0x11D7) }
+        for (k in 0 until 0x1000) save[CameraSave.slotOffset(0) + k] = (k * 3).toByte()
+        save.copyInto(reader.rom, 0x40000)
+        GbxCart(reader).use { cart ->
+            cart.open()
+            val rolls = CameraCart(cart).readRolls()
+            assertEquals(listOf(2), rolls.map { it.first })
+            assertArrayEquals(save, rolls[0].second)
+            assertEquals(2, CameraSave(rolls[0].second).activeCount)
         }
     }
 }
