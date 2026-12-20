@@ -28,7 +28,7 @@ Before any change, GBCam checks that the photos on the camera are still the ones
 
 ## What you need
 
-- A GBxCart RW v1.4 or v1.4a/b/c running Lesserkuma's firmware. FlashGBX installs it the first time you connect the reader on a computer and accept the firmware update. The original insideGadgets firmware isn't supported.
+- A GBxCart RW v1.4 or v1.4a/b/c running Lesserkuma's firmware. FlashGBX installs it the first time you connect the reader on a computer and accept the firmware update. The original insideGadgets firmware isn't supported. A **GBFlash** or a **Joey Jr** with Lesserkuma's firmware should work too (they speak the same commands), but haven't been tried yet; Live View is GBxCart-only.
 - An Android 10+ phone with USB OTG, and a USB OTG cable or adapter
 - A Game Boy Camera (Pocket Camera) cartridge
 

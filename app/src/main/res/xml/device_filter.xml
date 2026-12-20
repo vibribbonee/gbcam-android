@@ -1,5 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- GBxCart RW (CH340 USB serial bridge) -->
+    <!-- GBxCart RW and GBFlash (CH340 USB serial bridge) -->
     <usb-device vendor-id="6790" product-id="29987" />
+    <!-- Joey Jr (STM32 USB serial) -->
+    <usb-device vendor-id="1155" product-id="22336" />
+    <!-- GBFlash in its CDC mode -->
+    <usb-device vendor-id="5824" product-id="10205" />
 </resources>

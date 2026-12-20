@@ -23,7 +23,12 @@ class GbxCart(private val port: Link) : AutoCloseable {
          */
         fun read(buffer: ByteArray, length: Int, timeoutMs: Int): Int
         fun close()
+        /** Changes the speed of an open port (for readers that don't run at [BAUD]). */
+        fun baud(baud: Int) {}
     }
+
+    /** Which reader: they all speak Lesserkuma's firmware commands, but start differently. */
+    enum class Kind { GBXCART, JOEY_JR }
 
     data class Firmware(
         val pcbVersion: Int,
@@ -103,13 +108,39 @@ class GbxCart(private val port: Link) : AutoCloseable {
 
     // ---------- connection ----------
 
-    fun open() {
+    private var kind = Kind.GBXCART
+
+    /**
+     * GBxCart RW at 1 Mbaud. A CH340 reader that doesn't answer like one is tried again at 2 Mbaud, as a GBFlash
+     * (same commands, same USB chip). A Joey Jr (with Lesserkuma's firmware) first gets its own hello and is switched
+     * into those commands. Both of these are from FlashGBX's drivers, not tried on the hardware yet.
+     */
+    fun open(kind: Kind = Kind.GBXCART) {
+        this.kind = kind
+        if (kind == Kind.JOEY_JR) {
+            port.open(FAST_BAUD)
+            write(byteArrayOf(0x55, 0xAA.toByte()))
+            val hello = ByteArray(64); val n = port.read(hello, hello.size, 500)
+            if (!String(hello, 0, maxOf(n, 0), Charsets.US_ASCII).contains("Joey")) throw IOException("The Joey Jr didn't answer.")
+            write("LK".toByteArray())
+            Thread.sleep(100); drain()
+            sync(); firmware = loadFirmware()
+            return
+        }
         port.open(BAUD)
-        // GBxCartSerial.Synchronize(): flush any half-finished command in the firmware.
+        sync()
+        firmware = try { loadFirmware() } catch (e: UnsupportedFirmware) { throw e } catch (e: IOException) {
+            port.baud(FAST_BAUD)
+            sync()
+            try { loadFirmware() } catch (_: Exception) { throw e }
+        }
+    }
+
+    /** GBxCartSerial.Synchronize(): flush any half-finished command in the firmware. */
+    private fun sync() {
         write(byteArrayOf(0xFF.toByte(), 0x18, 0xFF.toByte(), 0x18, 0xFF.toByte(), 0x18))
         Thread.sleep(200)
         drain()
-        firmware = loadFirmware()
     }
 
     private fun loadFirmware(): Firmware {
@@ -156,6 +187,8 @@ class GbxCart(private val port: Link) : AutoCloseable {
 
     override fun close() {
         try { cartPowerOff() } catch (_: Exception) {}
+        // The Joey Jr goes back to its own mode.
+        if (kind == Kind.JOEY_JR) try { write("KL".toByteArray()) } catch (_: Exception) {}
         try { port.close() } catch (_: Exception) {}
     }
 
@@ -384,6 +417,11 @@ class GbxCart(private val port: Link) : AutoCloseable {
         const val USB_VENDOR = 0x1A86
         const val USB_PRODUCT = 0x7523
         const val BAUD = 1_000_000
+        /** GBFlash and Joey Jr. */
+        const val FAST_BAUD = 2_000_000
+        /** Joey Jr (STM32 USB serial) and GBFlash in its CDC mode. */
+        const val JOEY_VENDOR = 0x0483; const val JOEY_PRODUCT = 0x5740
+        const val GBFLASH_CDC_VENDOR = 0x16C0; const val GBFLASH_CDC_PRODUCT = 0x27DD
 
         // At 1 Mbaud without flow control FlashGBX limits GBxCart RW save transfers to 64-byte reads.
         private const val MAX_READ = 64

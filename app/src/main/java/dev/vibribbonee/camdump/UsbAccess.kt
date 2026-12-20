@@ -9,6 +9,7 @@ import android.hardware.usb.UsbDevice
 import android.hardware.usb.UsbManager
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.hoho.android.usbserial.driver.CdcAcmSerialDriver
 import com.hoho.android.usbserial.driver.Ch34xSerialDriver
 import com.hoho.android.usbserial.driver.ProbeTable
 import com.hoho.android.usbserial.driver.UsbSerialPort
@@ -22,21 +23,29 @@ class UsbAccess(private val context: Context) {
     private val usb = context.getSystemService(Context.USB_SERVICE) as UsbManager
     private val prober = UsbSerialProber(
         ProbeTable().addProduct(GbxCart.USB_VENDOR, GbxCart.USB_PRODUCT, Ch34xSerialDriver::class.java)
+            .addProduct(GbxCart.JOEY_VENDOR, GbxCart.JOEY_PRODUCT, CdcAcmSerialDriver::class.java)
+            .addProduct(GbxCart.GBFLASH_CDC_VENDOR, GbxCart.GBFLASH_CDC_PRODUCT, CdcAcmSerialDriver::class.java)
     )
 
-    fun findDevice(): UsbDevice? = usb.deviceList.values.firstOrNull {
-        it.vendorId == GbxCart.USB_VENDOR && it.productId == GbxCart.USB_PRODUCT
+    /** A cart reader: GBxCart RW or GBFlash (CH340), Joey Jr, or GBFlash in its CDC mode. */
+    fun findDevice(): UsbDevice? = usb.deviceList.values.firstOrNull { kindOf(it) != null }
+
+    private fun kindOf(d: UsbDevice) = when {
+        d.vendorId == GbxCart.USB_VENDOR && d.productId == GbxCart.USB_PRODUCT -> GbxCart.Kind.GBXCART
+        d.vendorId == GbxCart.GBFLASH_CDC_VENDOR && d.productId == GbxCart.GBFLASH_CDC_PRODUCT -> GbxCart.Kind.GBXCART
+        d.vendorId == GbxCart.JOEY_VENDOR && d.productId == GbxCart.JOEY_PRODUCT -> GbxCart.Kind.JOEY_JR
+        else -> null
     }
 
     /** Opens the reader, asking for USB permission first if Android hasn't granted it yet. */
     suspend fun open(): GbxCart {
         val device = findDevice()
-            ?: throw IOException("No GBxCart RW found.")
+            ?: throw IOException("No cart reader found.")
         if (!usb.hasPermission(device) && !requestPermission(device)) {
             throw IOException("USB access declined.")
         }
         val driver = prober.probeDevice(device) ?: throw IOException("This USB device isn't supported.")
-        val connection = usb.openDevice(device) ?: throw IOException("Couldn't open the GBxCart RW.")
+        val connection = usb.openDevice(device) ?: throw IOException("Couldn't open the reader.")
         val port = driver.ports[0]
         // Byte-level trace for diagnosing a reader: adb shell setprop log.tag.GBCamUsb DEBUG
         val trace = Log.isLoggable(TRACE_TAG, Log.DEBUG)
@@ -56,9 +65,10 @@ class UsbAccess(private val context: Context) {
                 return n
             }
             override fun close() = port.close()
+            override fun baud(baud: Int) = port.setParameters(baud, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
         })
         try {
-            cart.open()
+            cart.open(kindOf(device) ?: GbxCart.Kind.GBXCART)
         } catch (e: Exception) {
             try { port.close() } catch (_: Exception) {}
             throw e

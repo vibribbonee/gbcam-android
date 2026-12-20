@@ -41,7 +41,7 @@ Renamed from CamDump in 0.2.25: the full name is `APP_NAME` ("GBCam Manager"), t
 | File | What it does |
 |---|---|
 | `GbxCart.kt` | GBxCart RW serial protocol (Lesserkuma firmware only). Opens the CH340 at 1 Mbaud, sets variables, reads/writes cart RAM in 64-byte transfers with retries. Powers the cart off in `close()`. |
-| `UsbAccess.kt` | Finds the reader, asks USB permission, wraps usb-serial-for-android as the `Port` the protocol code uses. |
+| `UsbAccess.kt` | Finds the reader (GBxCart RW / GBFlash / Joey Jr by USB IDs), asks USB permission, wraps usb-serial-for-android as the `Port` the protocol code uses. |
 | `CameraCart.kt` | Camera-level operations on top of `GbxCart`: `checkCamera`, `readSave` (128 KB, 16 banks of 8 KB in 512-byte steps with progress), `writeSave` (write + full read-back verify), `writeAlbum` (both album copies, verified), `readRange` / `writeRange` (small reads/writes inside one bank), erase. |
 | `CameraSave.kt` | Parses a 128 KB save: photos, album order, deleted flags, Game Face, Last Seen. Builds new album blocks: `albumWithout(slots)`, `albumWith(slot)`, `withAlbum(block)`, `withSlotWiped(slot)`. |
 | `PhotoRenderer.kt` | 2bpp tiles → bitmaps, palettes, scale, frames (FlashGBX frame, "My border" maker, custom frame image). |
@@ -142,7 +142,8 @@ Not yet tested on real hardware: the Game Boy accepting GBCam's album edits, rec
 
 ## Backlog
 
-- Ideas the owner raised (not started): Joey Jr / GBFlash support; reader firmware updates (risky: a failed flash can leave the reader needing a desktop to recover).
+- **Other readers** (from FlashGBX's drivers, not tried on hardware): GBFlash (CH340 like the GBxCart, or CDC 16C0:27DD) and Joey Jr (0483:5740, Lesserkuma's LK firmware) speak the same commands at 2 Mbaud. `GbxCart.open(kind)`: a CH340 reader that fails at 1 Mbaud is retried at 2 Mbaud; the Joey Jr gets `55 AA` (reply contains "Joey"), then `LK`, and `KL` on close. Live View stays GBxCart-only (`CLK_BOARDS`). FlashGBX has nothing on Photo!'s extra rolls, so they're still not read.
+- Ideas the owner raised (not started): reader firmware updates (risky: a failed flash can leave the reader needing a desktop to recover).
 
 - **Other camera boards** (checked from their docs, not on hardware): HDR's Gameboy-Camera-Flashcart, the PCBWay Game Boy Mini Camera and Boichot's Mini Flashable Camera all use a real MAC-GBD with FRAM, so through a GBxCart they look like a stock camera; `checkCamera` only tests cart type 0xFC (not the title), so other camera ROMs (Hello Kitty, Photo!) should pass. Gaps: Photo! keeps up to 7 extra rolls of 30 in flash ROM past 128 KB, which GBCam doesn't read; dual-ROM boards show whichever ROM the switch selects.
 - **Bluetooth printing (parked by the owner: only after the current feature list is built and on their phone):** Action / Crafts&Co mini printer = LuckPrinter family (service ff00, write ff02, notify ff01/ff03 credit flow, `10 FF F1 03` start, ESC/POS raster `1D 76 30`, 384 dots; MIT reference ChiaraCannolee/thermal-pocket-printer-basic); cat printers (AE30/AE01, `51 78 … CRC8 FF` frames; rbaron/catprinter MIT). 384 dots = 3× a 128-pixel photo.
