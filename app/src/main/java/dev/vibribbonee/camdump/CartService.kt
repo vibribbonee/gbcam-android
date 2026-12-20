@@ -65,7 +65,7 @@ class CartService : Service() {
             nm.createNotificationChannel(NotificationChannel(CH_PROGRESS, "Working with the cartridge", NotificationManager.IMPORTANCE_LOW)
                 .apply { description = "While GBCam reads or writes the cartridge." })
             nm.createNotificationChannel(NotificationChannel(CH_DONE, "Camera jobs done", NotificationManager.IMPORTANCE_DEFAULT)
-                .apply { description = "When a read or QuickDump finishes while GBCam isn't on screen." })
+                .apply { description = "When a read or Move all finishes while GBCam isn't on screen." })
         }
 
         private fun open(ctx: Context) = PendingIntent.getActivity(ctx, 0,

@@ -32,6 +32,8 @@ import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Bookmarks
+import androidx.compose.material.icons.filled.SdCard
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
@@ -58,8 +60,8 @@ import androidx.compose.ui.unit.dp
 
 /** The app's pages, in menu order. */
 enum class Page(val label: String, val icon: ImageVector, val hint: String) {
-    ALBUM("Cartridge", Icons.Default.Collections, "Photos on the cartridge"),
-    LIBRARY("Library", Icons.Default.Bookmarks, "Photos kept on this phone"),
+    ALBUM("Cartridge", Icons.Default.SdCard, "Photos on the cartridge"),
+    LIBRARY("Library", Icons.Default.PhotoLibrary, "Photos kept on this phone"),
     CAMERA("Camera", Icons.Default.PhotoCamera, "See what the camera sees"),
     TRACKER("Tracker", Icons.Default.MusicNote, "Make chiptune loops"),
     SETTINGS("Settings", Icons.Default.Settings, "Pictures, printing, app, cartridge"),

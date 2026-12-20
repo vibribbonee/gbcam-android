@@ -120,8 +120,10 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
                 val at = land + if (ok && kotlin.random.Random.nextInt(1000) == 0) 1600f else 0f
                 resultAt = at - last
                 // Through: a buzz as it squeezes past. Failed: it springs back out (the job's error sound plays).
+                // Failed (full, no room, an error): bonked off the port and flung out of the screen.
                 if (ok) { for (k in 0..3) cue(at + k * 45f) { vm.sendTick(1f) }; cue(at) { vm.sendHit() } }
-                end = at + (if (ok) 320f else 560f)
+                else { cue(at) { vm.sendBonk() }; cue(at + BONK_SQUASH) { vm.sfx(Sfx.SWISH) } }
+                end = at + (if (ok) 320f else BONK_SQUASH + BONK_FLY)
             }
             // Pushing: a nudge each time it shoves against the cable.
             if (t >= nextPush && (resultAt == null || t < resultAt!! + last)) {
@@ -148,8 +150,26 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
                 resultAt, ok, size.height, s.hop)
             drawPacket(pics[i], shades, lt, gt0, path)
         }
+        // The bonk: a burst of blocks out of the port and a flash along the bottom edge.
+        val r = resultAt
+        if (r != null && !ok && gt0 > r) {
+            val e = gt0 - r
+            val port = Offset(size.width / 2f, size.height - h * 0.45f)
+            if (e < 120f) drawRect(shades[0].copy(alpha = 0.7f * (1f - e / 120f)), Offset(0f, size.height - 4 * cell), Size(size.width, 4 * cell))
+            val f = (e / 420f).coerceIn(0f, 1f)
+            if (f < 1f) for (k in 0 until 12) {
+                val a = Math.PI * (k + 0.5) / 12
+                val d = (1f - (1f - f) * (1f - f)) * (w * 0.6f + 22 * cell)
+                val p = Offset(snap(port.x + (d * kotlin.math.cos(a)).toFloat(), cell), snap(port.y - (d * kotlin.math.sin(a)).toFloat(), cell))
+                val z = if (k % 2 == 0) 2 * cell else cell
+                drawRect((if (k % 3 == 0) shades[3] else shades[2]).copy(alpha = 1f - f), p, Size(z, z))
+            }
+        }
     })
 }
+
+private const val BONK_SQUASH = 110f
+private const val BONK_FLY = 700f
 
 private fun snap(v: Float, cell: Float) = kotlin.math.round(v / cell) * cell
 private fun ease(x: Float) = 1f - (1f - x.coerceIn(0f, 1f)).let { it * it * it }
@@ -220,9 +240,15 @@ private class SendPath(val from: Offset, val hold: Offset, val exit: Offset, val
                         val f2 = (e / 300f).coerceIn(0f, 1f)
                         at = exit + Offset(0f, f2 * f2 * (h + 6 * cell)); kx = 0.78f - 0.4f * f2; ky = 1f + 0.2f * f2
                     } else {
-                        // Bounced: springs back up out of the cable and fades.
-                        val f2 = (e / 540f).coerceIn(0f, 1f)
-                        at = exit - Offset(0f, (1f - (1f - f2).let { it * it * it }) * height * 0.3f); kx = 1f; alpha = 1f - f2
+                        // Bonked: slams flat against the port, then is flung up and off the side of the screen,
+                        // wobbling (squash and stretch, never rotated) as it goes.
+                        if (e < BONK_SQUASH) { val q = kotlin.math.sin(Math.PI.toFloat() * e / BONK_SQUASH); kx = 1f + 0.4f * q; ky = 1f - 0.45f * q; at = exit + Offset(0f, q * 3 * cell) }
+                        else {
+                            val f2 = ((e - BONK_SQUASH) / BONK_FLY).coerceIn(0f, 1f)
+                            val dir = if (right) -1f else 1f
+                            at = exit + Offset(dir * f2 * (width * 0.5f + w * 1.5f), -height * (1.5f * f2 - 0.8f * f2 * f2))
+                            val wob = kotlin.math.sin(f2 * 26f); kx = 1f + 0.18f * wob; ky = 1f - 0.18f * wob
+                        }
                     }
                 }
                 return Place(at, kx, ky, false, alpha)

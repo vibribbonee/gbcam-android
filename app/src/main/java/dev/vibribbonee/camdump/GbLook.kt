@@ -94,12 +94,13 @@ val SquareShapes = Shapes(extraSmall = Sq, small = Sq, medium = Sq, large = Sq, 
 
 /** A filter chip whose selected state shows on any palette colour: solid dark when on, outlined when off. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable fun PxChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, icon: ImageVector? = null) {
+@Composable fun PxChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, icon: ImageVector? = null,
+                       modifier: Modifier = Modifier) {
     val lead: (@Composable () -> Unit)? = icon?.let { { SmallIcon(it) } }
-    if (!LocalGbLook.current) { androidx.compose.material3.FilterChip(selected, onClick, label, leadingIcon = lead); return }
+    if (!LocalGbLook.current) { androidx.compose.material3.FilterChip(selected, onClick, label, modifier, leadingIcon = lead); return }
     val c = MaterialTheme.colorScheme
     androidx.compose.material3.FilterChip(
-        selected, onClick, label, leadingIcon = lead,
+        selected, onClick, label, modifier, leadingIcon = lead,
         colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
             selectedContainerColor = c.primary, selectedLabelColor = c.onPrimary, labelColor = c.primary,
             iconColor = c.primary, selectedLeadingIconColor = c.onPrimary,

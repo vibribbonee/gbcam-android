@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -106,25 +108,32 @@ fun TrackerScreen(vm: CamViewModel, onMenu: () -> Unit) {
             actions = { if (vm.menuRight) NavButton(vm, onMenu) },
             colors = gbBarColors(vm.gbTheme),
         )
+    }, bottomBar = {
+        // Pinned at the bottom, so they're always in the same place whatever the channel.
+        androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp, 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (vm.songPlaying) Button(shape = btnShape(), onClick = { vm.stopSong() }) { GbIcon(Icons.Default.Stop); Text("Stop") }
+            else Button(shape = btnShape(), enabled = !song.empty, onClick = { vm.playSong() }) { GbIcon(Icons.Default.PlayArrow); Text("Play") }
+            OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = !song.empty,
+                onClick = { scope.launch { vm.songUri()?.let { shareUris(context, arrayListOf(it), "audio/wav") } } }) { GbIcon(Icons.Default.Share); Text("Share") }
+            OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = !song.empty, onClick = { vm.clearSong() }) { GbIcon(Icons.Default.Delete); Text("Clear") }
+        }
     }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 listOf("Pulse 1", "Pulse 2", "Noise").forEachIndexed { i, name -> PxChip(channel == i, { vm.sfx(Sfx.CLICK); channel = i }, { Text(name) }) }
             }
-            if (channel != Song.NOISE) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PxChip(!high, { vm.sfx(Sfx.CLICK); high = false }, { Text("Low") })
-                PxChip(high, { vm.sfx(Sfx.CLICK); high = true }, { Text("High") })
+            // Always takes its space (hidden for Noise, which has no octave), so the grid never moves.
+            val octave = channel != Song.NOISE
+            androidx.compose.foundation.layout.Row(Modifier.alpha(if (octave) 1f else 0f), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("Octave", style = MaterialTheme.typography.bodyLarge)
+                PxChip(!high, { if (octave) { vm.sfx(Sfx.CLICK); high = false } }, { Text("Low") })
+                PxChip(high, { if (octave) { vm.sfx(Sfx.CLICK); high = true } }, { Text("High") })
             }
             Grid(song, channel, if (channel == Song.NOISE) 0 else if (high) 12 else 0, playStep) { step, n -> vm.placeNote(channel, step, n) }
             Text("Tempo ${song.bpm}", style = MaterialTheme.typography.titleSmall)
             Level(((song.bpm - Song.MIN_BPM) / 12 + 1).coerceIn(1, 16)) { vm.setTempo(Song.MIN_BPM + (it - 1) * 12) }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (vm.songPlaying) Button(shape = btnShape(), onClick = { vm.stopSong() }) { GbIcon(Icons.Default.Stop); Text("Stop") }
-                else Button(shape = btnShape(), enabled = !song.empty, onClick = { vm.playSong() }) { GbIcon(Icons.Default.PlayArrow); Text("Play") }
-                OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = !song.empty,
-                    onClick = { scope.launch { vm.songUri()?.let { shareUris(context, arrayListOf(it), "audio/wav") } } }) { GbIcon(Icons.Default.Share); Text("Share") }
-                OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = !song.empty, onClick = { vm.clearSong() }) { GbIcon(Icons.Default.Delete); Text("Clear") }
-            }
         }
     }
 }

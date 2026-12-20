@@ -68,6 +68,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -150,14 +151,19 @@ fun CamScreen(vm: CamViewModel) {
     }
     val pickFrame = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(vm::setCustomFrame) }
 
+    // Messages wait until a send has played (the envelope's gone), so they don't land before it does.
     LaunchedEffect(vm.undoOffer) {
         val offer = vm.undoOffer ?: return@LaunchedEffect
+        androidx.compose.runtime.snapshotFlow { vm.sending == null && vm.exploding.isEmpty() }.first { it }
         val r = snackbar.showSnackbar(offer, actionLabel = "Undo", withDismissAction = true, duration = SnackbarDuration.Long)
         vm.undoOffer = null
         if (r == SnackbarResult.ActionPerformed) vm.undoDelete()
     }
     LaunchedEffect(vm.message) {
-        vm.message?.let { snackbar.showSnackbar(it, withDismissAction = true); vm.message = null }
+        vm.message?.let {
+            androidx.compose.runtime.snapshotFlow { vm.sending == null && vm.exploding.isEmpty() }.first { idle -> idle }
+            snackbar.showSnackbar(it, withDismissAction = true); vm.message = null
+        }
     }
 
     val navActions = listOf(
@@ -166,7 +172,7 @@ fun CamScreen(vm: CamViewModel) {
         NavAction("Print all photos…", Icons.Default.Print, enabled = vm.save != null) { printing = vm.bulkPhotos() },
         NavAction("Keep all in the library", Icons.Default.LibraryAdd, enabled = vm.save != null && !vm.partial) { vm.addToLibrary(vm.bulkPhotos()) },
         // Read, keep everything in the library, free the camera: back to shooting in seconds.
-        NavAction("QuickDump", Icons.Default.Speed, enabled = vm.readerPresent && vm.busy == null) { askNotify { vm.quickDump() } },
+        NavAction("Move all to the library", Icons.Default.MoveToInbox, enabled = vm.readerPresent && vm.busy == null) { askNotify { vm.quickDump() } },
     )
     NavShell(vm, navOpen, { navOpen = it }, page, ::go, navActions) {
     Box(Modifier.fillMaxSize()) {
@@ -218,7 +224,7 @@ fun CamScreen(vm: CamViewModel) {
             update.newer?.takeIf { !updateLater }?.let { r ->
                 item(span = { GridItemSpan(maxLineSpan) }) { UpdateCard(r, update.progress, onUpdate = updater::install, onLater = { updateLater = true }) }
             }
-            item(span = { GridItemSpan(maxLineSpan) }) { ReaderCard(vm) }
+            item(span = { GridItemSpan(maxLineSpan) }) { ReaderCard(vm, onOpenBackup = { openSav.launch(arrayOf("*/*")) }, onLibrary = { go(Page.LIBRARY) }) }
 
             val live = vm.live
             if (live != null) {
@@ -373,7 +379,7 @@ fun CamScreen(vm: CamViewModel) {
                         ConfirmAction.EraseAll -> vm.eraseEverything(eraseBackup)
                         is ConfirmAction.Forget -> { picked = emptySet(); vm.forgetPhotos(action.photos) }
                         is ConfirmAction.Restore -> vm.restoreSave(action.uri)
-                        is ConfirmAction.PutOnCamera -> vm.putOnCamera(action.photos)
+                        is ConfirmAction.PutOnCamera -> { viewing = null; vm.putOnCamera(action.photos) }
                     }
                 }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text(action.button) }
             },
@@ -424,7 +430,7 @@ internal sealed class ConfirmAction(val title: String, val text: String, val but
 private val CART = listOf("#######.", "#.....##", "#.oooo.#", "#.oooo.#", "#.oooo.#", "#......#", "#......#", "########")
 
 @Composable
-private fun ReaderCard(vm: CamViewModel) {
+private fun ReaderCard(vm: CamViewModel, onOpenBackup: () -> Unit, onLibrary: () -> Unit) {
     val present = vm.readerPresent
     val gb = LocalGbLook.current
     val density = androidx.compose.ui.platform.LocalDensity.current
@@ -447,8 +453,8 @@ private fun ReaderCard(vm: CamViewModel) {
         if (!moves) return@LaunchedEffect
         if (present) launch { holdBar = true; kotlinx.coroutines.delay(550); holdBar = false }
         if (present) {
-            // With Light the chime plays with the light instead.
-            if (!(vm.gbMode && vm.plugLook == PlugLook.LIGHT)) vm.sfx(Sfx.DETECTED)
+            // With an effect over the screen, its own sound plays instead.
+            if (!(vm.gbMode && vm.plugLook.overlay)) vm.sfx(Sfx.DETECTED)
             bump.snapTo(-kick); bump.animateTo(0f, springy)
         }
         else { bump.snapTo(kick); bump.animateTo(0f, springy) }
@@ -483,7 +489,7 @@ private fun ReaderCard(vm: CamViewModel) {
                     when {
                         present && vm.cartIn == false -> "Put the camera cartridge in"
                         present -> vm.readerLabel ?: "GBxCart RW connected"
-                        else -> "Plug in your cart reader"
+                        else -> "Plug in a GBxCart RW with the cartridge"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -495,9 +501,19 @@ private fun ReaderCard(vm: CamViewModel) {
                 if (busy != null) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(busy, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     PxProgress(vm.progress)
+                } else if (!present) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    // Nothing to read yet: what else there is to do.
+                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onOpenBackup, modifier = Modifier.weight(1.65f).height(52.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        GbIcon(Icons.Default.FolderOpen); Text("Open a backup…", maxLines = 1)
+                    }
+                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onLibrary, modifier = Modifier.weight(1f).height(52.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp)) {
+                        GbIcon(Icons.Default.PhotoLibrary); Text("Library", maxLines = 1)
+                    }
                 } else Button(shape = btnShape(), onClick = { vm.readCamera() }, modifier = Modifier.fillMaxWidth().height(52.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = lit, contentColor = litText)) {
-                    GbIcon(Icons.Default.PhotoCamera); Text("Read cartridge")
+                    GbIcon(Icons.Default.Download); Text("Read cartridge")
                 }
             }
         }
@@ -520,6 +536,8 @@ private fun ReaderCard(vm: CamViewModel) {
 
 @Composable
 private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = false, stamp: Boolean = false, stayInPlace: Boolean = false,
+                  /** Also on the other side: kept in the library (a cartridge photo), or on the cartridge (a library photo). */
+                  elsewhere: Boolean = false,
                   shove: Offset = Offset.Zero, onPlaced: (Offset) -> Unit = {}, explodeDelay: Long = 0, reviving: Boolean = false, picked: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     val bmp = remember(p, palette) { evenPixels(PhotoRenderer.render(p, palette)).asImageBitmap() }
     val gb = LocalGbLook.current
@@ -635,6 +653,13 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
         )
         if (p.deleted && !gb) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).background(Color(0x99000000), pxShape(10.dp)).padding(3.dp)) {
             Icon(Icons.Default.Delete, "Deleted", Modifier.size(14.dp), tint = Color.White)
+        } else if (elsewhere && !p.deleted) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).background(Color(0x99000000)).padding(3.dp)) {
+            // A cartridge photo already in the library shows the library's icon; a library photo on the cartridge, the cartridge's.
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
+                if (gb) GbIcon(if (p.inLibrary) Icons.Default.SdCard else Icons.Default.PhotoLibrary, gap = false)
+                else Icon(if (p.inLibrary) Icons.Default.SdCard else Icons.Default.PhotoLibrary,
+                    if (p.inLibrary) "On the cartridge" else "In the library", Modifier.size(14.dp), tint = Color.White)
+            }
         }
         // In the library's bin: the hours it has left, where cartridge photos show their number.
         val label = if (!p.inLibrary) "%02d".format(p.index + 1) else p.binnedAt?.let { Library.hoursLeft(it) }?.let { "${it}h" }
@@ -910,7 +935,7 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                             vm.library.count { it.binnedAt != null }.let { b -> if (b > 0) " · $b in the bin" else "" },
                         onSaveAll = if (ready) ({ vm.askSaveAll(photos) }) else null,
                         onShareAll = if (ready) ({ sharePhotos(context, scope, vm, photos); Unit }) else null,
-                        hint = if (photos.isEmpty()) "Nothing here yet." else null,
+                        showAll = photos.isNotEmpty(), hint = if (photos.isEmpty()) "" else null,
                         showDeleted = if (vm.libraryHasBin) vm.showDeleted else null, onShowDeleted = { vm.toggleShowDeleted() },
                         more = {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -923,6 +948,11 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                             }
                         })
                     if (fromPrinter) PrinterAdapterDialog(vm) { vm.stopPrinter(); fromPrinter = false }
+                }
+            }
+            if (photos.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+                Box(Modifier.fillMaxWidth().padding(vertical = 64.dp), contentAlignment = Alignment.Center) {
+                    Text("Nothing here yet.", style = MaterialTheme.typography.bodyLarge)
                 }
             }
             items(photos, key = { it.fileStem }) { p ->
@@ -1000,7 +1030,8 @@ private fun GridThumb(vm: CamViewModel, p: CameraSave.Photo, picked: Boolean, sh
     // Sent away (QuickDump): the photo itself is the one flying off, so its spot is empty meanwhile.
     val away = vm.sending?.let { it.move && p.index in it.indices } == true
     Box(Modifier.graphicsLayer { alpha = if (away) 0f else if (!playful) fadeAlpha.value else 1f }) {
-    Thumb(p, vm.palette, exploding = playful && boomAt >= 0, stamp = vm.stamping, stayInPlace = vm.showDeleted, shove = if (playful) shove else Offset.Zero,
+    val elsewhere = if (p.inLibrary) p.pixels.contentHashCode() in vm.cartHashes else p.pixels.contentHashCode() in vm.libraryHashes
+    Thumb(p, vm.palette, exploding = playful && boomAt >= 0, stamp = vm.stamping, stayInPlace = vm.showDeleted, elsewhere = elsewhere, shove = if (playful) shove else Offset.Zero,
         onPlaced = onPlaced, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = playful && p.index in vm.reviving,
         picked = picked, onLongClick = onLongClick, onClick = onClick)
     }
@@ -1894,23 +1925,27 @@ private fun CombineDialog(vm: CamViewModel, job: Combine, onDismiss: () -> Unit)
                     else Text("Pick red, green and blue.", color = Color.White, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(16.dp))
                 }
                 photos.forEachIndexed { i, p ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.width(56.dp).aspectRatio(p.width.toFloat() / p.height).noGrid()) {
-                            Image(evenPixels(PhotoRenderer.render(p, vm.palette)).asImageBitmap(), p.title, Modifier.fillMaxSize(), filterQuality = FilterQuality.Low)
-                        }
-                        Column(Modifier.padding(start = 8.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                order.filter { it != ColorCombine.Channel.LIGHT || photos.size > 3 }.forEach { ch ->
-                                    // Picking a channel that another photo has swaps the two.
-                                    PxChip(picks[i] == ch, {
-                                        vm.sfx(Sfx.CLICK)
-                                        val j = picks.indexOf(ch)
-                                        picks = picks.toMutableList().also { l -> if (j >= 0) l[j] = l[i]; l[i] = ch }
-                                    }, { Text(ch.label) })
-                                }
+                    // The photo and its strength, then its channel: one row of equal buttons under them.
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.width(56.dp).aspectRatio(p.width.toFloat() / p.height).noGrid()) {
+                                Image(evenPixels(PhotoRenderer.render(p, vm.palette)).asImageBitmap(), p.title, Modifier.fillMaxSize(), filterQuality = FilterQuality.Low)
                             }
                             val ch = picks[i].ordinal
-                            Level(levels[ch]) { v -> levels = levels.toMutableList().also { it[ch] = v } }
+                            Box(Modifier.padding(start = 8.dp).weight(1f)) { Level(levels[ch]) { v -> levels = levels.toMutableList().also { it[ch] = v } } }
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            order.filter { it != ColorCombine.Channel.LIGHT || photos.size > 3 }.forEach { ch ->
+                                // Picking a channel that another photo has swaps the two.
+                                PxChip(picks[i] == ch, {
+                                    vm.sfx(Sfx.CLICK)
+                                    val j = picks.indexOf(ch)
+                                    picks = picks.toMutableList().also { l -> if (j >= 0) l[j] = l[i]; l[i] = ch }
+                                }, {
+                                    Text(if (ch == ColorCombine.Channel.LIGHT) "Light" else ch.label, maxLines = 1,
+                                        modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                                }, modifier = Modifier.weight(1f))
+                            }
                         }
                     }
                 }

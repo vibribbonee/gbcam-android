@@ -56,7 +56,7 @@ fun <K> Set<K>.toggled(k: K): Set<K> = if (k in this) this - k else this + k
  */
 @Composable
 fun PhotosHeader(
-    title: String?, line: String, onSaveAll: (() -> Unit)?, onShareAll: (() -> Unit)?, hint: String? = null,
+    title: String?, line: String, onSaveAll: (() -> Unit)?, onShareAll: (() -> Unit)?, hint: String? = null, showAll: Boolean = true,
     showDeleted: Boolean? = null, onShowDeleted: (() -> Unit)? = null, more: (@Composable () -> Unit)? = null,
 ) {
     Column {
@@ -68,7 +68,7 @@ fun PhotosHeader(
             Text("Show deleted photos", Modifier.clickable(enabled = onShowDeleted != null) { onShowDeleted?.invoke() },
                 color = if (onShowDeleted != null) Color.Unspecified else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (showAll) Row(verticalAlignment = Alignment.CenterVertically) {
             FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = { onSaveAll?.invoke() }, enabled = onSaveAll != null) {
                 GbIcon(Icons.Default.Collections); Text("Save all")
             }
@@ -78,7 +78,7 @@ fun PhotosHeader(
             }
         }
         more?.invoke()
-        Text(hint ?: "Hold a photo to select.", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (hint != "") Text(hint ?: "Hold a photo to select.", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

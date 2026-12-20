@@ -187,8 +187,8 @@ internal fun SettingsScreen(
                         SettingRow("Haptics", icon = Icons.Default.Vibration, subtitle = null) { PxSwitch(vm.haptics, { vm.toggleHaptics() }) }
                         Text("Plugging in", style = MaterialTheme.typography.bodyLarge)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            PlugLook.entries.filter { vm.gbMode || it != PlugLook.LIGHT }.forEach { l ->
-                                PxChip(vm.plugLook == l || (!vm.gbMode && l == PlugLook.BUMP && vm.plugLook == PlugLook.LIGHT), { vm.pickPlugLook(l) }, { Text(l.label) })
+                            PlugLook.shown.filter { vm.gbMode || !it.overlay }.forEach { l ->
+                                PxChip(vm.plugLook == l || (!vm.gbMode && l == PlugLook.BUMP && vm.plugLook.overlay), { vm.pickPlugLook(l) }, { Text(l.label) })
                             }
                         }
                         if (vm.gbMode) Text("Sending photos", style = MaterialTheme.typography.bodyLarge)
@@ -234,7 +234,7 @@ internal fun SettingsScreen(
                     }
                     SettingsPage.CARTRIDGE -> {
                         SettingRow("Read when plugged in", icon = Icons.Default.Usb, subtitle = null) { PxSwitch(vm.autoRead, { vm.toggleAutoRead() }) }
-                        if (vm.autoRead) SettingRow("QuickDump when plugged in", icon = Icons.Default.FlashOn,
+                        if (vm.autoRead) SettingRow("Move all when plugged in", icon = Icons.Default.MoveToInbox,
                             subtitle = "Everything to the library, cartridge freed") {
                             PxSwitch(vm.autoDump, { askNotify { vm.toggleAutoDump() } })
                         }

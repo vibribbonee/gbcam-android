@@ -16,84 +16,102 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 
-/** What plugging the reader in looks like: light shining in from the port, just a bump, or nothing. */
-enum class PlugLook(val label: String) { LIGHT("Light"), BUMP("Bump"), OFF("Off") }
+/**
+ * What plugging the reader in looks like. Stored by ordinal, so new ones go at the end; [shown] is the order in
+ * Settings. Sparkles took the place of the old light beam.
+ */
+enum class PlugLook(val label: String) {
+    SPARKLES("Sparkles"), BUMP("Bump"), OFF("Off"), RING("Ring"), BLINK("Blink");
+    /** Drawn over the screen (GB mode only); Bump and Off only move the card (or not). */
+    val overlay get() = this == SPARKLES || this == RING || this == BLINK
+    companion object { val shown = listOf(SPARKLES, RING, BLINK, BUMP, OFF) }
+}
 
-private const val LIGHT_MS = 1300f
+private const val SPARKLE_MS = 1300f
+private const val RING_MS = 800f
+private const val BLINK_MS = 520f
 
 /**
- * Plug-in effect Light (GB mode): for a moment light shines in from the bottom edge, where the cable goes in, as if
- * a gate opened. A beam widening upward, brightest at the port, with rays flickering and sparkles rising, in whole
- * grid cells in the palette's colours; a chime and a swell.
+ * The plug-in effect over the screen (GB mode), from the bottom edge where the cable goes in, in whole grid cells in
+ * the palette's colours. Sparkles: little stars rising from the port and twinkling. Ring: rings of blocks bursting out
+ * of the port. Blink: the screen powers on, a bright line opening to the whole screen and fading.
  */
 @Composable
 fun PlugLight(vm: CamViewModel) {
     val n = vm.plugCount
     var seen by remember { mutableIntStateOf(n) }
     var t by remember { mutableFloatStateOf(-1f) }
+    var look by remember { androidx.compose.runtime.mutableStateOf(PlugLook.SPARKLES) }
     LaunchedEffect(n) {
         if (n == seen) return@LaunchedEffect
         seen = n
-        if (!vm.gbMode || vm.plugLook != PlugLook.LIGHT) return@LaunchedEffect
-        vm.plugChime()
+        if (!vm.gbMode || !vm.plugLook.overlay) return@LaunchedEffect
+        look = vm.plugLook
+        vm.plugChime(look)
+        val dur = when (look) { PlugLook.RING -> RING_MS; PlugLook.BLINK -> BLINK_MS; else -> SPARKLE_MS }
         val start = withFrameNanos { it }
         while (true) {
             val now = withFrameNanos { it }
             t = (now - start) / 1_000_000f
-            if (t > LIGHT_MS) break
+            if (t > dur) break
         }
         t = -1f
     }
     if (t < 0f) return
     val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
     val pal = vm.palette
-    val glow = remember(pal) { Color(pal.argb(1)) }
-    val core = remember(pal) { Color(pal.argb(0)) }
-    val spark = remember(pal) { Color(pal.argb(2)) }
+    val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
     val rnd = remember(n) { java.util.Random(n * 31L + 7) }
-    val sparks = remember(n) { List(16) { floatArrayOf(rnd.nextFloat() * 2f - 1f, 0.4f + rnd.nextFloat() * 0.6f, rnd.nextFloat() * 400f) } }
+    val sparks = remember(n) { List(22) { floatArrayOf(rnd.nextFloat() * 2f - 1f, 0.45f + rnd.nextFloat() * 0.55f, rnd.nextFloat() * 450f, rnd.nextFloat()) } }
     Box(Modifier.fillMaxSize().drawBehind {
         fun snap(v: Float) = kotlin.math.round(v / cell) * cell
-        val open = (t / 220f).coerceIn(0f, 1f).let { 1f - (1f - it) * (1f - it) }
-        val fade = if (t < 750f) 1f else (1f - (t - 750f) / (LIGHT_MS - 750f)).coerceIn(0f, 1f)
         val cx = size.width / 2f
         val bottom = size.height
-        val beamH = size.height * 0.75f
-        val portW = 8 * cell * open
-        val topW = size.width * 0.32f * open
-        val rows = (beamH / cell).toInt()
-        for (r in 0 until rows) {
-            val up = r / rows.toFloat()
-            val hw = snap(portW + (topW - portW) * up)
-            if (hw <= 0f) continue
-            val y = bottom - (r + 1) * cell
-            val a = (1f - up).let { it * it } * fade
-            drawRect(glow.copy(alpha = 0.8f * a), Offset(cx - hw, y), Size(2 * hw, cell))
-            // Rays: brighter columns that flicker.
-            val inner = snap(hw * 0.45f)
-            if (inner > 0f) drawRect(core.copy(alpha = 0.5f * a), Offset(cx - inner, y), Size(2 * inner, cell))
-            for (k in -3..3) {
-                if ((k + (t / 90f).toInt()) % 2 == 0) continue
-                val rx = snap(cx + k * hw / 3.5f)
-                drawRect(spark.copy(alpha = 0.3f * a), Offset(rx, y), Size(cell, cell))
+        when (look) {
+            PlugLook.RING -> for (r in 0 until 3) {
+                // Rings of blocks out of the port, one after another, thinning out as they go.
+                val f = ((t - r * 140f) / (RING_MS - 280f)).coerceIn(0f, 1f)
+                if (f <= 0f || f >= 1f) continue
+                val radius = (1f - (1f - f) * (1f - f)) * size.width * 0.75f
+                val c = (if (r == 1) shades[1] else shades[2]).copy(alpha = 1f - f)
+                val steps = (radius * Math.PI / (cell * 2.5f)).toInt().coerceAtLeast(6)
+                for (k in 0..steps) {
+                    val a = Math.PI * k / steps
+                    val x = snap(cx + (radius * kotlin.math.cos(a)).toFloat())
+                    val y = snap(bottom - (radius * kotlin.math.sin(a)).toFloat())
+                    drawRect(c, Offset(x, y), Size(cell * 2, cell * 2))
+                }
             }
-        }
-        // The port itself, glowing.
-        drawRect(core.copy(alpha = fade), Offset(snap(cx - portW), bottom - 2 * cell), Size(snap(2 * portW), 2 * cell))
-        // Sparkles rising through the beam, twinkling.
-        sparks.forEach { (sx, speed, delay) ->
-            val lt = t - delay
-            if (lt < 0f) return@forEach
-            val up = (lt / LIGHT_MS) * speed
-            if (up > 1f) return@forEach
-            val y = snap(bottom - up * beamH)
-            val hw = portW + (topW - portW) * up
-            val x = snap(cx + sx * hw * 0.8f)
-            if (((lt / 110f).toInt() % 3) == 0) return@forEach
-            val c = spark.copy(alpha = fade * (1f - up))
-            drawRect(c, Offset(x, y), Size(cell, cell))
-            drawRect(c, Offset(x - cell, y), Size(cell, cell)); drawRect(c, Offset(x + cell, y), Size(cell, cell))
-            drawRect(c, Offset(x, y - cell), Size(cell, cell)); drawRect(c, Offset(x, y + cell), Size(cell, cell))
+            PlugLook.BLINK -> {
+                // Power-on: a line across the middle opens to the whole screen, then fades.
+                val open = (t / 140f).coerceIn(0f, 1f)
+                val fade = if (t < 140f) 0.85f else (0.85f * (1f - (t - 140f) / (BLINK_MS - 140f))).coerceAtLeast(0f)
+                val h = snap(maxOf(cell, size.height * open * open))
+                drawRect(shades[0].copy(alpha = fade), Offset(0f, snap(size.height / 2f - h / 2f)), Size(size.width, h))
+                if (t < 140f) drawRect(shades[1].copy(alpha = 0.9f), Offset(0f, snap(size.height / 2f - cell)), Size(size.width, cell * 2))
+            }
+            else -> {
+                val beamH = size.height * 0.8f
+                // The port glowing, briefly.
+                val glow = (1f - t / 500f).coerceIn(0f, 1f)
+                if (glow > 0f) drawRect(shades[1].copy(alpha = glow), Offset(snap(cx - 8 * cell), bottom - 2 * cell), Size(16 * cell, 2 * cell))
+                // Little stars rising from the port, spreading and twinkling.
+                sparks.forEach { (sx, speed, delay, kind) ->
+                    val lt = t - delay
+                    if (lt < 0f) return@forEach
+                    val up = (lt / SPARKLE_MS) * speed * 1.4f
+                    if (up > 1f) return@forEach
+                    val y = snap(bottom - up * beamH)
+                    val x = snap(cx + sx * (8 * cell + size.width * 0.35f * up))
+                    if (((lt / 110f).toInt() + (kind * 3).toInt()) % 3 == 0) return@forEach
+                    val c = (if (kind > 0.5f) shades[2] else shades[1]).copy(alpha = 1f - up * up)
+                    drawRect(c, Offset(x, y), Size(cell, cell))
+                    if (kind > 0.3f) {
+                        drawRect(c, Offset(x - cell, y), Size(cell, cell)); drawRect(c, Offset(x + cell, y), Size(cell, cell))
+                        drawRect(c, Offset(x, y - cell), Size(cell, cell)); drawRect(c, Offset(x, y + cell), Size(cell, cell))
+                    }
+                }
+            }
         }
     })
 }

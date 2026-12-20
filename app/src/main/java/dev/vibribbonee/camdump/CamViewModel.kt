@@ -164,11 +164,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var cartIn by mutableStateOf<Boolean?>(null); private set
     /** Counts the reader being plugged in, for the plug-in effect. */
     var plugCount by mutableIntStateOf(0); private set
-    var plugLook by mutableStateOf(PlugLook.entries.getOrNull(prefs.getInt("plugLook", 0)) ?: PlugLook.LIGHT); private set
+    var plugLook by mutableStateOf(PlugLook.entries.getOrNull(prefs.getInt("plugLook", 0)) ?: PlugLook.SPARKLES); private set
     fun pickPlugLook(l: PlugLook) {
         plugLook = l; prefs.edit().putInt("plugLook", l.ordinal).apply()
-        // Picking Light plays it, as a preview.
-        if (l == PlugLook.LIGHT && gbMode) plugCount++
+        // Picking one plays it, as a preview.
+        if (l.overlay && gbMode) plugCount++
     }
 
     /** A quick look whether a camera cartridge is in the reader (only its header), so it can slot in on screen. */
@@ -309,8 +309,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun sendTick(level: Float) { if (sounds) fx.charge(level); if (haptics) buzz.charge(level) }
     fun sendSwell(ms: Long) { if (haptics) buzz.swell(ms) }
     fun sendLaunch() { if (sounds) fx.play(Sfx.SWISH); if (haptics) buzz.hit() }
-    /** Plug-in effect Light: a chime and a swell as the light shines in. */
-    fun plugChime() { if (sounds) fx.play(Sfx.HEAVENLY); if (haptics) buzz.swell(700) }
+    /** The plug-in effect's sound and buzz. */
+    fun plugChime(l: PlugLook) { when (l) {
+        PlugLook.RING -> { if (sounds) fx.play(Sfx.DETECTED); if (haptics) buzz.hit() }
+        PlugLook.BLINK -> { if (sounds) fx.play(Sfx.POP); if (haptics) buzz.swell(300) }
+        else -> { if (sounds) fx.play(Sfx.HEAVENLY); if (haptics) buzz.swell(700) }
+    } }
+    /** Bonked off the port: a slam and a hard double buzz. */
+    fun sendBonk() { if (sounds) { fx.play(Sfx.STAMP); fx.play(Sfx.ERROR) }; if (haptics) { buzz.hit(); viewModelScope.launch { kotlinx.coroutines.delay(90); buzz.hit() } } }
     fun sendHit() { if (sounds) fx.play(Sfx.LAND); if (haptics) buzz.hit() }
 
     /** The Advance intro's ladder, climbing for [ms] while the letters fly in. */
@@ -579,6 +585,16 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         // Copies fly off to the cartridge while they're written.
         // Copies fly off to the cartridge and push into the cable for as long as the write takes.
         val written = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        // No room left (as of the last read): it flies to the port anyway and gets bonked off, then says so.
+        val room = freeSlots(shown).size
+        if (room < pics.size && gbMode && sendLook != SendLook.OFF) {
+            written.complete(false)
+            viewModelScope.launch {
+                playSend(libraryPhotos.filter { lp -> pics.any { it.index == lp.index } }, move = false, toCart = true, result = written)
+                message = if (room == 0) "The cartridge is full: delete a photo first." else "Room for $room more on the cartridge."
+            }
+            return
+        }
         val started = runOp(if (pics.size == 1) "Putting it on the cartridge…" else "Putting ${pics.size} photos on the cartridge…",
             onDone = { written.complete(it) }) { cam ->
             cam.checkCamera()
@@ -760,6 +776,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         library.mapIndexed { i, it -> it.photo(i) }.filter { !it.deleted || showDeleted }
     }
     val libraryHasBin get() = library.any { it.binnedAt != null }
+    /** Pictures in the library (not the bin) and on the cartridge (album), for the tiles' "also there" marks. */
+    val libraryHashes: Set<Int> by androidx.compose.runtime.derivedStateOf { library.filter { it.binnedAt == null }.map { it.pixels.contentHashCode() }.toSet() }
+    val cartHashes: Set<Int> by androidx.compose.runtime.derivedStateOf { save?.photos?.filter { !it.deleted && !it.empty }?.map { it.pixels.contentHashCode() }?.toSet() ?: emptySet() }
     fun inLibrary(p: CameraSave.Photo) = (p.inLibrary && !p.deleted) || library.any { it.binnedAt == null && it.samePicture(p) }
 
     /** Keeps copies of [photos] on the phone (ones already there are skipped). */
@@ -944,7 +963,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun quickDump() = readCamera(dump = true)
 
-    fun readCamera(auto: Boolean = false, dump: Boolean = false) = runOp(if (dump) "QuickDump: reading photos…" else "Reading photos…", quiet = auto) { cam ->
+    fun readCamera(auto: Boolean = false, dump: Boolean = false) = runOp(if (dump) "Moving all: reading photos…" else "Reading photos…", quiet = auto) { cam ->
         quietLoad = auto
         readSeed = System.nanoTime()
         cam.checkCamera()
@@ -992,7 +1011,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (!dump) { message = "Read ${s.activeCount} photo${if (s.activeCount == 1) "" else "s"} from the cartridge."; return@runOp }
         val keep = s.photos.filter { !it.deleted && !it.empty && it.slot >= 0 }
         if (keep.isEmpty()) { message = "No photos on the cartridge."; return@runOp }
-        withContext(Dispatchers.Main) { busy = "QuickDump: keeping ${keep.size} photos…" }
+        withContext(Dispatchers.Main) { busy = "Moving all: keeping ${keep.size} photos…" }
         val fresh = keep.filter { !inLibrary(it) }.distinctBy { it.pixels.contentHashCode() }
         library = withContext(Dispatchers.IO) { fresh.forEach { Library.add(ctx, it) }; Library.load(ctx) }
         // Only free the album once every photo is safely in the library.
@@ -1006,7 +1025,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         else explodeThen(keep.map { it.index }.toSet(), s.withAlbum(album), soft = true)
         undoAlbum = s.albumState; undoSlots = keep.map { it.slot }.toSet()
         sfx(Sfx.SAVED)
-        undoOffer = "QuickDump: ${keep.size} in the library, cartridge free."
+        undoOffer = "${keep.size} moved to the library, cartridge free."
     }
 
     /** Backs the save up first, then frees all 30 album slots (photos are gone from the camera's view). */
