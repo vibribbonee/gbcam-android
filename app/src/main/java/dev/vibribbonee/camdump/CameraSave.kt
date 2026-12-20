@@ -26,7 +26,19 @@ class CameraSave(val data: ByteArray) {
         val color: ColorCombine.Layers? = null,
         /** A library photo in the bin: when it went in. */
         val binnedAt: Long? = null,
+        /** A library animation or merge: what it's made of (an animation's frames, a merge's photos), and for an
+         *  animation the time per frame (0 = a merge, shown still). */
+        val parts: List<Part>? = null,
+        val frameMs: Int = 0,
     ) {
+        /** An animation's frames (same size; [pixels] is the first). */
+        val frames: List<ByteArray>? get() = parts?.takeIf { frameMs > 0 }?.map { it.pixels }
+        /** Made from other photos by Merge… (double exposure, HDR, panorama). */
+        val merged: Boolean get() = parts != null && frameMs == 0
+        /** Frame [i] of an animation as a still photo. */
+        fun frame(i: Int) = Photo(index, slot, width, height, frames?.getOrNull(i) ?: pixels, deleted, empty, label, stem, null, binnedAt)
+        /** Every frame as a still (one for a still photo). */
+        val stills: List<Photo> get() = frames?.indices?.map(::frame) ?: listOf(this)
         val title: String get() = label ?: when (index) {
             GAME_FACE -> "Game Face"
             LAST_SEEN -> "Last Seen Image"
@@ -40,6 +52,9 @@ class CameraSave(val data: ByteArray) {
         /** Whether this photo lives in the library rather than on the camera. */
         val inLibrary: Boolean get() = index >= LIBRARY_BASE
     }
+
+    /** One of the photos an animation or merge is made of. */
+    class Part(val width: Int, val height: Int, val pixels: ByteArray)
 
     val photos: List<Photo>
     val gameFace: Photo
@@ -149,6 +164,8 @@ class CameraSave(val data: ByteArray) {
         const val LIBRARY_BASE = 1000
         /** Photos from an earlier read that the camera has written over since (kept while GBCam is open). */
         const val LOST_BASE = 500
+        /** The photo Settings plays effect previews on (and the two beside it for Combining colors). */
+        const val PREVIEW = 490
 
         /**
          * FlashGBX "Erase cartridge save data" for the camera's MAC-GBD mapper: all zeros, plus both copies

@@ -106,6 +106,7 @@ fun TrackerScreen(vm: CamViewModel, onMenu: () -> Unit) {
             title = { BarTitle(vm, Page.TRACKER.label) },
             navigationIcon = { if (!vm.menuRight) NavButton(vm, onMenu) },
             actions = { if (vm.menuRight) NavButton(vm, onMenu) },
+            modifier = Modifier.gridCover(),
             colors = gbBarColors(vm.gbTheme),
         )
     }, bottomBar = {

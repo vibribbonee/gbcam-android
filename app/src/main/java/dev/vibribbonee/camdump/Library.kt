@@ -16,20 +16,23 @@ import java.util.Locale
  */
 object Library {
     class Item(val id: Long, val savedAt: Long, val from: String, val width: Int, val height: Int, val pixels: ByteArray,
-               val color: ColorCombine.Layers? = null, val binnedAt: Long? = null) {
+               val color: ColorCombine.Layers? = null, val binnedAt: Long? = null,
+               /** An animation's frames or a merge's photos, and ms per frame (0 = a merge). */
+               val parts: List<CameraSave.Part>? = null, val frameMs: Int = 0) {
         /** As a photo for the viewer, numbered after the camera's own. */
         fun photo(n: Int): CameraSave.Photo {
             val day = SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(savedAt))
             // In the bin: crossed out like a deleted photo on the cartridge, until it's gone for good.
             return CameraSave.Photo(CameraSave.LIBRARY_BASE + n, -1, width, height, pixels, deleted = binnedAt != null, empty = false,
-                label = "$from · $day", stem = "GBCam-library-$id", color = color, binnedAt = binnedAt)
+                label = "$from · $day", stem = "GBCam-library-$id", color = color, binnedAt = binnedAt, parts = parts, frameMs = frameMs)
         }
         fun samePicture(p: CameraSave.Photo) = p.width == width && p.height == height && p.pixels.contentEquals(pixels)
     }
 
     private const val MAGIC = "GBCL"
-    /** 1: grey photos. 2: adds the colour layers (a count, then per layer: channel, strength, pixels). */
-    private const val VERSION = 2
+    /** 1: grey photos. 2: adds the colour layers (a count, then per layer: channel, strength, pixels).
+     *  3: adds the parts of an animation or merge (a count, then ms per frame (0 = merge), each part's size and pixels). */
+    private const val VERSION = 3
 
     fun encode(item: Item): ByteArray = ByteArrayOutputStream().also { bytes ->
         DataOutputStream(bytes).use { o ->
@@ -41,6 +44,9 @@ object Library {
             val layers = c?.layers?.withIndex()?.filter { it.value != null }.orEmpty()
             o.writeByte(layers.size)
             for ((ch, px) in layers) { o.writeByte(ch); o.writeFloat(c!!.gains[ch]); o.write(pack(px!!)) }
+            val f = item.parts.orEmpty()
+            o.writeShort(f.size)
+            if (f.isNotEmpty()) { o.writeShort(item.frameMs); f.forEach { o.writeShort(it.width); o.writeShort(it.height); o.write(pack(it.pixels)) } }
         }
     }.toByteArray()
 
@@ -64,7 +70,20 @@ object Library {
                     color = ColorCombine.Layers(w, h, layers.toList(), gains)
                 }
             }
-            Item(id, at, from, w, h, px, color)
+            var parts: List<CameraSave.Part>? = null; var ms = 0
+            if (version >= 3) {
+                val n = i.readUnsignedShort()
+                if (n > 0) {
+                    ms = i.readUnsignedShort()
+                    parts = List(n) {
+                        val pw = i.readUnsignedShort(); val ph = i.readUnsignedShort()
+                        if (pw !in 1..256 || ph !in 1..256) return null
+                        val packed = ByteArray((pw * ph + 3) / 4).also { i.readFully(it) }
+                        CameraSave.Part(pw, ph, ByteArray(pw * ph) { k -> ((packed[k / 4].toInt() shr ((k % 4) * 2)) and 3).toByte() })
+                    }
+                }
+            }
+            Item(id, at, from, w, h, px, color, parts = parts, frameMs = ms)
         }
     }.getOrNull()
 
@@ -77,7 +96,7 @@ object Library {
         if (old.isNotEmpty()) { old.forEach { File(dir(ctx), "${it.key}.gbcl").delete() }; writeBin(ctx, keep.associate { it.key to it.value }) }
         val left = keep.associate { it.key to it.value }
         return dir(ctx).listFiles { f -> f.name.endsWith(".gbcl") }.orEmpty().mapNotNull { decode(it.readBytes()) }
-            .map { if (it.id in left) Item(it.id, it.savedAt, it.from, it.width, it.height, it.pixels, it.color, left[it.id]) else it }
+            .map { if (it.id in left) Item(it.id, it.savedAt, it.from, it.width, it.height, it.pixels, it.color, left[it.id], it.parts, it.frameMs) else it }
             .sortedByDescending { it.savedAt }
     }
 
@@ -112,6 +131,20 @@ object Library {
     /** A colour picture: kept with its layers, [Item.pixels] its grey version. Same [id] replaces it. */
     fun addColor(ctx: Context, layers: ColorCombine.Layers, id: Long? = null, now: Long = System.currentTimeMillis(), savedAt: Long = now): Item {
         val item = Item(id ?: (now * 100 + 97), savedAt, "Color", layers.width, layers.height, layers.grey(), layers)
+        File(dir(ctx), "${item.id}.gbcl").writeBytes(encode(item))
+        return item
+    }
+
+    /** An animation: the frames in order, [ms] each. */
+    fun addAnimation(ctx: Context, frames: List<ByteArray>, w: Int, h: Int, ms: Int, now: Long = System.currentTimeMillis()): Item {
+        val item = Item(now * 100 + 95, now, "Animation", w, h, frames[0].copyOf(), parts = frames.map { CameraSave.Part(w, h, it.copyOf()) }, frameMs = ms.coerceAtLeast(1))
+        File(dir(ctx), "${item.id}.gbcl").writeBytes(encode(item))
+        return item
+    }
+
+    /** A merge (double exposure, HDR, panorama), keeping the photos it's made of so it can be split again. */
+    fun addMerged(ctx: Context, px: ByteArray, w: Int, h: Int, label: String, from: List<CameraSave.Photo>, now: Long = System.currentTimeMillis()): Item {
+        val item = Item(now * 100 + 96, now, label, w, h, px.copyOf(), parts = from.map { CameraSave.Part(it.width, it.height, it.pixels.copyOf()) })
         File(dir(ctx), "${item.id}.gbcl").writeBytes(encode(item))
         return item
     }

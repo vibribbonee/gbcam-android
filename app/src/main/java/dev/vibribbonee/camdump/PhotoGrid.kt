@@ -1,5 +1,10 @@
 package dev.vibribbonee.camdump
 
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.mandatorySystemGestures
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
@@ -44,6 +49,10 @@ import kotlinx.coroutines.launch
 
 /** Opens the share sheet with [photos] rendered the way they'd be saved. */
 fun sharePhotos(context: Context, scope: CoroutineScope, vm: CamViewModel, photos: List<CameraSave.Photo>) = scope.launch {
+    // One animation: shared as its GIF.
+    photos.singleOrNull()?.takeIf { it.frames != null }?.let { a ->
+        vm.gifUri(a.stills, a.frameMs)?.let { shareUris(context, arrayListOf(it), "image/gif") }; return@launch
+    }
     shareUris(context, vm.shareAllUris(photos) ?: return@launch)
 }
 
@@ -104,8 +113,12 @@ fun SelectionBar(
 ) {
     // Pinned at the bottom of the page while selecting, so it's there however far down you are.
     val c = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().background(c.surface).drawBehind { drawRect(c.primary, size = androidx.compose.ui.geometry.Size(size.width, 2.dp.toPx())) }
-        .navigationBarsPadding().padding(16.dp, 8.dp, 16.dp, 8.dp)) {
+    Column(Modifier.fillMaxWidth().gridCover().background(c.surface).drawBehind { drawRect(c.primary, size = androidx.compose.ui.geometry.Size(size.width, 2.dp.toPx())) }
+        // Above the system gesture area too, or a sideways swipe on the buttons switches apps instead of scrolling.
+        .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.navigationBars
+            .union(androidx.compose.foundation.layout.WindowInsets.mandatorySystemGestures)
+            .only(androidx.compose.foundation.layout.WindowInsetsSides.Bottom))
+        .padding(16.dp, 8.dp, 16.dp, 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${photos.size} selected", style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.weight(1f))
             TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); onAll() }) { Text("All") }
@@ -113,7 +126,7 @@ fun SelectionBar(
         }
         Text("Tap to add or remove.", style = MaterialTheme.typography.bodySmall)
         // One row that scrolls sideways, not several lines of buttons.
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        ScrollRow(Modifier.fillMaxWidth(), 6.dp) {
             val ready = vm.busy == null
             FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready,
                 onClick = { vm.askSaveAll(photos); onCancel() }) { GbIcon(Icons.Default.Download); Text("Save") }

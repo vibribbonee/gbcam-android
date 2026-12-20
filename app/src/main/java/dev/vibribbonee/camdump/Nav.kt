@@ -1,5 +1,7 @@
 package dev.vibribbonee.camdump
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -150,8 +152,12 @@ private fun PlainNav(right: Boolean, open: Boolean, onOpenChange: (Boolean) -> U
 private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Unit, page: Page, onGo: (Page) -> Unit,
                   actions: List<NavAction>, content: @Composable () -> Unit) {
     val slide = remember { Animatable(0f) }
-    LaunchedEffect(open) {
-        if (open) {
+    LaunchedEffect(open, vm.menuPeek) {
+        if (!open && vm.menuPeek) {
+            // A peek: a photo is flying to the Library item; open just enough to show it.
+            vm.sfx(Sfx.SWISH)
+            slide.animateTo(0.55f, spring(dampingRatio = 0.6f, stiffness = 420f))
+        } else if (open) {
             vm.sfx(Sfx.SWISH)
             var landed = false
             // Overshoots, bounces back off the menu's edge with a thunk and a knock, and settles.
@@ -184,8 +190,11 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
             Spacer(Modifier.height(44.dp))
             var row = 0
             Page.entries.forEach { p ->
-                GbMenuRow(right, slide.value, row++, cell, p.icon, p.label, null, current = p == page, enabled = true) {
-                    vm.sfx(Sfx.CLICK); onGo(p)
+                // The Library item is where photos fly to (its icon end).
+                Box(if (p == Page.LIBRARY) Modifier.onGloballyPositioned { val b = it.boundsInRoot(); vm.libraryRowAt = Offset(b.left + b.height, b.center.y) } else Modifier) {
+                    GbMenuRow(right, slide.value, row++, cell, p.icon, p.label, null, current = p == page, enabled = true) {
+                        vm.sfx(Sfx.CLICK); onGo(p)
+                    }
                 }
             }
             HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline)
@@ -201,6 +210,7 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
             // Moves in whole grid cells, so the page's pixels stay on the screen grid.
             if (cell != null && cell > 0f) x = kotlin.math.round(x / cell) * cell
             translationX = x
+            vm.pageShift = x
             shadowElevation = if (slide.value > 0.01f) 28f else 0f
         }) {
             content()

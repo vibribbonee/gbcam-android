@@ -1,5 +1,7 @@
 package dev.vibribbonee.camdump
 
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.graphics.vector.ImageVector
 
 import androidx.compose.foundation.BorderStroke
@@ -36,7 +38,7 @@ import kotlinx.coroutines.withContext
 fun PaletteStrip(vm: CamViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Palette: ${vm.palette.name}", style = MaterialTheme.typography.titleSmall)
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        ScrollRow(gap = 8.dp) {
             vm.palettes.forEachIndexed { i, pal ->
                 val sel = i == vm.paletteIndex
                 Column(
@@ -74,6 +76,8 @@ private enum class SettingsPage(val title: String, val summary: String, val icon
 @Composable
 internal fun SettingsScreen(
     vm: CamViewModel,
+    /** Where effect previews start from (the root's tile centres, as the grids fill them). */
+    centers: MutableMap<Int, androidx.compose.ui.geometry.Offset>,
     onMenu: () -> Unit,
     onEditColor: (Int) -> Unit,
     onPickFrame: () -> Unit,
@@ -99,6 +103,7 @@ internal fun SettingsScreen(
                     else if (!vm.menuRight) NavButton(vm, onMenu)
                 },
                 actions = { if (page == null && vm.menuRight) NavButton(vm, onMenu) },
+                modifier = Modifier.gridCover(),
                 colors = gbBarColors(vm.gbTheme),
             )
         },
@@ -198,25 +203,44 @@ internal fun SettingsScreen(
                             }
                         }
                         if (vm.gbMode) Text("Sending photos", style = MaterialTheme.typography.bodyLarge)
-                        if (vm.gbMode) ChipRow {
-                            SendLook.shown.forEach { l -> PxChip(vm.sendLook == l, { vm.pickSendLook(l) }, { Text(l.label) }) }
+                        // Picking an effect plays it on your photo, starting from the row you tapped.
+                        var sendAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+                        if (vm.gbMode) ChipRow(Modifier.onGloballyPositioned { sendAt = it.boundsInRoot().center }) {
+                            SendLook.shown.forEach { l -> PxChip(vm.sendLook == l, {
+                                vm.pickSendLook(l); centers[CameraSave.PREVIEW] = sendAt; vm.previewSend()
+                            }, { Text(l.label) }) }
                         }
                         if (vm.gbMode && (vm.sendLook == SendLook.FULL || vm.sendLook == SendLook.SHORT)) SettingRow("Hops into the cartridge", icon = Icons.Default.Mail, subtitle = null) {
                             PxSwitch(vm.sendHop, { vm.toggleSendHop() })
                         }
-                        if (vm.gbMode) SettingRow("Saving", icon = Icons.Default.SaveAlt, subtitle = null) { PxSwitch(vm.saveLook, { vm.toggleSaveLook() }) }
+                        if (vm.gbMode) SettingRow("Saving", icon = Icons.Default.SaveAlt, subtitle = null) {
+                            PxSwitch(vm.saveLook, { vm.toggleSaveLook(); if (vm.saveLook) vm.previewSave() })
+                        }
                         if (vm.gbMode) Text("Combining colors", style = MaterialTheme.typography.bodyLarge)
-                        if (vm.gbMode) ChipRow {
-                            CombineLook.entries.forEach { l -> PxChip(vm.combineLook == l, { vm.pickCombineLook(l) }, { Text(l.label) }) }
+                        var combineAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+                        if (vm.gbMode) ChipRow(Modifier.onGloballyPositioned { combineAt = it.boundsInRoot() }) {
+                            CombineLook.entries.forEach { l -> PxChip(vm.combineLook == l, {
+                                vm.pickCombineLook(l)
+                                // Three shots side by side above the row, as if picked in a grid.
+                                for (k in 0 until 3) centers[CameraSave.PREVIEW - k] = androidx.compose.ui.geometry.Offset(
+                                    combineAt.left + combineAt.width * (k * 2 + 1) / 6f, combineAt.top - combineAt.width / 6f)
+                                vm.previewCombine()
+                            }, { Text(l.label) }) }
                         }
                         if (vm.gbMode) Text("Photos appear while reading", style = MaterialTheme.typography.bodyLarge)
                         var replay by remember { mutableIntStateOf(0) }
                         if (vm.gbMode) ChipRow {
                             LoadEffect.choices.forEach { e -> PxChip(vm.loadEffect == e, { vm.pickLoadEffect(e); replay++ }, { Text(e.label) }) }
                         }
-                        // A preview of the picked effect on a photo from the last read (or the Game Face).
-                        val sample = vm.save?.photos?.firstOrNull { !it.deleted && !it.empty } ?: vm.save?.gameFace
-                        if (vm.gbMode && sample != null && replay > 0) {
+                        if (vm.gbMode) Text("Opening a backup", style = MaterialTheme.typography.bodyLarge)
+                        if (vm.gbMode) ChipRow {
+                            (listOf(-1 to "Same", -2 to "Off") + LoadEffect.choices.map { it.ordinal to it.label }).forEach { (n, l) ->
+                                PxChip(vm.backupEffect == n, { vm.pickBackupEffect(n) }, { Text(l) })
+                            }
+                        }
+                        // A preview of the picked effect on your photo (see [CamViewModel.effectPhoto]).
+                        val sample = remember(replay) { vm.effectPhoto }
+                        if (vm.gbMode && replay > 0) {
                             // Random modes show a different effect each time, and say which one it was.
                             val shown = remember(replay, vm.loadEffect) { if (vm.loadEffect.random) LoadEffect.playable.random() else vm.loadEffect }
                             androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.5f).clickable { replay++ }) {

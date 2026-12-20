@@ -68,6 +68,7 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
             title = { BarTitle(vm, Page.CAMERA.label) },
             navigationIcon = { if (!vm.menuRight) NavButton(vm, onMenu) },
             actions = { if (vm.menuRight) NavButton(vm, onMenu) },
+            modifier = Modifier.gridCover(),
             colors = gbBarColors(vm.gbTheme),
         )
     }) { pad ->

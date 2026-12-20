@@ -1,5 +1,6 @@
 package dev.vibribbonee.camdump
 
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -108,6 +109,8 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
             while (at < last + LAUNCH) { val lv = (at - last - CHARGE) / (LAUNCH - CHARGE); cue(at) { vm.sendTick(0.3f + 0.7f * lv) }; at += gap; gap = (gap * 0.82f).coerceAtLeast(34f) }
         }
         cue(go) { vm.sendLaunch() }
+        // To the library: the menu slides open a little just before it flies, to catch it on the Library item.
+        if (!s.toCart) cue((go - 220f).coerceAtLeast(0f)) { vm.menuPeek = true }
         // Arriving: a soft thunk into the library, or against the cable at the bottom.
         val arrive = go + fly
         cue(if (s.toCart) arrive else go + fly * 0.8f) { vm.sfx(Sfx.LAND) }
@@ -140,12 +143,16 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         }
         s.done.complete(Unit)
     }
-    Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
+    // Stays put on screen while the page slides aside for the menu.
+    Box(Modifier.fillMaxSize().graphicsLayer { translationX = -vm.pageShift }.onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
         val side = TileSize.px.toFloat().takeIf { it > 0 } ?: (size.width / 3f)
         val w = snap(side, cell); val h = snap(side * 112f / 128f, cell)
         val hold = Offset(size.width / 2f - w / 2f, size.height * 0.04f)
-        // To the cartridge it stops half into the bottom edge (the cable) and pushes there until the write is done.
+        // To the cartridge it stops half into the bottom edge (the cable) and pushes there until the write is done;
+        // to the library onto the menu's Library item (peeking open), else out the menu's side.
+        val row = vm.libraryRowAt?.takeIf { vm.menuPeek }
         val exit = if (s.toCart) Offset(size.width / 2f - w / 2f, size.height - h * 0.45f)
+            else if (row != null) Offset(row.x - origin.x - w / 2f, row.y - origin.y - h / 2f)
             else Offset(if (s.right) size.width + 2 * cell else -w - 2 * cell, size.height * 0.2f - h / 2f)
         val gt0 = t - last
         shown.forEachIndexed { i, p ->
@@ -214,7 +221,7 @@ private class SendPath(val from: Offset, val hold: Offset, val exit: Offset, val
             val ctrl = if (toCart) Offset(if (right) width * 0.05f else width * 0.95f - w, start.y + (exit.y - start.y) * 0.25f)
                 else Offset(start.x + (exit.x - start.x) * 0.45f, minOf(start.y, exit.y) - 8 * cell)
             pos = quad(start, ctrl, exit, f)
-            if (!toCart) k = 1f - 0.5f * g
+            if (!toCart) k = 1f - 0.8f * g
             else if (g < 1f && hop) {
                 // A little jump up first, then it falls into the port.
                 val up = 6 * cell
@@ -352,6 +359,7 @@ private fun BitsOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset>)
     LaunchedEffect(s) {
         if (shown.isEmpty()) { s.done.complete(Unit); return@LaunchedEffect }
         val start = withFrameNanos { it }
+        if (!s.toCart) vm.menuPeek = true
         var nextTick = 0f; var k = 0
         var end = flyEnd + 60f
         while (t < end) {
@@ -371,12 +379,14 @@ private fun BitsOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset>)
         }
         s.done.complete(Unit)
     }
-    Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
+    Box(Modifier.fillMaxSize().graphicsLayer { translationX = -vm.pageShift }.onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
         val side = TileSize.px.toFloat().takeIf { it > 0 } ?: (size.width / 3f)
         val w = snap(side, cell); val h = snap(side * 112f / 128f, cell)
         val bw = snap(w / BIT_COLS, cell).coerceAtLeast(cell); val bh = snap(h / BIT_ROWS, cell).coerceAtLeast(cell)
         val port = Offset(size.width / 2f - bw / 2f, size.height - bh)
-        val exit = if (s.toCart) port else Offset(if (s.right) size.width + 2 * cell else -bw - 2 * cell, size.height * 0.2f)
+        val row = vm.libraryRowAt?.takeIf { vm.menuPeek }
+        val exit = if (s.toCart) port else if (row != null) Offset(row.x - origin.x - bw / 2f, row.y - origin.y - bh / 2f)
+            else Offset(if (s.right) size.width + 2 * cell else -bw - 2 * cell, size.height * 0.2f)
         shown.forEachIndexed { i, p ->
             val c = centers[p.index] ?: return@forEachIndexed
             val from = Offset(c.x - origin.x - w / 2f, c.y - origin.y - h / 2f)

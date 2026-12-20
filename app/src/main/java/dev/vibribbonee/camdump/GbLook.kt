@@ -237,7 +237,19 @@ val LocalScreenGrid = androidx.compose.runtime.staticCompositionLocalOf<GridSpec
 /** Photos on screen, by window: the grid leaves them alone so pictures always show exactly as they'll be saved. */
 // Keyed to the window's own layout root: a pop-up's LocalView can be the main screen's, so the view can't tell them apart
 // (the main screen's photos were cut out of every pop-up's grid, shifted).
-private object GridHoles { val rects = androidx.compose.runtime.mutableStateMapOf<Any, Pair<Any, androidx.compose.ui.geometry.Rect>>() }
+private object GridHoles {
+    val rects = androidx.compose.runtime.mutableStateMapOf<Any, Pair<Any, androidx.compose.ui.geometry.Rect>>()
+    /** Bars drawn over photos (top bar, selection bar, messages): photos under them keep the grid there. */
+    val covers = androidx.compose.runtime.mutableStateMapOf<Any, Pair<Any, androidx.compose.ui.geometry.Rect>>()
+}
+
+/** Marks a bar that photos scroll under, so the photos' [noGrid] cut-outs don't show through it. */
+@Composable fun Modifier.gridCover(): Modifier {
+    if (LocalScreenGrid.current?.show != true) return this
+    val key = androidx.compose.runtime.remember { Any() }
+    androidx.compose.runtime.DisposableEffect(key) { onDispose { GridHoles.covers.remove(key) } }
+    return this.then(Modifier.onGloballyPositioned { GridHoles.covers[key] = it.findRootCoordinates() to it.boundsInWindow() })
+}
 
 /** Marks a photo (or anything else that must stay clean) so [screenGrid] leaves it out. */
 @Composable fun Modifier.noGrid(): Modifier {
@@ -265,7 +277,12 @@ private object GridHoles { val rects = androidx.compose.runtime.mutableStateMapO
         val holes = androidx.compose.ui.graphics.Path()
         val mine = root.value
         GridHoles.rects.values.forEach { (w, r) -> if (w === mine) holes.addRect(r.translate(-o.x, -o.y)) }
-        clipPath(holes, androidx.compose.ui.graphics.ClipOp.Difference) {
+        val covers = androidx.compose.ui.graphics.Path()
+        GridHoles.covers.values.forEach { (w, r) -> if (w === mine) covers.addRect(r.translate(-o.x, -o.y)) }
+        val cut = if (covers.isEmpty) holes else androidx.compose.ui.graphics.Path().apply {
+            op(holes, covers, androidx.compose.ui.graphics.PathOperation.Difference)
+        }
+        clipPath(cut, androidx.compose.ui.graphics.ClipOp.Difference) {
             var x = -(((o.x % cell) + cell) % cell)
             while (x < size.width) { if (x + g > 0) drawRect(gap, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Size(g, size.height)); x += cell }
             var y = -(((o.y % cell) + cell) % cell)
