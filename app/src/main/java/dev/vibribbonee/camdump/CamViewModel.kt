@@ -255,6 +255,31 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleHaptics() { haptics = !haptics; prefs.edit().putBoolean("haptics", haptics).apply(); if (haptics) buzz.play(Sfx.SAVED) }
     /** Plays the sound and the matching buzz, each if switched on. */
     fun sfx(s: Sfx) { if (sounds) fx.play(s); if (haptics) buzz.play(s) }
+    // ----- sending photos between the cartridge and the library -----
+
+    var sendLook by mutableStateOf(SendLook.entries.getOrNull(prefs.getInt("sendLook", 0)) ?: SendLook.FULL); private set
+    fun pickSendLook(l: SendLook) { sendLook = l; prefs.edit().putInt("sendLook", l.ordinal).apply() }
+    /** Into the cartridge it hops on the cable to get through (else it shoves). */
+    var sendHop by mutableStateOf(prefs.getBoolean("sendHop", true)); private set
+    fun toggleSendHop() { sendHop = !sendHop; prefs.edit().putBoolean("sendHop", sendHop).apply() }
+    /** Photos on their way right now ([SendOverlay] plays it). */
+    var sending by mutableStateOf<Sending?>(null); private set
+    /** Plays the send over the grid and waits for it (at most a few seconds). Only in GB mode, with the send on. */
+    suspend fun playSend(photos: List<CameraSave.Photo>, move: Boolean, toCart: Boolean = false,
+                         result: kotlinx.coroutines.Deferred<Boolean>? = null) {
+        if (!gbMode || sendLook == SendLook.OFF || photos.isEmpty()) return
+        val s = Sending(photos, move, sendLook == SendLook.FULL, toCart, menuRight, sendHop, result)
+        withContext(Dispatchers.Main) {
+            sending = s
+            kotlinx.coroutines.withTimeoutOrNull(if (result != null) 300_000 else 4000) { s.done.await() }
+            if (sending === s) sending = null
+        }
+    }
+    fun sendTick(level: Float) { if (sounds) fx.charge(level); if (haptics) buzz.charge(level) }
+    fun sendSwell(ms: Long) { if (haptics) buzz.swell(ms) }
+    fun sendLaunch() { if (sounds) fx.play(Sfx.SWISH); if (haptics) buzz.hit() }
+    fun sendHit() { if (sounds) fx.play(Sfx.LAND); if (haptics) buzz.hit() }
+
     /** The Advance intro's ladder, climbing for [ms] while the letters fly in. */
     fun introLadder(ms: Long) { if (sounds) fx.ladder(ms); if (haptics) buzz.swell(ms) }
     /** The menu's page hitting its stop: a thunk and a firm knock. */
@@ -518,7 +543,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (shown == null || !readerPresent) { sfx(Sfx.ERROR); message = "Read the cartridge first."; return }
         val pics = list.filter { it.width == GbPicture.W && it.height == GbPicture.H }
         if (pics.isEmpty()) { sfx(Sfx.ERROR); message = "Only 128 × 112 photos fit on the cartridge."; return }
-        runOp(if (pics.size == 1) "Putting it on the cartridge…" else "Putting ${pics.size} photos on the cartridge…") { cam ->
+        // Copies fly off to the cartridge while they're written.
+        // Copies fly off to the cartridge and push into the cable for as long as the write takes.
+        val written = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        val started = runOp(if (pics.size == 1) "Putting it on the cartridge…" else "Putting ${pics.size} photos on the cartridge…",
+            onDone = { written.complete(it) }) { cam ->
             cam.checkCamera()
             checkAlbum(cam, shown)
             val info = (0 until 30).map { CameraSave.slotOffset(it) + GbPicture.INFO_AT }
@@ -539,6 +568,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             sfx(Sfx.SAVED)
             message = if (pics.size == 1) "It's on the cartridge now." else "${pics.size} photos are on the cartridge now."
         }
+        if (started) viewModelScope.launch { playSend(libraryPhotos.filter { lp -> pics.any { it.index == lp.index } }, move = false, toCart = true, result = written) }
     }
 
     /** The phone's flashlight, to light up what the camera looks at. */
@@ -705,6 +735,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val fromBin = library.filter { it.binnedAt != null && photos.any { p -> !p.inLibrary && it.samePicture(p) } }
         if (fromBin.isNotEmpty()) library = withContext(Dispatchers.IO) { Library.unbin(ctx, fromBin.map { it.id }); Library.load(ctx) }
         val new = photos.filter { !it.empty && !inLibrary(it) }.distinctBy { it.pixels.contentHashCode() }
+        val back = photos.filter { p -> !p.inLibrary && fromBin.any { it.samePicture(p) } }
+        if (new.isEmpty() && back.isNotEmpty()) {
+            playSend(back, move = false); sfx(Sfx.SAVED)
+            message = if (back.size == 1) "Back in the library." else "${back.size} photos back in the library."; return@launch
+        }
         if (new.isEmpty()) { sfx(Sfx.CLICK); message = if (photos.size == 1) "It's already in the library." else "They're all in the library already."; return@launch }
         try {
             library = withContext(Dispatchers.IO) {
@@ -712,6 +747,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 new.forEachIndexed { i, p -> Library.add(ctx, p, now + i) }
                 Library.load(ctx)
             }
+            playSend(new, move = false)
             sfx(Sfx.SAVED)
             message = if (new.size == 1) "Kept ${new[0].title} in the library." else "Kept ${new.size} photos in the library."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
@@ -812,9 +848,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** The album is shown and usable while the rest of the save (deleted photos, empty slots) still loads. */
     var partial by mutableStateOf(false); private set
 
-    private fun runOp(label: String, quiet: Boolean = false, block: suspend (CameraCart) -> Unit) {
-        if (busy != null || cartBusy) return
+    /** Runs a cart job (one at a time); [onDone] hears whether it worked. False if another job is still running. */
+    private fun runOp(label: String, quiet: Boolean = false, onDone: ((Boolean) -> Unit)? = null, block: suspend (CameraCart) -> Unit): Boolean {
+        if (busy != null || cartBusy) return false
         cartBusy = true
+        var worked = false
         viewModelScope.launch {
             busy = label; progress = null
             // Keeps going with the screen off; the notification follows the label and the bar.
@@ -826,6 +864,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 readerLabel = cart.firmware?.label
                 try {
                     withContext(Dispatchers.IO) { block(CameraCart(cart)) }
+                    worked = true
                 } finally {
                     withContext(Dispatchers.IO) { cart.close() }
                 }
@@ -840,8 +879,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 })
                 busy = null; progress = null; cartBusy = false; partial = false; quietLoad = false
                 refreshReader()
+                onDone?.invoke(worked)
             }
         }
+        return true
     }
 
     /**
@@ -926,7 +967,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         checkAlbum(cam, s)
         val album = s.albumWithout(keep.map { it.slot }.toSet())
         cam.writeAlbum(album)
-        explodeThen(keep.map { it.index }.toSet(), s.withAlbum(album), soft = true)
+        // The photos themselves fly off to the library (their spots empty); without the send, the stamp.
+        if (gbMode && sendLook != SendLook.OFF) { playSend(keep, move = true); withContext(Dispatchers.Main) { save = s.withAlbum(album) } }
+        else explodeThen(keep.map { it.index }.toSet(), s.withAlbum(album), soft = true)
         undoAlbum = s.albumState; undoSlots = keep.map { it.slot }.toSet()
         sfx(Sfx.SAVED)
         undoOffer = "QuickDump: ${keep.size} in the library, cartridge free."

@@ -300,6 +300,7 @@ fun CamScreen(vm: CamViewModel) {
         }
     }
     }
+    SendOverlay(vm, centers)
     // One place for messages, whichever page is showing.
     SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { AppSnackbar(it) }
     }
@@ -523,7 +524,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
         List(28) { floatArrayOf(r.nextFloat() * 6.283f, 0.5f + r.nextFloat(), r.nextInt(4).toFloat(), 0.5f + r.nextFloat()) }
     }
     Box(Modifier
-        .onGloballyPositioned { onPlaced(it.boundsInRoot().center) }
+        .onGloballyPositioned { onPlaced(it.boundsInRoot().center); TileSize.px = it.size.width }
         .graphicsLayer {
             translationX = shove.x; translationY = shove.y
             // Recovering: it lifts off, floats with a gentle bob while it heals, then settles back down.
@@ -787,7 +788,11 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { GbIcon(Icons.Default.Delete); Text("Remove") }
                     } else if (!p.inLibrary) {
                         val kept = vm.inLibrary(p)
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = !kept, onClick = { vm.addToLibrary(listOf(p)) }) {
+                        OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = !kept, onClick = {
+                            vm.addToLibrary(listOf(p))
+                            // Close the viewer so the copy can be seen flying off.
+                            if (vm.gbMode && vm.sendLook != SendLook.OFF) onDismiss()
+                        }) {
                             GbIcon(if (kept) Icons.Default.LibraryAddCheck else Icons.Default.LibraryAdd); Text(if (kept) "Kept" else "Keep")
                         }
                     }
@@ -935,7 +940,9 @@ private fun GridThumb(vm: CamViewModel, p: CameraSave.Photo, picked: Boolean, sh
             }
         }
     }
-    Box(Modifier.graphicsLayer { if (!playful) alpha = fadeAlpha.value }) {
+    // Sent away (QuickDump): the photo itself is the one flying off, so its spot is empty meanwhile.
+    val away = vm.sending?.let { it.move && p.index in it.indices } == true
+    Box(Modifier.graphicsLayer { alpha = if (away) 0f else if (!playful) fadeAlpha.value else 1f }) {
     Thumb(p, vm.palette, exploding = playful && boomAt >= 0, stamp = vm.stamping, stayInPlace = vm.showDeleted, shove = if (playful) shove else Offset.Zero,
         onPlaced = onPlaced, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = playful && p.index in vm.reviving,
         picked = picked, onLongClick = onLongClick, onClick = onClick)

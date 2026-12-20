@@ -184,6 +184,13 @@ internal fun SettingsScreen(
                         )
                         SettingRow("Menu on the right", icon = Icons.Default.Menu, subtitle = null) { PxSwitch(vm.menuRight, { vm.toggleMenuSide() }) }
                         SettingRow("Haptics", icon = Icons.Default.Vibration, subtitle = null) { PxSwitch(vm.haptics, { vm.toggleHaptics() }) }
+                        if (vm.gbMode) Text("Sending photos", style = MaterialTheme.typography.bodyLarge)
+                        if (vm.gbMode) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SendLook.entries.forEach { l -> PxChip(vm.sendLook == l, { vm.pickSendLook(l) }, { Text(l.label) }) }
+                        }
+                        if (vm.gbMode && vm.sendLook != SendLook.OFF) SettingRow("Hops into the cartridge", icon = Icons.Default.Mail, subtitle = null) {
+                            PxSwitch(vm.sendHop, { vm.toggleSendHop() })
+                        }
                         if (vm.gbMode) Text("Photos appear while reading", style = MaterialTheme.typography.bodyLarge)
                         var replay by remember { mutableIntStateOf(0) }
                         if (vm.gbMode) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
