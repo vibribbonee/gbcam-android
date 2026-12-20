@@ -66,6 +66,24 @@ class UsbAccess(private val context: Context) {
         return cart
     }
 
+    /**
+     * Opens a printer emulator (any USB serial adapter: CH340, FTDI, CP210x, Arduino's own) for reading at [baud].
+     * Prefers one that isn't the GBxCart RW; a CH340 clone Arduino has the same IDs, so that's taken if it's all there is.
+     */
+    suspend fun openSerial(baud: Int): UsbSerialPort {
+        val drivers = UsbSerialProber.getDefaultProber().findAllDrivers(usb)
+            .sortedBy { if (it.device.vendorId == GbxCart.USB_VENDOR && it.device.productId == GbxCart.USB_PRODUCT) 1 else 0 }
+        val driver = drivers.firstOrNull() ?: throw IOException("No printer adapter found.")
+        if (!usb.hasPermission(driver.device) && !requestPermission(driver.device)) throw IOException("USB access declined.")
+        val connection = usb.openDevice(driver.device) ?: throw IOException("Couldn't open the adapter.")
+        val port = driver.ports[0]
+        port.open(connection)
+        port.setParameters(baud, 8, UsbSerialPort.STOPBITS_1, UsbSerialPort.PARITY_NONE)
+        // Arduinos reset when DTR goes up and then print a banner; harmless, the decoder skips it.
+        runCatching { port.dtr = true; port.rts = true }
+        return port
+    }
+
     suspend fun requestPermission(device: UsbDevice): Boolean = suspendCancellableCoroutine { cont ->
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {

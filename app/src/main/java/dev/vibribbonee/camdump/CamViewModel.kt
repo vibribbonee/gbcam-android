@@ -486,6 +486,62 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Photos "Save all" / "Share all" act on. */
     fun bulkPhotos(): List<CameraSave.Photo> = save?.photos?.filter { !it.empty && (showDeleted || !it.deleted) } ?: emptyList()
 
+    // ----- pictures printed to a printer emulator (a microcontroller on the link cable), over USB or from a log -----
+    /** Listening to a printer adapter right now. */
+    var printerListening by mutableStateOf(false); private set
+    /** Pictures received since listening started. */
+    var printerReceived by mutableIntStateOf(0); private set
+    private var printerJob: kotlinx.coroutines.Job? = null
+
+    private fun printerLog() = PrinterLog { w, h, px ->
+        val p = CameraSave.Photo(97, -1, w, h, px, deleted = false, empty = false, label = "Printer")
+        runCatching { Library.add(ctx, p, System.currentTimeMillis() + printerReceived) }
+        viewModelScope.launch(Dispatchers.Main) {
+            printerReceived++; sfx(Sfx.SAVED)
+            library = withContext(Dispatchers.IO) { Library.load(ctx) }
+        }
+    }
+
+    fun listenPrinter() {
+        if (printerListening) return
+        printerReceived = 0; printerListening = true; sfx(Sfx.CLICK)
+        printerJob = viewModelScope.launch {
+            try {
+                val port = usb.openSerial(PrinterLog.BAUD)
+                try {
+                    withContext(Dispatchers.IO) {
+                        val log = printerLog(); val buf = ByteArray(4096); val line = StringBuilder()
+                        while (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                            val n = port.read(buf, 200)
+                            for (k in 0 until n) {
+                                val c = buf[k].toInt().toChar()
+                                if (c == '\n' || c == '\r') { if (line.isNotEmpty()) { log.line(line.toString()); line.clear() } }
+                                else if (line.length < 20000) line.append(c)
+                            }
+                        }
+                    }
+                } finally { withContext(Dispatchers.IO) { runCatching { port.close() } } }
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message
+            } finally { printerListening = false }
+        }
+    }
+    fun stopPrinter() { printerJob?.cancel(); printerJob = null; printerListening = false }
+
+    /** A text log from a printer emulator (saved from a serial monitor). */
+    fun importPrinterLog(uri: Uri) = viewModelScope.launch {
+        printerReceived = 0
+        try {
+            withContext(Dispatchers.IO) {
+                val log = printerLog()
+                ctx.contentResolver.openInputStream(uri)!!.bufferedReader().useLines { lines -> lines.forEach(log::line) }
+                log.flush()
+            }
+            kotlinx.coroutines.delay(100)
+            if (printerReceived == 0) { sfx(Sfx.ERROR); message = "No pictures in that file." }
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
+    }
+
     /** The library entry behind a library photo. */
     fun libraryItem(p: CameraSave.Photo) = library.getOrNull(p.index - CameraSave.LIBRARY_BASE)
 

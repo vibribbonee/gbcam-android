@@ -796,6 +796,7 @@ private fun FontGlyph(c: String) {
 @Composable
 private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<CameraSave.Photo>) -> Unit, onCombine: (List<CameraSave.Photo>) -> Unit,
                           onRemove: (List<CameraSave.Photo>) -> Unit, onPut: (List<CameraSave.Photo>) -> Unit, onOpen: (CameraSave.Photo) -> Unit) {
+    var fromPrinter by remember { mutableStateOf(false) }
     // Your own picture: picked here, turned into a camera photo in the convert dialog, kept in the library.
     val pickPicture = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(vm::startConvert) }
     val photos = vm.libraryPhotos
@@ -837,10 +838,16 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                         onShareAll = if (ready) ({ sharePhotos(context, scope, vm, photos); Unit }) else null,
                         hint = if (photos.isEmpty()) "Nothing here yet." else null,
                         more = {
-                            OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { pickPicture.launch("image/*") }) {
-                                GbIcon(Icons.Default.FolderOpen); Text("Add a picture…")
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { pickPicture.launch("image/*") }) {
+                                    GbIcon(Icons.Default.FolderOpen); Text("Add a picture…")
+                                }
+                                OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { fromPrinter = true }) {
+                                    GbIcon(Icons.Default.Print); Text("From printer…")
+                                }
                             }
                         })
+                    if (fromPrinter) PrinterAdapterDialog(vm) { vm.stopPrinter(); fromPrinter = false }
                 }
             }
             items(photos, key = { it.fileStem }) { p ->
@@ -1790,3 +1797,34 @@ private fun AppSnackbar(data: SnackbarData) {
 /** Source rectangles on the ×3 even-pixel pictures ([evenPixels]) the load-in effects draw from. */
 private fun IntOffset.x3() = IntOffset(x * 3, y * 3)
 private fun IntSize.x3() = IntSize(width * 3, height * 3)
+
+/**
+ * Pictures from a printer emulator: a microcontroller the Game Boy prints to over the link cable, passing them on
+ * over USB. Listens while open; or opens a log saved from one.
+ */
+@Composable
+private fun PrinterAdapterDialog(vm: CamViewModel, onDismiss: () -> Unit) {
+    val openLog = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let { vm.importPrinterLog(it) } }
+    AlertDialog(
+        modifier = Modifier.screenGrid(),
+        onDismissRequest = onDismiss,
+        title = { Text("From printer") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(if (vm.printerListening) "Listening. Print from the Game Boy." else "A printer emulator on USB, at 115200 baud.",
+                    style = MaterialTheme.typography.bodyMedium)
+                if (vm.printerReceived > 0) Text(if (vm.printerReceived == 1) "1 picture in the library." else "${vm.printerReceived} pictures in the library.",
+                    style = MaterialTheme.typography.bodyMedium)
+                if (vm.printerListening) PxProgress(null)
+                OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { openLog.launch("text/*") }) {
+                    GbIcon(Icons.Default.FolderOpen); Text("Open a log…")
+                }
+            }
+        },
+        confirmButton = {
+            if (vm.printerListening) Button(shape = btnShape(), onClick = { vm.stopPrinter() }) { GbIcon(Icons.Default.Stop); Text("Stop") }
+            else Button(shape = btnShape(), onClick = { vm.listenPrinter() }) { GbIcon(Icons.Default.Usb); Text("Listen") }
+        },
+        dismissButton = { TextButton(shape = btnShape(), onClick = onDismiss) { Text("Close") } },
+    )
+}
