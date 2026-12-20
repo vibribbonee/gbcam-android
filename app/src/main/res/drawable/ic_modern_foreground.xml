@@ -1,13 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher icon outside GB mode: the Game Boy Camera in black and white (tall cartridge, ball and lens on top). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <group android:pivotX="54" android:pivotY="55" android:scaleX="0.78" android:scaleY="0.78">
-    <path android:fillColor="#FFFFFFFF" android:pathData="M38,40a16,16 0 1,0 32,0a16,16 0 1,0 -32,0z"/>
-    <path android:fillColor="#FFFFFFFF" android:pathData="M48,52h12v8h-12z"/>
-    <path android:fillColor="#FFFFFFFF" android:pathData="M37,58H71A5,5 0 0,1 76,63V78L68,86H37A5,5 0 0,1 32,81V63A5,5 0 0,1 37,58Z"/>
-    <path android:fillColor="#FF2E7D32" android:pathData="M45,40a9,9 0 1,0 18,0a9,9 0 1,0 -18,0z"/>
-    <path android:fillColor="#FF143D17" android:pathData="M49.5,40a4.5,4.5 0 1,0 9,0a4.5,4.5 0 1,0 -9,0z"/>
-    <path android:fillColor="#FFFFFFFF" android:pathData="M50,37a1.8,1.8 0 1,0 3.6,0a1.8,1.8 0 1,0 -3.6,0z"/>
-    <path android:fillColor="#FF5FA83A" android:pathData="M41,64H67A3,3 0 0,1 70,67V75A3,3 0 0,1 67,78H41A3,3 0 0,1 38,75V67A3,3 0 0,1 41,64Z"/>
+    <group android:scaleX="0.3" android:scaleY="0.3" android:translateX="15.6" android:translateY="15.6">
+        <path android:fillColor="#FF111111" android:pathData="M74,98H182V222A8,8 0 0,1 174,230H82A8,8 0 0,1 74,222Z"/>
+        <path android:fillColor="#FF111111" android:pathData="M78,74H178L186,82V104H70V82Z"/>
+        <path android:strokeColor="#FFF4F4F2" android:strokeWidth="5" android:strokeLineCap="round" android:pathData="M98,112V178M158,112V178M90,86H110M146,86H166"/>
+        <path android:strokeColor="#FFF4F4F2" android:strokeWidth="4" android:pathData="M90,186H166A4,4 0 0,1 170,190V216A4,4 0 0,1 166,220H90A4,4 0 0,1 86,216V190A4,4 0 0,1 90,186Z"/>
+        <path android:fillColor="#FF111111" android:pathData="M98,56a30,30 0 1,0 60,0a30,30 0 1,0 -60,0z"/>
+        <path android:fillColor="#FFF4F4F2" android:pathData="M106,54a22,22 0 1,0 44,0a22,22 0 1,0 -44,0z"/>
+        <path android:fillColor="#FF111111" android:pathData="M119,54a9,9 0 1,0 18,0a9,9 0 1,0 -18,0z"/>
+        <path android:fillColor="#FFF4F4F2" android:pathData="M122.6,51a2.4,2.4 0 1,0 4.8,0a2.4,2.4 0 1,0 -4.8,0z"/>
     </group>
 </vector>

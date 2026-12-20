@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The launcher icon outside GB mode: the Game Boy Camera in black and white (tall cartridge, ball and lens on top). -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
-    <group android:pivotX="54" android:pivotY="55" android:scaleX="0.78" android:scaleY="0.78">
-    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M38,40a16,16 0 1,0 32,0a16,16 0 1,0 -32,0zM45,40a9,9 0 1,0 18,0a9,9 0 1,0 -18,0z"/>
-    <path android:fillColor="#FF000000" android:pathData="M48,52h12v8h-12z"/>
-    <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M37,58H71A5,5 0 0,1 76,63V78L68,86H37A5,5 0 0,1 32,81V63A5,5 0 0,1 37,58ZM41,64H67A3,3 0 0,1 70,67V75A3,3 0 0,1 67,78H41A3,3 0 0,1 38,75V67A3,3 0 0,1 41,64Z"/>
+    <group android:scaleX="0.3" android:scaleY="0.3" android:translateX="15.6" android:translateY="15.6">
+        <path android:fillColor="#FF000000" android:pathData="M74,98H182V222A8,8 0 0,1 174,230H82A8,8 0 0,1 74,222Z"/>
+        <path android:fillColor="#FF000000" android:pathData="M78,74H178L186,82V104H70V82Z"/>
+        <path android:fillColor="#FF000000" android:fillType="evenOdd" android:pathData="M98,56a30,30 0 1,0 60,0a30,30 0 1,0 -60,0zM106,54a22,22 0 1,0 44,0a22,22 0 1,0 -44,0z"/>
+        <path android:fillColor="#FF000000" android:pathData="M119,54a9,9 0 1,0 18,0a9,9 0 1,0 -18,0z"/>
     </group>
 </vector>
