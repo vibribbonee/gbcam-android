@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
@@ -42,7 +43,9 @@ import kotlinx.coroutines.launch
  * (a GIF, saved or shared). Modes that need same-size photos only show when they are.
  */
 @Composable
-fun MergeDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onDismiss: () -> Unit) {
+fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -> Unit) {
+    // The photos in order: reorder or take out (at least two stay).
+    var photos by remember(given) { mutableStateOf(given) }
     val same = photos.all { it.width == photos[0].width && it.height == photos[0].height }
     val modes = Merge.Mode.entries.filter { same || it == Merge.Mode.PANORAMA }
     var mode by remember { mutableStateOf(modes.first()) }
@@ -56,26 +59,52 @@ fun MergeDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onDismiss: () 
     val w = photos[0].width; val h = photos[0].height
     // Grey shots only (a colour picture merges as its grey version).
     val pics = photos.map { it.pixels }
-    val result: Triple<ByteArray, Int, Int>? = remember(mode, blend, mix, vertical) {
-        when (mode) {
-            Merge.Mode.DOUBLE -> Triple(Merge.doubleExposure(pics, w, h, blend, mix / 16f), w, h)
-            Merge.Mode.HDR -> Triple(Merge.hdr(pics, w, h), w, h)
-            Merge.Mode.PANORAMA -> Merge.panorama(photos.map { Triple(it.pixels, it.width, it.height) }, vertical)
-            Merge.Mode.ANIMATION -> null
+    // The same merge on any grey layer list (the photos, or one colour channel of each).
+    fun mergeOf(layer: List<ByteArray>, sizes: List<Pair<Int, Int>>): Triple<ByteArray, Int, Int>? = when (mode) {
+        Merge.Mode.DOUBLE -> Triple(Merge.doubleExposure(layer, w, h, blend, mix / 16f), w, h)
+        Merge.Mode.HDR -> Triple(Merge.hdr(layer, w, h), w, h)
+        Merge.Mode.PANORAMA -> Merge.panorama(layer.mapIndexed { i, px -> Triple(px, sizes[i].first, sizes[i].second) }, vertical)
+        Merge.Mode.ANIMATION -> null
+    }
+    val result: Triple<ByteArray, Int, Int>? = remember(photos, mode, blend, mix, vertical) { mergeOf(pics, photos.map { it.width to it.height }) }
+    // All colour pictures: each channel merged on its own, so the result stays in colour.
+    val resultColor: ColorCombine.Layers? = remember(photos, mode, blend, mix, vertical) {
+        val cs = photos.map { it.color }
+        if (mode == Merge.Mode.ANIMATION || cs.any { it == null || !it.complete }) null else {
+            val sizes = photos.map { it.width to it.height }
+            val chans = (0..3).map { ch -> if (cs.all { it!!.layers[ch] != null }) mergeOf(cs.map { it!!.layers[ch]!! }, sizes) else null }
+            val (rw, rh) = chans[0]?.let { it.second to it.third } ?: return@remember null
+            ColorCombine.Layers(rw, rh, chans.map { it?.first }, cs[0]!!.gains)
         }
     }
     // The animation's preview plays the frames at the chosen speed.
     var frame by remember { mutableIntStateOf(0) }
     LaunchedEffect(mode, speed) { while (mode == Merge.Mode.ANIMATION) { delay(delays[speed].toLong()); frame = (frame + 1) % photos.size } }
-    val shown = result?.let { (px, rw, rh) -> CameraSave.Photo(96, -1, rw, rh, px, deleted = false, empty = false) } ?: photos[frame % photos.size]
+    val shown = result?.let { (px, rw, rh) -> CameraSave.Photo(96, -1, rw, rh, px, deleted = false, empty = false, color = resultColor) } ?: photos[frame % photos.size]
     val bmp = remember(shown, vm.palette) { evenPixels(PhotoRenderer.render(shown, vm.palette)).asImageBitmap() }
     AlertDialog(
         modifier = Modifier.screenGrid(),
         onDismissRequest = onDismiss,
-        title = { Text("Merge ${photos.size} photos") },
+        title = { Text(if (vm.mergeEditing != null) "Edit merge" else "Merge ${photos.size} photos") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 ChipRow { modes.forEach { m -> PxChip(mode == m, { vm.sfx(Sfx.CLICK); mode = m }, { Text(m.label) }) } }
+                // The photos in order: ‹ › move one, ✕ takes it out.
+                ScrollRow(gap = 6.dp) {
+                    photos.forEachIndexed { i, p ->
+                        Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                            val thumb = remember(p, vm.palette) { evenPixels(PhotoRenderer.render(p, vm.palette)).asImageBitmap() }
+                            Image(thumb, p.title, Modifier.width(56.dp).aspectRatio(p.width.toFloat() / p.height).noGrid(), filterQuality = FilterQuality.Low)
+                            Row {
+                                fun move(d: Int) { vm.sfx(Sfx.CLICK); photos = photos.toMutableList().also { l -> val x = l.removeAt(i); l.add(i + d, x) } }
+                                TextButton(shape = btnShape(), enabled = i > 0, onClick = { move(-1) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp)) { Text("‹") }
+                                TextButton(shape = btnShape(), enabled = photos.size > 2, onClick = { vm.sfx(Sfx.CLOSE); photos = photos.filterIndexed { k, _ -> k != i } },
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp)) { Text("✕") }
+                                TextButton(shape = btnShape(), enabled = i < photos.size - 1, onClick = { move(1) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp)) { Text("›") }
+                            }
+                        }
+                    }
+                }
                 // Fits inside the box whatever its shape (a stacked panorama is tall), so the buttons stay in view.
                 val ratio = shown.width.toFloat() / shown.height
                 androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().heightIn(max = 280.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
@@ -112,7 +141,7 @@ fun MergeDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onDismiss: () 
                 TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") }
             } else Button(shape = btnShape(), enabled = result != null, onClick = {
                 val (px, rw, rh) = result ?: return@Button
-                onDismiss(); vm.keepMerged(px, rw, rh, mode.label, photos)
+                onDismiss(); vm.keepMerged(resultColor?.grey() ?: px, rw, rh, mode.label, photos, resultColor)
             }) { Text("Keep in library") }
         },
         dismissButton = if (mode == Merge.Mode.ANIMATION) null else ({ TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") } }),

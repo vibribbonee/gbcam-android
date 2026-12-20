@@ -217,6 +217,12 @@ internal fun SettingsScreen(
                         if (vm.gbMode) SettingRow("Land on Library", icon = Icons.Default.Menu, subtitle = null) {
                             PxSwitch(vm.peekMenu, { vm.togglePeekMenu(); if (vm.peekMenu) { centers[CameraSave.PREVIEW] = sendAt; vm.previewSend() } })
                         }
+                        if (vm.gbMode && vm.peekMenu) Text("Landing", style = MaterialTheme.typography.bodyLarge)
+                        if (vm.gbMode && vm.peekMenu) ChipRow {
+                            LibraryHit.entries.forEach { l -> PxChip(vm.hitLook == l, {
+                                vm.pickHitLook(l); centers[CameraSave.PREVIEW] = sendAt; vm.previewSend()
+                            }, { Text(l.label) }) }
+                        }
                         if (vm.gbMode) SettingRow("Saving", icon = Icons.Default.SaveAlt, subtitle = null) {
                             PxSwitch(vm.saveLook, { vm.toggleSaveLook(); if (vm.saveLook) vm.previewSave() })
                         }

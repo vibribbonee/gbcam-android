@@ -26,4 +26,12 @@ class ColorCombineTest {
         // A mid grey from the filters, but the unfiltered photo says white: the grey becomes white.
         assertEquals(0xFFFFFFFF.toInt(), ColorCombine.combine(px(2), px(2), px(2), px(0))[0])
     }
+
+    @org.junit.Test fun shiftMovesAndFillsFromTheEdge() {
+        // 3 × 2: rows 0 1 2 / 3 0 1 (shades), moved right by one: the left column repeats.
+        val px = byteArrayOf(0, 1, 2, 3, 0, 1)
+        org.junit.Assert.assertArrayEquals(byteArrayOf(0, 0, 1, 3, 3, 0), ColorCombine.shift(px, 3, 2, 1, 0))
+        org.junit.Assert.assertArrayEquals(byteArrayOf(3, 0, 1, 3, 0, 1), ColorCombine.shift(px, 3, 2, 0, -1))
+        org.junit.Assert.assertSame(px, ColorCombine.shift(px, 3, 2, 0, 0))
+    }
 }

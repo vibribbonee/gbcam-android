@@ -144,6 +144,13 @@ Each effect row in Look & sound previews on `vm.effectPhoto` (the photo opened l
 - `updateLost`: a different cartridge's last read also leaves its photos as "!" unless they're in the library (deleted ones only for the same camera).
 - Camera page: `snapping` drops taps while a shot is stored (quick taps mixed up the filter shots); `rgbShots` moves on before the library write; `brightShot` adds a 4th unfiltered shot; `restartShots`; keeps the screen on while running; volume keys = shutter (`MainActivity.onKeyDown`, `cameraPageOpen`).
 
+### 0.2.51
+- Peek: the menu slides in with the page like a drawer (`peeking`: the menu's column is shifted by (1 − slide) × panel), opening only `peekPx` (cursor + icon + measured "Library" + margin; ~a third of the screen with the pixel font); rows slide in over the peek's travel (`rowSlide`). A landing bumps `vm.libraryHit` (`landOnLibrary`, after `playSend` / `playCombine`): the Library row is knocked away from the page in whole cells and springs back, plus 8 blocks puff out (`LibraryHit`: Wiggle / Bounce / Poof / Off, Look & sound → Landing).
+- Keep first: `SelectionBar(lead = …)` puts the page's main action before Save; the Cartridge's Keep is a filled button and keeps deleted ones too. The viewer shows Keep (filled) before Save for photos not in the library.
+- `Library.rename` (viewer: tap a library photo's name). `ColorCombine.shift` + **Line up** nudges per photo in `CombineDialog` (±8 px, edge pixels fill).
+- Merge editing: `vm.editMerge` reopens `MergeDialog` on an entry's parts (`mergeEditing`); Keep replaces it (same id and date; animations: new entry, old removed). The dialog's photo row reorders / drops photos (2 stay). All-colour selections merge per channel (`resultColor`, kept as `Layers`).
+- Phone camera **Unprocessed** (`phoneRaw`): Camera2 NOISE_REDUCTION / EDGE / HOT_PIXEL off, tone map gamma 2.2. Front camera **Screen light** (`screenLight`): `snapLive` shows a white full-screen dialog at brightness 1 for 600 ms, then takes the frame.
+
 ### Overwritten photos
 `updateLost` runs when a full read lands: photos of the previous read (active or deleted) whose pictures are nowhere in the new save of the same camera (same Game Face, or some pictures shared) become `lost` (index `LOST_BASE` 500+, slot -1), shown after the album with a "!" for `lostReads` reads (pref; -1 = until closed, 0 = off), dropped once they're on the camera again (`lost` filters by `cartHashes`). Tiles can be held/selected like the rest (Keep, **Put back** with the revive heal first (`vm.putBack`), Remove = `forgetLost`); the viewer has Keep and Put back. Holding photos no longer needs the reader (`canPick`); the cartridge-only actions check `canEditCart`. In memory only.
 

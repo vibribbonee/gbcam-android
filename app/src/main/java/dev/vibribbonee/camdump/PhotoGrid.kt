@@ -109,7 +109,10 @@ fun PhotosHeader(
 @Composable
 fun SelectionBar(
     vm: CamViewModel, photos: List<CameraSave.Photo>, onAll: () -> Unit, onCancel: () -> Unit,
-    onShare: () -> Unit, onPrint: () -> Unit, onCombine: (() -> Unit)? = null, extra: @Composable RowScope.() -> Unit = {},
+    onShare: () -> Unit, onPrint: () -> Unit, onCombine: (() -> Unit)? = null,
+    /** The page's main action, first in the row (the Cartridge's Keep), so it never needs scrolling to. */
+    lead: @Composable RowScope.() -> Unit = {},
+    extra: @Composable RowScope.() -> Unit = {},
 ) {
     // Pinned at the bottom of the page while selecting, so it's there however far down you are.
     val c = MaterialTheme.colorScheme
@@ -128,6 +131,7 @@ fun SelectionBar(
         // One row that scrolls sideways, not several lines of buttons.
         ScrollRow(Modifier.fillMaxWidth(), 6.dp) {
             val ready = vm.busy == null
+            lead()
             FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready,
                 onClick = { vm.askSaveAll(photos); onCancel() }) { GbIcon(Icons.Default.Download); Text("Save") }
             FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = { onShare(); onCancel() }) { GbIcon(Icons.Default.Share); Text("Share") }

@@ -8,6 +8,8 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.ui.draw.drawWithContent
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -52,6 +54,9 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -152,12 +157,17 @@ private fun PlainNav(right: Boolean, open: Boolean, onOpenChange: (Boolean) -> U
 private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Unit, page: Page, onGo: (Page) -> Unit,
                   actions: List<NavAction>, content: @Composable () -> Unit) {
     val slide = remember { Animatable(0f) }
+    // A peek slides the menu in with the page (like a drawer), so the part that shows is its start, "Library" included.
+    var peeking by remember { mutableStateOf(false) }
+    var peekTarget by remember { mutableStateOf(0.3f) }
     LaunchedEffect(open, vm.menuPeek) {
         if (!open && vm.menuPeek) {
-            // A peek: a photo is flying to the Library item; open all the way so "Library" can be read (no bounce).
+            // A peek: a photo is flying to the Library item; open part way, no bounce.
+            peeking = true
             vm.sfx(Sfx.SWISH)
-            slide.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = 420f))
+            slide.animateTo(peekTarget, spring(dampingRatio = 0.8f, stiffness = 420f))
         } else if (open) {
+            peeking = false
             vm.sfx(Sfx.SWISH)
             var landed = false
             // Overshoots, bounces back off the menu's edge with a thunk and a knock, and settles.
@@ -173,15 +183,41 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
         }
     }
     val cell = LocalScreenGrid.current?.cellPx?.toFloat()
+    // A landing on Library: knocked away from the page (whole cells), wobbles back; a puff of blocks where it hit.
+    val knock = remember { Animatable(0f) }
+    val poof = remember { Animatable(1f) }
+    LaunchedEffect(vm.libraryHit) {
+        if (vm.libraryHit == 0) return@LaunchedEffect
+        val look = vm.hitLook
+        kotlinx.coroutines.coroutineScope {
+            if (look.poof) launch { poof.snapTo(0f); poof.animateTo(1f, androidx.compose.animation.core.tween(380)) }
+            if (look.knock) { knock.snapTo(1f); knock.animateTo(0f, spring(dampingRatio = look.damping, stiffness = 520f)) }
+        }
+    }
+    // How far a peek opens: just enough for the Library row (cursor, icon, name) and a margin.
+    val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+    val labelStyle = MaterialTheme.typography.bodyLarge
+    val density = LocalDensity.current
+    val peekPx = remember(cell, labelStyle) {
+        with(density) { (16.dp + 18.dp + 6.dp + 10.dp).toPx() } + 7 * (cell ?: with(density) { 2.dp.toPx() }) +
+            measurer.measure(Page.LIBRARY.label, labelStyle).size.width
+    }
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val panel = maxWidth * 0.7f
         val panelPx = with(LocalDensity.current) { panel.toPx() }
+        val peekTo = (peekPx / panelPx).coerceIn(0.15f, 0.6f)
+        peekTarget = peekTo
+        val poofColor = MaterialTheme.colorScheme.onBackground
+        // In a peek the rows slide in over the peek's own travel, so they're in place once it's open.
+        val rowSlide = if (peeking) (slide.value / peekTo).coerceIn(0f, 1f) else slide.value
         val right = vm.menuRight
         val below = remember { BelowItems() }
         // The menu behind the page, on the side picked (right by default); its rows slide in one after another as the page moves off.
         // The theme's text colour (this sits outside any Surface, so it would otherwise be black, unreadable in dark mode).
         if (slide.value > 0.001f) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground) { Column(
-            Modifier.align(if (right) Alignment.CenterEnd else Alignment.CenterStart).width(panel).fillMaxHeight().statusBarsPadding().navigationBarsPadding()
+            Modifier.align(if (right) Alignment.CenterEnd else Alignment.CenterStart).width(panel).fillMaxHeight()
+                .graphicsLayer { if (peeking) translationX = ((1f - slide.value) * panelPx).let { d -> (cell?.let { c -> kotlin.math.round(d / c) * c } ?: d) } * (if (right) 1f else -1f) }
+                .statusBarsPadding().navigationBarsPadding()
                 .closeBelow(below) { vm.sfx(Sfx.CLOSE); onOpenChange(false) }
                 .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -191,15 +227,35 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
             var row = 0
             Page.entries.forEach { p ->
                 // The Library item is where photos fly to (its icon end).
-                Box(if (p == Page.LIBRARY) Modifier.onGloballyPositioned { val b = it.boundsInRoot(); vm.libraryRowAt = Offset(b.left + b.height, b.center.y) } else Modifier) {
-                    GbMenuRow(right, slide.value, row++, cell, p.icon, p.label, null, current = p == page, enabled = true) {
+                Box(if (p == Page.LIBRARY) Modifier.onGloballyPositioned { val b = it.boundsInRoot(); vm.libraryRowAt = Offset(b.left + b.height, b.center.y) }
+                    .graphicsLayer {
+                        val c = cell ?: 1f
+                        translationX = kotlin.math.round(knock.value * 5f) * c * (if (right) 1f else -1f)
+                    }
+                    .drawWithContent {
+                        drawContent()
+                        val f = poof.value
+                        if (f < 1f) {
+                            val c = cell ?: 2f
+                            val at = Offset(size.height, size.height / 2f)
+                            for (k in 0 until 8) {
+                                val a = Math.PI * 2 * k / 8
+                                val d = (2f + f * 9f) * c
+                                val x = kotlin.math.round((at.x + kotlin.math.cos(a).toFloat() * d) / c) * c
+                                val y = kotlin.math.round((at.y + kotlin.math.sin(a).toFloat() * d) / c) * c
+                                val sz = if (f < 0.5f) 2 * c else c
+                                drawRect(poofColor.copy(alpha = 1f - f), Offset(x, y), androidx.compose.ui.geometry.Size(sz, sz))
+                            }
+                        }
+                    } else Modifier) {
+                    GbMenuRow(right, rowSlide, row++, cell, p.icon, p.label, null, current = p == page, enabled = true) {
                         vm.sfx(Sfx.CLICK); onGo(p)
                     }
                 }
             }
             HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline)
             actions.forEach { a ->
-                GbMenuRow(right, slide.value, row++, cell, a.icon, a.label, null, current = false, enabled = a.enabled) {
+                GbMenuRow(right, rowSlide, row++, cell, a.icon, a.label, null, current = false, enabled = a.enabled) {
                     vm.sfx(Sfx.CLICK); onOpenChange(false); a.onClick()
                 }
             }

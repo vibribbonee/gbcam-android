@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Grain
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -90,7 +91,7 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
                     android.content.pm.PackageManager.PERMISSION_GRANTED) vm.startPhone()
                 else askCamera.launch(android.Manifest.permission.CAMERA)
             }
-            PhoneCameraFeed(vm.phoneOn, vm.phoneFront, vm::onPhoneFrame, vm::onPhoneCamera, vm::onPhoneError) { ns, iso -> vm.phoneExposure = ns to iso }
+            PhoneCameraFeed(vm.phoneOn, vm.phoneFront, vm::onPhoneFrame, vm::onPhoneCamera, vm::onPhoneError, unprocessed = vm.phoneRaw) { ns, iso -> vm.phoneExposure = ns to iso }
             // Which camera looks: the cartridge or the phone (only once the phone camera is turned on in Settings).
             if (vm.phoneCamera) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PxChip(!vm.phoneSource, { vm.pickSource(false) }, { Text("Camera cart") }, icon = Icons.Default.VideogameAsset)
@@ -114,6 +115,9 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
             Level(vm.liveContrast) { vm.updateLiveContrast(it) }
             if (vm.phoneSource) SettingRow("Front camera", icon = Icons.Default.Cameraswitch, subtitle = null) {
                 PxSwitch(vm.phoneFront, { vm.flipPhone() })
+            }
+            if (vm.phoneSource) SettingRow("Unprocessed", icon = Icons.Default.Grain, subtitle = null) {
+                PxSwitch(vm.phoneRaw, { vm.togglePhoneRaw() })
             }
             if (vm.phoneSource) {
                 // As fast as the real camera (slower in the dark), twice that, or as fast as the phone goes.
@@ -151,8 +155,22 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
             // The volume keys take a picture while this page is open.
             androidx.compose.runtime.DisposableEffect(Unit) { vm.cameraPageOpen = true; onDispose { vm.cameraPageOpen = false } }
             SettingRow("Sharpen", icon = Icons.Default.AutoAwesome, subtitle = null) { PxSwitch(vm.liveSharpen, { vm.toggleLiveSharpen() }) }
-            if (vm.hasLight) SettingRow("Phone light", icon = Icons.Default.FlashOn, subtitle = null) {
+            if (vm.hasLight) SettingRow(if (vm.screenLight) "Screen light" else "Phone light", icon = Icons.Default.FlashOn, subtitle = null) {
                 PxSwitch(vm.light, { vm.toggleLight() })
+            }
+            // The front camera's light: the whole screen white, at full brightness, while the shot is taken.
+            if (vm.screenFlash) {
+                val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+                androidx.compose.ui.window.Dialog(onDismissRequest = {}, properties = androidx.compose.ui.window.DialogProperties(
+                    usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+                    val w = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+                    androidx.compose.runtime.DisposableEffect(Unit) {
+                        fun bright(win: android.view.Window?, v: Float) { win?.attributes = win?.attributes?.also { it.screenBrightness = v } }
+                        w?.setDimAmount(0f); bright(w, 1f); bright(activity?.window, 1f)
+                        onDispose { bright(activity?.window, android.view.WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE) }
+                    }
+                    Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.White))
+                }
             }
             Text(
                 if (vm.phoneSource) "Pictures go to the library."

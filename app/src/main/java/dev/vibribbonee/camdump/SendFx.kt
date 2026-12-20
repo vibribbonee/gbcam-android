@@ -28,6 +28,11 @@ import kotlinx.coroutines.CompletableDeferred
 
 /** How photos look when they're sent between the cartridge and the library (GB mode only). */
 /** Stored by ordinal: new ones go at the end; [shown] is the order in Settings. */
+/** What the menu's Library item does when something lands on it (Look & sound → Landing). Stored by ordinal: add at the end. */
+enum class LibraryHit(val label: String, val knock: Boolean, val poof: Boolean, val damping: Float) {
+    WIGGLE("Wiggle", true, true, 0.28f), BOUNCE("Bounce", true, true, 0.55f), POOF("Poof", false, true, 1f), OFF("Off", false, false, 1f);
+}
+
 enum class SendLook(val label: String) {
     FULL("Full"), SHORT("Short"), OFF("Off"), BITS("Bits");
     companion object { val shown = listOf(FULL, SHORT, BITS, OFF) }

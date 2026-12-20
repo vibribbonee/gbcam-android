@@ -100,11 +100,13 @@ object PhoneFrames {
 @Composable
 @androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
 fun PhoneCameraFeed(on: Boolean, front: Boolean, onFrame: (PhoneFrames.Frame) -> Unit, onCamera: (Camera?) -> Unit, onError: (String) -> Unit,
+                    /** Ask the phone not to clean up the picture (noise reduction, sharpening, hot pixels off; a plain tone curve). */
+                    unprocessed: Boolean = false,
                     /** The phone's exposure time (ns) and ISO per frame, for the Game Boy speed. */
                     onExposure: (Long, Int) -> Unit = { _, _ -> }) {
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
-    DisposableEffect(on, front) {
+    DisposableEffect(on, front, unprocessed) {
         if (!on) return@DisposableEffect onDispose { }
         val exec = Executors.newSingleThreadExecutor()
         val future = ProcessCameraProvider.getInstance(ctx)
@@ -118,7 +120,17 @@ fun PhoneCameraFeed(on: Boolean, front: Boolean, onFrame: (PhoneFrames.Frame) ->
                     .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(
                         ResolutionStrategy(Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build())
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                androidx.camera.camera2.interop.Camera2Interop.Extender(builder).setSessionCaptureCallback(
+                val ext = androidx.camera.camera2.interop.Camera2Interop.Extender(builder)
+                if (unprocessed) {
+                    // As close to the sensor as a normal camera stream gets: phones that can't do a mode just ignore it.
+                    // (True RAW is Bayer data in a separate, slow stream on some phones only.)
+                    ext.setCaptureRequestOption(android.hardware.camera2.CaptureRequest.NOISE_REDUCTION_MODE, android.hardware.camera2.CameraMetadata.NOISE_REDUCTION_MODE_OFF)
+                    ext.setCaptureRequestOption(android.hardware.camera2.CaptureRequest.EDGE_MODE, android.hardware.camera2.CameraMetadata.EDGE_MODE_OFF)
+                    ext.setCaptureRequestOption(android.hardware.camera2.CaptureRequest.HOT_PIXEL_MODE, android.hardware.camera2.CameraMetadata.HOT_PIXEL_MODE_OFF)
+                    ext.setCaptureRequestOption(android.hardware.camera2.CaptureRequest.TONEMAP_MODE, android.hardware.camera2.CameraMetadata.TONEMAP_MODE_GAMMA_VALUE)
+                    ext.setCaptureRequestOption(android.hardware.camera2.CaptureRequest.TONEMAP_GAMMA, 2.2f)
+                }
+                ext.setSessionCaptureCallback(
                     object : android.hardware.camera2.CameraCaptureSession.CaptureCallback() {
                         override fun onCaptureCompleted(session: android.hardware.camera2.CameraCaptureSession,
                                                         request: android.hardware.camera2.CaptureRequest, result: android.hardware.camera2.TotalCaptureResult) {

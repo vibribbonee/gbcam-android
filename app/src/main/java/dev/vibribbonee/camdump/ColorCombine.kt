@@ -13,6 +13,12 @@ object ColorCombine {
      * A colour picture kept as what it's made of: the photo for each channel (red, green, blue, and optionally
      * brightness; same size) and each channel's strength (1.0 = as taken). Can be re-tweaked or split again.
      */
+    /** A layer moved by [dx], [dy] pixels to line it up with the others; the edge pixels fill the gap. */
+    fun shift(px: ByteArray, w: Int, h: Int, dx: Int, dy: Int): ByteArray {
+        if (dx == 0 && dy == 0) return px
+        return ByteArray(w * h) { i -> px[(i / w - dy).coerceIn(0, h - 1) * w + (i % w - dx).coerceIn(0, w - 1)] }
+    }
+
     class Layers(val width: Int, val height: Int, val layers: List<ByteArray?>, val gains: FloatArray = FloatArray(4) { 1f }) {
         init { require(layers.size == 4 && gains.size == 4) }
         val complete get() = layers[0] != null && layers[1] != null && layers[2] != null

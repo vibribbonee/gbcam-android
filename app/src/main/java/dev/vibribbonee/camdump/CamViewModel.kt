@@ -338,7 +338,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             combining = c
             kotlinx.coroutines.withTimeoutOrNull(5000) { c.done.await() }
             if (combining === c) combining = null
-            if (menuPeek) { kotlinx.coroutines.delay(220); menuPeek = false }
+            landOnLibrary()
         }
     }
     /** Saving to the phone plays a folder taking it in (GB mode, Look & sound → Saving). */
@@ -433,13 +433,29 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Photos picked for Merge… (double exposure, HDR, panorama, animation); the dialog shows while set. */
     var merging by mutableStateOf<List<CameraSave.Photo>?>(null)
+    /** Merge… reopened on a kept merge or animation (its library id): Keep replaces it. */
+    var mergeEditing by mutableStateOf<Long?>(null)
+    /** Opens Merge… on what a kept merge or animation is made of, to change it. */
+    fun editMerge(p: CameraSave.Photo) {
+        val item = libraryItem(p) ?: return
+        val parts = item.parts ?: return
+        sfx(Sfx.OPEN); mergeEditing = item.id
+        merging = parts.mapIndexed { i, part -> CameraSave.Photo(80 + i, -1, part.width, part.height, part.pixels, deleted = false, empty = false, label = "Photo ${i + 1}") }
+    }
+    /** After keeping an edited merge: the old entry goes. */
+    private fun dropEdited(): Long? = mergeEditing.also { mergeEditing = null }
 
     /** A merged picture into the library, the photos flying together first. */
-    fun keepMerged(px: ByteArray, w: Int, h: Int, label: String, from: List<CameraSave.Photo>) = viewModelScope.launch {
-        val p = CameraSave.Photo(96, -1, w, h, px, deleted = false, empty = false, label = label)
-        playCombine(from, from.map { 0x707070 }, p)
+    fun keepMerged(px: ByteArray, w: Int, h: Int, label: String, from: List<CameraSave.Photo>, color: ColorCombine.Layers? = null) = viewModelScope.launch {
+        val p = CameraSave.Photo(96, -1, w, h, px, deleted = false, empty = false, label = label, color = color)
+        val old = dropEdited()
+        if (old == null) playCombine(from, from.map { 0x707070 }, p)
         try {
-            library = withContext(Dispatchers.IO) { Library.addMerged(ctx, px, w, h, label, from); Library.load(ctx) }
+            library = withContext(Dispatchers.IO) {
+                // An edit keeps its place (id and date) in the library.
+                val at = library.firstOrNull { it.id == old }?.savedAt ?: System.currentTimeMillis()
+                Library.addMerged(ctx, px, w, h, label, from, color = color, id = old, savedAt = at); Library.load(ctx)
+            }
             sfx(Sfx.SAVED); message = "It's in the library."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
@@ -447,9 +463,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** The photos as an animation in the library (it plays in the grid and the viewer; Split into photos undoes it). */
     fun keepAnimation(photos: List<CameraSave.Photo>, delayMs: Int) = viewModelScope.launch {
         val first = photos.firstOrNull() ?: return@launch
-        playCombine(photos, photos.map { 0x707070 }, first)
+        val old = dropEdited()
+        if (old == null) playCombine(photos, photos.map { 0x707070 }, first)
         try {
-            library = withContext(Dispatchers.IO) { Library.addAnimation(ctx, photos.map { it.pixels }, first.width, first.height, delayMs); Library.load(ctx) }
+            library = withContext(Dispatchers.IO) {
+                Library.addAnimation(ctx, photos.map { it.pixels }, first.width, first.height, delayMs)
+                old?.let { Library.remove(ctx, it) }
+                Library.load(ctx)
+            }
             sfx(Sfx.SAVED); message = "It's in the library."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
@@ -509,8 +530,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             sending = s
             kotlinx.coroutines.withTimeoutOrNull(if (result != null) 300_000 else 4000) { s.done.await() }
             if (sending === s) sending = null
-            // To the library: the menu peeked open to catch it; a beat on the Library item, then it slides shut.
-            if (menuPeek) { kotlinx.coroutines.delay(220); menuPeek = false }
+            // To the library: the menu peeked open to catch it; it hits the Library item, then the menu slides shut.
+            if (!toCart) landOnLibrary()
         }
     }
     /** GB mode: the menu slides open so a photo can fly onto its Library item ([SendOverlay], [CombineOverlay] open it). */
@@ -518,6 +539,15 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Look & sound → Open the menu: whether things going to the library open the menu to land on it (else out the side). */
     var peekMenu by mutableStateOf(prefs.getBoolean("peekMenu", true)); private set
     fun togglePeekMenu() { peekMenu = !peekMenu; prefs.edit().putBoolean("peekMenu", peekMenu).apply() }
+    /** Counts landings on the menu's Library item: each one knocks it (away from the page) and puffs blocks. */
+    var libraryHit by androidx.compose.runtime.mutableIntStateOf(0)
+    var hitLook by mutableStateOf(LibraryHit.entries.getOrNull(prefs.getInt("hitLook", 0)) ?: LibraryHit.WIGGLE); private set
+    fun pickHitLook(l: LibraryHit) { hitLook = l; prefs.edit().putInt("hitLook", l.ordinal).apply() }
+    private suspend fun landOnLibrary() {
+        if (!menuPeek) return
+        if (hitLook != LibraryHit.OFF) { libraryHit++; if (haptics) buzz.hit() }
+        kotlinx.coroutines.delay(520); menuPeek = false
+    }
     /** Opens the menu for a landing, if that's on. */
     fun askPeek() { if (peekMenu) menuPeek = true }
     /** How far the page is slid aside by the menu (px, + = right), so the flying photos can stay put on screen. */
@@ -624,7 +654,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** The phone camera is wanted (the Camera page binds it while this is on). */
     var phoneOn by mutableStateOf(false); private set
     var phoneFront by mutableStateOf(prefs.getBoolean("phoneFront", false)); private set
-    fun flipPhone() { lightOff(); phoneFront = !phoneFront; prefs.edit().putBoolean("phoneFront", phoneFront).apply(); sfx(Sfx.CLICK) }
+    /** Phone camera without the phone's own clean-up (noise reduction, sharpening, its tone curve): closer to the bare sensor. */
+    var phoneRaw by mutableStateOf(prefs.getBoolean("phoneRaw", false)); private set
+    fun togglePhoneRaw() { phoneRaw = !phoneRaw; prefs.edit().putBoolean("phoneRaw", phoneRaw).apply(); sfx(Sfx.CLICK) }
+    fun flipPhone() { if (light) { if (screenLight) light = false else lightOff() }; phoneFront = !phoneFront; prefs.edit().putBoolean("phoneFront", phoneFront).apply(); sfx(Sfx.CLICK) }
     private var phoneCam: androidx.camera.core.Camera? = null
     private var phoneLast = 0L
 
@@ -750,10 +783,18 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Keeps the picture in the viewfinder in the library. */
     fun snapLive() = viewModelScope.launch {
         if (snapping) return@launch
-        val px = liveFrame ?: return@launch
+        if (liveFrame == null) return@launch
         snapping = true
-        try { snapOne(px) } finally { snapping = false }
+        try {
+            // Front camera with its light on: the screen goes white at full brightness, the camera settles, then the shot.
+            if (screenLight && light) { screenFlash = true; kotlinx.coroutines.delay(600) }
+            val px = liveFrame ?: return@launch
+            snapOne(px)
+        } finally { snapping = false; screenFlash = false }
     }
+    /** The front camera has no flash: its light is the screen, white at full brightness while a shot is taken. */
+    val screenLight: Boolean get() = phoneSource && phoneFront
+    var screenFlash by mutableStateOf(false); private set
     private suspend fun snapOne(px: ByteArray) {
         sfx(Sfx.SHUTTER); liveShots++
         val layers = liveColor
@@ -899,8 +940,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }.getOrNull()
     private val torch: Boolean by lazy { lightId() != null }
     /** Whether there's a light to turn on: the phone camera's own flash while it runs, otherwise the torch. */
-    val hasLight: Boolean get() = if (phoneSource) phoneCam?.cameraInfo?.hasFlashUnit() ?: (torch && !phoneFront) else torch
+    val hasLight: Boolean get() = if (screenLight) true else if (phoneSource) phoneCam?.cameraInfo?.hasFlashUnit() ?: (torch && !phoneFront) else torch
     fun toggleLight() {
+        if (screenLight) { light = !light; sfx(Sfx.CLICK); return }
         // While the phone camera runs, the torch belongs to it.
         phoneCam?.let { cam -> runCatching { cam.cameraControl.enableTorch(!light) }; light = !light; sfx(Sfx.CLICK); return }
         val id = lightId() ?: run { message = "This phone has no light to turn on."; return }
@@ -1063,6 +1105,16 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun inLibrary(p: CameraSave.Photo) = (p.inLibrary && !p.deleted) || library.any { it.binnedAt == null && it.samePicture(p) }
 
     /** Keeps copies of [photos] on the phone (ones already there are skipped). */
+    /** Renames a library photo; blank keeps the old name. */
+    fun renameLibrary(p: CameraSave.Photo, name: String) = viewModelScope.launch {
+        val item = libraryItem(p) ?: return@launch
+        val n = name.trim().take(40).ifEmpty { return@launch }
+        try {
+            library = withContext(Dispatchers.IO) { Library.rename(ctx, item, n); Library.load(ctx) }
+            sfx(Sfx.CLICK)
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
+    }
+
     fun addToLibrary(photos: List<CameraSave.Photo>) = viewModelScope.launch {
         // Kept again while still in the bin: just take it back out.
         val fromBin = library.filter { it.binnedAt != null && photos.any { p -> !p.inLibrary && it.samePicture(p) } }

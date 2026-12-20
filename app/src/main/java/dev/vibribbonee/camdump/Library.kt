@@ -143,8 +143,10 @@ object Library {
     }
 
     /** A merge (double exposure, HDR, panorama), keeping the photos it's made of so it can be split again. */
-    fun addMerged(ctx: Context, px: ByteArray, w: Int, h: Int, label: String, from: List<CameraSave.Photo>, now: Long = System.currentTimeMillis()): Item {
-        val item = Item(now * 100 + 96, now, label, w, h, px.copyOf(), parts = from.map { CameraSave.Part(it.width, it.height, it.pixels.copyOf()) })
+    fun addMerged(ctx: Context, px: ByteArray, w: Int, h: Int, label: String, from: List<CameraSave.Photo>, now: Long = System.currentTimeMillis(),
+                  /** A merge of colour pictures, done channel by channel. */
+                  color: ColorCombine.Layers? = null, id: Long? = null, savedAt: Long = now): Item {
+        val item = Item(id ?: (now * 100 + 96), savedAt, label, w, h, px.copyOf(), color, parts = from.map { CameraSave.Part(it.width, it.height, it.pixels.copyOf()) })
         File(dir(ctx), "${item.id}.gbcl").writeBytes(encode(item))
         return item
     }
@@ -153,6 +155,12 @@ object Library {
         val item = Item(now * 100 + (p.index % 100), now, p.title, p.width, p.height, p.pixels.copyOf())
         File(dir(ctx), "${item.id}.gbcl").writeBytes(encode(item))
         return item
+    }
+
+    /** A new name for a kept photo (what it's listed and saved under); the rest stays as it was. */
+    fun rename(ctx: Context, item: Item, name: String) {
+        val renamed = Item(item.id, item.savedAt, name, item.width, item.height, item.pixels, item.color, null, item.parts, item.frameMs)
+        File(dir(ctx), "${item.id}.gbcl").writeBytes(encode(renamed))
     }
 
     fun remove(ctx: Context, id: Long) { File(dir(ctx), "$id.gbcl").delete(); unbin(ctx, listOf(id)) }
