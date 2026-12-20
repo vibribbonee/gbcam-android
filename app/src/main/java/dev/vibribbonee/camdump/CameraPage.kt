@@ -129,19 +129,8 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
                 PxSwitch(vm.liveColorMode, { vm.toggleLiveColor() })
             }
             if (vm.guided) {
-                // Which shot is next, as coloured blocks (done ones filled), and a way to start over.
-                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    val tints = listOf(Color(0xFFE53935), Color(0xFF43A047), Color(0xFF1E88E5), MaterialTheme.colorScheme.onSurface)
-                    for (k in 0 until vm.shotsNeeded) {
-                        val done = k < vm.rgbShots.size; val next = k == vm.rgbShots.size
-                        androidx.compose.foundation.layout.Box(Modifier.size(if (next) 22.dp else 16.dp)
-                            .background(if (done) tints[k] else Color.Transparent)
-                            .border(if (next) 3.dp else 2.dp, tints[k]))
-                    }
-                    Text("Next: ${SHOT_NAMES[vm.rgbShots.size.coerceAtMost(vm.shotsNeeded - 1)].lowercase()}",
-                        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                    if (vm.rgbShots.isNotEmpty()) TextButton(shape = btnShape(), onClick = { vm.restartShots() }) { Text("Start over") }
-                }
+                // Which shot is next sits on the viewfinder (ShotBlocks); here only a way to start over.
+                if (vm.rgbShots.isNotEmpty()) TextButton(shape = btnShape(), onClick = { vm.restartShots() }) { Text("Start over") }
                 SettingRow("Brightness shot", icon = Icons.Default.Tune, subtitle = null) { PxSwitch(vm.brightShot, { vm.toggleBrightShot() }) }
             }
             SettingRow("Stream", icon = Icons.Default.Tv, subtitle = vm.streamUrl ?: "Use it as a camera on a computer") {
@@ -249,6 +238,21 @@ private fun Viewfinder(vm: CamViewModel) {
         )
         if (vm.liveRunning) Text("%.1f per second".format(vm.liveFps), color = Color.White, style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.align(Alignment.BottomEnd).background(Color(0x99000000)).padding(horizontal = 4.dp))
+        if (vm.guided) ShotBlocks(vm, Modifier.align(Alignment.TopStart).padding(6.dp))
         if (flash.value > 0f) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = flash.value)))
+    }
+}
+
+/** The colour shots on the viewfinder's corner: one block per shot (filled once taken), the next one bigger. */
+@Composable
+private fun ShotBlocks(vm: CamViewModel, modifier: Modifier) {
+    val tints = listOf(Color(0xFFE53935), Color(0xFF43A047), Color(0xFF1E88E5), Color.White)
+    Row(modifier.background(Color(0x99000000)).padding(4.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (k in 0 until vm.shotsNeeded) {
+            val done = k < vm.rgbShots.size; val next = k == vm.rgbShots.size
+            Box(Modifier.size(if (next) 16.dp else 12.dp).background(if (done) tints[k] else Color.Transparent)
+                .border(2.dp, tints[k]))
+        }
     }
 }

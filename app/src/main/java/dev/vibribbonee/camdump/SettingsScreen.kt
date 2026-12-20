@@ -211,18 +211,18 @@ internal fun SettingsScreen(
                     }
                     SettingsPage.EFFECTS -> {
                         Group("Cartridge") {
-                            Text("Plugging in", style = MaterialTheme.typography.bodyLarge)
+                            Text("Plugging in", style = MaterialTheme.typography.titleSmall)
                             ChipRow {
                                 PlugLook.shown.filter { vm.gbMode || !it.overlay }.forEach { l ->
                                     PxChip(vm.plugLook == l || (!vm.gbMode && l == PlugLook.BUMP && vm.plugLook.overlay), { vm.pickPlugLook(l) }, { Text(l.label) })
                                 }
                             }
-                            if (vm.gbMode) Text("Photos appear while reading", style = MaterialTheme.typography.bodyLarge)
+                            if (vm.gbMode) Text("Photos appear while reading", style = MaterialTheme.typography.titleSmall)
                             var replay by remember { mutableIntStateOf(0) }
                             if (vm.gbMode) ChipRow {
                                 LoadEffect.choices.forEach { e -> PxChip(vm.loadEffect == e, { vm.pickLoadEffect(e); replay++ }, { Text(e.label) }) }
                             }
-                            if (vm.gbMode) Text("Opening a backup", style = MaterialTheme.typography.bodyLarge)
+                            if (vm.gbMode) Text("Opening a backup", style = MaterialTheme.typography.titleSmall)
                             if (vm.gbMode) ChipRow {
                                 (listOf(-1 to "Same", -2 to "Off") + LoadEffect.choices.map { it.ordinal to it.label }).forEach { (n, l) ->
                                     PxChip(vm.backupEffect == n, { vm.pickBackupEffect(n) }, { Text(l) })
@@ -241,7 +241,7 @@ internal fun SettingsScreen(
                         }
                         var sendAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
                         if (vm.gbMode) Group("Library") {
-                            if (vm.gbMode) Text("Sending photos", style = MaterialTheme.typography.bodyLarge)
+                            if (vm.gbMode) Text("Sending photos", style = MaterialTheme.typography.titleSmall)
                             // Picking an effect plays it on your photo, starting from the row you tapped.
                             if (vm.gbMode) ChipRow(Modifier.onGloballyPositioned { sendAt = it.boundsInRoot().center }) {
                                 SendLook.shown.forEach { l -> PxChip(vm.sendLook == l, {
@@ -255,13 +255,13 @@ internal fun SettingsScreen(
                             if (vm.gbMode) SettingRow("Land on Library", icon = Icons.Default.Menu, subtitle = null) {
                                 PxSwitch(vm.peekMenu, { vm.togglePeekMenu(); if (vm.peekMenu) { centers[CameraSave.PREVIEW] = sendAt; vm.previewSend() } })
                             }
-                            if (vm.gbMode && vm.peekMenu) Text("Landing", style = MaterialTheme.typography.bodyLarge)
+                            if (vm.gbMode && vm.peekMenu) Text("Landing", style = MaterialTheme.typography.titleSmall)
                             if (vm.gbMode && vm.peekMenu) ChipRow {
                                 LibraryHit.entries.forEach { l -> PxChip(vm.hitLook == l, {
                                     vm.pickHitLook(l); centers[CameraSave.PREVIEW] = sendAt; vm.previewSend()
                                 }, { Text(l.label) }) }
                             }
-                            if (vm.gbMode) Text("Combining colors", style = MaterialTheme.typography.bodyLarge)
+                            if (vm.gbMode) Text("Combining colors", style = MaterialTheme.typography.titleSmall)
                             var combineAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
                             if (vm.gbMode) ChipRow(Modifier.onGloballyPositioned { combineAt = it.boundsInRoot() }) {
                                 CombineLook.entries.forEach { l -> PxChip(vm.combineLook == l, {
@@ -274,7 +274,7 @@ internal fun SettingsScreen(
                             }
                         }
                         if (vm.gbMode) Group("Phone") {
-                            if (vm.gbMode) Text("Saving", style = MaterialTheme.typography.bodyLarge)
+                            if (vm.gbMode) Text("Saving", style = MaterialTheme.typography.titleSmall)
                             if (vm.gbMode) ChipRow {
                                 SaveStyle.entries.forEach { l -> PxChip(vm.saveStyle == l, { vm.pickSaveStyle(l); if (vm.saveLook) vm.previewSave() }, { Text(l.label) }) }
                             }
@@ -418,9 +418,8 @@ private fun Group(title: String, content: @Composable androidx.compose.foundatio
     ) {
         // GB mode: the header is a dark bar across the box, like a Game Boy menu title, so it can't pass for a setting.
         if (gb) androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary).padding(horizontal = 8.dp, vertical = 4.dp)) {
-            Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary)
-        } else Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+            Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onPrimary)
+        } else Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
         content()
     }
 }

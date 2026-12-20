@@ -159,6 +159,12 @@ Each effect row in Look & sound previews on `vm.effectPhoto` (the photo opened l
 - `CartFrames`: the camera ROM's 18 frames (banks 0x34–0x35, community layout, not checked on hardware), read by the first cartridge read (`readCamera` → `fetchCartFrames`, quiet) or on request (`readCartFrames`; the frame row's **Cartridge frames…** tile, `cart = -1`, while none are kept), kept in `filesDir/cartframes.bin` only (never in the repo or APK), `FrameMode.CART` + `cartFrame`, rendered in the palette (`cartFrameBitmap`). A frame whose map points past its 96 tiles is skipped, so a wrong layout shows fewer frames rather than garbage.
 - Unprocessed adds SHADING_MODE_OFF and a linear TONEMAP_CURVE.
 
+### 0.2.55
+- Calibrate moved to the printers list (`PrinterCalibrate`, under each saved printer; Settings → Printers opens it), out of the print dialog: one place.
+- Combine **Line up**: pick a photo (chips), drag the preview to move it in whole pixels (±16); **Auto** = `ColorCombine.bestShift` (correlation, so brighter filter shots still match) of each photo against the green one.
+- Camera page: the shot blocks sit on the viewfinder's top-left corner (`ShotBlocks`).
+- Every area and setting name is `titleSmall` (bold in GB mode): Settings group headers, chip-row names, `GroupLabel`.
+
 ### Overwritten photos
 `updateLost` runs when a full read lands: photos of the previous read (active or deleted) whose pictures are nowhere in the new save of the same camera (same Game Face, or some pictures shared) become `lost` (index `LOST_BASE` 500+, slot -1), shown after the album with a "!" for `lostReads` reads (pref; -1 = until closed, 0 = off), dropped once they're on the camera again (`lost` filters by `cartHashes`). Tiles can be held/selected like the rest (Keep, **Put back** with the revive heal first (`vm.putBack`), Remove = `forgetLost`); the viewer has Keep and Put back. Holding photos no longer needs the reader (`canPick`); the cartridge-only actions check `canEditCart`. In memory only.
 

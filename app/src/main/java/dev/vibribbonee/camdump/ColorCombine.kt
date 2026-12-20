@@ -1,5 +1,7 @@
 package dev.vibribbonee.camdump
 
+import kotlin.math.abs
+
 /**
  * Colour pictures from Game Boy Camera photos taken through red, green and blue filters (gels or sheets in front of
  * the lens): each photo's brightness becomes one colour channel. Four shades per channel make up to 64 colours.
@@ -17,6 +19,33 @@ object ColorCombine {
     fun shift(px: ByteArray, w: Int, h: Int, dx: Int, dy: Int): ByteArray {
         if (dx == 0 && dy == 0) return px
         return ByteArray(w * h) { i -> px[(i / w - dy).coerceIn(0, h - 1) * w + (i % w - dx).coerceIn(0, w - 1)] }
+    }
+
+    /**
+     * The [shift] that lines [px] up best with [ref] (within ±[range] pixels): highest correlation over the middle
+     * (the edges, which [shift] fills, are left out). Correlation, not difference, because filter shots differ in
+     * brightness. Ties go to the smaller move.
+     */
+    fun bestShift(px: ByteArray, ref: ByteArray, w: Int, h: Int, range: Int = 8): Pair<Int, Int> {
+        var best = 0 to 0; var bestScore = Double.NEGATIVE_INFINITY
+        val x0 = range; val x1 = w - range; val y0 = range; val y1 = h - range
+        if (x1 <= x0 || y1 <= y0) return best
+        val n = ((x1 - x0) * (y1 - y0)).toDouble()
+        val cands = (-range..range).flatMap { dy -> (-range..range).map { dx -> dx to dy } }.sortedBy { abs(it.first) + abs(it.second) }
+        for ((dx, dy) in cands) {
+            var sa = 0.0; var sb = 0.0; var saa = 0.0; var sbb = 0.0; var sab = 0.0
+            for (y in y0 until y1) {
+                val ra = (y - dy) * w - dx; val rb = y * w
+                for (x in x0 until x1) {
+                    val a = px[ra + x].toDouble(); val b = ref[rb + x].toDouble()
+                    sa += a; sb += b; saa += a * a; sbb += b * b; sab += a * b
+                }
+            }
+            val cov = sab - sa * sb / n; val va = saa - sa * sa / n; val vb = sbb - sb * sb / n
+            val score = if (va <= 0 || vb <= 0) -1.0 else cov / Math.sqrt(va * vb)
+            if (score > bestScore + 1e-9) { bestScore = score; best = dx to dy }
+        }
+        return best
     }
 
     class Layers(val width: Int, val height: Int, val layers: List<ByteArray?>, val gains: FloatArray = FloatArray(4) { 1f }) {

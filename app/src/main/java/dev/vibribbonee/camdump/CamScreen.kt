@@ -49,6 +49,7 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -1290,7 +1291,8 @@ private fun CloseButton(onClick: () -> Unit) {
 /** A small heading over a group of controls. */
 @Composable
 internal fun GroupLabel(text: String) {
-    Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp))
+    // Area and setting names are all bold titles (the pixel font's real bold in GB mode).
+    Text(text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 2.dp))
 }
 
 @Composable
@@ -1533,27 +1535,8 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                         if (b == null) Box(Modifier.fillMaxWidth(0.6f).height(40.dp), contentAlignment = Alignment.Center) { PxProgress(null) }
                         else ZoomImage(b, "Print preview. Pinch or double-tap to zoom.", Modifier.fillMaxWidth().aspectRatio(b.width.toFloat() / b.height))
                     }
-                    // Calibrate: a strip with every darkness step; picking the row that looks right sets it.
-                    // The strip printed last (its rows' scales), while waiting for a pick.
-                    var strip by remember { mutableStateOf<List<Double>?>(null) }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Darkness", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                        TextButton(shape = btnShape(), enabled = vm.busy == null, onClick = {
-                            PrintJobs.CALIBRATE_FIRST.let { vm.printCalibration(printer, it); strip = it }
-                        }) { Text("Calibrate") }
-                    }
+                    Text("Darkness", style = MaterialTheme.typography.titleSmall)
                     PxSteps(vm.printDarkness, PrintJobs.DARKNESS_STEPS) { vm.updatePrintDarkness(it) }
-                    strip?.let { s ->
-                        Text("Which row shows all four shades best?", style = MaterialTheme.typography.bodySmall)
-                        ChipRow {
-                            s.forEachIndexed { i, sc -> PxChip(false, { vm.setPrintScale(printer, sc); vm.sfx(Sfx.CLICK); strip = null }, { Text("${i + 1}") }) }
-                        }
-                        // None right: one more strip, further that way.
-                        ChipRow {
-                            PxChip(false, { PrintJobs.calibrateNext(s, darker = true).let { vm.printCalibration(printer, it); strip = it } }, { Text("All too light") })
-                            PxChip(false, { PrintJobs.calibrateNext(s, darker = false).let { vm.printCalibration(printer, it); strip = it } }, { Text("All too dark") })
-                        }
-                    }
                     Text("Prints come out a bit darker than this.", style = MaterialTheme.typography.bodySmall)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Smooth", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -1634,6 +1617,7 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                             }
                             TextButton(shape = btnShape(), onClick = { vm.removePrinter(p) }) { Text("Remove") }
                         }
+                        PrinterCalibrate(vm, p)
                     }
                     HorizontalDivider()
                 }
@@ -1695,6 +1679,34 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
     )
 }
 
+
+/**
+ * Calibrate one saved printer: prints a strip with five numbered rows; the row picked is kept for this printer
+ * and its paper (`printScale`). None right: one more strip further that way.
+ */
+@Composable
+private fun PrinterCalibrate(vm: CamViewModel, p: SavedPrinter) {
+    // The strip printed last (its rows' scales), while waiting for a pick.
+    var strip by remember(p.id) { mutableStateOf<List<Double>?>(null) }
+    val tuned = remember(vm.printScaleTick, p.id, p.mediaId) { vm.printScale(p) != 1.0 }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(if (tuned) "Calibrated" else "Not calibrated", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+        OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = {
+            vm.sfx(Sfx.CLICK); PrintJobs.CALIBRATE_FIRST.let { vm.printCalibration(p, it); strip = it }
+        }) { GbIcon(Icons.Default.Print); Text("Calibrate") }
+    }
+    strip?.let { st ->
+        Text("Which row shows all four shades best?", style = MaterialTheme.typography.bodySmall)
+        ChipRow {
+            st.forEachIndexed { i, sc -> PxChip(false, { vm.setPrintScale(p, sc); vm.sfx(Sfx.SAVED); strip = null }, { Text("${i + 1}") }) }
+        }
+        ChipRow {
+            PxChip(false, { PrintJobs.calibrateNext(st, darker = true).let { vm.printCalibration(p, it); strip = it } }, { Text("All too light") })
+            PxChip(false, { PrintJobs.calibrateNext(st, darker = false).let { vm.printCalibration(p, it); strip = it } }, { Text("All too dark") })
+            PxChip(false, { vm.sfx(Sfx.CLOSE); strip = null }, { Text("Cancel") })
+        }
+    }
+}
 
 @Composable
 internal fun UpdateCard(r: Release, progress: Float?, onUpdate: () -> Unit, onLater: (() -> Unit)? = null) {
@@ -2126,10 +2138,45 @@ private fun CombineDialog(vm: CamViewModel, job: Combine, onDismiss: () -> Unit)
         title = { Text(if (job.editing != null) "Colors" else "Combine colors") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.fillMaxWidth().aspectRatio(w.toFloat() / h).noGrid().background(Color.Black), contentAlignment = Alignment.Center) {
+                // Line up: the photo picked here moves when you drag the picture, in whole pixels; colour fringes
+                // show how far off it is. Auto fits every photo to the green one (or the first).
+                var moving by remember(job) { mutableStateOf<Int?>(null) }
+                val scope = rememberCoroutineScope()
+                Box(Modifier.fillMaxWidth().aspectRatio(w.toFloat() / h).noGrid().background(Color.Black)
+                    .then(moving?.let { k -> Modifier.pointerInput(k, w) {
+                        var acc = Offset.Zero; var base = 0 to 0
+                        detectDragGestures(onDragStart = { acc = Offset.Zero; base = shifts[k] }) { change, d ->
+                            change.consume(); acc += d
+                            val cell = size.width / w.toFloat()
+                            val next = (base.first + (acc.x / cell).roundToInt()).coerceIn(-16, 16) to (base.second + (acc.y / cell).roundToInt()).coerceIn(-16, 16)
+                            if (next != shifts[k]) { vm.sfx(Sfx.CLICK); shifts = shifts.toMutableList().also { it[k] = next } }
+                        }
+                    } } ?: Modifier),
+                    contentAlignment = Alignment.Center) {
                     if (color != null) Image(evenPixels(color).asImageBitmap(), "The colour picture", Modifier.fillMaxSize(), filterQuality = FilterQuality.Low)
                     else Text("Pick red, green and blue.", color = Color.White, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(16.dp))
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Line up", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    TextButton(shape = btnShape(), onClick = {
+                        vm.sfx(Sfx.CLICK)
+                        scope.launch {
+                            val r = picks.indexOf(ColorCombine.Channel.GREEN).takeIf { it >= 0 } ?: 0
+                            val fit = withContext(Dispatchers.Default) {
+                                photos.indices.map { k -> if (k == r) 0 to 0 else ColorCombine.bestShift(photos[k].pixels, photos[r].pixels, w, h) }
+                            }
+                            shifts = fit; vm.sfx(Sfx.SAVED)
+                        }
+                    }) { Text("Auto") }
+                    if (shifts.any { it != 0 to 0 }) TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); shifts = List(photos.size) { 0 to 0 } }) { Text("Reset") }
+                }
+                ChipRow {
+                    photos.indices.forEach { k ->
+                        PxChip(moving == k, { vm.sfx(Sfx.CLICK); moving = if (moving == k) null else k },
+                            { Text(if (picks[k] == ColorCombine.Channel.LIGHT) "Light" else picks[k].label) })
+                    }
+                }
+                if (moving != null) Text("Drag the picture to move it.", style = MaterialTheme.typography.bodySmall)
                 photos.forEachIndexed { i, p ->
                     // The photo and its strength, then its channel: one row of equal buttons under them.
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -2139,17 +2186,6 @@ private fun CombineDialog(vm: CamViewModel, job: Combine, onDismiss: () -> Unit)
                             }
                             val ch = picks[i].ordinal
                             Box(Modifier.padding(start = 8.dp).weight(1f)) { Level(levels[ch]) { v -> levels = levels.toMutableList().also { it[ch] = v } } }
-                        }
-                        // Line up: nudge this photo a pixel at a time.
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                            val (dx, dy) = shifts[i]
-                            fun nudge(x: Int, y: Int) { vm.sfx(Sfx.CLICK); shifts = shifts.toMutableList().also { it[i] = (dx + x).coerceIn(-8, 8) to (dy + y).coerceIn(-8, 8) } }
-                            Text("Line up", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                            TextButton(shape = btnShape(), onClick = { nudge(-1, 0) }) { Text("←") }
-                            TextButton(shape = btnShape(), onClick = { nudge(1, 0) }) { Text("→") }
-                            TextButton(shape = btnShape(), onClick = { nudge(0, -1) }) { Text("↑") }
-                            TextButton(shape = btnShape(), onClick = { nudge(0, 1) }) { Text("↓") }
-                            if (dx != 0 || dy != 0) TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); shifts = shifts.toMutableList().also { it[i] = 0 to 0 } }) { Text("0") }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             order.filter { it != ColorCombine.Channel.LIGHT || photos.size > 3 }.forEach { ch ->

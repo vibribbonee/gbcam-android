@@ -34,4 +34,15 @@ class ColorCombineTest {
         org.junit.Assert.assertArrayEquals(byteArrayOf(3, 0, 1, 3, 0, 1), ColorCombine.shift(px, 3, 2, 0, -1))
         org.junit.Assert.assertSame(px, ColorCombine.shift(px, 3, 2, 0, 0))
     }
+
+    @org.junit.Test fun bestShiftFindsTheMoveEvenWhenBrighter() {
+        val w = 64; val h = 56
+        // A made-up picture with shapes, so only one move fits.
+        val ref = ByteArray(w * h) { i -> val x = i % w; val y = i / w; (((x / 5) * 7 + (y / 3) * 3 + (x * y) / 17) % 4).toByte() }
+        val moved = ColorCombine.shift(ref, w, h, -3, 2)
+        val brighter = ByteArray(moved.size) { (moved[it] + 1).coerceAtMost(3).toByte() }
+        org.junit.Assert.assertEquals(3 to -2, ColorCombine.bestShift(moved, ref, w, h))
+        org.junit.Assert.assertEquals(3 to -2, ColorCombine.bestShift(brighter, ref, w, h))
+        org.junit.Assert.assertEquals(0 to 0, ColorCombine.bestShift(ref, ref, w, h))
+    }
 }
