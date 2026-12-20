@@ -176,7 +176,8 @@ fun CamScreen(vm: CamViewModel) {
     }
     Page.LIBRARY -> {
         BackHandler { vm.sfx(Sfx.CLOSE); go(Page.ALBUM) }
-        LibraryScreen(vm, onMenu = { navOpen = true }, onPrint = { printing = it }, onRemove = { unkeep = it }) { viewing = it }
+        LibraryScreen(vm, onMenu = { navOpen = true }, onPrint = { printing = it }, onRemove = { unkeep = it },
+            onPut = { confirm = ConfirmAction.PutOnCamera(it, vm.putOverwrites(it.size)) }) { viewing = it }
     }
     Page.CAMERA -> {
         BackHandler { vm.sfx(Sfx.CLOSE); go(Page.ALBUM) }
@@ -333,7 +334,8 @@ fun CamScreen(vm: CamViewModel) {
             onGo = { n -> entering = false; viewing = n }, onPrint = { open?.let { printing = listOf(it) } }, onEditBorder = { editBorder = true },
             onRecover = { viewing = null; open?.let { vm.recoverPhoto(it) } },
             onForget = { open?.let { confirm = ConfirmAction.Forget(listOf(it)) }; viewing = null },
-            onUnkeep = { open?.let { unkeep = listOf(it) } }) { vm.sfx(Sfx.CLOSE); viewing = null; waiting = null; entering = false }
+            onUnkeep = { open?.let { unkeep = listOf(it) } },
+            onPut = { open?.let { confirm = ConfirmAction.PutOnCamera(listOf(it), vm.putOverwrites(1)) } }) { vm.sfx(Sfx.CLOSE); viewing = null; waiting = null; entering = false }
     }
     unkeep?.let { list ->
         AlertDialog(
@@ -355,6 +357,7 @@ fun CamScreen(vm: CamViewModel) {
     if (managePrinters) PrintersDialog(vm) { managePrinters = false }
     // From the viewer it shows the photo being viewed; from Settings, the first photo.
     if (editBorder) BorderEditor(vm, viewing?.takeIf { it.index != CameraSave.LAST_SEEN }) { editBorder = false }
+    vm.converting?.let { luma -> ConvertDialog(vm, luma) }
     editColor?.let { slot -> ColorDialog(vm.palette.colors[slot], onDismiss = { editColor = null }) { vm.setCustomColor(slot, it); editColor = null } }
     var eraseBackup by remember { mutableStateOf(false) }
     confirm?.let { action ->
@@ -383,6 +386,7 @@ fun CamScreen(vm: CamViewModel) {
                         ConfirmAction.EraseAll -> vm.eraseEverything(eraseBackup)
                         is ConfirmAction.Forget -> { picked = emptySet(); vm.forgetPhotos(action.photos) }
                         is ConfirmAction.Restore -> vm.restoreSave(action.uri)
+                        is ConfirmAction.PutOnCamera -> vm.putOnCamera(action.photos)
                     }
                 }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text(action.button) }
             },
@@ -406,6 +410,13 @@ internal sealed class ConfirmAction(val title: String, val text: String, val but
         "Erase all save data?",
         "Everything on the camera is wiped: photos, Game Face, settings and scores, like FlashGBX's \"Erase cartridge save data\".",
         "Erase everything",
+    )
+    class PutOnCamera(val photos: List<CameraSave.Photo>, overwrites: Int) : ConfirmAction(
+        if (photos.size == 1) "Put it on the camera?" else "Put ${photos.size} photos on the camera?",
+        (if (photos.size == 1) "It goes into a free spot in the camera's album, like a photo the camera took." else "They go into free spots in the camera's album, like photos the camera took.") +
+            when (overwrites) { 0 -> ""; 1 -> " One deleted photo on the camera is written over, so it can't be recovered any more."
+                else -> " $overwrites deleted photos on the camera are written over, so they can't be recovered any more." },
+        "Put on camera",
     )
     class Forget(val photos: List<CameraSave.Photo>) : ConfirmAction(
         if (photos.size == 1) "Delete ${photos[0].title} forever?" else "Delete ${photos.size} photos forever?",
@@ -588,7 +599,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List<CameraSave.Photo>, waitingTitle: String = "", entrance: Boolean = false, onGo: (CameraSave.Photo) -> Unit, onPrint: () -> Unit, onEditBorder: () -> Unit, onRecover: () -> Unit, onForget: () -> Unit, onUnkeep: () -> Unit = {}, onDismiss: () -> Unit) {
+private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List<CameraSave.Photo>, waitingTitle: String = "", entrance: Boolean = false, onGo: (CameraSave.Photo) -> Unit, onPrint: () -> Unit, onEditBorder: () -> Unit, onRecover: () -> Unit, onForget: () -> Unit, onUnkeep: () -> Unit = {}, onPut: () -> Unit = {}, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
@@ -716,9 +727,12 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     }
                     OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onPrint) { GbIcon(Icons.Default.Print); Text("Print") }
                     // The library keeps a copy on the phone, safe from erasing the camera.
-                    if (p.inLibrary) OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onUnkeep,
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { GbIcon(Icons.Default.Delete); Text("Remove") }
-                    else {
+                    if (p.inLibrary) {
+                        OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.readerPresent && vm.save != null && vm.busy == null && p.width == GbPicture.W && p.height == GbPicture.H,
+                            onClick = onPut) { GbIcon(Icons.Default.VideogameAsset); Text("Put on camera") }
+                        OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onUnkeep,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { GbIcon(Icons.Default.Delete); Text("Remove") }
+                    } else {
                         val kept = vm.inLibrary(p)
                         OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = !kept, onClick = { vm.addToLibrary(listOf(p)) }) {
                             GbIcon(if (kept) Icons.Default.LibraryAddCheck else Icons.Default.LibraryAdd); Text(if (kept) "Kept" else "Keep")
@@ -767,7 +781,9 @@ private fun FontGlyph(c: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<CameraSave.Photo>) -> Unit,
-                          onRemove: (List<CameraSave.Photo>) -> Unit, onOpen: (CameraSave.Photo) -> Unit) {
+                          onRemove: (List<CameraSave.Photo>) -> Unit, onPut: (List<CameraSave.Photo>) -> Unit, onOpen: (CameraSave.Photo) -> Unit) {
+    // Your own picture: picked here, turned into a camera photo in the convert dialog, kept in the library.
+    val pickPicture = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(vm::startConvert) }
     val photos = vm.libraryPhotos
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -796,6 +812,8 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                     onCancel = { picked = emptySet() }, onShare = { sharePhotos(context, scope, vm, pickedPhotos) }, onPrint = { onPrint(pickedPhotos) }) {
                     Button(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                         onClick = { onRemove(pickedPhotos) }) { GbIcon(Icons.Default.Delete); Text("Remove") }
+                    FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.readerPresent && vm.save != null && vm.busy == null,
+                        onClick = { onPut(pickedPhotos) }) { GbIcon(Icons.Default.VideogameAsset); Text("Put on camera") }
                 }
                 else {
                     val ready = vm.busy == null && photos.isNotEmpty()
@@ -803,7 +821,12 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                         (if (photos.size == 1) "1 photo on this phone" else "${photos.size} photos on this phone") + ". Kept even after the camera is erased.",
                         onSaveAll = if (ready) ({ vm.saveAll(photos); Unit }) else null,
                         onShareAll = if (ready) ({ sharePhotos(context, scope, vm, photos); Unit }) else null,
-                        hint = if (photos.isEmpty()) "Nothing here yet. Open a photo and tap Keep, or pick \"Keep all in the library\" in the menu." else null)
+                        hint = if (photos.isEmpty()) "Nothing here yet. Open a photo and tap Keep, add a picture, or take one on the Camera page." else null,
+                        more = {
+                            OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { pickPicture.launch("image/*") }) {
+                                GbIcon(Icons.Default.FolderOpen); Text("Add a picture…")
+                            }
+                        })
                 }
             }
             items(photos, key = { it.fileStem }) { p ->
@@ -1609,4 +1632,36 @@ private fun printerBand(v: Float) = (v * 7f).toInt().coerceIn(0, 7)
 private fun tetrisFall(v: Float, k: Int): Float {
     val fall = 0.22f
     return ((v - k * (1f - fall) / 13f) / fall).coerceIn(0f, 1f)
+}
+
+/**
+ * Your own picture turned into a Game Boy Camera photo: 128 × 112, four shades, the camera's own dithering. Brightness
+ * and contrast work like the camera's; the preview is in the picked palette.
+ */
+@Composable
+private fun ConvertDialog(vm: CamViewModel, luma: IntArray) {
+    val px = remember(luma, vm.convertBrightness, vm.convertContrast) { GbPicture.fromLuma(luma, vm.convertBrightness, vm.convertContrast) }
+    val bmp = remember(px, vm.palette) {
+        val p = CameraSave.Photo(98, -1, GbPicture.W, GbPicture.H, px, deleted = false, empty = false)
+        evenPixels(PhotoRenderer.render(p, vm.palette)).asImageBitmap()
+    }
+    AlertDialog(
+        modifier = Modifier.screenGrid(),
+        onDismissRequest = { vm.cancelConvert() },
+        title = { Text("Your picture") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Image(bmp, "Your picture as a Game Boy Camera photo", Modifier.fillMaxWidth().aspectRatio(128f / 112f).noGrid(),
+                    filterQuality = FilterQuality.Low)
+                Text("Brightness", style = MaterialTheme.typography.titleSmall)
+                Level(vm.convertBrightness) { vm.convertBrightness = it }
+                Text("Contrast", style = MaterialTheme.typography.titleSmall)
+                Level(vm.convertContrast) { vm.convertContrast = it }
+                Text("Cropped from the middle to the camera's 128 × 112, in its four shades. It goes to the library, where you can put it on the camera.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { Button(shape = btnShape(), onClick = { vm.keepConverted() }) { Text("Keep in library") } },
+        dismissButton = { TextButton(shape = btnShape(), onClick = { vm.cancelConvert() }) { Text("Cancel") } },
+    )
 }

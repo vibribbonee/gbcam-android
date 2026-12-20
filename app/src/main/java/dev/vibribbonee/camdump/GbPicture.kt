@@ -124,3 +124,17 @@ object GbPicture {
         return magic(0x55) && magic(0x5C + 0x55)
     }
 }
+
+/**
+ * A phone picture as the camera sensor would see it: cropped to fill 128 × 112 from the middle, shrunk with
+ * smoothing, then brightness per pixel (0..255) for [GbPicture.fromLuma].
+ */
+fun cameraLuma(src: android.graphics.Bitmap): IntArray {
+    val w = GbPicture.W; val h = GbPicture.H
+    val scale = maxOf(w.toFloat() / src.width, h.toFloat() / src.height)
+    val cw = (w / scale).toInt().coerceIn(1, src.width); val ch = (h / scale).toInt().coerceIn(1, src.height)
+    val crop = android.graphics.Bitmap.createBitmap(src, (src.width - cw) / 2, (src.height - ch) / 2, cw, ch)
+    val small = android.graphics.Bitmap.createScaledBitmap(crop, w, h, true)
+    val px = IntArray(w * h).also { small.getPixels(it, 0, w, 0, 0, w, h) }
+    return IntArray(w * h) { i -> val c = px[i]; (((c shr 16) and 0xFF) * 299 + ((c shr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000 }
+}

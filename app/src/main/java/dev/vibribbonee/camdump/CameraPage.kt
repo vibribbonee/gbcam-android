@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
@@ -105,13 +106,14 @@ private fun Float.roundToInt() = kotlin.math.round(this).toInt()
  * usual slider.
  */
 @Composable
-private fun Level(value: Int, onChange: (Int) -> Unit) {
+internal fun Level(value: Int, onChange: (Int) -> Unit) {
     if (!LocalGbLook.current) {
         Slider(value.toFloat(), { onChange(it.roundToInt()) }, valueRange = 1f..16f, steps = 14)
         return
     }
     val on = MaterialTheme.colorScheme.primary
-    val off = MaterialTheme.colorScheme.outlineVariant
+    // Unlit blocks in the text colour, faint, so they show on any background (pages and dialogs).
+    val off = LocalContentColor.current.copy(alpha = 0.28f)
     fun pick(x: Float, w: Float) = (x / w * 16f).toInt().coerceIn(0, 15) + 1
     androidx.compose.foundation.Canvas(
         Modifier.fillMaxWidth().height(28.dp)

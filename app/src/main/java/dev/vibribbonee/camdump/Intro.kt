@@ -47,18 +47,14 @@ private const val DMG_STEPS = 80
  * (from captures of the real ones and the boot ROM disassembly), with the app's own name where the console maker's
  * logo would be and GBCam's own chimes. [w]×[h] is the console's screen in pixels.
  */
-enum class IntroStyle(
-    val label: String, val w: Int, val h: Int, val ms: Long, val soundAt: Long, val sound: Sfx?,
-    /** An earlier sound under the motion (Advance: the letters' flight), or null. */
-    val flyAt: Long = 0, val fly: Sfx? = null,
-) {
+enum class IntroStyle(val label: String, val w: Int, val h: Int, val ms: Long, val soundAt: Long, val sound: Sfx?) {
     OFF("Off", 160, 144, 0, 0, null),
     /** Down one pixel per step, black from the start, the ping two steps before it lands, then 32 steps' hold. */
     DMG("Game Boy", 160, 144, ((DMG_STEPS + 32) * DMG_STEP).toLong(), ((DMG_STEPS - 2) * DMG_STEP).toLong(), Sfx.BOOT_DMG),
     /** Revealed left to right, each part yellow, red, magenta, green, then blue; the notes halfway through; a hold; fade to white. */
     GBC("Color", 160, 144, 2400, 550, Sfx.BOOT_GBC),
     /** Small line fades in; letters fly in big and shrink into place through a rainbow to blue; magenta wash; fade. */
-    GBA("Advance", 240, 160, 4200, 2100, Sfx.BOOT_GBA, flyAt = 450, fly = Sfx.BOOT_GBA_FLY),
+    GBA("Advance", 240, 160, 4200, 2100, Sfx.BOOT_GBA),
 }
 
 /** Lit pixels of each letter of [text] in font units, with the letter's left edge. */
@@ -145,7 +141,12 @@ private fun look(style: IntroStyle, dark: Boolean): Look = when (style) {
  * rebuilt mid-intro (unlocking, rotating) carries on. [sfx] gets the chime at its moment.
  */
 @Composable
-fun IntroScreen(style: IntroStyle, text: String, subtitle: String, startedAt: Long, sfx: (Sfx) -> Unit, palette: List<Color>? = null, onDone: () -> Unit) {
+fun IntroScreen(
+    style: IntroStyle, text: String, subtitle: String, startedAt: Long, sfx: (Sfx) -> Unit, palette: List<Color>? = null,
+    /** Advance: called as each letter takes off (index, count), for a stairway that climbs and ends with the last one. */
+    step: (Int, Int) -> Unit = { _, _ -> },
+    onDone: () -> Unit,
+) {
     if (style == IntroStyle.OFF) { LaunchedEffect(Unit) { onDone() }; return }
     val done by rememberUpdatedState(onDone)
     val name = remember(text) { Letters(text.ifBlank { "GBCam" }.take(16)) }
@@ -157,12 +158,16 @@ fun IntroScreen(style: IntroStyle, text: String, subtitle: String, startedAt: Lo
     var exitAt by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(style, startedAt) {
         var played = android.os.SystemClock.uptimeMillis() - startedAt > style.soundAt + 150
-        var flew = style.fly == null || android.os.SystemClock.uptimeMillis() - startedAt > style.flyAt + 150
+        // Advance letters take off one after another (same timing as [gba]); a rebuilt screen doesn't replay old steps.
+        val n = name.glyphs.size
+        val gap = min(90L, 700L / n.coerceAtLeast(1))
+        fun launched(at: Long) = if (style != IntroStyle.GBA || at < GBA_FIRST_LETTER) 0 else min(n, ((at - GBA_FIRST_LETTER) / gap + 1).toInt())
+        var stepped = launched(android.os.SystemClock.uptimeMillis() - startedAt - 150)
         while (true) {
             withFrameMillis { }
             val now = android.os.SystemClock.uptimeMillis() - startedAt
             t = now
-            if (!flew && now >= style.flyAt && exitAt == null) { flew = true; style.fly?.let(sfx) }
+            while (exitAt == null && stepped < launched(now)) { step(stepped, n); stepped++ }
             if (!played && now >= style.soundAt && exitAt == null) { played = true; style.sound?.let(sfx) }
             if (exitAt == null && now >= style.ms) exitAt = style.ms
             val e = exitAt
@@ -255,6 +260,9 @@ private fun Screen.gbc(name: Letters, sub: Letters, t: Long, c: Look) {
     if (!sub.isEmpty) text(sub, floor((w - sub.width) / 2f), 104f, 1) { _, _, _ -> lerp(c.dim, c.lcd, toWhite) }
 }
 
+/** When the first Advance letter takes off, in ms. */
+private const val GBA_FIRST_LETTER = 450L
+
 /** What an Advance letter goes through while it flies in, pale pink first and blue once it lands. */
 private val GBA_RAINBOW = listOf(0xFFFFC4F0, 0xFFFF70DC, 0xFFFF30B0, 0xFFF02040, 0xFFF88020, 0xFFE8D820, 0xFF40E040, 0xFF20D0E8).map { Color(it) }
 
@@ -295,7 +303,7 @@ private fun Screen.gba(name: Letters, sub: Letters, t: Long, c: Look) {
         }
     }
     name.glyphs.forEachIndexed { i, (gx, pts) ->
-        val lt = t - 450 - i * gapMs
+        val lt = t - GBA_FIRST_LETTER - i * gapMs
         if (lt < 0) return@forEachIndexed
         val p = ramp(lt / flyMs)
         // A chain: every letter takes the same path a beat behind the one before, so each seems to pull the next

@@ -8,7 +8,7 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /** GBCam's own little chiptune sounds, made from square waves and noise the way the Game Boy's sound chip does. */
-enum class Sfx { POP, LAND, SWISH, CLICK, OPEN, CLOSE, SHUTTER, SAVED, DELETED, STAMP, EXPLODE, HEAVENLY, DETECTED, PRINT, WARNING, ERROR, BOOT_DMG, BOOT_GBC, BOOT_GBA, BOOT_GBA_FLY }
+enum class Sfx { POP, LAND, SWISH, CLICK, OPEN, CLOSE, SHUTTER, SAVED, DELETED, STAMP, EXPLODE, HEAVENLY, DETECTED, PRINT, WARNING, ERROR, BOOT_DMG, BOOT_GBC, BOOT_GBA }
 
 private const val CHARGE_STEPS = 24
 
@@ -41,7 +41,30 @@ class SoundFx {
         }
     }
 
-    fun release() { chargeTracks.values.forEach { runCatching { it.release() } }; chargeTracks.clear(); tracks.values.forEach { runCatching { it.release() } }; tracks.clear() }
+    private val stepTracks = HashMap<Int, AudioTrack>()
+
+    /**
+     * One step of the Advance intro's stairway, GBCam's own: a short glide and a high sparkle, [level] 0..1 climbing
+     * an octave and a half and getting brighter. Steps overlap a little, so a run of them shimmers.
+     */
+    fun step(level: Float) {
+        runCatching {
+            val k = (level.coerceIn(0f, 1f) * 15).toInt()
+            val t = stepTracks.getOrPut(k) {
+                val f = 330.0 * Math.pow(2.0, k * 1.5 / 15)
+                val v = 0.07 + 0.10 * k / 15
+                build(render(listOf(Tone(60, f, f * 1.06, duty = 0.125, vol = v, fade = 0.5), Tone(45, f * 2, duty = 0.125, vol = v * 0.6, fade = 1.0))))
+            }
+            if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.stop()
+            t.reloadStaticData()
+            t.play()
+        }
+    }
+
+    fun release() {
+        stepTracks.values.forEach { runCatching { it.release() } }; stepTracks.clear()
+        chargeTracks.values.forEach { runCatching { it.release() } }; chargeTracks.clear(); tracks.values.forEach { runCatching { it.release() } }; tracks.clear()
+    }
 
     private fun build(pcm: ShortArray): AudioTrack = AudioTrack.Builder()
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
@@ -152,13 +175,6 @@ class SoundFx {
             Tone(110, 784.0, duty = 0.25, vol = 0.22, fade = 0.4),
             Tone(900, 1047.0, 1052.0, duty = 0.5, vol = 0.24, fade = 1.0),
         )
-        // GBCam's own flight for the Advance letters: a quiet shimmer that climbs while they curl in, each step a
-        // short glide with a high sparkle after it, getting brighter towards the landing chime.
-        Sfx.BOOT_GBA_FLY -> (0 until 14).flatMap { i ->
-            val f = 330.0 * Math.pow(2.0, i / 7.0)
-            val v = 0.06 + 0.10 * i / 13.0
-            listOf(Tone(70, f, f * 1.06, duty = 0.125, vol = v, fade = 0.5), Tone(40, f * 2, duty = 0.125, vol = v * 0.6, fade = 1.0))
-        }
         Sfx.ERROR -> listOf(
             Tone(110, 330.0, duty = 0.5, vol = 0.32, fade = 0.5),
             Tone(220, 233.0, 196.0, duty = 0.5, vol = 0.32, fade = 1.0),

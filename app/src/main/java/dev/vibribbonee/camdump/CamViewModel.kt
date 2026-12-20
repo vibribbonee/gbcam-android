@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
@@ -229,6 +230,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleHaptics() { haptics = !haptics; prefs.edit().putBoolean("haptics", haptics).apply(); if (haptics) buzz.play(Sfx.SAVED) }
     /** Plays the sound and the matching buzz, each if switched on. */
     fun sfx(s: Sfx) { if (sounds) fx.play(s); if (haptics) buzz.play(s) }
+    /** One step of the Advance intro's stairway, as letter [i] of [n] takes off. */
+    fun introStep(i: Int, n: Int) { val l = if (n <= 1) 1f else i / (n - 1f); if (sounds) fx.step(l); if (haptics) buzz.charge(0.1f + 0.4f * l) }
     /** The menu's page hitting its stop: a thunk and a firm knock. */
     fun navHit() { if (sounds) fx.play(Sfx.LAND); if (haptics) buzz.hit() }
     override fun onCleared() { liveJob?.cancel(); lightOff(); fx.release() }
@@ -297,6 +300,81 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             library = withContext(Dispatchers.IO) { Library.add(ctx, p); Library.load(ctx) }
             message = "Taken. It's in the library."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
+    }
+
+    // ----- your own pictures, and library photos back onto the camera -----
+
+    /** A phone picture being turned into a camera photo: its brightness per pixel, before the camera's dithering. */
+    var converting by mutableStateOf<IntArray?>(null); private set
+    var convertBrightness by mutableIntStateOf(GbPicture.DEFAULT_BRIGHTNESS)
+    var convertContrast by mutableIntStateOf(GbPicture.DEFAULT_CONTRAST)
+
+    fun startConvert(uri: Uri) = viewModelScope.launch {
+        try {
+            converting = withContext(Dispatchers.IO) {
+                val src = ctx.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it) }
+                    ?: throw java.io.IOException("That file isn't a picture GBCam can open.")
+                cameraLuma(src)
+            }
+            convertBrightness = GbPicture.DEFAULT_BRIGHTNESS; convertContrast = GbPicture.DEFAULT_CONTRAST
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
+    }
+    fun cancelConvert() { converting = null }
+
+    /** Keeps the converted picture in the library, from where it can be printed, shared or put on the camera. */
+    fun keepConverted() = viewModelScope.launch {
+        val luma = converting ?: return@launch
+        val px = GbPicture.fromLuma(luma, convertBrightness, convertContrast)
+        val p = CameraSave.Photo(98, -1, GbPicture.W, GbPicture.H, px, deleted = false, empty = false, label = "Your picture")
+        try {
+            library = withContext(Dispatchers.IO) { Library.add(ctx, p); Library.load(ctx) }
+            converting = null; sfx(Sfx.SAVED); message = "It's in the library."
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
+    }
+
+    /** Slots a photo put on the camera would go into: empty ones first, then ones holding deleted photos. */
+    private fun freeSlots(shown: CameraSave): List<Int> {
+        val inUse = shown.photos.filter { !it.deleted && it.slot >= 0 }.map { it.slot }.toSet()
+        return (0 until 30).filter { it !in inUse }.sortedBy { s -> if (shown.photos.firstOrNull { it.slot == s }?.empty != false) 0 else 1 }
+    }
+
+    /** How many deleted photos would be overwritten by putting [n] photos on the camera (for the warning). */
+    fun putOverwrites(n: Int): Int {
+        val shown = save ?: return 0
+        return freeSlots(shown).take(n).count { s -> shown.photos.firstOrNull { it.slot == s }?.empty == false }
+    }
+
+    /**
+     * Writes library photos into free slots on the camera and adds them to its album, as if the camera had taken
+     * them. Each gets a copy of the info block of one of the camera's own photos (owner, checksums), so the camera
+     * takes it as its own. Checks the album first, then reads the whole camera again.
+     */
+    fun putOnCamera(list: List<CameraSave.Photo>) {
+        val shown = save
+        if (shown == null || !readerPresent) { sfx(Sfx.ERROR); message = "Plug in the reader and read the camera first, then try again."; return }
+        val pics = list.filter { it.width == GbPicture.W && it.height == GbPicture.H }
+        if (pics.isEmpty()) { sfx(Sfx.ERROR); message = "Only 128 × 112 photos fit on the camera."; return }
+        runOp(if (pics.size == 1) "Putting it on the camera…" else "Putting ${pics.size} photos on the camera…") { cam ->
+            cam.checkCamera()
+            checkAlbum(cam, shown)
+            val info = (0 until 30).map { CameraSave.slotOffset(it) + GbPicture.INFO_AT }
+                .map { shown.data.copyOfRange(it, it + GbPicture.INFO_BYTES) }.firstOrNull { GbPicture.infoLooksValid(it) }
+                ?: throw java.io.IOException("Take one picture on the Game Boy first: GBCam copies the photo details from one of the camera's own.")
+            val free = freeSlots(shown)
+            if (free.size < pics.size) throw java.io.IOException(
+                if (free.isEmpty()) "The album on the camera is full: delete a photo first." else "There's room for ${free.size} more on the camera: delete some photos first.")
+            var current: CameraSave = shown
+            pics.forEachIndexed { k, p ->
+                cam.writeRange(CameraSave.slotOffset(free[k]), GbPicture.slotPicture(p.pixels) + info)
+                current = current.withAlbum(current.albumWith(free[k]))
+            }
+            cam.writeAlbum(current.albumState)
+            val after = CameraSave(cam.readSave(onProgress())).also { progress = null }
+            saveSource = "Read from cartridge"
+            withContext(Dispatchers.Main) { save = after }
+            sfx(Sfx.SAVED)
+            message = if (pics.size == 1) "It's on the camera now." else "${pics.size} photos are on the camera now."
+        }
     }
 
     /** The phone's flashlight, to light up what the camera looks at. */

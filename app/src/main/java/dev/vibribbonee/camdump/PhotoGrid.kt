@@ -51,7 +51,7 @@ fun <K> Set<K>.toggled(k: K): Set<K> = if (k in this) this - k else this + k
 @Composable
 fun PhotosHeader(
     title: String?, line: String, onSaveAll: (() -> Unit)?, onShareAll: (() -> Unit)?, hint: String?,
-    showDeleted: Boolean? = null, onShowDeleted: (() -> Unit)? = null,
+    showDeleted: Boolean? = null, onShowDeleted: (() -> Unit)? = null, more: (@Composable () -> Unit)? = null,
 ) {
     Column {
         if (title != null) Text(title, style = MaterialTheme.typography.titleLarge)
@@ -71,6 +71,7 @@ fun PhotosHeader(
                 GbIcon(Icons.Default.Share); Text("Share all")
             }
         }
+        more?.invoke()
         Text(hint ?: "Hold a photo to select several.", style = MaterialTheme.typography.bodySmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
