@@ -182,6 +182,20 @@ object PrintJobs {
         return px
     }
 
+    /** What to look for, printed above the rows (black on white, so it reads the same at any darkness). */
+    val CALIBRATE_GUIDE = listOf("PICK THE ROW WHERE ALL 4", "BOXES LOOK DIFFERENT:", "LIGHT GREY NOT WHITE,", "DARK GREY NOT BLACK.", "1 LIGHTEST - 5 DARKEST")
+    const val GUIDE_H = 50
+
+    /** The guide above the calibration rows: 160 × [GUIDE_H], [CALIBRATE_GUIDE] one line each. */
+    fun calibrationGuide(): IntArray {
+        val w = 160
+        val px = IntArray(w * GUIDE_H) { 0xFFFFFFFF.toInt() }
+        CALIBRATE_GUIDE.forEachIndexed { i, line ->
+            PixelFont.draw(line, 2, 2 + i * 9, 1) { x, y -> if (x in 0 until w && y in 0 until GUIDE_H) px[y * w + x] = 0xFF000000.toInt() }
+        }
+        return px
+    }
+
     /** The first calibration strip: the five darkness steps as calibration scales (row 3 = as built). */
     val CALIBRATE_FIRST: List<Double> get() = DARKNESS_GAMMA.map { it / DARKNESS_GAMMA[DARKNESS_DEFAULT - 1] }
 
@@ -192,7 +206,8 @@ object PrintJobs {
 
     /** One row per scale in [scales], numbered 1.., one under the other (along the tape on a PT), each at the middle darkness. */
     fun calibration(media: PrintMedia, scales: List<Double> = CALIBRATE_FIRST): Dots {
-        val rows = scales.mapIndexed { i, sc -> layout(calibrationRow(i + 1), 160, 24, media, DARKNESS_DEFAULT, scale = sc) }
+        val rows = listOf(layout(calibrationGuide(), 160, GUIDE_H, media, DARKNESS_DEFAULT)) +
+            scales.mapIndexed { i, sc -> layout(calibrationRow(i + 1), 160, 24, media, DARKNESS_DEFAULT, scale = sc) }
         return if (media is PtTape) {
             val h = rows.maxOf { it.h }; val w = rows.sumOf { it.w }
             val ink = BooleanArray(w * h); var x0 = 0

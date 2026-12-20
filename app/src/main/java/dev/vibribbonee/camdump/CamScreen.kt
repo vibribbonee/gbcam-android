@@ -1696,7 +1696,7 @@ private fun PrinterCalibrate(vm: CamViewModel, p: SavedPrinter) {
         }) { GbIcon(Icons.Default.Print); Text("Calibrate") }
     }
     strip?.let { st ->
-        Text("Which row shows all four shades best?", style = MaterialTheme.typography.bodySmall)
+        Text("Pick the row where all 4 boxes look different: light grey not white, dark grey not black.", style = MaterialTheme.typography.bodySmall)
         ChipRow {
             st.forEachIndexed { i, sc -> PxChip(false, { vm.setPrintScale(p, sc); vm.sfx(Sfx.SAVED); strip = null }, { Text("${i + 1}") }) }
         }

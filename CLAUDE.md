@@ -160,6 +160,7 @@ Each effect row in Look & sound previews on `vm.effectPhoto` (the photo opened l
 - Unprocessed adds SHADING_MODE_OFF and a linear TONEMAP_CURVE.
 
 ### 0.2.55
+- The strip starts with `calibrationGuide()` (black text, `CALIBRATE_GUIDE`, 160 × `GUIDE_H`).
 - Calibrate moved to the printers list (`PrinterCalibrate`, under each saved printer; Settings → Printers opens it), out of the print dialog: one place.
 - Combine **Line up**: pick a photo (chips), drag the preview to move it in whole pixels (±16); **Auto** = `ColorCombine.bestShift` (correlation, so brighter filter shots still match) of each photo against the green one.
 - Camera page: the shot blocks sit on the viewfinder's top-left corner (`ShotBlocks`).

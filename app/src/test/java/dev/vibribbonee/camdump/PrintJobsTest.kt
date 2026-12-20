@@ -91,7 +91,10 @@ class PrintJobsTest {
         val one = PrintJobs.layout(PrintJobs.calibrationRow(1), 160, 24, ql, 1)
         val d = PrintJobs.calibration(ql)
         org.junit.Assert.assertEquals(one.w, d.w)
-        org.junit.Assert.assertEquals(one.h * PrintJobs.DARKNESS_STEPS, d.h)
+        val guide = PrintJobs.layout(PrintJobs.calibrationGuide(), 160, PrintJobs.GUIDE_H, ql, 3)
+        org.junit.Assert.assertEquals(guide.h + one.h * PrintJobs.DARKNESS_STEPS, d.h)
+        // Every guide line fits the strip.
+        PrintJobs.CALIBRATE_GUIDE.forEach { org.junit.Assert.assertTrue(it, 2 + PixelFont.width(it, 1) <= 160) }
         val tape = PtTape.all.first { it.id == "24" }
         org.junit.Assert.assertEquals(tape.printPins, PrintJobs.calibration(tape).h)
     }
