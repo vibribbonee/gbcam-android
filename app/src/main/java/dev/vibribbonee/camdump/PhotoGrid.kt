@@ -103,7 +103,7 @@ fun SelectionBar(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val ready = vm.busy == null
             FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready,
-                onClick = { vm.saveAll(photos); onCancel() }) { GbIcon(Icons.Default.Download); Text("Save") }
+                onClick = { vm.askSaveAll(photos); onCancel() }) { GbIcon(Icons.Default.Download); Text("Save") }
             FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = onShare) { GbIcon(Icons.Default.Share); Text("Share") }
             FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = onPrint) { GbIcon(Icons.Default.Print); Text("Print") }
             // Three photos through red, green and blue filters (and maybe one without) make one colour picture.

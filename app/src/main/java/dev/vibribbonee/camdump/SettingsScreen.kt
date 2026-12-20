@@ -88,6 +88,7 @@ internal fun SettingsScreen(
     val context = LocalContext.current
     val updater = remember { Updater.get(context) }
     val auto by updater.automatic.collectAsState()
+    val update by updater.status.collectAsState()
     Scaffold(
         topBar = {
             TopAppBar(
@@ -184,6 +185,12 @@ internal fun SettingsScreen(
                         )
                         SettingRow("Menu on the right", icon = Icons.Default.Menu, subtitle = null) { PxSwitch(vm.menuRight, { vm.toggleMenuSide() }) }
                         SettingRow("Haptics", icon = Icons.Default.Vibration, subtitle = null) { PxSwitch(vm.haptics, { vm.toggleHaptics() }) }
+                        Text("Plugging in", style = MaterialTheme.typography.bodyLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            PlugLook.entries.filter { vm.gbMode || it != PlugLook.LIGHT }.forEach { l ->
+                                PxChip(vm.plugLook == l || (!vm.gbMode && l == PlugLook.BUMP && vm.plugLook == PlugLook.LIGHT), { vm.pickPlugLook(l) }, { Text(l.label) })
+                            }
+                        }
                         if (vm.gbMode) Text("Sending photos", style = MaterialTheme.typography.bodyLarge)
                         if (vm.gbMode) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             SendLook.entries.forEach { l -> PxChip(vm.sendLook == l, { vm.pickSendLook(l) }, { Text(l.label) }) }
@@ -210,8 +217,12 @@ internal fun SettingsScreen(
                     SettingsPage.ABOUT -> {
                         SettingRow("Look for updates", icon = Icons.Default.SystemUpdate, subtitle = "When GBCam opens") { PxSwitch(auto, { updater.setAutomatic(it) }) }
                         SettingRow("Version ${updater.installed}", icon = Icons.Default.Info, subtitle = null) {
-                            OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { updater.check() }) { Text("Check now") }
+                            OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = !update.checking, onClick = { updater.check() }) {
+                                Text(if (update.checking) "Checking…" else "Check now")
+                            }
                         }
+                        // What Check now found, right here (the same card as on the Cartridge page).
+                        update.newer?.let { r -> UpdateCard(r, update.progress, onUpdate = updater::install) }
                         Text("Credits", style = MaterialTheme.typography.titleSmall)
                         Text("Based on FlashGBX by Lesserkuma (GPL-3.0). Brother printing follows brother_ql and ptouch.",
                             style = MaterialTheme.typography.bodySmall)

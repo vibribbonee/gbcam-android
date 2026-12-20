@@ -269,7 +269,7 @@ fun CamScreen(vm: CamViewModel) {
                         } else {
                             val ready = vm.busy == null
                             PhotosHeader(null, if (vm.partial) "${save.activeCount} of 30 photos · reading the rest…" else "${save.activeCount} of 30 photos · ${vm.saveSource}",
-                                onSaveAll = if (ready) ({ vm.saveAll(); Unit }) else null,
+                                onSaveAll = if (ready) ({ vm.askSaveAll() }) else null,
                                 onShareAll = if (ready) ({ sharePhotos(context, scope, vm, vm.bulkPhotos()); Unit }) else null,
                                 showDeleted = vm.showDeleted, onShowDeleted = if (vm.partial) null else ({ vm.toggleShowDeleted() }))
                         }
@@ -300,7 +300,9 @@ fun CamScreen(vm: CamViewModel) {
         }
     }
     }
+    vm.saveAsk?.let { list -> SaveAllDialog(vm, list, onChangeLook = { p -> vm.saveAsk = null; viewing = p }) }
     SendOverlay(vm, centers)
+    PlugLight(vm)
     // One place for messages, whichever page is showing.
     SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { AppSnackbar(it) }
     }
@@ -427,35 +429,50 @@ private fun ReaderCard(vm: CamViewModel) {
     val gb = LocalGbLook.current
     val density = androidx.compose.ui.platform.LocalDensity.current
     val cell = LocalScreenGrid.current?.cellPx?.toFloat() ?: with(density) { 3.dp.toPx() }
-    // Plugging the reader in: a cartridge drops in from the top of the card, the card bumps down as it lands and
-    // the button lights up. Pulled out: a bump up and it flies back out the top.
-    val slide = remember { androidx.compose.animation.core.Animatable(if (present) 1f else 0f) }
+    // The reader comes in from below (where the cable is): the card is bumped up. Once a camera cartridge is found in
+    // it, the cartridge drops in from the top of the card and the card bumps down as it lands. Pulled out: a bump
+    // down and the cartridge flies back out the top. Plug-in effect Off: no bumps, the cartridge just shows.
+    val moves = vm.plugLook != PlugLook.OFF
+    val cartShown = present && vm.cartIn == true
+    val slide = remember { androidx.compose.animation.core.Animatable(if (cartShown) 1f else 0f) }
     val bump = remember { androidx.compose.animation.core.Animatable(0f) }
-    var seen by remember { mutableStateOf(present) }
+    var seenReader by remember { mutableStateOf(present) }
+    var seenCart by remember { mutableStateOf(cartShown) }
+    var holdBar by remember { mutableStateOf(false) }
+    val kick = with(density) { 6.dp.toPx() }
+    val springy = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.3f, stiffness = 500f)
     LaunchedEffect(present) {
-        if (present == seen) return@LaunchedEffect
-        seen = present
-        val kick = with(density) { 6.dp.toPx() }
+        if (present == seenReader) return@LaunchedEffect
+        seenReader = present
+        if (!moves) return@LaunchedEffect
+        if (present) launch { holdBar = true; kotlinx.coroutines.delay(550); holdBar = false }
         if (present) {
+            // With Light the chime plays with the light instead.
+            if (!(vm.gbMode && vm.plugLook == PlugLook.LIGHT)) vm.sfx(Sfx.DETECTED)
+            bump.snapTo(-kick); bump.animateTo(0f, springy)
+        }
+        else { bump.snapTo(kick); bump.animateTo(0f, springy) }
+    }
+    LaunchedEffect(cartShown) {
+        if (cartShown == seenCart) return@LaunchedEffect
+        seenCart = cartShown
+        if (!moves) { slide.snapTo(if (cartShown) 1f else 0f); return@LaunchedEffect }
+        if (cartShown) {
             slide.animateTo(1f, androidx.compose.animation.core.tween(280, easing = androidx.compose.animation.core.FastOutLinearInEasing))
             vm.sfx(Sfx.LAND)
             bump.snapTo(kick)
-            bump.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.3f, stiffness = 500f))
+            bump.animateTo(0f, springy)
         } else {
             vm.sfx(Sfx.SWISH)
-            launch {
-                bump.animateTo(-kick, androidx.compose.animation.core.tween(70))
-                bump.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.35f, stiffness = 500f))
-            }
             slide.animateTo(0f, androidx.compose.animation.core.tween(300, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
         }
     }
     // GB mode moves in whole grid cells.
     fun snap(px: Float) = if (gb) kotlin.math.round(px / cell) * cell else px
     val lit by androidx.compose.animation.animateColorAsState(
-        if (present) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant, label = "lit")
+        if (present && vm.cartIn != false) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant, label = "lit")
     val litText by androidx.compose.animation.animateColorAsState(
-        if (present) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, label = "litText")
+        if (present && vm.cartIn != false) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, label = "litText")
     AppCard(Modifier.fillMaxWidth().graphicsLayer { translationY = snap(bump.value) }) {
         Box(Modifier.fillMaxWidth().clipToBounds()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -464,14 +481,16 @@ private fun ReaderCard(vm: CamViewModel) {
                 Spacer(Modifier.width(8.dp))
                 Text(
                     when {
+                        present && vm.cartIn == false -> "Put the camera cartridge in"
                         present -> vm.readerLabel ?: "GBxCart RW connected"
                         else -> "Plug in your cart reader"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                 )
             }
-            // Same height busy or not, so the album below never jumps when a read starts or ends.
-            val busy = vm.busy
+            // Same height busy or not, so the album below never jumps when a read starts or ends. Just plugged in,
+            // the lit button stays a moment for the bump, then the read's bar takes over.
+            val busy = vm.busy?.takeIf { !holdBar }
             Box(Modifier.fillMaxWidth().height(56.dp), contentAlignment = Alignment.Center) {
                 if (busy != null) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(busy, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -889,7 +908,7 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                     PhotosHeader(null,
                         photos.count { !it.deleted }.let { n -> if (n == 1) "1 photo on this phone" else "$n photos on this phone" } +
                             vm.library.count { it.binnedAt != null }.let { b -> if (b > 0) " · $b in the bin" else "" },
-                        onSaveAll = if (ready) ({ vm.saveAll(photos); Unit }) else null,
+                        onSaveAll = if (ready) ({ vm.askSaveAll(photos) }) else null,
                         onShareAll = if (ready) ({ sharePhotos(context, scope, vm, photos); Unit }) else null,
                         hint = if (photos.isEmpty()) "Nothing here yet." else null,
                         showDeleted = if (vm.libraryHasBin) vm.showDeleted else null, onShowDeleted = { vm.toggleShowDeleted() },
@@ -915,6 +934,44 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
             }
         }
     }
+}
+
+/**
+ * Save all, asked first: swipe through every photo as it will be saved (the look picked in the viewer: palette,
+ * frame, size, Game Boy screen), its size and look in one line. Change look opens that photo in the viewer.
+ */
+@Composable
+private fun SaveAllDialog(vm: CamViewModel, list: List<CameraSave.Photo>, onChangeLook: (CameraSave.Photo) -> Unit) {
+    val pager = androidx.compose.foundation.pager.rememberPagerState { list.size }
+    val p = list[pager.currentPage.coerceIn(0, list.size - 1)]
+    AlertDialog(
+        modifier = Modifier.screenGrid(),
+        onDismissRequest = { vm.saveAsk = null },
+        title = { Text(if (list.size == 1) "Save 1 photo?" else "Save ${list.size} photos?") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxWidth().height(240.dp).noGrid()) { i ->
+                    val ph = list[i]
+                    // Rendered off the main thread, exactly as Save writes it; shown 1:1 when it fits (no resampling).
+                    val bmp by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(null, ph, vm.palette, vm.scale, vm.frame, vm.lcd) {
+                        value = withContext(kotlinx.coroutines.Dispatchers.Default) { vm.exportBitmap(ph) }
+                    }
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        bmp?.let { Image(it.asImageBitmap(), ph.title, contentScale = ContentScale.Inside, filterQuality = FilterQuality.Low) }
+                    }
+                }
+                val b by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(null, p, vm.palette, vm.scale, vm.frame, vm.lcd) {
+                    value = withContext(kotlinx.coroutines.Dispatchers.Default) { vm.exportBitmap(p) }
+                }
+                Text((if (list.size > 1) "${pager.currentPage + 1} / ${list.size} · " else "") +
+                    (b?.let { "${it.width} × ${it.height} px · " } ?: "") + vm.palette.name +
+                    (if (vm.frame == FrameMode.NONE) " · no frame" else " · " + vm.frame.label.lowercase()) +
+                    (if (vm.lcd.enabled) " · Game Boy screen" else ""), style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = { TextButton(shape = btnShape(), onClick = { val l = list; vm.saveAsk = null; if (l.size == 1) vm.savePhoto(l[0]) else vm.saveAll(l) }) { Text("Save") } },
+        dismissButton = { TextButton(shape = btnShape(), onClick = { onChangeLook(p) }) { Text("Change look") } },
+    )
 }
 
 /**
@@ -1434,7 +1491,7 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
 
 
 @Composable
-private fun UpdateCard(r: Release, progress: Float?, onUpdate: () -> Unit, onLater: () -> Unit) {
+internal fun UpdateCard(r: Release, progress: Float?, onUpdate: () -> Unit, onLater: (() -> Unit)? = null) {
     AppCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("New version ${r.version}", style = MaterialTheme.typography.titleMedium)
@@ -1442,7 +1499,7 @@ private fun UpdateCard(r: Release, progress: Float?, onUpdate: () -> Unit, onLat
             if (progress != null) PxProgress(progress)
             else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(shape = btnShape(), onClick = onUpdate) { GbIcon(Icons.Default.SystemUpdate); Text("Update") }
-                TextButton(shape = btnShape(), onClick = onLater) { Text("Later") }
+                if (onLater != null) TextButton(shape = btnShape(), onClick = onLater) { Text("Later") }
             }
         }
     }

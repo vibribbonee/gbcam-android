@@ -153,8 +153,39 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val was = readerPresent
         readerPresent = usb.findDevice() != null
         val first = !everChecked; everChecked = true
-        if (autoRead && readerPresent && busy == null && !cartBusy && ((!was && !first) || (first && save == null))) readCamera(auto = true, dump = autoDump)
+        if (!readerPresent) cartIn = null
+        if (readerPresent && !was && !first) plugCount++
+        val fresh = (!was && !first) || (first && save == null)
+        if (autoRead && readerPresent && busy == null && !cartBusy && fresh) readCamera(auto = true, dump = autoDump)
+        else if (readerPresent && !was) probeCart()
     }
+
+    /** Whether a camera cartridge is in the reader: null until it's known (or no reader). */
+    var cartIn by mutableStateOf<Boolean?>(null); private set
+    /** Counts the reader being plugged in, for the plug-in effect. */
+    var plugCount by mutableIntStateOf(0); private set
+    var plugLook by mutableStateOf(PlugLook.entries.getOrNull(prefs.getInt("plugLook", 0)) ?: PlugLook.LIGHT); private set
+    fun pickPlugLook(l: PlugLook) {
+        plugLook = l; prefs.edit().putInt("plugLook", l.ordinal).apply()
+        // Picking Light plays it, as a preview.
+        if (l == PlugLook.LIGHT && gbMode) plugCount++
+    }
+
+    /** A quick look whether a camera cartridge is in the reader (only its header), so it can slot in on screen. */
+    private fun probeCart() {
+        if (busy != null || cartBusy) return
+        cartBusy = true
+        viewModelScope.launch {
+            try {
+                val cart = usb.open()
+                try { withContext(Dispatchers.IO) { CameraCart(cart).checkCamera() }; cartIn = true }
+                catch (e: java.io.IOException) { if (noCamera(e)) cartIn = false }
+                finally { withContext(Dispatchers.IO) { cart.close() } }
+            } catch (_: Exception) {
+            } finally { cartBusy = false }
+        }
+    }
+    private fun noCamera(e: Exception) = e.message?.let { "No cartridge found" in it || "isn't a Game Boy Camera" in it } == true
 
     // ----- settings -----
     fun selectPalette(i: Int) { paletteName = palettes[i].name; prefs.edit().putString("paletteName", paletteName).apply() }
@@ -278,6 +309,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun sendTick(level: Float) { if (sounds) fx.charge(level); if (haptics) buzz.charge(level) }
     fun sendSwell(ms: Long) { if (haptics) buzz.swell(ms) }
     fun sendLaunch() { if (sounds) fx.play(Sfx.SWISH); if (haptics) buzz.hit() }
+    /** Plug-in effect Light: a chime and a swell as the light shines in. */
+    fun plugChime() { if (sounds) fx.play(Sfx.HEAVENLY); if (haptics) buzz.swell(700) }
     fun sendHit() { if (sounds) fx.play(Sfx.LAND); if (haptics) buzz.hit() }
 
     /** The Advance intro's ladder, climbing for [ms] while the letters fly in. */
@@ -863,12 +896,13 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 val cart = usb.open()
                 readerLabel = cart.firmware?.label
                 try {
-                    withContext(Dispatchers.IO) { block(CameraCart(cart)) }
+                    withContext(Dispatchers.IO) { block(CameraCart(cart).also { it.onCamera = { cartIn = true } }) }
                     worked = true
                 } finally {
                     withContext(Dispatchers.IO) { cart.close() }
                 }
             } catch (e: Exception) {
+                if (noCamera(e)) cartIn = false
                 if (!quiet) { sfx(Sfx.ERROR); message = e.message ?: e.toString() }
             } finally {
                 watch.cancel()
@@ -1225,6 +1259,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) { Storage.savePng(ctx, PhotoRenderer.render(photo, PRINT_GRAYS), "${photo.fileStem}-original-${Storage.stamp()}", "Originals") }
             sfx(Sfx.SAVED); message = "Saved to Pictures/GBCam/Originals."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
+    }
+
+    /** Photos waiting for Save in the preview (each shown as it will be saved), before [saveAll]. */
+    var saveAsk by mutableStateOf<List<CameraSave.Photo>?>(null)
+    fun askSaveAll(only: List<CameraSave.Photo>? = null) {
+        val list = only ?: if (save != null) bulkPhotos() else return
+        if (list.isEmpty()) { sfx(Sfx.ERROR); message = "There are no photos to save."; return }
+        sfx(Sfx.OPEN); saveAsk = list
     }
 
     fun saveAll(only: List<CameraSave.Photo>? = null) = viewModelScope.launch {

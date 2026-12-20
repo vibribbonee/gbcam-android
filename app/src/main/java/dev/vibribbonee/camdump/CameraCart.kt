@@ -7,6 +7,9 @@ class CameraCart(private val cart: GbxCart) {
 
     fun interface Progress { fun update(done: Int, total: Int) }
 
+    /** Hears each time [checkCamera] finds a camera cartridge in the reader. */
+    var onCamera: (() -> Unit)? = null
+
     /** Checks the header says "Pocket Camera" mapper (0xFC). Returns the cartridge title. */
     fun checkCamera(): String {
         cart.setModeDmg()
@@ -25,6 +28,7 @@ class CameraCart(private val cart: GbxCart) {
                 else "\"$title\" isn't a Game Boy Camera (cartridge type 0x%02X).".format(type)
             )
         }
+        onCamera?.invoke()
         return header.copyOfRange(0x134, 0x144).toString(Charsets.US_ASCII).trimEnd('\u0000', ' ')
     }
 

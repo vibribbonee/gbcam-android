@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.RectangleShape
@@ -233,15 +234,16 @@ data class GridSpec(val cellPx: Int, val dark: Boolean, val show: Boolean = true
 val LocalScreenGrid = androidx.compose.runtime.staticCompositionLocalOf<GridSpec?> { null }
 
 /** Photos on screen, by window: the grid leaves them alone so pictures always show exactly as they'll be saved. */
-private object GridHoles { val rects = androidx.compose.runtime.mutableStateMapOf<Any, Pair<android.view.View, androidx.compose.ui.geometry.Rect>>() }
+// Keyed to the window's own layout root: a pop-up's LocalView can be the main screen's, so the view can't tell them apart
+// (the main screen's photos were cut out of every pop-up's grid, shifted).
+private object GridHoles { val rects = androidx.compose.runtime.mutableStateMapOf<Any, Pair<Any, androidx.compose.ui.geometry.Rect>>() }
 
 /** Marks a photo (or anything else that must stay clean) so [screenGrid] leaves it out. */
 @Composable fun Modifier.noGrid(): Modifier {
     if (LocalScreenGrid.current?.show != true) return this
     val key = androidx.compose.runtime.remember { Any() }
-    val view = androidx.compose.ui.platform.LocalView.current
     androidx.compose.runtime.DisposableEffect(key) { onDispose { GridHoles.rects.remove(key) } }
-    return this.then(Modifier.onGloballyPositioned { GridHoles.rects[key] = view to it.boundsInWindow() })
+    return this.then(Modifier.onGloballyPositioned { GridHoles.rects[key] = it.findRootCoordinates() to it.boundsInWindow() })
 }
 
 /**
@@ -251,16 +253,17 @@ private object GridHoles { val rects = androidx.compose.runtime.mutableStateMapO
  */
 @Composable fun Modifier.screenGrid(): Modifier {
     val spec = LocalScreenGrid.current?.takeIf { it.show } ?: return this
-    val view = androidx.compose.ui.platform.LocalView.current
     val origin = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-    return this.onGloballyPositioned { origin.value = it.positionInWindow() }.drawWithContent {
+    val root = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Any?>(null) }
+    return this.onGloballyPositioned { origin.value = it.positionInWindow(); root.value = it.findRootCoordinates() }.drawWithContent {
         drawContent()
         val o = origin.value
         val cell = spec.cellPx.toFloat()
         val gap = if (spec.dark) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.32f)
         val g = kotlin.math.max(1f, kotlin.math.round(cell * 0.16f))
         val holes = androidx.compose.ui.graphics.Path()
-        GridHoles.rects.values.forEach { (v, r) -> if (v === view) holes.addRect(r.translate(-o.x, -o.y)) }
+        val mine = root.value
+        GridHoles.rects.values.forEach { (w, r) -> if (w === mine) holes.addRect(r.translate(-o.x, -o.y)) }
         clipPath(holes, androidx.compose.ui.graphics.ClipOp.Difference) {
             var x = -(((o.x % cell) + cell) % cell)
             while (x < size.width) { if (x + g > 0) drawRect(gap, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Size(g, size.height)); x += cell }
