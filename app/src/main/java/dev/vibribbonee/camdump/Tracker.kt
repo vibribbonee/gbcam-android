@@ -120,7 +120,7 @@ fun TrackerScreen(vm: CamViewModel, onMenu: () -> Unit) {
         }
     }) { pad ->
         Column(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            ChipRow {
                 listOf("Pulse 1", "Pulse 2", "Noise").forEachIndexed { i, name -> PxChip(channel == i, { vm.sfx(Sfx.CLICK); channel = i }, { Text(name) }) }
             }
             // Always takes its space (hidden for Noise, which has no octave), so the grid never moves.

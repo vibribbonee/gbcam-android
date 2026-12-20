@@ -2,8 +2,39 @@ package dev.vibribbonee.camdump
 
 import java.io.IOException
 
+/**
+ * What a cartridge job works on: the camera cartridge in the reader ([CameraCart]) or an opened backup ([FileCart]).
+ * The same jobs (delete, recover, put on, erase…) run on either, so a backup is edited exactly like the cartridge.
+ */
+interface CartIo {
+    fun checkCamera(): String
+    fun readSave(progress: CameraCart.Progress, firstSlots: ((ByteArray) -> List<Int>)? = null,
+                 onData: ((ByteArray, (Int) -> Boolean) -> Unit)? = null): ByteArray
+    fun writeSave(image: ByteArray, progress: CameraCart.Progress)
+    fun readRange(offset: Int, length: Int): ByteArray
+    fun writeRange(offset: Int, bytes: ByteArray)
+    fun writeAlbum(album: ByteArray)
+    fun readRolls(progress: CameraCart.Progress? = null): List<Pair<Int, ByteArray>>
+}
+
+/** An opened backup (.sav) as a cartridge: jobs read and write these bytes; nothing to check or verify. */
+class FileCart(val data: ByteArray) : CartIo {
+    override fun checkCamera() = "Backup"
+    override fun readSave(progress: CameraCart.Progress, firstSlots: ((ByteArray) -> List<Int>)?, onData: ((ByteArray, (Int) -> Boolean) -> Unit)?): ByteArray {
+        val copy = data.copyOf()
+        onData?.invoke(copy) { true }
+        progress.update(1, 1)
+        return copy
+    }
+    override fun writeSave(image: ByteArray, progress: CameraCart.Progress) { image.copyInto(data); progress.update(1, 1) }
+    override fun readRange(offset: Int, length: Int) = data.copyOfRange(offset, offset + length)
+    override fun writeRange(offset: Int, bytes: ByteArray) { bytes.copyInto(data, offset) }
+    override fun writeAlbum(album: ByteArray) { require(album.size == 37); (album + album).copyInto(data, 0x11B2) }
+    override fun readRolls(progress: CameraCart.Progress?): List<Pair<Int, ByteArray>> = emptyList()
+}
+
 /** Game Boy Camera operations on top of a connected [GbxCart]. */
-class CameraCart(private val cart: GbxCart) {
+class CameraCart(private val cart: GbxCart) : CartIo {
 
     fun interface Progress { fun update(done: Int, total: Int) }
 
@@ -11,7 +42,7 @@ class CameraCart(private val cart: GbxCart) {
     var onCamera: (() -> Unit)? = null
 
     /** Checks the header says "Pocket Camera" mapper (0xFC). Returns the cartridge title. */
-    fun checkCamera(): String {
+    override fun checkCamera(): String {
         cart.setModeDmg()
         var header = cart.readRom(0, 0x150)
         if ((header[0x147].toInt() and 0xFF) != 0xFC) {
@@ -39,10 +70,10 @@ class CameraCart(private val cart: GbxCart) {
      * empty slots, still needed for Show deleted, Recover, backups and the safety checks).
      * [onData] gets the buffer and whether a byte offset has been read yet.
      */
-    fun readSave(
+    override fun readSave(
         progress: Progress,
-        firstSlots: ((ByteArray) -> List<Int>)? = null,
-        onData: ((ByteArray, (Int) -> Boolean) -> Unit)? = null,
+        firstSlots: ((ByteArray) -> List<Int>)?,
+        onData: ((ByteArray, (Int) -> Boolean) -> Unit)?,
     ): ByteArray {
         val started = System.nanoTime()
         // Each full read tries big transfers again; a fallback only lasts for the read it happened in.
@@ -81,7 +112,7 @@ class CameraCart(private val cart: GbxCart) {
     }
 
     /** Writes a full 128 KiB image and reads it back to verify. */
-    fun writeSave(image: ByteArray, progress: Progress) {
+    override fun writeSave(image: ByteArray, progress: Progress) {
         require(image.size == CameraSave.SAVE_SIZE)
         cart.beginRamAccess()
         try {
@@ -119,7 +150,7 @@ class CameraCart(private val cart: GbxCart) {
      */
 
     /** Reads [length] bytes at save offset [offset] (inside one bank). */
-    fun readRange(offset: Int, length: Int): ByteArray {
+    override fun readRange(offset: Int, length: Int): ByteArray {
         val pos = offset % BANK_SIZE
         require(pos + length <= BANK_SIZE)
         cart.beginRamAccess()
@@ -132,7 +163,7 @@ class CameraCart(private val cart: GbxCart) {
     }
 
     /** Writes [bytes] at save offset [offset] (inside one bank) and verifies them. */
-    fun writeRange(offset: Int, bytes: ByteArray) {
+    override fun writeRange(offset: Int, bytes: ByteArray) {
         val bank = offset / BANK_SIZE
         val pos = offset % BANK_SIZE
         require(pos + bytes.size <= BANK_SIZE)
@@ -152,7 +183,7 @@ class CameraCart(private val cart: GbxCart) {
     }
 
     /** Writes [album] (one state block from [CameraSave.albumBlock]) to both copies in bank 0 and verifies it. */
-    fun writeAlbum(album: ByteArray) {
+    override fun writeAlbum(album: ByteArray) {
         require(album.size == 37)
         val block = album + album
         cart.beginRamAccess()
@@ -172,7 +203,7 @@ class CameraCart(private val cart: GbxCart) {
      * bank (gb-photo's slot_to_sector). A roll counts only if its album block is valid. Read-only. Returns
      * (roll number from 1, save) for each roll in use.
      */
-    fun readRolls(progress: Progress? = null): List<Pair<Int, ByteArray>> {
+    override fun readRolls(progress: Progress?): List<Pair<Int, ByteArray>> {
         cart.setModeDmg()
         try {
             val used = (0 until ROLLS).filter { n ->

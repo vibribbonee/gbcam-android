@@ -98,7 +98,10 @@ object PhoneFrames {
  * torch), or null once it stops.
  */
 @Composable
-fun PhoneCameraFeed(on: Boolean, front: Boolean, onFrame: (PhoneFrames.Frame) -> Unit, onCamera: (Camera?) -> Unit, onError: (String) -> Unit) {
+@androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
+fun PhoneCameraFeed(on: Boolean, front: Boolean, onFrame: (PhoneFrames.Frame) -> Unit, onCamera: (Camera?) -> Unit, onError: (String) -> Unit,
+                    /** The phone's exposure time (ns) and ISO per frame, for the Game Boy speed. */
+                    onExposure: (Long, Int) -> Unit = { _, _ -> }) {
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
     DisposableEffect(on, front) {
@@ -111,11 +114,20 @@ fun PhoneCameraFeed(on: Boolean, front: Boolean, onFrame: (PhoneFrames.Frame) ->
             if (!alive) return@addListener
             try {
                 val p = future.get().also { provider = it }
-                val analysis = ImageAnalysis.Builder()
+                val builder = ImageAnalysis.Builder()
                     .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(
                         ResolutionStrategy(Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build())
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                    .build()
+                androidx.camera.camera2.interop.Camera2Interop.Extender(builder).setSessionCaptureCallback(
+                    object : android.hardware.camera2.CameraCaptureSession.CaptureCallback() {
+                        override fun onCaptureCompleted(session: android.hardware.camera2.CameraCaptureSession,
+                                                        request: android.hardware.camera2.CaptureRequest, result: android.hardware.camera2.TotalCaptureResult) {
+                            val ns = result.get(android.hardware.camera2.CaptureResult.SENSOR_EXPOSURE_TIME) ?: return
+                            val iso = result.get(android.hardware.camera2.CaptureResult.SENSOR_SENSITIVITY) ?: return
+                            onExposure(ns, iso)
+                        }
+                    })
+                val analysis = builder.build()
                 analysis.setAnalyzer(exec) { img ->
                     try {
                         val (yp, up, vp) = img.planes

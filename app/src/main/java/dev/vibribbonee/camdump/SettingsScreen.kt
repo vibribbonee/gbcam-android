@@ -157,15 +157,21 @@ internal fun SettingsScreen(
                     }
                     SettingsPage.PRINTERS -> {}
                     SettingsPage.LOOK -> {
-                        SettingRow("GB mode", icon = Icons.Default.VideogameAsset, subtitle = "Colors, sounds and an intro") { PxSwitch(vm.gbMode, { vm.switchGbMode() }) }
+                        SettingRow("GB mode", icon = Icons.Default.VideogameAsset, subtitle = null) { PxSwitch(vm.gbMode, { vm.switchGbMode() }) }
                         if (vm.gbMode) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = null) { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
                         if (vm.gbMode) SettingRow("Sounds", icon = Icons.Default.MusicNote, subtitle = null) { PxSwitch(vm.gbSounds, { vm.toggleGbSounds() }) }
+                        if (vm.gbMode && vm.gbSounds) SettingRow("Sounds in silent mode", icon = Icons.Default.MusicNote, subtitle = null) {
+                            PxSwitch(vm.soundsInSilent, { vm.toggleSoundsInSilent() })
+                        }
+                        if (vm.gbMode && vm.gbSounds) SettingRow("Game Boy channels", icon = Icons.Default.MusicNote, subtitle = null) {
+                            PxSwitch(vm.gbChannels, { vm.toggleGbChannels() })
+                        }
                         // One Intro setting in both modes: plain mode has its one sleek splash (Off / On), GB mode the styles.
                         val introOn = if (vm.gbMode) vm.introStyle != IntroStyle.OFF else vm.plainIntro
                         SettingRow("Intro", icon = Icons.Default.Movie, subtitle = null) {
                             if (introOn) TextButton(shape = btnShape(), onClick = { vm.playIntro() }) { Text("Play") }
                         }
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        ChipRow {
                             if (vm.gbMode) IntroStyle.entries.forEach { st -> PxChip(vm.introStyle == st, { vm.pickIntro(st) }, label = { Text(st.label) }) }
                             else listOf(false, true).forEach { on ->
                                 PxChip(vm.plainIntro == on, { if (vm.plainIntro != on) vm.togglePlainIntro() }, label = { Text(if (on) "On" else "Off") })
@@ -186,21 +192,26 @@ internal fun SettingsScreen(
                         SettingRow("Menu on the right", icon = Icons.Default.Menu, subtitle = null) { PxSwitch(vm.menuRight, { vm.toggleMenuSide() }) }
                         SettingRow("Haptics", icon = Icons.Default.Vibration, subtitle = null) { PxSwitch(vm.haptics, { vm.toggleHaptics() }) }
                         Text("Plugging in", style = MaterialTheme.typography.bodyLarge)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        ChipRow {
                             PlugLook.shown.filter { vm.gbMode || !it.overlay }.forEach { l ->
                                 PxChip(vm.plugLook == l || (!vm.gbMode && l == PlugLook.BUMP && vm.plugLook.overlay), { vm.pickPlugLook(l) }, { Text(l.label) })
                             }
                         }
                         if (vm.gbMode) Text("Sending photos", style = MaterialTheme.typography.bodyLarge)
-                        if (vm.gbMode) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            SendLook.entries.forEach { l -> PxChip(vm.sendLook == l, { vm.pickSendLook(l) }, { Text(l.label) }) }
+                        if (vm.gbMode) ChipRow {
+                            SendLook.shown.forEach { l -> PxChip(vm.sendLook == l, { vm.pickSendLook(l) }, { Text(l.label) }) }
                         }
-                        if (vm.gbMode && vm.sendLook != SendLook.OFF) SettingRow("Hops into the cartridge", icon = Icons.Default.Mail, subtitle = null) {
+                        if (vm.gbMode && (vm.sendLook == SendLook.FULL || vm.sendLook == SendLook.SHORT)) SettingRow("Hops into the cartridge", icon = Icons.Default.Mail, subtitle = null) {
                             PxSwitch(vm.sendHop, { vm.toggleSendHop() })
+                        }
+                        if (vm.gbMode) SettingRow("Saving", icon = Icons.Default.SaveAlt, subtitle = null) { PxSwitch(vm.saveLook, { vm.toggleSaveLook() }) }
+                        if (vm.gbMode) Text("Combining colors", style = MaterialTheme.typography.bodyLarge)
+                        if (vm.gbMode) ChipRow {
+                            CombineLook.entries.forEach { l -> PxChip(vm.combineLook == l, { vm.pickCombineLook(l) }, { Text(l.label) }) }
                         }
                         if (vm.gbMode) Text("Photos appear while reading", style = MaterialTheme.typography.bodyLarge)
                         var replay by remember { mutableIntStateOf(0) }
-                        if (vm.gbMode) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (vm.gbMode) ChipRow {
                             LoadEffect.choices.forEach { e -> PxChip(vm.loadEffect == e, { vm.pickLoadEffect(e); replay++ }, { Text(e.label) }) }
                         }
                         // A preview of the picked effect on a photo from the last read (or the Game Face).
@@ -235,7 +246,7 @@ internal fun SettingsScreen(
                     SettingsPage.CARTRIDGE -> {
                         SettingRow("Read when plugged in", icon = Icons.Default.Usb, subtitle = null) { PxSwitch(vm.autoRead, { vm.toggleAutoRead() }) }
                         if (vm.autoRead) SettingRow("Move all when plugged in", icon = Icons.Default.MoveToInbox,
-                            subtitle = "Everything to the library, cartridge freed") {
+                            subtitle = "Then frees the cartridge") {
                             PxSwitch(vm.autoDump, { askNotify { vm.toggleAutoDump() } })
                         }
                         SettingRow("Phone camera", icon = androidx.compose.material.icons.Icons.Default.PhotoCamera,
@@ -245,8 +256,14 @@ internal fun SettingsScreen(
                         SettingRow("Fast reading", icon = Icons.Default.Speed, subtitle = "Turn off if reads act up") {
                             PxSwitch(vm.fastReads, { vm.toggleFastReads() })
                         }
+                        SettingRow("Overwritten photos", icon = Icons.Default.Restore, subtitle = null) {}
+                        ChipRow {
+                            listOf(0 to "Off", 1 to "1 read", 3 to "3 reads", -1 to "Until closed").forEach { (n, l) ->
+                                PxChip(vm.lostReads == n, { vm.pickLostReads(n) }, label = { Text(l) })
+                            }
+                        }
                         SettingRow("Library bin", icon = Icons.Default.Delete, subtitle = null) {}
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        ChipRow {
                             Library.BIN_HOURS.forEach { h -> PxChip(vm.binHours == h, { vm.pickBinHours(h) }, label = { Text(binLabel(h)) }) }
                         }
                         if (vm.binHours == 0) Text("Removed photos are gone at once, no Undo.", color = MaterialTheme.colorScheme.error,

@@ -141,6 +141,15 @@ fun cameraWindow(srcW: Int, srcH: Int, zoom: Float = 1f, cx: Float = 0.5f, cy: F
  * A phone picture as the camera sensor would see it: the [cameraWindow] for [zoom] and centre ([cx], [cy]), shrunk
  * with smoothing to 128 × 112, then brightness per pixel (0..255) for [GbPicture.fromLuma].
  */
+/** Like [cameraLuma], but red, green and blue apart (0..255 each), as if taken through the three filters. */
+fun cameraChannels(src: android.graphics.Bitmap, zoom: Float = 1f, cx: Float = 0.5f, cy: Float = 0.5f): List<IntArray> {
+    val w = GbPicture.W; val h = GbPicture.H
+    val (left, top, cw, ch) = cameraWindow(src.width, src.height, zoom, cx, cy)
+    val small = android.graphics.Bitmap.createScaledBitmap(android.graphics.Bitmap.createBitmap(src, left, top, cw, ch), w, h, true)
+    val px = IntArray(w * h).also { small.getPixels(it, 0, w, 0, 0, w, h) }
+    return listOf(16, 8, 0).map { sh -> IntArray(w * h) { i -> (px[i] shr sh) and 0xFF } }
+}
+
 fun cameraLuma(src: android.graphics.Bitmap, zoom: Float = 1f, cx: Float = 0.5f, cy: Float = 0.5f): IntArray {
     val w = GbPicture.W; val h = GbPicture.H
     val (left, top, cw, ch) = cameraWindow(src.width, src.height, zoom, cx, cy)

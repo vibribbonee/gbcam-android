@@ -54,7 +54,8 @@ class MainActivity : ComponentActivity() {
             Box(Modifier.fillMaxSize()) {
                 // Recorded so the GB mode switch can break the screen into blocks (ModeSwitchOverlay).
                 Box(Modifier.fillMaxSize().drawWithContent { screen.record { this@drawWithContent.drawContent() }; drawLayer(screen) }) {
-                    CompositionLocalProvider(LocalGbLook provides gb, LocalClick provides { vm.sfx(Sfx.CLICK) }) {
+                    CompositionLocalProvider(LocalGbLook provides gb, LocalClick provides { vm.sfx(Sfx.CLICK) },
+                        androidx.compose.foundation.LocalOverscrollFactory provides if (gb) null else androidx.compose.foundation.LocalOverscrollFactory.current) {
                         MaterialTheme(
                             colorScheme = when {
                                 gb -> gameBoyScheme(vm.palette, dark)

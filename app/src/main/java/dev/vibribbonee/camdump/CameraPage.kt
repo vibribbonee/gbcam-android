@@ -86,7 +86,7 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
                     android.content.pm.PackageManager.PERMISSION_GRANTED) vm.startPhone()
                 else askCamera.launch(android.Manifest.permission.CAMERA)
             }
-            PhoneCameraFeed(vm.phoneOn, vm.phoneFront, vm::onPhoneFrame, vm::onPhoneCamera, vm::onPhoneError)
+            PhoneCameraFeed(vm.phoneOn, vm.phoneFront, vm::onPhoneFrame, vm::onPhoneCamera, vm::onPhoneError) { ns, iso -> vm.phoneExposure = ns to iso }
             // Which camera looks: the cartridge or the phone (only once the phone camera is turned on in Settings).
             if (vm.phoneCamera) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PxChip(!vm.phoneSource, { vm.pickSource(false) }, { Text("Camera cart") }, icon = Icons.Default.VideogameAsset)
@@ -111,12 +111,16 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
             if (vm.phoneSource) SettingRow("Front camera", icon = Icons.Default.Cameraswitch, subtitle = null) {
                 PxSwitch(vm.phoneFront, { vm.flipPhone() })
             }
-            SettingRow("Color", icon = Icons.Default.Palette,
-                subtitle = if (vm.phoneSource) "Up to 64 colors"
-                else "Three shots: red, green, blue filter") {
+            if (vm.phoneSource) {
+                // As fast as the real camera (slower in the dark), twice that, or as fast as the phone goes.
+                GroupLabel("Speed")
+                ChipRow { GbSpeed.entries.forEach { s -> PxChip(vm.phoneSpeed == s, { vm.pickPhoneSpeed(s) }, { Text(s.label) }) } }
+                GroupLabel("Color")
+                ChipRow { ColorStyle.entries.forEach { s -> PxChip(vm.colorStyle == s, { vm.pickColorStyle(s) }, { Text(s.label) }) } }
+            } else SettingRow("Color", icon = Icons.Default.Palette, subtitle = "Three shots: red, green, blue filter") {
                 PxSwitch(vm.liveColorMode, { vm.toggleLiveColor() })
             }
-            if (vm.liveColorMode && !vm.phoneSource) Text(
+            if (vm.guided) Text(
                 listOf("1 of 3: red filter", "2 of 3: green filter", "3 of 3: blue filter")[vm.rgbShots.size.coerceAtMost(2)],
                 style = MaterialTheme.typography.bodyMedium)
             SettingRow("Stream", icon = Icons.Default.Tv, subtitle = vm.streamUrl ?: "Use it as a camera on a computer") {

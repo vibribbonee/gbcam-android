@@ -16,10 +16,31 @@ class SoundFx {
     private val rate = 22050
     private val tracks = HashMap<Sfx, AudioTrack>()
 
+    /**
+     * Game Boy channels (Settings, off by default): like the real sound chip, only one sound per channel (pulse 1,
+     * pulse 2, wave, noise), so a new sound cuts off the one playing on its channel. Off, sounds mix freely.
+     */
+    @Volatile var gbChannels = false
+    private val channel = arrayOfNulls<AudioTrack>(4)
+    private fun claim(ch: Int?, t: AudioTrack) {
+        if (!gbChannels || ch == null) return
+        channel[ch]?.takeIf { it !== t && it.playState == AudioTrack.PLAYSTATE_PLAYING }?.let { runCatching { it.stop() } }
+        channel[ch] = t
+    }
+    /** Which channel each sound would use on the Game Boy: its main voice. The boot chimes play on their own. */
+    private fun channelOf(s: Sfx): Int? = when (s) {
+        Sfx.CLICK, Sfx.OPEN, Sfx.CLOSE, Sfx.SAVED, Sfx.DETECTED, Sfx.WARNING, Sfx.ERROR -> 0
+        Sfx.POP, Sfx.DELETED -> 1
+        Sfx.HEAVENLY -> 2
+        Sfx.LAND, Sfx.SWISH, Sfx.SHUTTER, Sfx.STAMP, Sfx.EXPLODE, Sfx.PRINT -> 3
+        Sfx.BOOT_DMG, Sfx.BOOT_GBC, Sfx.BOOT_GBA -> null
+    }
+
     fun play(s: Sfx) {
         runCatching {
             val t = tracks.getOrPut(s) { build(synth(s)) }
             if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.stop()
+            claim(channelOf(s), t)
             t.reloadStaticData()
             t.play()
         }
@@ -36,6 +57,7 @@ class SoundFx {
                 build(render(listOf(Tone(22, hz, hz * 1.06, duty = 0.125, vol = 0.12 + 0.14 * step / (CHARGE_STEPS - 1), fade = 1.0))))
             }
             if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.stop()
+            claim(0, t)
             t.reloadStaticData()
             t.play()
         }

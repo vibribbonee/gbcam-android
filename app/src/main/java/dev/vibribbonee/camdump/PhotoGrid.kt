@@ -1,5 +1,14 @@
 package dev.vibribbonee.camdump
 
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.background
 import android.content.Context
 import android.content.Intent
 import androidx.compose.foundation.clickable
@@ -91,24 +100,31 @@ fun PhotosHeader(
 @Composable
 fun SelectionBar(
     vm: CamViewModel, photos: List<CameraSave.Photo>, onAll: () -> Unit, onCancel: () -> Unit,
-    onShare: () -> Unit, onPrint: () -> Unit, onCombine: (() -> Unit)? = null, extra: @Composable FlowRowScope.() -> Unit = {},
+    onShare: () -> Unit, onPrint: () -> Unit, onCombine: (() -> Unit)? = null, extra: @Composable RowScope.() -> Unit = {},
 ) {
-    Column {
+    // Pinned at the bottom of the page while selecting, so it's there however far down you are.
+    val c = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().background(c.surface).drawBehind { drawRect(c.primary, size = androidx.compose.ui.geometry.Size(size.width, 2.dp.toPx())) }
+        .navigationBarsPadding().padding(16.dp, 8.dp, 16.dp, 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${photos.size} selected", style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.weight(1f))
             TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); onAll() }) { Text("All") }
             TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); onCancel() }) { Text("Cancel") }
         }
         Text("Tap to add or remove.", style = MaterialTheme.typography.bodySmall)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        // One row that scrolls sideways, not several lines of buttons.
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val ready = vm.busy == null
             FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready,
                 onClick = { vm.askSaveAll(photos); onCancel() }) { GbIcon(Icons.Default.Download); Text("Save") }
-            FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = onShare) { GbIcon(Icons.Default.Share); Text("Share") }
-            FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = onPrint) { GbIcon(Icons.Default.Print); Text("Print") }
+            FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = { onShare(); onCancel() }) { GbIcon(Icons.Default.Share); Text("Share") }
+            FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = { onPrint(); onCancel() }) { GbIcon(Icons.Default.Print); Text("Print") }
             // Three photos through red, green and blue filters (and maybe one without) make one colour picture.
             if (onCombine != null && photos.size in 3..4 && photos.all { it.width == photos[0].width && it.height == photos[0].height })
-                FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = onCombine) { GbIcon(Icons.Default.Palette); Text("Combine colors") }
+                FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = { onCombine(); onCancel() }) { GbIcon(Icons.Default.Palette); Text("Combine colors") }
+            // Double exposure, HDR, panorama or an animation from two or more.
+            if (photos.size >= 2) FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready,
+                onClick = { vm.merging = photos; onCancel() }) { GbIcon(Icons.Default.Layers); Text("Merge…") }
             extra()
         }
     }

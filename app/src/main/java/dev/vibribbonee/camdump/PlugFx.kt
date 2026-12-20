@@ -38,22 +38,28 @@ private const val BLINK_MS = 520f
  */
 @Composable
 fun PlugLight(vm: CamViewModel) {
-    val n = vm.plugCount
-    var seen by remember { mutableIntStateOf(n) }
+    val inN = vm.plugCount; val outN = vm.unplugCount
+    val n = inN + outN
+    var seenIn by remember { mutableIntStateOf(inN) }
+    var seenOut by remember { mutableIntStateOf(outN) }
     var t by remember { mutableFloatStateOf(-1f) }
     var look by remember { androidx.compose.runtime.mutableStateOf(PlugLook.SPARKLES) }
-    LaunchedEffect(n) {
-        if (n == seen) return@LaunchedEffect
-        seen = n
+    // Pulled out: the same effect played backwards.
+    var out by remember { androidx.compose.runtime.mutableStateOf(false) }
+    LaunchedEffect(inN, outN) {
+        if (inN == seenIn && outN == seenOut) return@LaunchedEffect
+        out = outN != seenOut
+        seenIn = inN; seenOut = outN
         if (!vm.gbMode || !vm.plugLook.overlay) return@LaunchedEffect
         look = vm.plugLook
-        vm.plugChime(look)
+        if (out) vm.sfx(Sfx.CLOSE) else vm.plugChime(look)
         val dur = when (look) { PlugLook.RING -> RING_MS; PlugLook.BLINK -> BLINK_MS; else -> SPARKLE_MS }
         val start = withFrameNanos { it }
         while (true) {
             val now = withFrameNanos { it }
-            t = (now - start) / 1_000_000f
-            if (t > dur) break
+            val e = (now - start) / 1_000_000f
+            if (e > dur) break
+            t = if (out) dur - e else e
         }
         t = -1f
     }

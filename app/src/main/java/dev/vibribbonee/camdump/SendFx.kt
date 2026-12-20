@@ -26,7 +26,11 @@ import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.CompletableDeferred
 
 /** How photos look when they're sent between the cartridge and the library (GB mode only). */
-enum class SendLook(val label: String) { FULL("Full"), SHORT("Short"), OFF("Off") }
+/** Stored by ordinal: new ones go at the end; [shown] is the order in Settings. */
+enum class SendLook(val label: String) {
+    FULL("Full"), SHORT("Short"), OFF("Off"), BITS("Bits");
+    companion object { val shown = listOf(FULL, SHORT, BITS, OFF) }
+}
 
 /**
  * Photos on their way: [move] = the photos themselves leave their spots (QuickDump), otherwise a copy goes and the
@@ -38,7 +42,9 @@ class Sending(val photos: List<CameraSave.Photo>, val move: Boolean, val full: B
               /** In the cable it hops and stomps to get through, instead of shoving. */
               val hop: Boolean = true,
               /** To the cartridge: whether the write worked. Until it's known the packet pushes into the cable. */
-              val result: kotlinx.coroutines.Deferred<Boolean>? = null) {
+              val result: kotlinx.coroutines.Deferred<Boolean>? = null,
+              /** Bits: the photo breaks into tiles that fly off one after another, no envelope. */
+              val bits: Boolean = false) {
     val indices = photos.map { it.index }.toSet()
     val done = CompletableDeferred<Unit>()
 }
@@ -69,6 +75,7 @@ private const val HOP = 560f
 @Composable
 fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
     val s = vm.sending ?: return
+    if (s.bits) { BitsOverlay(vm, s, centers); return }
     val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
     val pal = vm.palette
     val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
@@ -315,4 +322,98 @@ private fun DrawScope.drawPacket(pic: ImageBitmap, shades: List<Color>, lt: Floa
 private fun DrawScope.drawOutline(at: Offset, w: Float, h: Float, cell: Float, c: Color) {
     drawRect(c, at, Size(w, cell)); drawRect(c, Offset(at.x, at.y + h - cell), Size(w, cell))
     drawRect(c, at, Size(cell, h)); drawRect(c, Offset(at.x + w - cell, at.y), Size(cell, h))
+}
+
+private const val BIT_COLS = 8
+private const val BIT_ROWS = 7
+private const val BIT_GAP = 26f
+private const val BIT_FLY = 460f
+private const val BIT_PHOTO = 260f
+
+/**
+ * Bits: each photo breaks into 8 × 7 tiles that fly off one after another (a tick each, rising), curving to the
+ * library (out the menu's side, shrinking) or down into the port at the bottom edge. To the cartridge the last
+ * bits wait at the port until the write is done; if it failed they burst back out (the bonk).
+ */
+@Composable
+private fun BitsOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset>) {
+    val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
+    val pal = vm.palette
+    val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    var t by remember(s) { mutableFloatStateOf(0f) }
+    var failedAt by remember(s) { mutableStateOf<Float?>(null) }
+    val shown = remember(s) { s.photos.filter { centers[it.index] != null }.take(SHOWN) }
+    val pics = remember(s, pal) { shown.map { evenPixels(PhotoRenderer.render(it, pal)).asImageBitmap() } }
+    val n = BIT_COLS * BIT_ROWS
+    // The order the bits leave in: shuffled, but the same every time for a photo.
+    val orders = remember(s) { shown.map { p -> (0 until n).shuffled(java.util.Random(p.index * 7919L + 13)) } }
+    val flyEnd = BIT_PHOTO * (shown.size - 1).coerceAtLeast(0) + BIT_GAP * (n - 1) + BIT_FLY
+    LaunchedEffect(s) {
+        if (shown.isEmpty()) { s.done.complete(Unit); return@LaunchedEffect }
+        val start = withFrameNanos { it }
+        var nextTick = 0f; var k = 0
+        var end = flyEnd + 60f
+        while (t < end) {
+            val now = withFrameNanos { it }
+            t = (now - start) / 1_000_000f
+            // A tick every other bit, rising as they go.
+            while (t >= nextTick && nextTick < flyEnd - BIT_FLY) { vm.sendTick(0.2f + 0.8f * nextTick / (flyEnd - BIT_FLY)); k++; nextTick += BIT_GAP * 2 }
+            if (t >= flyEnd && end <= flyEnd + 60f) {
+                val res = s.result
+                if (res == null) { vm.sfx(Sfx.LAND); end = t }
+                else if (res.isCompleted) {
+                    val ok = runCatching { res.getCompleted() }.getOrDefault(false)
+                    if (ok) vm.sendHit() else { vm.sendBonk(); failedAt = t }
+                    end = t + if (ok) 0f else 600f
+                } else end = t + 1000f  // keep waiting at the port
+            }
+        }
+        s.done.complete(Unit)
+    }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
+        val side = TileSize.px.toFloat().takeIf { it > 0 } ?: (size.width / 3f)
+        val w = snap(side, cell); val h = snap(side * 112f / 128f, cell)
+        val bw = snap(w / BIT_COLS, cell).coerceAtLeast(cell); val bh = snap(h / BIT_ROWS, cell).coerceAtLeast(cell)
+        val port = Offset(size.width / 2f - bw / 2f, size.height - bh)
+        val exit = if (s.toCart) port else Offset(if (s.right) size.width + 2 * cell else -bw - 2 * cell, size.height * 0.2f)
+        shown.forEachIndexed { i, p ->
+            val c = centers[p.index] ?: return@forEachIndexed
+            val from = Offset(c.x - origin.x - w / 2f, c.y - origin.y - h / 2f)
+            val pic = pics[i]
+            val sw = pic.width / BIT_COLS; val sh = pic.height / BIT_ROWS
+            orders[i].forEachIndexed { order, b ->
+                val bx = b % BIT_COLS; val by = b / BIT_COLS
+                val home = from + Offset(bx * bw, by * bh)
+                val lt = t - (i * BIT_PHOTO + order * BIT_GAP)
+                val f = (lt / BIT_FLY).coerceIn(0f, 1f)
+                // A move leaves the tile empty: the bits not yet gone stay where they were.
+                if (lt < 0f) { if (s.move) drawBit(pic, bx * sw, by * sh, sw, sh, home, bw, bh, 1f); return@forEachIndexed }
+                if (f >= 1f) return@forEachIndexed
+                // Up a little first, then curving off: to the cartridge they arc up and drop into the port.
+                val ctrl = if (s.toCart) Offset((home.x + port.x) / 2f, minOf(home.y, port.y) - 24 * cell - by * cell)
+                           else Offset((home.x + exit.x) / 2f, home.y - 16 * cell)
+                val e = f * f * (3f - 2f * f)
+                val at = quad(home, ctrl, exit, e)
+                val k = if (s.toCart) 1f - 0.3f * e else 1f - 0.5f * e
+                drawBit(pic, bx * sw, by * sh, sw, sh, Offset(snap(at.x, cell), snap(at.y, cell)), snap(bw * k, cell).coerceAtLeast(cell), snap(bh * k, cell).coerceAtLeast(cell), 1f)
+            }
+        }
+        // Failed: the bits burst back out of the port.
+        val fa = failedAt
+        if (fa != null) {
+            val f = ((t - fa) / 560f).coerceIn(0f, 1f)
+            for (k in 0 until 14) {
+                val a = Math.PI * (k + 0.5) / 14
+                val d = (1f - (1f - f) * (1f - f)) * (w * 0.7f + 20 * cell)
+                val q = Offset(snap(port.x + (d * kotlin.math.cos(a)).toFloat(), cell), snap(port.y - (d * kotlin.math.sin(a)).toFloat(), cell))
+                drawRect(shades[if (k % 2 == 0) 3 else 2].copy(alpha = 1f - f), q, Size(bw, bh))
+            }
+        }
+    })
+}
+
+private fun DrawScope.drawBit(pic: ImageBitmap, sx: Int, sy: Int, sw: Int, sh: Int, at: Offset, w: Float, h: Float, alpha: Float) {
+    drawImage(pic, IntOffset(sx, sy), IntSize(sw, sh), IntOffset(at.x.toInt(), at.y.toInt()), IntSize(w.toInt(), h.toInt()),
+        alpha = alpha, filterQuality = FilterQuality.Low)
 }

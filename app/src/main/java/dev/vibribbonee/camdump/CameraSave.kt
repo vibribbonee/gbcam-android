@@ -147,6 +147,8 @@ class CameraSave(val data: ByteArray) {
         const val LAST_SEEN = 31
         /** Library photos are numbered from here, so they never clash with the camera's. */
         const val LIBRARY_BASE = 1000
+        /** Photos from an earlier read that the camera has written over since (kept while GBCam is open). */
+        const val LOST_BASE = 500
 
         /**
          * FlashGBX "Erase cartridge save data" for the camera's MAC-GBD mapper: all zeros, plus both copies

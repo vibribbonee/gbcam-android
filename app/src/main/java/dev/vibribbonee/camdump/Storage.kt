@@ -57,6 +57,28 @@ object Storage {
         return items.map { (name, bmp) -> File(dir, "$name.png").also { f -> f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } } }
     }
 
+    /** An animated GIF to Pictures/GBCam. */
+    fun saveGif(context: Context, data: ByteArray, name: String): Uri {
+        val values = ContentValues().apply {
+            put(MediaStore.Images.Media.DISPLAY_NAME, "$name.gif")
+            put(MediaStore.Images.Media.MIME_TYPE, "image/gif")
+            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/$FOLDER")
+            put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("Couldn't create the GIF file")
+        resolver.openOutputStream(uri)!!.use { it.write(data) }
+        values.clear(); values.put(MediaStore.Images.Media.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+        return uri
+    }
+
+    /** A file for one share sheet, in the share folder. */
+    fun shareBytes(context: Context, name: String, data: ByteArray): File {
+        val dir = File(context.cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+        return File(dir, name).also { it.writeBytes(data) }
+    }
+
     /** 16-bit mono PCM as a WAV file in the share folder. */
     fun shareWav(context: Context, name: String, pcm: ShortArray, rate: Int): File {
         val dir = File(context.cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
