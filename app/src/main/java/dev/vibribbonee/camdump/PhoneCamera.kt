@@ -100,7 +100,7 @@ object PhoneFrames {
 @Composable
 @androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
 fun PhoneCameraFeed(on: Boolean, front: Boolean, onFrame: (PhoneFrames.Frame) -> Unit, onCamera: (Camera?) -> Unit, onError: (String) -> Unit,
-                    /** Ask the phone not to clean up the picture (noise reduction, sharpening, hot pixels off; a plain tone curve). */
+                    /** Ask the phone not to clean up the picture: noise reduction, sharpening, hot-pixel and lens-shading fixes off, a straight tone curve. */
                     unprocessed: Boolean = false,
                     /** The phone's exposure time (ns) and ISO per frame, for the Game Boy speed. */
                     onExposure: (Long, Int) -> Unit = { _, _ -> }) {
@@ -127,8 +127,11 @@ fun PhoneCameraFeed(on: Boolean, front: Boolean, onFrame: (PhoneFrames.Frame) ->
                     ext.setCaptureRequestOption(android.hardware.camera2.CaptureRequest.NOISE_REDUCTION_MODE, android.hardware.camera2.CameraMetadata.NOISE_REDUCTION_MODE_OFF)
                     ext.setCaptureRequestOption(android.hardware.camera2.CaptureRequest.EDGE_MODE, android.hardware.camera2.CameraMetadata.EDGE_MODE_OFF)
                     ext.setCaptureRequestOption(android.hardware.camera2.CaptureRequest.HOT_PIXEL_MODE, android.hardware.camera2.CameraMetadata.HOT_PIXEL_MODE_OFF)
-                    ext.setCaptureRequestOption(android.hardware.camera2.CaptureRequest.TONEMAP_MODE, android.hardware.camera2.CameraMetadata.TONEMAP_MODE_GAMMA_VALUE)
-                    ext.setCaptureRequestOption(android.hardware.camera2.CaptureRequest.TONEMAP_GAMMA, 2.2f)
+                    // No lens-shading fix (the corners darken, as on a bare sensor) and a straight tone curve: light in = level out.
+                    ext.setCaptureRequestOption(android.hardware.camera2.CaptureRequest.SHADING_MODE, android.hardware.camera2.CameraMetadata.SHADING_MODE_OFF)
+                    ext.setCaptureRequestOption(android.hardware.camera2.CaptureRequest.TONEMAP_MODE, android.hardware.camera2.CameraMetadata.TONEMAP_MODE_CONTRAST_CURVE)
+                    val line = floatArrayOf(0f, 0f, 1f, 1f)
+                    ext.setCaptureRequestOption(android.hardware.camera2.CaptureRequest.TONEMAP_CURVE, android.hardware.camera2.params.TonemapCurve(line, line, line))
                 }
                 ext.setSessionCaptureCallback(
                     object : android.hardware.camera2.CameraCaptureSession.CaptureCallback() {

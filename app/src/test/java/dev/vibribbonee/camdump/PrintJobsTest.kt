@@ -75,4 +75,36 @@ class PrintJobsTest {
             pbm("pt_$id", d); File(dir, "pt_$id.bin").writeBytes(PrintJobs.brotherPt(d, t))
         }
     }
+
+    @org.junit.Test fun thermalLookSpreadsDotsAndKeepsPaperWhite() {
+        // One dot in the middle of 5 × 5: its neighbours darken a little, far corners stay paper.
+        val ink = BooleanArray(25); ink[12] = true
+        val px = PrintJobs.thermalLook(Dots(5, 5, ink))
+        fun lum(c: Int) = (c shr 8) and 255
+        org.junit.Assert.assertTrue(lum(px[12]) < 0x40)
+        org.junit.Assert.assertTrue(lum(px[11]) in 0x41 until 0xF0)
+        org.junit.Assert.assertEquals(0xF6, lum(px[0]))
+    }
+
+    @org.junit.Test fun calibrationStacksEveryStep() {
+        val ql = QlMedia.all.first { it.id == "62" }
+        val one = PrintJobs.layout(PrintJobs.calibrationRow(1), 160, 24, ql, 1)
+        val d = PrintJobs.calibration(ql)
+        org.junit.Assert.assertEquals(one.w, d.w)
+        org.junit.Assert.assertEquals(one.h * PrintJobs.DARKNESS_STEPS, d.h)
+        val tape = PtTape.all.first { it.id == "24" }
+        org.junit.Assert.assertEquals(tape.printPins, PrintJobs.calibration(tape).h)
+    }
+
+    @org.junit.Test fun calibrationGoesFurtherWhenNoneFit() {
+        val first = PrintJobs.CALIBRATE_FIRST
+        org.junit.Assert.assertEquals(1.0, first[PrintJobs.DARKNESS_DEFAULT - 1], 1e-9)
+        // Rows always run light → dark (a bigger curve is lighter).
+        val darker = PrintJobs.calibrateNext(first, darker = true)
+        org.junit.Assert.assertTrue(darker.max() < first.min())
+        org.junit.Assert.assertEquals(darker, darker.sortedDescending())
+        val lighter = PrintJobs.calibrateNext(first, darker = false)
+        org.junit.Assert.assertTrue(lighter.min() > first.max())
+        org.junit.Assert.assertEquals(lighter, lighter.sortedDescending())
+    }
 }

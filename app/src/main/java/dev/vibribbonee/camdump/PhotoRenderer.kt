@@ -49,7 +49,7 @@ object Palettes {
     const val DEFAULT_INDEX = 3
 }
 
-enum class FrameMode(val label: String) { NONE("No frame"), FLASHGBX("FlashGBX frame"), MADE("My border"), CUSTOM("My frame image") }
+enum class FrameMode(val label: String) { NONE("No frame"), FLASHGBX("FlashGBX frame"), MADE("My border"), CUSTOM("My frame image"), CART("Cartridge frame") }
 
 enum class FramePattern(val label: String) { NONE("Solid"), DOTS("Dots"), STRIPES("Stripes"), CHECKER("Checker"), GRID("Grid") }
 
@@ -142,12 +142,15 @@ object PhotoRenderer {
         lcd: LcdSpec = LcdSpec(),
         /** Your own frame image redrawn in the palette's four shades. */
         matchFrame: Boolean = false,
+        /** One of the cartridge's own frames, in the palette ([CartFrames]). */
+        cartFrame: Bitmap? = null,
     ): Bitmap {
         var pic = render(photo, palette)
         if (photo.index != CameraSave.LAST_SEEN) {
             val base: Bitmap? = when (frame) {
                 FrameMode.NONE -> null
                 FrameMode.FLASHGBX -> flashgbxFrame?.copy(Bitmap.Config.ARGB_8888, true)
+                FrameMode.CART -> cartFrame?.copy(Bitmap.Config.ARGB_8888, true)
                 FrameMode.MADE -> madeFrame(spec, palette)
                 FrameMode.CUSTOM -> customFrame?.takeIf { it.width >= 160 && it.height >= 144 }
                     ?.let { if (matchFrame) toPalette(it, palette) else it.copy(Bitmap.Config.ARGB_8888, true) }

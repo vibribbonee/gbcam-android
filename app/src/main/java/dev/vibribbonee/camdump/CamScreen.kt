@@ -949,7 +949,8 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 }
                 // The saved file's real size: the picture (framed or not) times the size picked.
                 val noFrame = vm.frame == FrameMode.NONE || p.index == CameraSave.LAST_SEEN ||
-                    (vm.frame == FrameMode.CUSTOM && vm.customFrame == null) || (vm.frame == FrameMode.FLASHGBX && vm.flashgbxFrame == null)
+                    (vm.frame == FrameMode.CUSTOM && vm.customFrame == null) || (vm.frame == FrameMode.FLASHGBX && vm.flashgbxFrame == null) ||
+                    (vm.frame == FrameMode.CART && vm.cartFramesRom == null)
                 val (fw, fh) = when {
                     noFrame -> 128 to 112
                     vm.frame == FrameMode.CUSTOM -> vm.customFrame!!.let { it.width to it.height }
@@ -1067,14 +1068,49 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                     Text("Nothing here yet.", style = MaterialTheme.typography.bodyLarge)
                 }
             }
-            items(photos, key = { it.fileStem }) { p ->
-                GridThumb(vm, p, picked = p.fileStem in picked, shove = shove(p.index), onPlaced = { onPlaced(p.index, it) },
-                    onLongClick = { vm.sfx(Sfx.CLICK); picked = picked + p.fileStem }) {
-                    if (picked.isEmpty()) { vm.sfx(Sfx.OPEN); onOpen(p) }
-                    else { vm.sfx(Sfx.CLICK); picked = picked.toggled(p.fileStem) }
+            // Grouped by the day they came in: a header per day with Save (that day to the phone) and Select.
+            val days = photos.groupByDay { vm.library.getOrNull(it.index)?.savedAt ?: 0L }
+            days.forEach { (day, list) ->
+                item(span = { GridItemSpan(maxLineSpan) }, key = "day-$day") {
+                    Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(dayLabel(day), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        Text("${list.size}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        TextButton(shape = btnShape(), enabled = vm.busy == null && list.any { !it.deleted }, onClick = { vm.askSaveAll(list.filter { !it.deleted }) }) {
+                            GbIcon(Icons.Default.Download); Text("Save")
+                        }
+                        TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); picked = picked + list.map { it.fileStem } }) { Text("Select") }
+                    }
+                }
+                items(list, key = { it.fileStem }) { p ->
+                    GridThumb(vm, p, picked = p.fileStem in picked, shove = shove(p.index), onPlaced = { onPlaced(p.index, it) },
+                        onLongClick = { vm.sfx(Sfx.CLICK); picked = picked + p.fileStem }) {
+                        if (picked.isEmpty()) { vm.sfx(Sfx.OPEN); onOpen(p) }
+                        else { vm.sfx(Sfx.CLICK); picked = picked.toggled(p.fileStem) }
+                    }
                 }
             }
         }
+    }
+}
+
+/** Runs of photos from the same day (local time), in the order given, keyed by that day (epoch day). */
+internal fun <T> List<T>.groupByDay(at: (T) -> Long): List<Pair<Long, List<T>>> {
+    val zone = java.time.ZoneId.systemDefault()
+    val out = mutableListOf<Pair<Long, MutableList<T>>>()
+    for (x in this) {
+        val day = java.time.Instant.ofEpochMilli(at(x)).atZone(zone).toLocalDate().toEpochDay()
+        if (out.lastOrNull()?.first == day) out.last().second += x else out += day to mutableListOf(x)
+    }
+    return out
+}
+
+/** "Today", "Yesterday", or the date (with the year when it isn't this year). */
+private fun dayLabel(day: Long): String {
+    val d = java.time.LocalDate.ofEpochDay(day); val today = java.time.LocalDate.now()
+    return when (d) {
+        today -> "Today"
+        today.minusDays(1) -> "Yesterday"
+        else -> d.format(java.time.format.DateTimeFormatter.ofPattern(if (d.year == today.year) "EEE d MMM" else "d MMM yyyy"))
     }
 }
 
@@ -1175,7 +1211,7 @@ internal fun FrameImageControls(vm: CamViewModel) {
     }
 }
 
-private class FrameChoice(val label: String, val mode: FrameMode, val spec: FrameSpec?)
+private class FrameChoice(val label: String, val mode: FrameMode, val spec: FrameSpec?, val cart: Int? = null)
 
 /** Every frame to pick from: no frame, the built-in ones, the border being edited, every saved border, your own frame image. */
 private fun frameChoices(vm: CamViewModel): List<FrameChoice> = buildList {
@@ -1186,6 +1222,8 @@ private fun frameChoices(vm: CamViewModel): List<FrameChoice> = buildList {
     if (saved.none { it.spec == vm.frameSpec }) add(FrameChoice(FrameMode.MADE.label, FrameMode.MADE, vm.frameSpec))
     saved.forEach { add(FrameChoice(it.name, FrameMode.MADE, it.spec)) }
     if (vm.customFrame != null) add(FrameChoice(FrameMode.CUSTOM.label, FrameMode.CUSTOM, null))
+    // The cartridge's own frames, once read (Settings → Cartridge).
+    vm.cartFrameNumbers.forEach { add(FrameChoice("Cartridge ${it + 1}", FrameMode.CART, null, it)) }
 }
 
 /** A chip that opens an ordinary drop-down menu of [items], the picked one ticked. */
@@ -1212,10 +1250,11 @@ private fun FrameStrip(vm: CamViewModel, p: CameraSave.Photo) {
     val choices = frameChoices(vm)
     ScrollRow(gap = 8.dp) {
         choices.forEach { c ->
-            val sel = vm.frame == c.mode && (c.spec == null || c.spec == vm.frameSpec)
-            val thumb by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p, vm.palette, c.mode, c.spec, vm.customFrame, vm.frameMatch) {
+            val sel = vm.frame == c.mode && (c.spec == null || c.spec == vm.frameSpec) && (c.cart == null || c.cart == vm.cartFrame)
+            val thumb by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p, vm.palette, c.mode, c.spec, vm.customFrame, vm.frameMatch, c.cart) {
                 value = withContext(Dispatchers.Default) {
-                    evenPixels(PhotoRenderer.export(p, vm.palette, 1, c.mode, vm.customFrame, vm.flashgbxFrame, c.spec ?: vm.frameSpec, LcdSpec(), vm.frameMatch)).asImageBitmap()
+                    evenPixels(PhotoRenderer.export(p, vm.palette, 1, c.mode, vm.customFrame, vm.flashgbxFrame, c.spec ?: vm.frameSpec, LcdSpec(), vm.frameMatch,
+                        c.cart?.let { vm.cartFrameBitmap(vm.palette, it) })).asImageBitmap()
                 }
             }
             Column(
@@ -1223,7 +1262,7 @@ private fun FrameStrip(vm: CamViewModel, p: CameraSave.Photo) {
                     .border(if (sel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), pxShape(10.dp))
                     .clickable {
                         vm.sfx(Sfx.CLICK)
-                        if (c.spec != null) vm.updateFrameSpec(c.spec) else vm.updateFrame(c.mode)
+                        if (c.cart != null) vm.pickCartFrame(c.cart) else if (c.spec != null) vm.updateFrameSpec(c.spec) else vm.updateFrame(c.mode)
                     }
                     .padding(6.dp).width(88.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -1439,8 +1478,8 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
         if (r?.media != null) vm.sfx(Sfx.DETECTED)
         r?.media?.let { m -> vm.printers.firstOrNull { it.id == p.id }?.takeIf { it.mediaId != m.id }?.let { vm.savePrinter(it.copy(mediaId = m.id)) } }
     }
-    val preview by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, first, printer?.media, vm.printDarkness, vm.printGrid, vm.printFill, vm.printSmooth, vm.lcd, vm.frame, vm.frameSpec, vm.customFrame) {
-        value = if (first == null || printer == null) null else withContext(Dispatchers.Default) { dotsBitmap(vm.printPreview(first, printer.media)) }
+    val preview by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, first, printer?.media, vm.printScaleTick, vm.printDarkness, vm.printGrid, vm.printFill, vm.printSmooth, vm.lcd, vm.frame, vm.frameSpec, vm.customFrame) {
+        value = if (first == null || printer == null) null else withContext(Dispatchers.Default) { dotsBitmap(vm.printPreview(first, printer.media, vm.printScale(printer)), ThermalProfile.of(printer.model)) }
     }
     AlertDialog(
         modifier = Modifier.screenGrid(),
@@ -1490,8 +1529,27 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                         if (b == null) Box(Modifier.fillMaxWidth(0.6f).height(40.dp), contentAlignment = Alignment.Center) { PxProgress(null) }
                         else ZoomImage(b, "Print preview. Pinch or double-tap to zoom.", Modifier.fillMaxWidth().aspectRatio(b.width.toFloat() / b.height))
                     }
-                    Text("Darkness", style = MaterialTheme.typography.titleSmall)
+                    // Calibrate: a strip with every darkness step; picking the row that looks right sets it.
+                    // The strip printed last (its rows' scales), while waiting for a pick.
+                    var strip by remember { mutableStateOf<List<Double>?>(null) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Darkness", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                        TextButton(shape = btnShape(), enabled = vm.busy == null, onClick = {
+                            PrintJobs.CALIBRATE_FIRST.let { vm.printCalibration(printer, it); strip = it }
+                        }) { Text("Calibrate") }
+                    }
                     PxSteps(vm.printDarkness, PrintJobs.DARKNESS_STEPS) { vm.updatePrintDarkness(it) }
+                    strip?.let { s ->
+                        Text("Which row shows all four shades best?", style = MaterialTheme.typography.bodySmall)
+                        ChipRow {
+                            s.forEachIndexed { i, sc -> PxChip(false, { vm.setPrintScale(printer, sc); vm.sfx(Sfx.CLICK); strip = null }, { Text("${i + 1}") }) }
+                        }
+                        // None right: one more strip, further that way.
+                        ChipRow {
+                            PxChip(false, { PrintJobs.calibrateNext(s, darker = true).let { vm.printCalibration(printer, it); strip = it } }, { Text("All too light") })
+                            PxChip(false, { PrintJobs.calibrateNext(s, darker = false).let { vm.printCalibration(printer, it); strip = it } }, { Text("All too dark") })
+                        }
+                    }
                     Text("Prints come out a bit darker than this.", style = MaterialTheme.typography.bodySmall)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Smooth", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -1538,8 +1596,9 @@ private fun printerName(vm: CamViewModel, p: SavedPrinter): String = when {
     else -> "${p.model.label} (${p.serviceName ?: p.host})"
 }
 
-private fun dotsBitmap(d: Dots): androidx.compose.ui.graphics.ImageBitmap {
-    val px = IntArray(d.w * d.h) { if (d.ink[it]) 0xFF000000.toInt() else 0xFFFFFFFF.toInt() }
+private fun dotsBitmap(d: Dots, profile: ThermalProfile): androidx.compose.ui.graphics.ImageBitmap {
+    // As it comes out on thermal paper (dot gain, blotchy dark areas, deep grey ink), not plain black and white.
+    val px = PrintJobs.thermalLook(d, profile)
     return android.graphics.Bitmap.createBitmap(px, d.w, d.h, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
 }
 

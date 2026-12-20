@@ -15,6 +15,8 @@ interface CartIo {
     fun writeRange(offset: Int, bytes: ByteArray)
     fun writeAlbum(album: ByteArray)
     fun readRolls(progress: CameraCart.Progress? = null): List<Pair<Int, ByteArray>>
+    /** [count] 16 KB ROM banks from [first] (empty for a backup file). */
+    fun readRomBanks(first: Int, count: Int): ByteArray = ByteArray(0)
 }
 
 /** An opened backup (.sav) as a cartridge: jobs read and write these bytes; nothing to check or verify. */
@@ -221,6 +223,15 @@ class CameraCart(private val cart: GbxCart) : CartIo {
                 }
                 n + 1 to data
             }
+        } finally { selectRom(1) }
+    }
+
+    override fun readRomBanks(first: Int, count: Int): ByteArray {
+        cart.setModeDmg()
+        try {
+            val out = ByteArray(count * ROM_BANK_SIZE)
+            for (k in 0 until count) { selectRom(first + k); cart.readRom(ROM_WINDOW, ROM_BANK_SIZE).copyInto(out, k * ROM_BANK_SIZE) }
+            return out
         } finally { selectRom(1) }
     }
 

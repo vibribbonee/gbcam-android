@@ -78,6 +78,20 @@ data class ReceiptPaper(override val id: String, override val label: String, val
     }
 }
 
+/**
+ * How a printer's output looks, for the print preview: paper and ink colour, how far a dot spreads into its
+ * neighbours (0..0.25 each), and how blotchy dense areas are (0 = even). QL measured from test prints; Epson and
+ * PT are stand-ins until theirs are photographed.
+ */
+data class ThermalProfile(val paper: Int, val ink: Int, val spread: Float, val blot: Float) {
+    companion object {
+        val QL = ThermalProfile(0xF6F6F3, 0x2A292B, 0.16f, 0.2f)
+        val EPSON = QL
+        val PT = QL
+        fun of(model: PrinterModel?) = when (model) { PrinterModel.EPSON -> EPSON; PrinterModel.PT -> PT; else -> QL }
+    }
+}
+
 /** A 1-bit picture: [ink] true = print a dot. */
 class Dots(val w: Int, val h: Int, val ink: BooleanArray)
 
@@ -124,6 +138,80 @@ object PrintJobs {
     private val BAYER2 = intArrayOf(0, 2, 3, 1)
     private val DISPERSED3 = intArrayOf(0, 7, 3, 6, 5, 2, 4, 1, 8)
     private val BAYER4 = intArrayOf(0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5)
+
+    /**
+     * What [d] looks like on thermal paper, for the print preview (from photos of test prints): each dot spreads a
+     * little into its neighbours (dot gain), dense areas come out blotchy, the ink is a deep grey, not black.
+     */
+    fun thermalLook(d: Dots, profile: ThermalProfile = ThermalProfile.QL, seed: Int = 1): IntArray {
+        val w = d.w; val h = d.h
+        fun ink(x: Int, y: Int) = if (x in 0 until w && y in 0 until h && d.ink[y * w + x]) 1f else 0f
+        // Blotches: smooth noise over cells of 6 dots, so it reads as paper texture rather than grain.
+        val cw = w / 6 + 2; val ch = h / 6 + 2
+        val rnd = java.util.Random(seed.toLong())
+        val noise = FloatArray(cw * ch) { rnd.nextFloat() }
+        fun blot(x: Int, y: Int): Float {
+            val fx = x / 6f; val fy = y / 6f; val ix = fx.toInt(); val iy = fy.toInt(); val tx = fx - ix; val ty = fy - iy
+            fun n(a: Int, b: Int) = noise[(b.coerceAtMost(ch - 1)) * cw + a.coerceAtMost(cw - 1)]
+            return (n(ix, iy) * (1 - tx) + n(ix + 1, iy) * tx) * (1 - ty) + (n(ix, iy + 1) * (1 - tx) + n(ix + 1, iy + 1) * tx) * ty
+        }
+        fun rgb(c: Int) = intArrayOf(c shr 16 and 255, c shr 8 and 255, c and 255)
+        val paper = rgb(profile.paper); val dark = rgb(profile.ink)
+        return IntArray(w * h) { i ->
+            val x = i % w; val y = i / w
+            val near = ink(x - 1, y) + ink(x + 1, y) + ink(x, y - 1) + ink(x, y + 1)
+            var c = if (d.ink[i]) 1f else min(0.55f, near * profile.spread)
+            // Where there's a lot of ink around, the tone wanders a little.
+            if (near >= 2) c = (c * (1f - profile.blot / 2 + profile.blot * blot(x, y))).coerceIn(0f, 1f)
+            val r = (paper[0] + (dark[0] - paper[0]) * c).toInt(); val g = (paper[1] + (dark[1] - paper[1]) * c).toInt()
+            val bl = (paper[2] + (dark[2] - paper[2]) * c).toInt()
+            (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
+        }
+    }
+
+    /** One calibration row (160 × 24, grey shades): the step's number, the four shades, a fine checker. */
+    fun calibrationRow(step: Int): IntArray {
+        val w = 160; val h = 24
+        val shades = intArrayOf(0xFFFFFFFF.toInt(), 0xFFAAAAAA.toInt(), 0xFF555555.toInt(), 0xFF000000.toInt())
+        val px = IntArray(w * h) { shades[0] }
+        fun set(x: Int, y: Int, s: Int) { if (x in 0 until w && y in 0 until h) px[y * w + x] = shades[s] }
+        PixelFont.draw("$step", 4, 5, 2) { x, y -> set(x, y, 3) }
+        for (i in 0 until 4) for (y in 2 until 22) for (x in 0 until 28) set(24 + i * 30 + x, y, i)
+        for (x in 24 until 52) { set(x, 2, 3); set(x, 21, 3) }; for (y in 2 until 22) { set(24, y, 3); set(51, y, 3) }
+        for (y in 2 until 22) for (x in 146 until 158) set(x, y, if ((x + y) % 2 == 0) 3 else 0)
+        return px
+    }
+
+    /** The first calibration strip: the five darkness steps as calibration scales (row 3 = as built). */
+    val CALIBRATE_FIRST: List<Double> get() = DARKNESS_GAMMA.map { it / DARKNESS_GAMMA[DARKNESS_DEFAULT - 1] }
+
+    /** The next strip when every row of [last] was too light ([darker]) or too dark: five steps further that way. */
+    fun calibrateNext(last: List<Double>, darker: Boolean): List<Double> =
+        if (darker) List(DARKNESS_STEPS) { last.min() * Math.pow(0.88, it + 1.0) }
+        else List(DARKNESS_STEPS) { last.max() * Math.pow(1.14, it + 1.0) }.reversed()
+
+    /** One row per scale in [scales], numbered 1.., one under the other (along the tape on a PT), each at the middle darkness. */
+    fun calibration(media: PrintMedia, scales: List<Double> = CALIBRATE_FIRST): Dots {
+        val rows = scales.mapIndexed { i, sc -> layout(calibrationRow(i + 1), 160, 24, media, DARKNESS_DEFAULT, scale = sc) }
+        return if (media is PtTape) {
+            val h = rows.maxOf { it.h }; val w = rows.sumOf { it.w }
+            val ink = BooleanArray(w * h); var x0 = 0
+            for (r in rows) { for (y in 0 until r.h) for (x in 0 until r.w) ink[y * w + x0 + x] = r.ink[y * r.w + x]; x0 += r.w }
+            Dots(w, h, ink)
+        } else {
+            val w = rows.maxOf { it.w }; val h = rows.sumOf { it.h }
+            val ink = BooleanArray(w * h); var y0 = 0
+            for (r in rows) { for (y in 0 until r.h) for (x in 0 until r.w) ink[(y0 + y) * w + x] = r.ink[y * r.w + x]; y0 += r.h }
+            Dots(w, h, ink)
+        }
+    }
+
+    /** The printer's job for [d] on [media]. */
+    fun job(d: Dots, media: PrintMedia): ByteArray = when (media) {
+        is QlMedia -> brotherQl(d, media)
+        is PtTape -> brotherPt(d, media)
+        is ReceiptPaper -> escPos(d)
+    }
 
     /** Places [d] centred on a white canvas of [cw]×[ch]. */
     fun center(d: Dots, cw: Int, ch: Int): Dots {
@@ -183,8 +271,10 @@ object PrintJobs {
     }
 
     /** The photo as it will come out of the printer, for a preview. */
-    fun layout(argb: IntArray, w: Int, h: Int, media: PrintMedia, darkness: Int = DARKNESS_DEFAULT, grid: Boolean = false, fill: Boolean = false): Dots {
-        val g = DARKNESS_GAMMA[(darkness - 1).coerceIn(0, DARKNESS_GAMMA.lastIndex)]
+    fun layout(argb: IntArray, w: Int, h: Int, media: PrintMedia, darkness: Int = DARKNESS_DEFAULT, grid: Boolean = false, fill: Boolean = false,
+               /** A printer's calibration ([calibration]): scales every darkness step's curve, 1 = as built. */
+               scale: Double = 1.0): Dots {
+        val g = DARKNESS_GAMMA[(darkness - 1).coerceIn(0, DARKNESS_GAMMA.lastIndex)] * scale
         return when (media) {
             is QlMedia -> {
                 val (argb, w, h) = if (fill) trimToFill(argb, w, h, media.printableW, if (media.endless) 0 else media.printableH) else Triple(argb, w, h)
@@ -213,7 +303,9 @@ object PrintJobs {
 
     const val DARKNESS_STEPS = 5
     const val DARKNESS_DEFAULT = 3
-    private val DARKNESS_GAMMA = doubleArrayOf(1.9, 1.5, 1.25, 1.0, 0.8)
+    // Test prints on a QL (2026-12): 1.9 lost the light grey in the paper and 0.8 ran the dark grey into black,
+    // so the ends are pulled in; 3 kept all four shades apart and stays the default.
+    private val DARKNESS_GAMMA = doubleArrayOf(1.6, 1.4, 1.25, 1.1, 0.95)
 
     // ---------------------------------------------------------------- Brother QL raster (port of brother_ql)
 

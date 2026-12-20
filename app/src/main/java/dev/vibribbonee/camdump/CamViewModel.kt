@@ -342,12 +342,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     /** Saving to the phone plays a folder taking it in (GB mode, Look & sound → Saving). */
-    var saveLook by mutableStateOf(prefs.getBoolean("saveLook", true)); private set
-    fun toggleSaveLook() { saveLook = !saveLook; prefs.edit().putBoolean("saveLook", saveLook).apply() }
+    var saveStyle by mutableStateOf(SaveStyle.entries.getOrNull(prefs.getInt("saveStyle", -1))
+        ?: if (prefs.getBoolean("saveLook", true)) SaveStyle.FOLDER else SaveStyle.OFF); private set
+    fun pickSaveStyle(s: SaveStyle) { saveStyle = s; prefs.edit().putInt("saveStyle", s.ordinal).apply() }
+    val saveLook: Boolean get() = saveStyle != SaveStyle.OFF
     var saving by mutableStateOf<Saving?>(null)
     suspend fun playSave(kind: SaveFx.Kind, photos: List<CameraSave.Photo> = emptyList()) {
         if (!gbMode || !saveLook) return
-        val s = Saving(kind, photos)
+        val s = Saving(kind, photos, saveStyle)
         withContext(Dispatchers.Main) {
             saving = s
             kotlinx.coroutines.withTimeoutOrNull(3000) { s.done.await() }
@@ -1020,6 +1022,37 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      * Photo!'s extra rolls (see [CameraCart.readRolls]) into the library: every photo in them that isn't there
      * already, named after its roll. Nothing on the cart changes.
      */
+    // ----- the cartridge's own frames (read from its ROM, kept on this phone only) -----
+    private val cartFramesFile get() = java.io.File(ctx.filesDir, "cartframes.bin")
+    var cartFramesRom by mutableStateOf(runCatching { cartFramesFile.takeIf { it.exists() }?.readBytes() }.getOrNull()); private set
+    /** The frames that decode, by number (0-based). */
+    val cartFrameNumbers: List<Int> get() = cartFramesRom?.let { r -> (0 until CartFrames.COUNT).filter { CartFrames.decode(r, it) != null } }.orEmpty()
+    var cartFrame by mutableStateOf(prefs.getInt("cartFrame", 0)); private set
+    fun pickCartFrame(n: Int) { cartFrame = n; prefs.edit().putInt("cartFrame", n).apply(); updateFrame(FrameMode.CART) }
+    private val cartFrameCache = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
+    /** Frame [n] in [pal]'s colours, the hole in its lightest; null without the cartridge's frames. */
+    fun cartFrameBitmap(pal: Palette, n: Int = cartFrame): Bitmap? {
+        val rom = cartFramesRom ?: return null
+        return cartFrameCache.getOrPut("$n/${pal.colors.joinToString()}") {
+            val shades = CartFrames.decode(rom, n) ?: return null
+            Bitmap.createBitmap(IntArray(shades.size) { pal.argb(shades[it].coerceAtLeast(0)) }, 160, 144, Bitmap.Config.ARGB_8888)
+        }
+    }
+    /** Reads the frames from the cartridge's ROM (about 1 s) and keeps them on the phone. */
+    fun readCartFrames() = runOp("Reading the cartridge's frames…", onFile = false) { cam ->
+        val title = cam.checkCamera()
+        if (!CartFrames.knownTitle(title)) throw java.io.IOException("This cartridge's frames aren't where GBCam looks.")
+        val rom = cam.readRomBanks(CartFrames.FIRST_BANK, CartFrames.BANKS)
+        val n = CartFrames.count(rom)
+        withContext(Dispatchers.Main) {
+            if (n == 0) { sfx(Sfx.WARNING); message = "Couldn't find frames on this cartridge." }
+            else {
+                cartFramesFile.writeBytes(rom); cartFrameCache.clear(); cartFramesRom = rom
+                sfx(Sfx.SAVED); message = "$n frames from the cartridge. Pick them in the photo viewer."
+            }
+        }
+    }
+
     fun readRolls() = runOp("Reading Photo! rolls…", onFile = false) { cam ->
         cam.checkCamera()
         val rolls = cam.readRolls(onProgress(quiet = true))
@@ -1663,7 +1696,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
 
-    fun exportBitmap(photo: CameraSave.Photo): Bitmap = PhotoRenderer.export(photo, palette, scale, frame, customFrame, flashgbxFrame, frameSpec, lcd, frameMatch)
+    fun exportBitmap(photo: CameraSave.Photo): Bitmap = PhotoRenderer.export(photo, palette, scale, frame, customFrame, flashgbxFrame, frameSpec, lcd, frameMatch, cartFrameBitmap(palette))
 
     fun savePhoto(photo: CameraSave.Photo) = viewModelScope.launch {
         photo.frames?.let { saveGif(photo.stills, photo.frameMs); return@launch }
@@ -1770,8 +1803,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun printSource(photo: CameraSave.Photo): Bitmap =
         // Smooth: the saved look (Game Boy screen, shadow, grain) drawn bigger than the label and finely dithered.
         // No edge shade: it is the casing's shadow on the screen, and on paper it greys the border so it can't be cropped.
-        if (printSmooth) PhotoRenderer.export(photo, PRINT_GRAYS, SMOOTH_PRINT_SCALE, frame, customFrame, flashgbxFrame, frameSpec, lcd.copy(enabled = true, bezel = false), frameMatch)
-        else PhotoRenderer.export(photo, PRINT_GRAYS, 1, frame, customFrame, flashgbxFrame, frameSpec, matchFrame = frameMatch)
+        if (printSmooth) PhotoRenderer.export(photo, PRINT_GRAYS, SMOOTH_PRINT_SCALE, frame, customFrame, flashgbxFrame, frameSpec, lcd.copy(enabled = true, bezel = false), frameMatch, cartFrameBitmap(PRINT_GRAYS))
+        else PhotoRenderer.export(photo, PRINT_GRAYS, 1, frame, customFrame, flashgbxFrame, frameSpec, matchFrame = frameMatch, cartFrame = cartFrameBitmap(PRINT_GRAYS))
 
     /** Asks the printer which roll or tape is loaded; null if it can't be asked or doesn't answer. */
     suspend fun detectMedia(p: SavedPrinter): MediaDetect.Result? = withContext(Dispatchers.IO) {
@@ -1796,7 +1829,15 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun updatePrintGrid(on: Boolean) { printGrid = on; prefs.edit().putBoolean("printGrid", on).apply() }
     fun updatePrintDarkness(v: Int) { printDarkness = v.coerceIn(1, PrintJobs.DARKNESS_STEPS); prefs.edit().putInt("printDarkness", printDarkness).apply() }
 
-    fun printPreview(photo: CameraSave.Photo, media: PrintMedia): Dots {
+    /** A printer's calibration for the paper or tape it has (Calibrate in the print dialog), 1 = as built. */
+    fun printScale(p: SavedPrinter): Double = prefs.getFloat("printScale:${p.id}:${p.mediaId}", 1f).toDouble()
+    var printScaleTick by mutableIntStateOf(0); private set
+    fun setPrintScale(p: SavedPrinter, s: Double) {
+        prefs.edit().putFloat("printScale:${p.id}:${p.mediaId}", s.toFloat()).apply(); printScaleTick++
+        updatePrintDarkness(PrintJobs.DARKNESS_DEFAULT)
+    }
+
+    fun printPreview(photo: CameraSave.Photo, media: PrintMedia, scale: Double = 1.0): Dots {
         val b = printSource(photo)
         val px = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
         if (printSmooth) {
@@ -1804,10 +1845,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             // Fine dots can scale to any size, so filling the width is just cropping the empty white at the sides.
             if (printFill) {
                 val (c, cw) = PrintJobs.cropWhiteSides(px, b.width, b.height)
-                return PrintJobs.layout(c, cw, b.height, media, printDarkness, false, false)
+                return PrintJobs.layout(c, cw, b.height, media, printDarkness, false, false, scale)
             }
         }
-        return PrintJobs.layout(px, b.width, b.height, media, printDarkness, printGrid && !printSmooth, printFill && !printSmooth)
+        return PrintJobs.layout(px, b.width, b.height, media, printDarkness, printGrid && !printSmooth, printFill && !printSmooth, scale)
     }
 
     fun print(photos: List<CameraSave.Photo>, printer: SavedPrinter) = viewModelScope.launch {
@@ -1818,14 +1859,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             if (host != printer.host || port != printer.port) savePrinter(printer.copy(host = host, port = port))
             val media = printer.media
             photos.forEachIndexed { i, p ->
-                val job = withContext(Dispatchers.Default) {
-                    val d = printPreview(p, media)
-                    when (media) {
-                        is QlMedia -> PrintJobs.brotherQl(d, media)
-                        is PtTape -> PrintJobs.brotherPt(d, media)
-                        is ReceiptPaper -> PrintJobs.escPos(d)
-                    }
-                }
+                val job = withContext(Dispatchers.Default) { PrintJobs.job(printPreview(p, media, printScale(printer)), media) }
                 if (printer.isUsb) UsbPrinter.send(ctx, printer.serviceName!!, job) else PrinterNet.send(host, port, job)
                 if (photos.size > 1) progress = (i + 1f) / photos.size
             }
@@ -1837,6 +1871,19 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) {
             sfx(Sfx.ERROR); message = "Printing failed: ${e.message ?: e.toString()}"
         } finally { busy = null; progress = null }
+    }
+
+    /** Prints every darkness step as a row, to pick the one that shows all four shades best. */
+    fun printCalibration(printer: SavedPrinter, scales: List<Double> = PrintJobs.CALIBRATE_FIRST) = viewModelScope.launch {
+        busy = "Printing…"; progress = null
+        try {
+            val (host, port) = if (printer.isUsb) printer.host to printer.port else PrinterNet.locate(ctx, printer)
+            val job = withContext(Dispatchers.Default) { PrintJobs.job(PrintJobs.calibration(printer.media, scales), printer.media) }
+            if (printer.isUsb) UsbPrinter.send(ctx, printer.serviceName!!, job) else PrinterNet.send(host, port, job)
+            sfx(Sfx.PRINT)
+        } catch (e: Exception) {
+            sfx(Sfx.ERROR); message = "Couldn't reach the ${printer.model.label}: ${e.message ?: e.toString()}"
+        } finally { busy = null }
     }
 
     fun printAll(printer: SavedPrinter) {

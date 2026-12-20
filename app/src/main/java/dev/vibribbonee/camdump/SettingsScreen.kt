@@ -63,7 +63,9 @@ fun PaletteStrip(vm: CamViewModel) {
 }
 
 private enum class SettingsPage(val title: String, val summary: String, val icon: ImageVector) {
-    LOOK("Look & sound", "GB mode, sounds, intro", Icons.Default.VideogameAsset),
+    LOOK("Look", "GB mode, intro, menu", Icons.Default.VideogameAsset),
+    SOUND("Sound & feel", "Sounds and haptics", Icons.Default.MusicNote),
+    EFFECTS("Effects", "What every action looks like", Icons.Default.AutoAwesome),
     PICTURES("Palettes & frames", "Your own colors and frame", Icons.Default.Palette),
     /** Not a page: opens printer setup straight away. */
     PRINTERS("Printers", "Set up printers", Icons.Default.Print),
@@ -162,112 +164,134 @@ internal fun SettingsScreen(
                     }
                     SettingsPage.PRINTERS -> {}
                     SettingsPage.LOOK -> {
-                        SettingRow("GB mode", icon = Icons.Default.VideogameAsset, subtitle = null) { PxSwitch(vm.gbMode, { vm.switchGbMode() }) }
-                        if (vm.gbMode) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = null) { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
-                        if (vm.gbMode) SettingRow("Sounds", icon = Icons.Default.MusicNote, subtitle = null) { PxSwitch(vm.gbSounds, { vm.toggleGbSounds() }) }
-                        if (vm.gbMode && vm.gbSounds) SettingRow("Sounds in silent mode", icon = Icons.Default.MusicNote, subtitle = null) {
-                            PxSwitch(vm.soundsInSilent, { vm.toggleSoundsInSilent() })
+                        Group("Look") {
+                            SettingRow("GB mode", icon = Icons.Default.VideogameAsset, subtitle = null) { PxSwitch(vm.gbMode, { vm.switchGbMode() }) }
+                            if (vm.gbMode) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = null) { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
+                            SettingRow("Menu on the right", icon = Icons.Default.Menu, subtitle = null) { PxSwitch(vm.menuRight, { vm.toggleMenuSide() }) }
                         }
-                        if (vm.gbMode && vm.gbSounds) SettingRow("Game Boy channels", icon = Icons.Default.MusicNote, subtitle = null) {
-                            PxSwitch(vm.gbChannels, { vm.toggleGbChannels() })
-                        }
-                        // One Intro setting in both modes: plain mode has its one sleek splash (Off / On), GB mode the styles.
-                        val introOn = if (vm.gbMode) vm.introStyle != IntroStyle.OFF else vm.plainIntro
-                        SettingRow("Intro", icon = Icons.Default.Movie, subtitle = null) {
-                            if (introOn) TextButton(shape = btnShape(), onClick = { vm.playIntro() }) { Text("Play") }
-                        }
-                        ChipRow {
-                            if (vm.gbMode) IntroStyle.entries.forEach { st -> PxChip(vm.introStyle == st, { vm.pickIntro(st) }, label = { Text(st.label) }) }
-                            else listOf(false, true).forEach { on ->
-                                PxChip(vm.plainIntro == on, { if (vm.plainIntro != on) vm.togglePlainIntro() }, label = { Text(if (on) "On" else "Off") })
+                        Group("Intro") {
+                            // One Intro setting in both modes: plain mode has its one sleek splash (Off / On), GB mode the styles.
+                            val introOn = if (vm.gbMode) vm.introStyle != IntroStyle.OFF else vm.plainIntro
+                            SettingRow("Intro", icon = Icons.Default.Movie, subtitle = null) {
+                                if (introOn) TextButton(shape = btnShape(), onClick = { vm.playIntro() }) { Text("Play") }
                             }
-                        }
-                        if (vm.gbMode && vm.introStyle == IntroStyle.DMG) SettingRow("Intro in palette colors", icon = Icons.Default.Palette, subtitle = null) {
-                            PxSwitch(vm.introPalette, { vm.toggleIntroPalette() })
-                        }
-                        if (vm.gbMode && vm.introStyle != IntroStyle.OFF) androidx.compose.material3.OutlinedTextField(
-                            value = vm.introText, onValueChange = { vm.updateIntroText(it) }, singleLine = true,
-                            label = { Text("Name in the intro") }, supportingText = { Text("Up to 16 letters") },
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        if (vm.gbMode && vm.introStyle != IntroStyle.OFF) androidx.compose.material3.OutlinedTextField(
-                            value = vm.introSub, onValueChange = { vm.updateIntroSub(it) }, singleLine = true,
-                            label = { Text("Small line below (optional)") }, modifier = Modifier.fillMaxWidth(),
-                        )
-                        SettingRow("Menu on the right", icon = Icons.Default.Menu, subtitle = null) { PxSwitch(vm.menuRight, { vm.toggleMenuSide() }) }
-                        SettingRow("Haptics", icon = Icons.Default.Vibration, subtitle = null) { PxSwitch(vm.haptics, { vm.toggleHaptics() }) }
-                        Text("Plugging in", style = MaterialTheme.typography.bodyLarge)
-                        ChipRow {
-                            PlugLook.shown.filter { vm.gbMode || !it.overlay }.forEach { l ->
-                                PxChip(vm.plugLook == l || (!vm.gbMode && l == PlugLook.BUMP && vm.plugLook.overlay), { vm.pickPlugLook(l) }, { Text(l.label) })
+                            ChipRow {
+                                if (vm.gbMode) IntroStyle.entries.forEach { st -> PxChip(vm.introStyle == st, { vm.pickIntro(st) }, label = { Text(st.label) }) }
+                                else listOf(false, true).forEach { on ->
+                                    PxChip(vm.plainIntro == on, { if (vm.plainIntro != on) vm.togglePlainIntro() }, label = { Text(if (on) "On" else "Off") })
+                                }
                             }
-                        }
-                        if (vm.gbMode) Text("Sending photos", style = MaterialTheme.typography.bodyLarge)
-                        // Picking an effect plays it on your photo, starting from the row you tapped.
-                        var sendAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
-                        if (vm.gbMode) ChipRow(Modifier.onGloballyPositioned { sendAt = it.boundsInRoot().center }) {
-                            SendLook.shown.forEach { l -> PxChip(vm.sendLook == l, {
-                                vm.pickSendLook(l); centers[CameraSave.PREVIEW] = sendAt; vm.previewSend()
-                            }, { Text(l.label) }) }
-                        }
-                        if (vm.gbMode && (vm.sendLook == SendLook.FULL || vm.sendLook == SendLook.SHORT)) SettingRow("Hops into the cartridge", icon = Icons.Default.Mail, subtitle = null) {
-                            PxSwitch(vm.sendHop, { vm.toggleSendHop() })
-                        }
-                        // Sending, combining and merging to the library all open the menu and land on Library (or fly out the side).
-                        if (vm.gbMode) SettingRow("Land on Library", icon = Icons.Default.Menu, subtitle = null) {
-                            PxSwitch(vm.peekMenu, { vm.togglePeekMenu(); if (vm.peekMenu) { centers[CameraSave.PREVIEW] = sendAt; vm.previewSend() } })
-                        }
-                        if (vm.gbMode && vm.peekMenu) Text("Landing", style = MaterialTheme.typography.bodyLarge)
-                        if (vm.gbMode && vm.peekMenu) ChipRow {
-                            LibraryHit.entries.forEach { l -> PxChip(vm.hitLook == l, {
-                                vm.pickHitLook(l); centers[CameraSave.PREVIEW] = sendAt; vm.previewSend()
-                            }, { Text(l.label) }) }
-                        }
-                        if (vm.gbMode) SettingRow("Saving", icon = Icons.Default.SaveAlt, subtitle = null) {
-                            PxSwitch(vm.saveLook, { vm.toggleSaveLook(); if (vm.saveLook) vm.previewSave() })
-                        }
-                        if (vm.gbMode) Text("Combining colors", style = MaterialTheme.typography.bodyLarge)
-                        var combineAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-                        if (vm.gbMode) ChipRow(Modifier.onGloballyPositioned { combineAt = it.boundsInRoot() }) {
-                            CombineLook.entries.forEach { l -> PxChip(vm.combineLook == l, {
-                                vm.pickCombineLook(l)
-                                // Three shots side by side above the row, as if picked in a grid.
-                                for (k in 0 until 3) centers[CameraSave.PREVIEW - k] = androidx.compose.ui.geometry.Offset(
-                                    combineAt.left + combineAt.width * (k * 2 + 1) / 6f, combineAt.top - combineAt.width / 6f)
-                                vm.previewCombine()
-                            }, { Text(l.label) }) }
-                        }
-                        if (vm.gbMode) Text("Photos appear while reading", style = MaterialTheme.typography.bodyLarge)
-                        var replay by remember { mutableIntStateOf(0) }
-                        if (vm.gbMode) ChipRow {
-                            LoadEffect.choices.forEach { e -> PxChip(vm.loadEffect == e, { vm.pickLoadEffect(e); replay++ }, { Text(e.label) }) }
-                        }
-                        if (vm.gbMode) Text("Opening a backup", style = MaterialTheme.typography.bodyLarge)
-                        if (vm.gbMode) ChipRow {
-                            (listOf(-1 to "Same", -2 to "Off") + LoadEffect.choices.map { it.ordinal to it.label }).forEach { (n, l) ->
-                                PxChip(vm.backupEffect == n, { vm.pickBackupEffect(n) }, { Text(l) })
+                            if (vm.gbMode && vm.introStyle == IntroStyle.DMG) SettingRow("Intro in palette colors", icon = Icons.Default.Palette, subtitle = null) {
+                                PxSwitch(vm.introPalette, { vm.toggleIntroPalette() })
                             }
-                        }
-                        // A preview of the picked effect on your photo (see [CamViewModel.effectPhoto]).
-                        val sample = remember(replay) { vm.effectPhoto }
-                        if (vm.gbMode && replay > 0) {
-                            // Random modes show a different effect each time, and say which one it was.
-                            val shown = remember(replay, vm.loadEffect) { if (vm.loadEffect.random) LoadEffect.playable.random() else vm.loadEffect }
-                            androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.5f).clickable { replay++ }) {
-                                androidx.compose.runtime.key(replay, vm.loadEffect) { LiveThumb(sample.index, sample, vm.palette, shown, vm::loadSound) }
-                            }
-                            Text(if (vm.loadEffect.random) "${shown.label}. Tap the photo for another." else "Tap the photo to play it again.", style = MaterialTheme.typography.bodySmall)
+                            if (vm.gbMode && vm.introStyle != IntroStyle.OFF) androidx.compose.material3.OutlinedTextField(
+                                value = vm.introText, onValueChange = { vm.updateIntroText(it) }, singleLine = true,
+                                label = { Text("Name in the intro") }, supportingText = { Text("Up to 16 letters") },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                            if (vm.gbMode && vm.introStyle != IntroStyle.OFF) androidx.compose.material3.OutlinedTextField(
+                                value = vm.introSub, onValueChange = { vm.updateIntroSub(it) }, singleLine = true,
+                                label = { Text("Small line below (optional)") }, modifier = Modifier.fillMaxWidth(),
+                            )
                         }
                     }
-                    SettingsPage.ABOUT -> {
-                        SettingRow("Look for updates", icon = Icons.Default.SystemUpdate, subtitle = "When GBCam opens") { PxSwitch(auto, { updater.setAutomatic(it) }) }
-                        SettingRow("Version ${updater.installed}", icon = Icons.Default.Info, subtitle = null) {
-                            OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = !update.checking, onClick = { updater.check() }) {
-                                Text(if (update.checking) "Checking…" else "Check now")
+                    SettingsPage.SOUND -> {
+                        if (vm.gbMode) Group("Sounds") {
+                            if (vm.gbMode) SettingRow("Sounds", icon = Icons.Default.MusicNote, subtitle = null) { PxSwitch(vm.gbSounds, { vm.toggleGbSounds() }) }
+                            if (vm.gbMode && vm.gbSounds) SettingRow("Sounds in silent mode", icon = Icons.Default.MusicNote, subtitle = null) {
+                                PxSwitch(vm.soundsInSilent, { vm.toggleSoundsInSilent() })
+                            }
+                            if (vm.gbMode && vm.gbSounds) SettingRow("Game Boy channels", icon = Icons.Default.MusicNote, subtitle = null) {
+                                PxSwitch(vm.gbChannels, { vm.toggleGbChannels() })
                             }
                         }
-                        // What Check now found, right here (the same card as on the Cartridge page).
-                        update.newer?.let { r -> UpdateCard(r, update.progress, onUpdate = updater::install) }
+                        Group("Feel") {
+                            SettingRow("Haptics", icon = Icons.Default.Vibration, subtitle = null) { PxSwitch(vm.haptics, { vm.toggleHaptics() }) }
+                        }
+                    }
+                    SettingsPage.EFFECTS -> {
+                        Group("Cartridge") {
+                            Text("Plugging in", style = MaterialTheme.typography.bodyLarge)
+                            ChipRow {
+                                PlugLook.shown.filter { vm.gbMode || !it.overlay }.forEach { l ->
+                                    PxChip(vm.plugLook == l || (!vm.gbMode && l == PlugLook.BUMP && vm.plugLook.overlay), { vm.pickPlugLook(l) }, { Text(l.label) })
+                                }
+                            }
+                            if (vm.gbMode) Text("Photos appear while reading", style = MaterialTheme.typography.bodyLarge)
+                            var replay by remember { mutableIntStateOf(0) }
+                            if (vm.gbMode) ChipRow {
+                                LoadEffect.choices.forEach { e -> PxChip(vm.loadEffect == e, { vm.pickLoadEffect(e); replay++ }, { Text(e.label) }) }
+                            }
+                            if (vm.gbMode) Text("Opening a backup", style = MaterialTheme.typography.bodyLarge)
+                            if (vm.gbMode) ChipRow {
+                                (listOf(-1 to "Same", -2 to "Off") + LoadEffect.choices.map { it.ordinal to it.label }).forEach { (n, l) ->
+                                    PxChip(vm.backupEffect == n, { vm.pickBackupEffect(n) }, { Text(l) })
+                                }
+                            }
+                            // A preview of the picked effect on your photo (see [CamViewModel.effectPhoto]).
+                            val sample = remember(replay) { vm.effectPhoto }
+                            if (vm.gbMode && replay > 0) {
+                                // Random modes show a different effect each time, and say which one it was.
+                                val shown = remember(replay, vm.loadEffect) { if (vm.loadEffect.random) LoadEffect.playable.random() else vm.loadEffect }
+                                androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.5f).clickable { replay++ }) {
+                                    androidx.compose.runtime.key(replay, vm.loadEffect) { LiveThumb(sample.index, sample, vm.palette, shown, vm::loadSound) }
+                                }
+                                Text(if (vm.loadEffect.random) "${shown.label}. Tap the photo for another." else "Tap the photo to play it again.", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                        var sendAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+                        if (vm.gbMode) Group("Library") {
+                            if (vm.gbMode) Text("Sending photos", style = MaterialTheme.typography.bodyLarge)
+                            // Picking an effect plays it on your photo, starting from the row you tapped.
+                            if (vm.gbMode) ChipRow(Modifier.onGloballyPositioned { sendAt = it.boundsInRoot().center }) {
+                                SendLook.shown.forEach { l -> PxChip(vm.sendLook == l, {
+                                    vm.pickSendLook(l); centers[CameraSave.PREVIEW] = sendAt; vm.previewSend()
+                                }, { Text(l.label) }) }
+                            }
+                            if (vm.gbMode && (vm.sendLook == SendLook.FULL || vm.sendLook == SendLook.SHORT)) SettingRow("Hops into the cartridge", icon = Icons.Default.Mail, subtitle = null) {
+                                PxSwitch(vm.sendHop, { vm.toggleSendHop() })
+                            }
+                            // Sending, combining and merging to the library all open the menu and land on Library (or fly out the side).
+                            if (vm.gbMode) SettingRow("Land on Library", icon = Icons.Default.Menu, subtitle = null) {
+                                PxSwitch(vm.peekMenu, { vm.togglePeekMenu(); if (vm.peekMenu) { centers[CameraSave.PREVIEW] = sendAt; vm.previewSend() } })
+                            }
+                            if (vm.gbMode && vm.peekMenu) Text("Landing", style = MaterialTheme.typography.bodyLarge)
+                            if (vm.gbMode && vm.peekMenu) ChipRow {
+                                LibraryHit.entries.forEach { l -> PxChip(vm.hitLook == l, {
+                                    vm.pickHitLook(l); centers[CameraSave.PREVIEW] = sendAt; vm.previewSend()
+                                }, { Text(l.label) }) }
+                            }
+                            if (vm.gbMode) Text("Combining colors", style = MaterialTheme.typography.bodyLarge)
+                            var combineAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+                            if (vm.gbMode) ChipRow(Modifier.onGloballyPositioned { combineAt = it.boundsInRoot() }) {
+                                CombineLook.entries.forEach { l -> PxChip(vm.combineLook == l, {
+                                    vm.pickCombineLook(l)
+                                    // Three shots side by side above the row, as if picked in a grid.
+                                    for (k in 0 until 3) centers[CameraSave.PREVIEW - k] = androidx.compose.ui.geometry.Offset(
+                                        combineAt.left + combineAt.width * (k * 2 + 1) / 6f, combineAt.top - combineAt.width / 6f)
+                                    vm.previewCombine()
+                                }, { Text(l.label) }) }
+                            }
+                        }
+                        if (vm.gbMode) Group("Phone") {
+                            if (vm.gbMode) Text("Saving", style = MaterialTheme.typography.bodyLarge)
+                            if (vm.gbMode) ChipRow {
+                                SaveStyle.entries.forEach { l -> PxChip(vm.saveStyle == l, { vm.pickSaveStyle(l); if (vm.saveLook) vm.previewSave() }, { Text(l.label) }) }
+                            }
+                        }
+                        if (!vm.gbMode) Text("More effects in GB mode.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    SettingsPage.ABOUT -> {
+                        Group("Updates") {
+                            SettingRow("Look for updates", icon = Icons.Default.SystemUpdate, subtitle = "When GBCam opens") { PxSwitch(auto, { updater.setAutomatic(it) }) }
+                            SettingRow("Version ${updater.installed}", icon = Icons.Default.Info, subtitle = null) {
+                                OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = !update.checking, onClick = { updater.check() }) {
+                                    Text(if (update.checking) "Checking…" else "Check now")
+                                }
+                            }
+                            // What Check now found, right here (the same card as on the Cartridge page).
+                            update.newer?.let { r -> UpdateCard(r, update.progress, onUpdate = updater::install) }
+                        }
                         Text("Credits", style = MaterialTheme.typography.titleSmall)
                         Text("Based on FlashGBX by Lesserkuma (GPL-3.0). Brother printing follows brother_ql and ptouch.",
                             style = MaterialTheme.typography.bodySmall)
@@ -278,32 +302,44 @@ internal fun SettingsScreen(
                         }
                     }
                     SettingsPage.CARTRIDGE -> {
-                        SettingRow("Read when plugged in", icon = Icons.Default.Usb, subtitle = null) { PxSwitch(vm.autoRead, { vm.toggleAutoRead() }) }
-                        if (vm.autoRead) SettingRow("Move all when plugged in", icon = Icons.Default.MoveToInbox,
-                            subtitle = "Then frees the cartridge") {
-                            PxSwitch(vm.autoDump, { askNotify { vm.toggleAutoDump() } })
-                        }
-                        SettingRow("Phone camera", icon = androidx.compose.material.icons.Icons.Default.PhotoCamera,
-                            subtitle = "With Game Boy limits") {
-                            PxSwitch(vm.phoneCamera, { vm.togglePhoneCamera() })
-                        }
-                        SettingRow("Fast reading", icon = Icons.Default.Speed, subtitle = "Turn off if reads act up") {
-                            PxSwitch(vm.fastReads, { vm.toggleFastReads() })
-                        }
-                        SettingRow("Overwritten photos", icon = Icons.Default.Restore, subtitle = null) {}
-                        ChipRow {
-                            listOf(0 to "Off", 1 to "1 read", 3 to "3 reads", -1 to "Until closed").forEach { (n, l) ->
-                                PxChip(vm.lostReads == n, { vm.pickLostReads(n) }, label = { Text(l) })
+                        Group("Reading") {
+                            SettingRow("Read when plugged in", icon = Icons.Default.Usb, subtitle = null) { PxSwitch(vm.autoRead, { vm.toggleAutoRead() }) }
+                            if (vm.autoRead) SettingRow("Move all when plugged in", icon = Icons.Default.MoveToInbox,
+                                subtitle = "Then frees the cartridge") {
+                                PxSwitch(vm.autoDump, { askNotify { vm.toggleAutoDump() } })
                             }
                         }
-                        SettingRow("Library bin", icon = Icons.Default.Delete, subtitle = null) {}
-                        ChipRow {
-                            Library.BIN_HOURS.forEach { h -> PxChip(vm.binHours == h, { vm.pickBinHours(h) }, label = { Text(binLabel(h)) }) }
+                        Group("Camera") {
+                            SettingRow("Phone camera", icon = androidx.compose.material.icons.Icons.Default.PhotoCamera,
+                                subtitle = "With Game Boy limits") {
+                                PxSwitch(vm.phoneCamera, { vm.togglePhoneCamera() })
+                            }
                         }
-                        if (vm.binHours == 0) Text("Removed photos are gone at once, no Undo.", color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall)
+                        Group("Reader") {
+                            SettingRow("Fast reading", icon = Icons.Default.Speed, subtitle = "Turn off if reads act up") {
+                                PxSwitch(vm.fastReads, { vm.toggleFastReads() })
+                            }
+                        }
+                        Group("Keeping photos") {
+                            SettingRow("Overwritten photos", icon = Icons.Default.Restore, subtitle = null) {}
+                            ChipRow {
+                                listOf(0 to "Off", 1 to "1 read", 3 to "3 reads", -1 to "Until closed").forEach { (n, l) ->
+                                    PxChip(vm.lostReads == n, { vm.pickLostReads(n) }, label = { Text(l) })
+                                }
+                            }
+                            SettingRow("Library bin", icon = Icons.Default.Delete, subtitle = null) {}
+                            ChipRow {
+                                Library.BIN_HOURS.forEach { h -> PxChip(vm.binHours == h, { vm.pickBinHours(h) }, label = { Text(binLabel(h)) }) }
+                            }
+                            if (vm.binHours == 0) Text("Removed photos are gone at once, no Undo.", color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
                         OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.readerPresent && vm.busy == null, onClick = { vm.readRolls() }) {
                             GbIcon(Icons.Default.PhotoLibrary); Text("Photo! rolls to the library")
+                        }
+                        // The camera's own frames, from its ROM: kept on this phone, then picked like any frame.
+                        OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.readerPresent && vm.busy == null, onClick = { vm.readCartFrames() }) {
+                            GbIcon(Icons.Default.Image); Text(if (vm.cartFramesRom == null) "Get the cartridge's frames" else "Read the frames again")
                         }
                         // Kept apart from the switches above, in a box marked as risky, so nobody taps one by accident.
                         val err = MaterialTheme.colorScheme.error
@@ -367,6 +403,27 @@ private fun SavedPreview(vm: CamViewModel) {
     }
 }
 
+
+/** A box of related settings with a short header, so a page reads as a few groups instead of one long list. */
+@Composable
+private fun Group(title: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    val gb = LocalGbLook.current
+    val shape = pxShape(16.dp)
+    Column(
+        Modifier.fillMaxWidth()
+            .then(if (gb) Modifier.border(BorderStroke(2.dp, MaterialTheme.colorScheme.outline), shape)
+                else Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow, shape))
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // GB mode: the header is a dark bar across the box, like a Game Boy menu title, so it can't pass for a setting.
+        if (gb) androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary).padding(horizontal = 8.dp, vertical = 4.dp)) {
+            Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onPrimary)
+        } else Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+            fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold)
+        content()
+    }
+}
 
 @Composable
 private fun Section(title: String) {
