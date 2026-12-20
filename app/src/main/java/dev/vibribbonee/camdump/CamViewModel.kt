@@ -1039,16 +1039,22 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     /** Reads the frames from the cartridge's ROM (about 1 s) and keeps them on the phone. */
-    fun readCartFrames() = runOp("Reading the cartridge's frames…", onFile = false) { cam ->
+    fun readCartFrames() {
+        if (!readerPresent) { sfx(Sfx.WARNING); message = "Plug in the reader with the cartridge to get its frames."; return }
+        runOp("Reading the cartridge's frames…", onFile = false) { cam -> fetchCartFrames(cam, quiet = false) }
+    }
+    /** Reads the frames off [cam] and keeps them; [quiet] (alongside a read) says nothing unless it worked. */
+    private suspend fun fetchCartFrames(cam: CartIo, quiet: Boolean) {
         val title = cam.checkCamera()
-        if (!CartFrames.knownTitle(title)) throw java.io.IOException("This cartridge's frames aren't where GBCam looks.")
+        if (!CartFrames.knownTitle(title)) { if (!quiet) throw java.io.IOException("This cartridge's frames aren't where GBCam looks."); return }
         val rom = cam.readRomBanks(CartFrames.FIRST_BANK, CartFrames.BANKS)
         val n = CartFrames.count(rom)
         withContext(Dispatchers.Main) {
-            if (n == 0) { sfx(Sfx.WARNING); message = "Couldn't find frames on this cartridge." }
+            if (n == 0) { if (!quiet) { sfx(Sfx.WARNING); message = "Couldn't find frames on this cartridge." } }
             else {
-                cartFramesFile.writeBytes(rom); cartFrameCache.clear(); cartFramesRom = rom
-                sfx(Sfx.SAVED); message = "$n frames from the cartridge. Pick them in the photo viewer."
+                withContext(Dispatchers.IO) { cartFramesFile.writeBytes(rom) }
+                cartFrameCache.clear(); cartFramesRom = rom
+                if (!quiet) { sfx(Sfx.SAVED); message = "$n frames from the cartridge, in the viewer's frames." }
             }
         }
     }
@@ -1427,6 +1433,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val prev = save
         withContext(Dispatchers.Main) { updateLost(prev, s); save = s; live = null; partial = false }
         saveSource = sourceLabel
+        // The first time: the cartridge's own frames come along (about a second), so they're there in the viewer.
+        if (cartFramesRom == null) runCatching { fetchCartFrames(cam, quiet = true) }
         sfx(Sfx.SHUTTER)
         if (!dump) { message = "Read ${s.activeCount} photo${if (s.activeCount == 1) "" else "s"} from the cartridge."; return@runOp }
         val keep = s.photos.filter { !it.deleted && !it.empty && it.slot >= 0 }

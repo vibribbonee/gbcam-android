@@ -1224,6 +1224,8 @@ private fun frameChoices(vm: CamViewModel): List<FrameChoice> = buildList {
     if (vm.customFrame != null) add(FrameChoice(FrameMode.CUSTOM.label, FrameMode.CUSTOM, null))
     // The cartridge's own frames, once read (Settings → Cartridge).
     vm.cartFrameNumbers.forEach { add(FrameChoice("Cartridge ${it + 1}", FrameMode.CART, null, it)) }
+    // Not read yet: one tile that fetches them (with the reader plugged in).
+    if (vm.cartFramesRom == null) add(FrameChoice("Cartridge frames…", FrameMode.CART, null, -1))
 }
 
 /** A chip that opens an ordinary drop-down menu of [items], the picked one ticked. */
@@ -1250,7 +1252,7 @@ private fun FrameStrip(vm: CamViewModel, p: CameraSave.Photo) {
     val choices = frameChoices(vm)
     ScrollRow(gap = 8.dp) {
         choices.forEach { c ->
-            val sel = vm.frame == c.mode && (c.spec == null || c.spec == vm.frameSpec) && (c.cart == null || c.cart == vm.cartFrame)
+            val sel = c.cart != -1 && vm.frame == c.mode && (c.spec == null || c.spec == vm.frameSpec) && (c.cart == null || c.cart == vm.cartFrame)
             val thumb by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p, vm.palette, c.mode, c.spec, vm.customFrame, vm.frameMatch, c.cart) {
                 value = withContext(Dispatchers.Default) {
                     evenPixels(PhotoRenderer.export(p, vm.palette, 1, c.mode, vm.customFrame, vm.flashgbxFrame, c.spec ?: vm.frameSpec, LcdSpec(), vm.frameMatch,
@@ -1262,7 +1264,7 @@ private fun FrameStrip(vm: CamViewModel, p: CameraSave.Photo) {
                     .border(if (sel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), pxShape(10.dp))
                     .clickable {
                         vm.sfx(Sfx.CLICK)
-                        if (c.cart != null) vm.pickCartFrame(c.cart) else if (c.spec != null) vm.updateFrameSpec(c.spec) else vm.updateFrame(c.mode)
+                        if (c.cart == -1) vm.readCartFrames() else if (c.cart != null) vm.pickCartFrame(c.cart) else if (c.spec != null) vm.updateFrameSpec(c.spec) else vm.updateFrame(c.mode)
                     }
                     .padding(6.dp).width(88.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
