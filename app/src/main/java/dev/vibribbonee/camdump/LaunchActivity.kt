@@ -11,7 +11,9 @@ import android.os.Bundle
 class LaunchActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        startActivity(Intent(this, MainActivity::class.java))
+        // In its own task (MainActivity's taskAffinity): the task this one runs in is the icon entry's, and
+        // switching the icon removes it.
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         finish()
     }
 }

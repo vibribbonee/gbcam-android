@@ -2,6 +2,9 @@
 
 One font pixel = 125 font units; the em is 8 pixels (7 for the letters + 1 below), advance 6 pixels.
 Lowercase letters map to the uppercase glyphs. Run: python3 tools/make_pixel_font.py
+
+With --bold it builds pixel5x7_bold.ttf: every pixel doubled one step to the right (bitmap-font bold, so it stays
+on the same pixel grid; Android's fake bold would smear it), 6 pixels wide, advance 7.
 """
 import re, struct, sys, time
 from pathlib import Path
@@ -14,16 +17,23 @@ for m in re.finditer(r"'(\\?.)' to \"([.# ]+)\"", src):
     rows = m.group(2).split(" ")
     glyphs[ch] = rows
 
-U, EM, ADV, ASC, DESC = 125, 1000, 750, 875, 125
+BOLD = "--bold" in sys.argv
+U, EM, ASC, DESC = 125, 1000, 875, 125
+WIDTH = 6 if BOLD else 5
+ADV = (WIDTH + 1) * U
+
+def embolden(rows):
+    """Each row one pixel wider, every pixel also set one step to its right."""
+    return ["".join("#" if (c < 5 and row[c] == "#") or (c > 0 and row[c - 1] == "#") else "." for c in range(6)) for row in rows]
 
 def contours(rows):
     out = []
     for r, row in enumerate(rows):
         c = 0
-        while c < 5:
+        while c < len(row):
             if row[c] == "#":
                 s = c
-                while c < 5 and row[c] == "#": c += 1
+                while c < len(row) and row[c] == "#": c += 1
                 x0, x1 = s * U, c * U
                 y1 = (7 - r) * U; y0 = y1 - U
                 out.append([(x0, y0), (x0, y1), (x1, y1), (x1, y0)])  # clockwise
@@ -41,11 +51,11 @@ for i, ch in enumerate(order[2:], start=2):
 glyf = b""; loca = [0]; hmtx = b""; maxpts = maxcont = 0
 for name in order:
     if name == ".notdef":
-        cs = [[(U, 0), (U, 7 * U), (4 * U, 7 * U), (4 * U, 0)]]
+        cs = [[(U, 0), (U, 7 * U), ((WIDTH - 1) * U, 7 * U), ((WIDTH - 1) * U, 0)]]
     elif name == " ":
         cs = []
     else:
-        cs = contours(glyphs[name])
+        cs = contours(embolden(glyphs[name]) if BOLD else glyphs[name])
     if cs:
         pts = [p for c in cs for p in c]
         xs = [p[0] for p in pts]; ys = [p[1] for p in pts]
@@ -99,13 +109,14 @@ head = struct.pack(">IIIIHHQQhhhhHHhhh", 0x00010000, 0x00010000, 0, 0x5F0F3CF5, 
 hhea = struct.pack(">IhhhHhhhhhhhhhhhH", 0x00010000, ASC, -DESC, 0, ADV, 0, 0, ADV, 1, 0, 0, 0, 0, 0, 0, 0, n)
 maxp = struct.pack(">IHHHHHHHHHHHHHH", 0x00010000, n, maxpts, maxcont, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0)
 post = struct.pack(">IIhhIIIII", 0x00030000, 0, -U, U // 2, 1, 0, 0, 0, 0)
-os2 = struct.pack(">HhHHHhhhhhhhhhhh", 4, ADV, 400, 5, 0, 650, 700, 0, 140, 650, 700, 0, 480, 50, 260, 0)
-os2 += b"\0" * 10 + b"\0" * 16 + b"CAMD" + struct.pack(">HHH", 0x40, 0x20, 0xFFFF)
+os2 = struct.pack(">HhHHHhhhhhhhhhhh", 4, ADV, 700 if BOLD else 400, 5, 0, 650, 700, 0, 140, 650, 700, 0, 480, 50, 260, 0)
+os2 += b"\0" * 10 + b"\0" * 16 + b"CAMD" + struct.pack(">HHH", 0x20 if BOLD else 0x40, 0x20, 0xFFFF)
 os2 += struct.pack(">hhhHH", ASC, -DESC, 0, ASC, DESC) + struct.pack(">II", 1, 0)
 os2 += struct.pack(">hhHHH", 4 * U, 7 * U, 0, 0x20, 0)
 
 def name_table():
-    recs = [(1, "GBCam Pixel"), (2, "Regular"), (3, "GBCam Pixel Regular"), (4, "GBCam Pixel"), (5, "Version 1.0"), (6, "GBCamPixel-Regular")]
+    style = "Bold" if BOLD else "Regular"
+    recs = [(1, "GBCam Pixel"), (2, style), (3, "GBCam Pixel " + style), (4, "GBCam Pixel " + style), (5, "Version 1.0"), (6, "GBCamPixel-" + style)]
     data = b""; out = b""
     for nid, txt in recs:
         b = txt.encode("utf-16-be")
@@ -136,6 +147,6 @@ for t in tags:
     if t == b"head": break
     pos += len(tables[t]) + ((4 - len(tables[t]) % 4) % 4)
 font = font[:pos + 8] + struct.pack(">I", adj) + font[pos + 12:]
-out = root / "app/src/main/res/font/pixel5x7.ttf"
+out = root / ("app/src/main/res/font/pixel5x7_bold.ttf" if BOLD else "app/src/main/res/font/pixel5x7.ttf")
 out.write_bytes(font)
 print(out, len(font), "bytes,", n, "glyphs")

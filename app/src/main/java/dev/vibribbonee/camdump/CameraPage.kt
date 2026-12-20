@@ -65,9 +65,9 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
     DisposableEffect(Unit) { onDispose { vm.stopLive(); vm.lightOff() } }
     Scaffold(topBar = {
         TopAppBar(
-            title = { Text("Camera") },
-            navigationIcon = { if (!LocalGbLook.current) NavButton(vm, onMenu) },
-            actions = { if (LocalGbLook.current) NavButton(vm, onMenu) },
+            title = { BarTitle(vm, Page.CAMERA.label) },
+            navigationIcon = { if (!vm.menuRight) NavButton(vm, onMenu) },
+            actions = { if (vm.menuRight) NavButton(vm, onMenu) },
             colors = gbBarColors(vm.gbTheme),
         )
     }) { pad ->
@@ -108,7 +108,7 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
             Level(vm.liveBrightness) { vm.updateLiveBrightness(it) }
             GroupLabel("Contrast ${vm.liveContrast}")
             Level(vm.liveContrast) { vm.updateLiveContrast(it) }
-            if (vm.phoneSource) SettingRow("Front camera", icon = Icons.Default.Cameraswitch, subtitle = "Selfie camera") {
+            if (vm.phoneSource) SettingRow("Front camera", icon = Icons.Default.Cameraswitch, subtitle = null) {
                 PxSwitch(vm.phoneFront, { vm.flipPhone() })
             }
             SettingRow("Color", icon = Icons.Default.Palette,
@@ -125,8 +125,8 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
             // Keeps the screen on while streaming, so the camera keeps running.
             val view = androidx.compose.ui.platform.LocalView.current
             androidx.compose.runtime.DisposableEffect(vm.streamUrl != null) { view.keepScreenOn = vm.streamUrl != null; onDispose { view.keepScreenOn = false } }
-            SettingRow("Sharpen", icon = Icons.Default.AutoAwesome, subtitle = "The camera's edge boost") { PxSwitch(vm.liveSharpen, { vm.toggleLiveSharpen() }) }
-            if (vm.hasLight) SettingRow("Phone light", icon = Icons.Default.FlashOn, subtitle = "The phone's torch") {
+            SettingRow("Sharpen", icon = Icons.Default.AutoAwesome, subtitle = null) { PxSwitch(vm.liveSharpen, { vm.toggleLiveSharpen() }) }
+            if (vm.hasLight) SettingRow("Phone light", icon = Icons.Default.FlashOn, subtitle = null) {
                 PxSwitch(vm.light, { vm.toggleLight() })
             }
             Text(
@@ -154,10 +154,12 @@ internal fun Level(value: Int, onChange: (Int) -> Unit) {
     // Unlit blocks in the text colour, faint, so they show on any background (pages and dialogs).
     val off = LocalContentColor.current.copy(alpha = 0.28f)
     fun pick(x: Float, w: Float) = (x / w * 16f).toInt().coerceIn(0, 15) + 1
+    // The gesture handlers live across recompositions; always call the latest onChange.
+    val latest = androidx.compose.runtime.rememberUpdatedState(onChange)
     androidx.compose.foundation.Canvas(
-        Modifier.fillMaxWidth().height(28.dp)
-            .pointerInput(Unit) { detectTapGestures { onChange(pick(it.x, size.width.toFloat())) } }
-            .pointerInput(Unit) { detectHorizontalDragGestures { change, _ -> onChange(pick(change.position.x, size.width.toFloat())) } },
+        Modifier.fillMaxWidth().height(28.dp).stepsSemantics(value, 16, onChange)
+            .pointerInput(Unit) { detectTapGestures { latest.value(pick(it.x, size.width.toFloat())) } }
+            .pointerInput(Unit) { detectHorizontalDragGestures { change, _ -> latest.value(pick(change.position.x, size.width.toFloat())) } },
     ) {
         val gap = size.width / 16f * 0.25f
         val w = (size.width - gap * 15) / 16f
@@ -195,7 +197,7 @@ private fun Viewfinder(vm: CamViewModel) {
             when {
                 vm.liveStarting -> "Waking the camera…"
                 vm.phoneSource -> "Tap Start to look through the phone's camera."
-                !vm.readerPresent -> "Plug in the reader with the camera."
+                !vm.readerPresent -> "Plug in the reader with the cartridge."
                 vm.busy != null -> "Busy: ${vm.busy}"
                 else -> "Tap Start to look through the camera."
             },

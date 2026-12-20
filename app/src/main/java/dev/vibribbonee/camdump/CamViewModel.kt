@@ -168,6 +168,16 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      */
     var gbMode by mutableStateOf(prefs.getBoolean("gbMode", prefs.getBoolean("gbTheme", false) || prefs.getBoolean("sounds", false))); private set
     val gbTheme get() = gbMode
+    /** GB mode is being switched with the block transition (ModeSwitchOverlay calls [toggleGbMode] halfway). */
+    var modeSwitching by mutableStateOf(false)
+    fun switchGbMode() { if (!modeSwitching) modeSwitching = true }
+    /** The switch wave's ticks and landing: heard whenever GB sounds are on, going in or out of GB mode. */
+    fun switchTick(level: Float) { if (gbSounds) fx.charge(0.15f + 0.8f * level) }
+    fun switchLanded() {
+        if (gbSounds) fx.play(Sfx.LAND); if (haptics) buzz.play(Sfx.LAND)
+        // Switching the icon makes the system busy for a moment: only once the wave is done.
+        viewModelScope.launch(Dispatchers.IO) { LauncherIcon.apply(ctx, gbMode) }
+    }
     /** Sounds in GB mode (on by default); off keeps the look and the intro but mutes taps, loading and the chimes. */
     var gbSounds by mutableStateOf(prefs.getBoolean("gbSounds", true)); private set
     fun toggleGbSounds() { gbSounds = !gbSounds; prefs.edit().putBoolean("gbSounds", gbSounds).apply(); if (sounds) fx.play(Sfx.SAVED) }
@@ -176,7 +186,13 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var gbGrid by mutableStateOf(prefs.getBoolean("gbGrid", true)); private set
     fun toggleGbGrid() { gbGrid = !gbGrid; prefs.edit().putBoolean("gbGrid", gbGrid).apply(); sfx(Sfx.CLICK) }
     private val fx = SoundFx()
-    fun toggleGbMode() { gbMode = !gbMode; prefs.edit().putBoolean("gbMode", gbMode).apply(); if (sounds) fx.play(Sfx.SAVED); LauncherIcon.apply(ctx, gbMode) }
+    /** Switches the look; [icon] = also switch the home-screen icon now (the wave does that once it has landed). */
+    fun toggleGbMode(icon: Boolean = true) { gbMode = !gbMode; prefs.edit().putBoolean("gbMode", gbMode).apply(); if (icon) LauncherIcon.apply(ctx, gbMode) }
+    /** Which Settings page is open (by name), kept here so switching GB mode doesn't send you back to the list. */
+    var settingsPage by mutableStateOf<String?>(null)
+    /** The menu button and the menu on the right (default) or the left, the same in both looks. */
+    var menuRight by mutableStateOf(prefs.getBoolean("menuRight", true)); private set
+    fun toggleMenuSide() { menuRight = !menuRight; prefs.edit().putBoolean("menuRight", menuRight).apply(); sfx(Sfx.CLICK) }
     var introStyle by mutableStateOf(IntroStyle.entries.firstOrNull { it.name == prefs.getString("intro", null) } ?: IntroStyle.GBC); private set
     var introText by mutableStateOf(prefs.getString("introText", null) ?: "GBCam"); private set
     /** When the showing intro started (uptime ms), or null: set at a cold start, or when played from Settings. */
@@ -481,10 +497,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun putOnCamera(list: List<CameraSave.Photo>) {
         val shown = save
-        if (shown == null || !readerPresent) { sfx(Sfx.ERROR); message = "Read the camera first."; return }
+        if (shown == null || !readerPresent) { sfx(Sfx.ERROR); message = "Read the cartridge first."; return }
         val pics = list.filter { it.width == GbPicture.W && it.height == GbPicture.H }
-        if (pics.isEmpty()) { sfx(Sfx.ERROR); message = "Only 128 × 112 photos fit on the camera."; return }
-        runOp(if (pics.size == 1) "Putting it on the camera…" else "Putting ${pics.size} photos on the camera…") { cam ->
+        if (pics.isEmpty()) { sfx(Sfx.ERROR); message = "Only 128 × 112 photos fit on the cartridge."; return }
+        runOp(if (pics.size == 1) "Putting it on the cartridge…" else "Putting ${pics.size} photos on the cartridge…") { cam ->
             cam.checkCamera()
             checkAlbum(cam, shown)
             val info = (0 until 30).map { CameraSave.slotOffset(it) + GbPicture.INFO_AT }
@@ -492,7 +508,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 ?: throw java.io.IOException("Take one picture on the Game Boy first.")
             val free = freeSlots(shown)
             if (free.size < pics.size) throw java.io.IOException(
-                if (free.isEmpty()) "The album on the camera is full: delete a photo first." else "Room for ${free.size} more on the camera.")
+                if (free.isEmpty()) "The cartridge is full: delete a photo first." else "Room for ${free.size} more on the cartridge.")
             var current: CameraSave = shown
             pics.forEachIndexed { k, p ->
                 cam.writeRange(CameraSave.slotOffset(free[k]), GbPicture.slotPicture(p.pixels) + info)
@@ -503,7 +519,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             saveSource = "Read from cartridge"
             withContext(Dispatchers.Main) { save = after }
             sfx(Sfx.SAVED)
-            message = if (pics.size == 1) "It's on the camera now." else "${pics.size} photos are on the camera now."
+            message = if (pics.size == 1) "It's on the cartridge now." else "${pics.size} photos are on the cartridge now."
         }
     }
 
@@ -552,9 +568,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         printerJob = viewModelScope.launch {
             try {
                 val port = usb.openSerial(PrinterLog.BAUD)
+                val log = printerLog()
                 try {
                     withContext(Dispatchers.IO) {
-                        val log = printerLog(); val buf = ByteArray(4096); val line = StringBuilder()
+                        val buf = ByteArray(4096); val line = StringBuilder()
                         while (kotlinx.coroutines.currentCoroutineContext().isActive) {
                             val n = port.read(buf, 200)
                             for (k in 0 until n) {
@@ -564,7 +581,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                             }
                         }
                     }
-                } finally { withContext(Dispatchers.IO) { runCatching { port.close() } } }
+                } finally {
+                    // Tiles still waiting for the end of their picture come out when you stop listening.
+                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.IO) { runCatching { log.flush() }; runCatching { port.close() } }
+                }
             } catch (e: kotlinx.coroutines.CancellationException) { throw e
             } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message
             } finally { printerListening = false }
@@ -829,14 +849,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.Main) { save = s; live = null; partial = false }
         saveSource = "Read from cartridge"
         sfx(Sfx.SHUTTER)
-        if (!dump) { message = "Read ${s.activeCount} photo${if (s.activeCount == 1) "" else "s"} from the camera."; return@runOp }
+        if (!dump) { message = "Read ${s.activeCount} photo${if (s.activeCount == 1) "" else "s"} from the cartridge."; return@runOp }
         val keep = s.photos.filter { !it.deleted && !it.empty && it.slot >= 0 }
-        if (keep.isEmpty()) { message = "No photos on the camera to dump."; return@runOp }
+        if (keep.isEmpty()) { message = "No photos on the cartridge."; return@runOp }
         withContext(Dispatchers.Main) { busy = "QuickDump: keeping ${keep.size} photos…" }
         val fresh = keep.filter { !inLibrary(it) }.distinctBy { it.pixels.contentHashCode() }
         library = withContext(Dispatchers.IO) { fresh.forEach { Library.add(ctx, it) }; Library.load(ctx) }
         // Only free the album once every photo is safely in the library.
-        if (keep.any { !inLibrary(it) }) throw java.io.IOException("Couldn't keep them all, camera not changed.")
+        if (keep.any { !inLibrary(it) }) throw java.io.IOException("Couldn't keep them all, cartridge not changed.")
         cam.checkCamera()
         checkAlbum(cam, s)
         val album = s.albumWithout(keep.map { it.slot }.toSet())
@@ -844,7 +864,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         explodeThen(keep.map { it.index }.toSet(), s.withAlbum(album), soft = true)
         undoAlbum = s.albumState; undoSlots = keep.map { it.slot }.toSet()
         sfx(Sfx.SAVED)
-        undoOffer = "QuickDump: ${keep.size} in the library, camera free."
+        undoOffer = "QuickDump: ${keep.size} in the library, cartridge free."
     }
 
     /** Backs the save up first, then frees all 30 album slots (photos are gone from the camera's view). */
@@ -895,7 +915,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (slots.any { !pictureUnchanged(cam, shown, it) }) throw changed()
     }
 
-    private fun changed() = java.io.IOException("The camera changed. Read it again first.")
+    private fun changed() = java.io.IOException("The cartridge changed. Read it again first.")
 
     /** After a delete: the album as it was, to put back with Undo, and the message offering it. */
     private var undoAlbum: ByteArray? = null
@@ -918,7 +938,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             saveSource = "Read from cartridge"
             explodeThen(targets.map { it.index }.toSet(), shown.withAlbum(album), soft = true)
             undoAlbum = shown.albumState; undoSlots = targets.map { it.slot }.toSet()
-            undoOffer = if (targets.size == 1) "${targets[0].title} deleted from the camera." else "${targets.size} photos deleted from the camera."
+            undoOffer = if (targets.size == 1) "${targets[0].title} deleted from the cartridge." else "${targets.size} photos deleted from the cartridge."
         }
     }
 
@@ -940,7 +960,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 kotlinx.coroutines.delay(REVIVE_MS)
                 reviving = emptySet()
             }
-            message = "Back in the album."
+            message = "Back on the cartridge."
         }
     }
 
@@ -1011,7 +1031,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 kotlinx.coroutines.delay(REVIVE_MS)
                 reviving = emptySet()
             }
-            message = if (targets.size == 1) "${targets[0].title} is back in the album." else "${targets.size} photos are back in the album."
+            message = if (targets.size == 1) "${targets[0].title} is back on the cartridge." else "${targets.size} photos are back on the cartridge."
         }
     }
 
@@ -1066,7 +1086,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val s = save ?: return@launch
         try {
             withContext(Dispatchers.IO) { Storage.saveSav(ctx, s.data, "GBCamera-${Storage.stamp()}") }
-            sfx(Sfx.SAVED); message = "Saved the .sav file to Download/GBCam."
+            sfx(Sfx.SAVED); message = "Backup saved to Download/GBCam."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
 

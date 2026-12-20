@@ -21,6 +21,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.core.content.ContextCompat
 
 class MainActivity : ComponentActivity() {
@@ -48,22 +50,29 @@ class MainActivity : ComponentActivity() {
             val gb = vm.gbTheme
             val dens = androidx.compose.ui.platform.LocalDensity.current
             val cell = gridCellPx(dens.density, dens.fontScale).toFloat()
-            CompositionLocalProvider(LocalGbLook provides gb, LocalClick provides { vm.sfx(Sfx.CLICK) }) {
-                MaterialTheme(
-                    colorScheme = when {
-                        gb -> gameBoyScheme(vm.palette, dark)
-                        else -> paletteAccentScheme(vm.palette, dark)
-                    },
-                    typography = if (gb) pixelTypography(cell / (dens.density * dens.fontScale)) else Typography(),
-                    shapes = if (gb) SquareShapes else Shapes(),
-                ) {
-                    CompositionLocalProvider(LocalScreenGrid provides if (gb) GridSpec(cell.toInt(), dark, show = vm.gbGrid) else null) {
-                        Box(Modifier.fillMaxSize().screenGrid()) { CamScreen(vm) }
+            val screen = androidx.compose.ui.graphics.rememberGraphicsLayer()
+            Box(Modifier.fillMaxSize()) {
+                // Recorded so the GB mode switch can break the screen into blocks (ModeSwitchOverlay).
+                Box(Modifier.fillMaxSize().drawWithContent { screen.record { this@drawWithContent.drawContent() }; drawLayer(screen) }) {
+                    CompositionLocalProvider(LocalGbLook provides gb, LocalClick provides { vm.sfx(Sfx.CLICK) }) {
+                        MaterialTheme(
+                            colorScheme = when {
+                                gb -> gameBoyScheme(vm.palette, dark)
+                                else -> paletteAccentScheme(vm.palette, dark)
+                            },
+                            typography = if (gb) pixelTypography(cell / (dens.density * dens.fontScale)) else Typography(),
+                            shapes = if (gb) SquareShapes else Shapes(),
+                        ) {
+                            CompositionLocalProvider(LocalScreenGrid provides if (gb) GridSpec(cell.toInt(), dark, show = vm.gbGrid) else null) {
+                                Box(Modifier.fillMaxSize().screenGrid()) { CamScreen(vm) }
+                            }
+                            if (!gb) vm.introStartedAt?.let { PlainIntro(APP_NAME, it) { vm.introStartedAt = null } }
+                            else vm.introStartedAt?.let { IntroScreen(vm.introStyle, vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }, ladder = vm::introLadder,
+                                palette = if (vm.introPalette) List(4) { i -> androidx.compose.ui.graphics.Color(vm.palette.argb(i)) } else null) { vm.introStartedAt = null } }
+                        }
                     }
-                    if (!gb) vm.introStartedAt?.let { PlainIntro(APP_NAME, it) { vm.introStartedAt = null } }
-                    else vm.introStartedAt?.let { IntroScreen(vm.introStyle, vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }, ladder = vm::introLadder,
-                        palette = if (vm.introPalette) List(4) { i -> androidx.compose.ui.graphics.Color(vm.palette.argb(i)) } else null) { vm.introStartedAt = null } }
                 }
+                ModeSwitchOverlay(vm, screen)
             }
         }
     }

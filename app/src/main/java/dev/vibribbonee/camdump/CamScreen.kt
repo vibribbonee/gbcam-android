@@ -91,7 +91,7 @@ fun CamScreen(vm: CamViewModel) {
     var managePrinters by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf(Page.ALBUM) }
     var navOpen by remember { mutableStateOf(false) }
-    fun go(to: Page) { navOpen = false; page = to }
+    fun go(to: Page) { navOpen = false; if (to != page) vm.settingsPage = null; page = to }
     // Library photos waiting for "Remove from the library?" (from the viewer or a Library selection).
     var unkeep by remember { mutableStateOf<List<CameraSave.Photo>?>(null) }
     // Photos picked for a bulk delete (by album index). Long-press starts picking; taps add or remove.
@@ -162,8 +162,8 @@ fun CamScreen(vm: CamViewModel) {
     }
 
     val navActions = listOf(
-        NavAction("Open .sav file…", Icons.Default.FolderOpen) { openSav.launch(arrayOf("*/*")) },
-        NavAction("Save .sav file", Icons.Default.SaveAlt, enabled = vm.save != null) { vm.exportSav() },
+        NavAction("Open a backup…", Icons.Default.FolderOpen) { openSav.launch(arrayOf("*/*")) },
+        NavAction("Back up cartridge", Icons.Default.SaveAlt, enabled = vm.save != null) { vm.exportSav() },
         NavAction("Print all photos…", Icons.Default.Print, enabled = vm.save != null) { printing = vm.bulkPhotos() },
         NavAction("Keep all in the library", Icons.Default.LibraryAdd, enabled = vm.save != null && !vm.partial) { vm.addToLibrary(vm.bulkPhotos()) },
         // Read, keep everything in the library, free the camera: back to shooting in seconds.
@@ -196,10 +196,10 @@ fun CamScreen(vm: CamViewModel) {
     Page.ALBUM -> Scaffold(
         topBar = {
             TopAppBar(
-                title = { if (vm.gbTheme) PixelTitle(APP_NAME, vm.palette) else Text(APP_NAME, maxLines = 1) },
+                title = { BarTitle(vm, Page.ALBUM.label) },
                 colors = gbBarColors(vm.gbTheme),
-                navigationIcon = { if (!LocalGbLook.current) NavButton(vm) { navOpen = true } },
-                actions = { if (LocalGbLook.current) NavButton(vm) { navOpen = true } },
+                navigationIcon = { if (!vm.menuRight) NavButton(vm) { navOpen = true } },
+                actions = { if (vm.menuRight) NavButton(vm) { navOpen = true } },
             )
         },
     ) { pad ->
@@ -223,7 +223,7 @@ fun CamScreen(vm: CamViewModel) {
             if (live != null) {
                 // Laid out exactly like the finished album's header, so nothing moves when the photos are in.
                 item(span = { GridItemSpan(maxLineSpan) }) {
-                    PhotosHeader("Album", (if (picked.isNotEmpty()) "${picked.size} selected · " else "") + "${live.photos.size} of ${live.count} photos in…",
+                    PhotosHeader(null, (if (picked.isNotEmpty()) "${picked.size} selected · " else "") + "${live.photos.size} of ${live.count} photos in…",
                         null, null, null, showDeleted = vm.showDeleted)
                 }
                 // Every square works from the start: open one before it's read and the viewer waits for it; hold to select.
@@ -267,7 +267,7 @@ fun CamScreen(vm: CamViewModel) {
                             }
                         } else {
                             val ready = vm.busy == null
-                            PhotosHeader("Album", if (vm.partial) "${save.activeCount} of 30 photos · reading the rest…" else "${save.activeCount} of 30 photos · ${vm.saveSource}",
+                            PhotosHeader(null, if (vm.partial) "${save.activeCount} of 30 photos · reading the rest…" else "${save.activeCount} of 30 photos · ${vm.saveSource}",
                                 onSaveAll = if (ready) ({ vm.saveAll(); Unit }) else null,
                                 onShareAll = if (ready) ({ sharePhotos(context, scope, vm, vm.bulkPhotos()); Unit }) else null,
                                 showDeleted = vm.showDeleted, onShowDeleted = if (vm.partial) null else ({ vm.toggleShowDeleted() }))
@@ -276,7 +276,7 @@ fun CamScreen(vm: CamViewModel) {
                 }
                 if (shown.isEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        Text("No photos on the camera.", Modifier.padding(vertical = 24.dp), style = MaterialTheme.typography.bodyLarge)
+                        Text("No photos on the cartridge.", Modifier.padding(vertical = 24.dp), style = MaterialTheme.typography.bodyLarge)
                     }
                 }
                 items(shown, key = { it.index }) { p ->
@@ -353,7 +353,7 @@ fun CamScreen(vm: CamViewModel) {
             onDismissRequest = { unkeep = null },
             title = { Text(if (list.size == 1) "Remove from the library?" else "Remove ${list.size} photos from the library?") },
             text = { Text((if (list.size == 1) "${list[0].title} is" else "They're") +
-                " only kept on this phone, so ${if (list.size == 1) "it's" else "they're"} gone for good unless still on the camera or saved as a picture.") },
+                " only kept on this phone, so ${if (list.size == 1) "it's" else "they're"} gone for good unless still on the cartridge or saved as a picture.") },
             confirmButton = { TextButton(shape = btnShape(), onClick = { vm.removeFromLibrary(list); unkeep = null; viewing = null }) {
                 Text("Remove", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(shape = btnShape(), onClick = { unkeep = null }) { Text("Keep it") } },
@@ -418,7 +418,7 @@ internal sealed class ConfirmAction(val title: String, val text: String, val but
     )
     class DeleteOne(val photo: CameraSave.Photo) : ConfirmAction(
         "Delete ${photo.title}?",
-        "Removed from the camera's album.",
+        "Removed from the cartridge.",
         "Delete",
     )
     data object EraseAll : ConfirmAction(
@@ -427,11 +427,11 @@ internal sealed class ConfirmAction(val title: String, val text: String, val but
         "Erase everything",
     )
     class PutOnCamera(val photos: List<CameraSave.Photo>, overwrites: Int) : ConfirmAction(
-        if (photos.size == 1) "Put it on the camera?" else "Put ${photos.size} photos on the camera?",
-        (if (photos.size == 1) "Goes into a free spot in the album." else "They go into free spots in the album.") +
-            when (overwrites) { 0 -> ""; 1 -> " One deleted photo on the camera is written over, so it can't be recovered any more."
-                else -> " $overwrites deleted photos on the camera are written over, so they can't be recovered any more." },
-        "Put on camera",
+        if (photos.size == 1) "Put it on the cartridge?" else "Put ${photos.size} photos on the cartridge?",
+        (if (photos.size == 1) "Goes into a free spot." else "They go into free spots.") +
+            when (overwrites) { 0 -> ""; 1 -> " One deleted photo is written over for good."
+                else -> " $overwrites deleted photos are written over for good." },
+        "Put on cartridge",
     )
     class Forget(val photos: List<CameraSave.Photo>) : ConfirmAction(
         if (photos.size == 1) "Delete ${photos[0].title} forever?" else "Delete ${photos.size} photos forever?",
@@ -440,8 +440,8 @@ internal sealed class ConfirmAction(val title: String, val text: String, val but
         "Delete forever",
     )
     class Restore(val uri: android.net.Uri) : ConfirmAction(
-        "Write this save to the camera?",
-        "Replaces the camera's save. The current one is backed up first.",
+        "Restore this backup?",
+        "Replaces what's on the cartridge. The current save is backed up first.",
         "Write",
     )
 }
@@ -469,7 +469,7 @@ private fun ReaderCard(vm: CamViewModel) {
                     Text(busy, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     PxProgress(vm.progress)
                 } else Button(shape = btnShape(), onClick = { vm.readCamera() }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
-                    GbIcon(Icons.Default.PhotoCamera); Text("Read photos from camera")
+                    GbIcon(Icons.Default.PhotoCamera); Text("Read cartridge")
                 }
             }
         }
@@ -747,7 +747,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                             GbIcon(Icons.Default.Palette); Text("Colors")
                         }
                         OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.readerPresent && vm.save != null && vm.busy == null && p.width == GbPicture.W && p.height == GbPicture.H,
-                            onClick = onPut) { GbIcon(Icons.Default.VideogameAsset); Text("Put on camera") }
+                            onClick = onPut) { GbIcon(Icons.Default.VideogameAsset); Text("Put on cartridge") }
                         OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onUnkeep,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { GbIcon(Icons.Default.Delete); Text("Remove") }
                     } else {
@@ -814,9 +814,9 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
     val pickedPhotos = photos.filter { it.fileStem in picked }
     Scaffold(topBar = {
         TopAppBar(
-            title = { Text("Library") },
-            navigationIcon = { if (!LocalGbLook.current) NavButton(vm, onMenu) },
-            actions = { if (LocalGbLook.current) NavButton(vm, onMenu) },
+            title = { BarTitle(vm, Page.LIBRARY.label) },
+            navigationIcon = { if (!vm.menuRight) NavButton(vm, onMenu) },
+            actions = { if (vm.menuRight) NavButton(vm, onMenu) },
             colors = gbBarColors(vm.gbTheme),
         )
     }) { pad ->
@@ -832,7 +832,7 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                     Button(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                         onClick = { onRemove(pickedPhotos) }) { GbIcon(Icons.Default.Delete); Text("Remove") }
                     FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.readerPresent && vm.save != null && vm.busy == null,
-                        onClick = { onPut(pickedPhotos) }) { GbIcon(Icons.Default.VideogameAsset); Text("Put on camera") }
+                        onClick = { onPut(pickedPhotos) }) { GbIcon(Icons.Default.VideogameAsset); Text("Put on cartridge") }
                 }
                 else {
                     val ready = vm.busy == null && photos.isNotEmpty()

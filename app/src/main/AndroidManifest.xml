@@ -33,6 +33,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:taskAffinity="dev.vibribbonee.camdump.main"
             android:screenOrientation="portrait">
             <intent-filter>
                 <action android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED" />
@@ -41,12 +42,14 @@
                 android:name="android.hardware.usb.action.USB_DEVICE_ATTACHED"
                 android:resource="@xml/device_filter" />
         </activity>
-        <!-- The home-screen entries open this, which opens MainActivity and closes. MainActivity then never runs
-             under an entry's name, so switching the icon (which removes screens opened under the old entry) can't
-             close the app. -->
+        <!-- The home-screen entries open this, which opens MainActivity and closes. MainActivity has its own task
+             (taskAffinity), so it never runs in a task started under an entry's name: switching the icon removes
+             those tasks, and that closed the app. -->
         <activity
             android:name=".LaunchActivity"
             android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
             android:theme="@android:style/Theme.NoDisplay" />
         <!-- Two home-screen entries; LauncherIcon turns on the one that matches GB mode. -->
         <activity-alias

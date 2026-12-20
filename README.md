@@ -35,10 +35,10 @@ Before any change, GBCam checks that the photos on the camera are still the ones
 ## Use
 
 1. Plug the GBxCart RW into the phone with the camera inserted.
-2. Open GBCam and tap **Read photos from camera**. Allow USB access when Android asks. The album's photos come off first; after that GBCam reads the rest of the save (deleted photos and empty slots) for Show deleted, Recover and backups.
+2. Open GBCam and tap **Read cartridge**. Allow USB access when Android asks. The album's photos come off first; after that GBCam reads the rest of the save (deleted photos and empty slots) for Show deleted, Recover and backups.
 3. Choose a palette, a scale and a frame, then **Save all**, or tap a photo to save or share it.
 
-The menu (☰, or MENU in GB mode, where the page slides away to show it) goes to the Album, the Library, the Camera and Settings, and has Open / Save `.sav` file and **Print all photos…**. Erasing and writing a `.sav` to the camera are in Settings → Camera cartridge, printers under Settings → Printers. To delete every photo, hold one, tap All, then Delete. To print one photo, tap it and choose **Print**.
+The menu (☰, or MENU in GB mode, where the page slides away to show it; on the right, or the left with Settings → Look & sound → Menu on the right off) goes to the Cartridge (what's on the camera), the Library, the Camera, the Tracker and Settings, and has **Open a backup…** / **Back up cartridge** (`.sav` files) and **Print all photos…**. Erasing and restoring a backup are in Settings → Cartridge, printers under Settings → Printers. To delete every photo, hold one, tap All, then Delete. To print one photo, tap it and choose **Print**.
 
 Printing over USB: read the photos first, then plug the printer in instead of the reader, or use a USB hub for both. If a Brother QL shows up as a drive, turn off its Editor Lite mode.
 
@@ -62,7 +62,7 @@ Turn on **Stream** on the Camera page and open the address it shows on a compute
 
 ## Photo! rolls
 
-If your camera runs **Photo!** on a flash cart, its extra rolls (up to 7 × 30 photos) can be copied to the Library: Settings → Camera cartridge → **Photo! rolls to the library**. Nothing on the cart changes.
+If your camera runs **Photo!** on a flash cart, its extra rolls (up to 7 × 30 photos) can be copied to the Library: Settings → Cartridge → **Photo! rolls to the library**. Nothing on the cart changes.
 
 ## Tracker
 
@@ -78,7 +78,7 @@ Take the same view three times through **red, green and blue** filters (gels or 
 
 ## Camera page
 
-Live View through the cart reader, or (turn it on in Settings → Camera cartridge) the **phone camera** with the Game Boy Camera's limits (128 × 112, four shades, its dithering and edge boost). Same brightness, contrast and sharpen controls; pictures go to the Library. **Add a picture…** in the Library turns any picture into a camera photo: pinch and drag to pick the part, set brightness and contrast.
+Live View through the cart reader, or (turn it on in Settings → Cartridge) the **phone camera** with the Game Boy Camera's limits (128 × 112, four shades, its dithering and edge boost). Same brightness, contrast and sharpen controls; pictures go to the Library. **Add a picture…** in the Library turns any picture into a camera photo: pinch and drag to pick the part, set brightness and contrast.
 
 ## Credits and license
 

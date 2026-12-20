@@ -65,7 +65,7 @@ private enum class SettingsPage(val title: String, val summary: String, val icon
     PICTURES("Palettes & frames", "Your own colors and frame", Icons.Default.Palette),
     /** Not a page: opens printer setup straight away. */
     PRINTERS("Printers", "Set up printers", Icons.Default.Print),
-    CARTRIDGE("Camera cartridge", "Reading and the save", Icons.Default.Usb),
+    CARTRIDGE("Cartridge", "Reading and backups", Icons.Default.Usb),
     ABOUT("Updates & about", "Version and credits", Icons.Default.Info),
 }
 
@@ -83,21 +83,21 @@ internal fun SettingsScreen(
     onWriteSav: () -> Unit,
 ) {
     val askNotify = rememberAskNotify()
-    var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
-    androidx.activity.compose.BackHandler(page != null) { page = null }
+    val page = vm.settingsPage?.let { n -> SettingsPage.entries.firstOrNull { it.name == n } }
+    androidx.activity.compose.BackHandler(page != null) { vm.settingsPage = null }
     val context = LocalContext.current
     val updater = remember { Updater.get(context) }
     val auto by updater.automatic.collectAsState()
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(page?.title ?: "Settings") },
+                title = { BarTitle(vm, page?.title ?: Page.SETTINGS.label, mirror = page == null) },
                 // The main page has the menu like every other page; a back arrow only inside a settings page.
                 navigationIcon = {
-                    if (page != null) IconButton(onClick = { page = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
-                    else if (!LocalGbLook.current) NavButton(vm, onMenu)
+                    if (page != null) IconButton(onClick = { vm.settingsPage = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                    else if (!vm.menuRight) NavButton(vm, onMenu)
                 },
-                actions = { if (page == null && LocalGbLook.current) NavButton(vm, onMenu) },
+                actions = { if (page == null && vm.menuRight) NavButton(vm, onMenu) },
                 colors = gbBarColors(vm.gbTheme),
             )
         },
@@ -108,7 +108,7 @@ internal fun SettingsScreen(
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     SettingsPage.entries.forEach { pg ->
                         Row(
-                            Modifier.fillMaxWidth().clickable { vm.sfx(Sfx.CLICK); if (pg == SettingsPage.PRINTERS) onPrinters() else page = pg }.padding(horizontal = 16.dp, vertical = 18.dp),
+                            Modifier.fillMaxWidth().clickable { vm.sfx(Sfx.CLICK); if (pg == SettingsPage.PRINTERS) onPrinters() else vm.settingsPage = pg.name }.padding(horizontal = 16.dp, vertical = 18.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             RowIcon(pg.icon)
@@ -156,12 +156,12 @@ internal fun SettingsScreen(
                     }
                     SettingsPage.PRINTERS -> {}
                     SettingsPage.LOOK -> {
-                        SettingRow("GB mode", icon = Icons.Default.VideogameAsset, subtitle = "Colors, sounds and an intro") { PxSwitch(vm.gbMode, { vm.toggleGbMode() }) }
-                        if (vm.gbMode) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = "Pixel gaps over the app") { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
-                        if (vm.gbMode) SettingRow("Sounds", icon = Icons.Default.MusicNote, subtitle = "Chiptune blips") { PxSwitch(vm.gbSounds, { vm.toggleGbSounds() }) }
+                        SettingRow("GB mode", icon = Icons.Default.VideogameAsset, subtitle = "Colors, sounds and an intro") { PxSwitch(vm.gbMode, { vm.switchGbMode() }) }
+                        if (vm.gbMode) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = null) { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
+                        if (vm.gbMode) SettingRow("Sounds", icon = Icons.Default.MusicNote, subtitle = null) { PxSwitch(vm.gbSounds, { vm.toggleGbSounds() }) }
                         // One Intro setting in both modes: plain mode has its one sleek splash (Off / On), GB mode the styles.
                         val introOn = if (vm.gbMode) vm.introStyle != IntroStyle.OFF else vm.plainIntro
-                        SettingRow("Intro", icon = Icons.Default.Movie, subtitle = "Tap to skip") {
+                        SettingRow("Intro", icon = Icons.Default.Movie, subtitle = null) {
                             if (introOn) TextButton(shape = btnShape(), onClick = { vm.playIntro() }) { Text("Play") }
                         }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -170,7 +170,7 @@ internal fun SettingsScreen(
                                 PxChip(vm.plainIntro == on, { if (vm.plainIntro != on) vm.togglePlainIntro() }, label = { Text(if (on) "On" else "Off") })
                             }
                         }
-                        if (vm.gbMode && vm.introStyle == IntroStyle.DMG) SettingRow("Intro in palette colors", icon = Icons.Default.Palette, subtitle = "In your palette") {
+                        if (vm.gbMode && vm.introStyle == IntroStyle.DMG) SettingRow("Intro in palette colors", icon = Icons.Default.Palette, subtitle = null) {
                             PxSwitch(vm.introPalette, { vm.toggleIntroPalette() })
                         }
                         if (vm.gbMode && vm.introStyle != IntroStyle.OFF) androidx.compose.material3.OutlinedTextField(
@@ -182,7 +182,8 @@ internal fun SettingsScreen(
                             value = vm.introSub, onValueChange = { vm.updateIntroSub(it) }, singleLine = true,
                             label = { Text("Small line below (optional)") }, modifier = Modifier.fillMaxWidth(),
                         )
-                        SettingRow("Haptics", icon = Icons.Default.Vibration, subtitle = "A little buzz") { PxSwitch(vm.haptics, { vm.toggleHaptics() }) }
+                        SettingRow("Menu on the right", icon = Icons.Default.Menu, subtitle = null) { PxSwitch(vm.menuRight, { vm.toggleMenuSide() }) }
+                        SettingRow("Haptics", icon = Icons.Default.Vibration, subtitle = null) { PxSwitch(vm.haptics, { vm.toggleHaptics() }) }
                         if (vm.gbMode) Text("Photos appear while reading", style = MaterialTheme.typography.bodyLarge)
                         var replay by remember { mutableIntStateOf(0) }
                         if (vm.gbMode) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -214,13 +215,13 @@ internal fun SettingsScreen(
                         }
                     }
                     SettingsPage.CARTRIDGE -> {
-                        SettingRow("Read when plugged in", icon = Icons.Default.Usb, subtitle = "As soon as the reader is in") { PxSwitch(vm.autoRead, { vm.toggleAutoRead() }) }
+                        SettingRow("Read when plugged in", icon = Icons.Default.Usb, subtitle = null) { PxSwitch(vm.autoRead, { vm.toggleAutoRead() }) }
                         if (vm.autoRead) SettingRow("QuickDump when plugged in", icon = Icons.Default.FlashOn,
-                            subtitle = "Everything to the library, camera freed") {
+                            subtitle = "Everything to the library, cartridge freed") {
                             PxSwitch(vm.autoDump, { askNotify { vm.toggleAutoDump() } })
                         }
                         SettingRow("Phone camera", icon = androidx.compose.material.icons.Icons.Default.PhotoCamera,
-                            subtitle = "On the Camera page, with Game Boy limits") {
+                            subtitle = "With Game Boy limits") {
                             PxSwitch(vm.phoneCamera, { vm.togglePhoneCamera() })
                         }
                         SettingRow("Fast reading", icon = Icons.Default.Speed, subtitle = "Turn off if reads act up") {
@@ -236,14 +237,14 @@ internal fun SettingsScreen(
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     SmallIcon(Icons.Default.Warning, err)
-                                    Text("Changes what's on the camera", style = MaterialTheme.typography.titleSmall, color = err, modifier = Modifier.padding(start = 8.dp))
+                                    Text("Changes what's on the cartridge", style = MaterialTheme.typography.titleSmall, color = err, modifier = Modifier.padding(start = 8.dp))
                                 }
                                 Text("Each one asks first.",
                                     style = MaterialTheme.typography.bodySmall)
                                 val danger = ButtonDefaults.outlinedButtonColors(contentColor = err)
                                 val dangerBorder = BorderStroke(2.dp, err)
                                 OutlinedButton(shape = btnShape(), border = dangerBorder, colors = danger, enabled = vm.busy == null,
-                                    onClick = onWriteSav, modifier = Modifier.fillMaxWidth()) { GbIcon(Icons.Default.Download); Text("Write .sav file to camera…") }
+                                    onClick = onWriteSav, modifier = Modifier.fillMaxWidth()) { GbIcon(Icons.Default.Download); Text("Restore a backup…") }
                                 // The one that can't be undone gets the strongest look.
                                 Button(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = err, contentColor = MaterialTheme.colorScheme.onError),
                                     enabled = vm.busy == null, onClick = { onConfirm(ConfirmAction.EraseAll) }, modifier = Modifier.fillMaxWidth()) { GbIcon(Icons.Default.Warning); Text("Erase all save data…") }
@@ -271,7 +272,7 @@ private fun SavedPreview(vm: CamViewModel) {
     Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).clip(RectangleShape).padding(12.dp), contentAlignment = Alignment.Center) {
         val b = bmp
         when {
-            photo == null -> Text("Read the camera to see a preview.", style = MaterialTheme.typography.bodySmall)
+            photo == null -> Text("Read the cartridge to see a preview.", style = MaterialTheme.typography.bodySmall)
             b == null -> Box(Modifier.height(200.dp), contentAlignment = Alignment.Center) { PxProgress(null) }
             else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

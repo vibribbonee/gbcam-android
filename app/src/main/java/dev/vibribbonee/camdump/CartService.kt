@@ -31,7 +31,7 @@ class CartService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val n = progress(this, intent?.getStringExtra(EXTRA_LABEL) ?: "Working with the camera…", null)
+        val n = progress(this, intent?.getStringExtra(EXTRA_LABEL) ?: "Working with the cartridge…", null)
         try {
             if (Build.VERSION.SDK_INT >= 29) startForeground(ID_PROGRESS, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
             else startForeground(ID_PROGRESS, n)
@@ -62,8 +62,8 @@ class CartService : Service() {
 
         private fun channels(ctx: Context) {
             val nm = ctx.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(NotificationChannel(CH_PROGRESS, "Working with the camera", NotificationManager.IMPORTANCE_LOW)
-                .apply { description = "Shows while GBCam reads or writes the camera, so it can finish with the screen off." })
+            nm.createNotificationChannel(NotificationChannel(CH_PROGRESS, "Working with the cartridge", NotificationManager.IMPORTANCE_LOW)
+                .apply { description = "While GBCam reads or writes the cartridge." })
             nm.createNotificationChannel(NotificationChannel(CH_DONE, "Camera jobs done", NotificationManager.IMPORTANCE_DEFAULT)
                 .apply { description = "When a read or QuickDump finishes while GBCam isn't on screen." })
         }
@@ -96,6 +96,8 @@ class CartService : Service() {
 
         /** The progress notification follows the job's label and bar, a few times a second at most. */
         fun update(ctx: Context, label: String, p: Float?) {
+            // Only while a job runs: a late update would leave an "ongoing" notification behind.
+            if (!wanted) return
             val now = System.currentTimeMillis()
             if (now - lastUpdate < 300 && p != null && p < 1f) return
             lastUpdate = now
@@ -106,6 +108,9 @@ class CartService : Service() {
         fun stop(ctx: Context, done: String?) {
             wanted = false
             if (running) ctx.stopService(Intent(ctx, CartService::class.java))
+            // If Android didn't let the service start (plugged in with the screen off), the progress was posted
+            // as a plain notification: take it away too.
+            try { ctx.getSystemService(NotificationManager::class.java).cancel(ID_PROGRESS) } catch (_: Exception) {}
             if (done == null || onScreen || !canNotify(ctx)) return
             channels(ctx)
             val n = Notification.Builder(ctx, CH_DONE).setSmallIcon(R.drawable.ic_stat_cam).setContentTitle(APP_NAME)

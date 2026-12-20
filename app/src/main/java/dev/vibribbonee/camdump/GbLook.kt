@@ -1,5 +1,9 @@
 package dev.vibribbonee.camdump
 
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.setProgress
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -48,7 +52,8 @@ val LocalClick = staticCompositionLocalOf<() -> Unit> { {} }
 
 val LocalGbLook = staticCompositionLocalOf { false }
 
-val PixelFamily = FontFamily(Font(R.font.pixel5x7))
+/** The pixel font; its bold is a real pixel bold (tools/make_pixel_font.py --bold), never Android's smeared fake one. */
+val PixelFamily = FontFamily(Font(R.font.pixel5x7), Font(R.font.pixel5x7_bold, androidx.compose.ui.text.font.FontWeight.Bold))
 
 /** Every style in the pixel font, at sizes that are whole multiples of its 8-pixel em. */
 /**
@@ -58,7 +63,7 @@ val PixelFamily = FontFamily(Font(R.font.pixel5x7))
  */
 fun pixelTypography(unitSp: Float? = null): Typography {
     // The font's em is 8 font pixels. Every text style is 1 cell per font pixel: bigger titles would mean bigger pixels
-    // next to smaller ones (mixels). Titles stand out by their place and colour instead.
+    // next to smaller ones (mixels). Titles stand out by the pixel bold, their place and colour instead.
     fun snap(size: Int): Float = if (unitSp == null) 16f else 8f * unitSp
     // Trim.None: keep the full line box on the first and last line too, so stacked texts never touch.
     fun s(size: Int) = TextStyle(
@@ -69,7 +74,10 @@ fun pixelTypography(unitSp: Float? = null): Typography {
     return Typography(
         displayLarge = s(48), displayMedium = s(40), displaySmall = s(32),
         headlineLarge = s(32), headlineMedium = s(32), headlineSmall = s(24),
-        titleLarge = s(24), titleMedium = s(16), titleSmall = s(16),
+        // Titles are bold, everything under them regular.
+        titleLarge = s(24).copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+        titleMedium = s(16).copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
+        titleSmall = s(16).copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
         bodyLarge = s(16), bodyMedium = s(16), bodySmall = s(16),
         labelLarge = s(16), labelMedium = s(16), labelSmall = s(16),
     )
@@ -111,6 +119,12 @@ val SquareShapes = Shapes(extraSmall = Sq, small = Sq, medium = Sq, large = Sq, 
     else ElevatedCard(modifier, content = content)
 }
 
+/** Lets TalkBack read and set a 1..[max] picker drawn as blocks, like a slider. */
+fun Modifier.stepsSemantics(value: Int, max: Int, onChange: (Int) -> Unit): Modifier = semantics(mergeDescendants = true) {
+    progressBarRangeInfo = androidx.compose.ui.semantics.ProgressBarRangeInfo(value.toFloat(), 1f..max.toFloat(), max - 2)
+    setProgress { v -> onChange(kotlin.math.round(v).toInt().coerceIn(1, max)); true }
+}
+
 /** A switch; in the Game Boy look a square [ON]/[OFF] box. */
 @Composable fun PxSwitch(checked: Boolean, onChanged: (Boolean) -> Unit) {
     val click = LocalClick.current
@@ -119,7 +133,8 @@ val SquareShapes = Shapes(extraSmall = Sq, small = Sq, medium = Sq, large = Sq, 
     val c = MaterialTheme.colorScheme
     Box(
         Modifier.border(2.dp, c.primary).background(if (checked) c.primary else c.surface)
-            .clickable { onChange(!checked) }.padding(horizontal = 10.dp, vertical = 6.dp),
+            .toggleable(checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
     ) { Text(if (checked) "ON " else "OFF", color = if (checked) c.onPrimary else c.primary) }
 }
 
@@ -134,7 +149,8 @@ val SquareShapes = Shapes(extraSmall = Sq, small = Sq, medium = Sq, large = Sq, 
     val spec = LocalScreenGrid.current
     val cell = with(androidx.compose.ui.platform.LocalDensity.current) { (spec?.cellPx ?: 4).toDp() }
     Box(
-        Modifier.padding(12.dp).size(cell * 11).border(cell, ink).clickable(enabled = enabled) { onChange(!checked) },
+        Modifier.padding(12.dp).size(cell * 11).border(cell, ink)
+            .toggleable(checked, enabled = enabled, role = androidx.compose.ui.semantics.Role.Checkbox, onValueChange = onChange),
         contentAlignment = Alignment.Center,
     ) { if (checked) CheckMark(ink) }
 }
@@ -148,7 +164,7 @@ val SquareShapes = Shapes(extraSmall = Sq, small = Sq, medium = Sq, large = Sq, 
         return
     }
     val c = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(Modifier.fillMaxWidth().stepsSemantics(value, max, onChange), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for (i in 1..max) {
             val on = i <= value
             Box(

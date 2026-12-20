@@ -1,5 +1,8 @@
 package dev.vibribbonee.camdump
 
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -55,7 +58,7 @@ import androidx.compose.ui.unit.dp
 
 /** The app's pages, in menu order. */
 enum class Page(val label: String, val icon: ImageVector, val hint: String) {
-    ALBUM("Album", Icons.Default.Collections, "The photos on the camera"),
+    ALBUM("Cartridge", Icons.Default.Collections, "Photos on the cartridge"),
     LIBRARY("Library", Icons.Default.Bookmarks, "Photos kept on this phone"),
     CAMERA("Camera", Icons.Default.PhotoCamera, "See what the camera sees"),
     TRACKER("Tracker", Icons.Default.MusicNote, "Make chiptune loops"),
@@ -74,10 +77,21 @@ class NavAction(val label: String, val icon: ImageVector, val enabled: Boolean =
 fun NavShell(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Unit, page: Page, onGo: (Page) -> Unit,
              actions: List<NavAction>, content: @Composable () -> Unit) {
     if (LocalGbLook.current) GbNav(vm, open, onOpenChange, page, onGo, actions, content)
-    else PlainNav(open, onOpenChange, page, onGo, actions, content)
+    else PlainNav(vm.menuRight, open, onOpenChange, page, onGo, actions, content)
 }
 
-/** The top bar's menu button: "MENU" on the right in GB mode, the usual ☰ on the left otherwise. */
+/**
+ * A page's title in the top bar. With the menu on the left the bar is mirrored: menu left, title right
+ * (not squeezed against the menu button). [mirror] = false keeps it on the left, next to a back arrow.
+ */
+@Composable
+fun BarTitle(vm: CamViewModel, text: String, mirror: Boolean = true) {
+    val end = mirror && !vm.menuRight
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().padding(end = if (end) 16.dp else 0.dp),
+        contentAlignment = if (end) Alignment.CenterEnd else Alignment.CenterStart) { Text(text, maxLines = 1) }
+}
+
+/** The top bar's menu button: "MENU" in GB mode, the usual ☰ otherwise; on the side picked in Settings ([CamViewModel.menuRight]). */
 @Composable
 fun NavButton(vm: CamViewModel, onClick: () -> Unit) {
     if (LocalGbLook.current) TextButton(shape = btnShape(), onClick = onClick) { Text("MENU", color = gbBarInk()) }
@@ -85,17 +99,23 @@ fun NavButton(vm: CamViewModel, onClick: () -> Unit) {
 }
 
 @Composable
-private fun PlainNav(open: Boolean, onOpenChange: (Boolean) -> Unit, page: Page, onGo: (Page) -> Unit,
+private fun PlainNav(right: Boolean, open: Boolean, onOpenChange: (Boolean) -> Unit, page: Page, onGo: (Page) -> Unit,
                      actions: List<NavAction>, content: @Composable () -> Unit) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     LaunchedEffect(open) { if (open && !drawer.isOpen) drawer.open() else if (!open && drawer.isOpen) drawer.close() }
     LaunchedEffect(drawer) { snapshotFlow { drawer.currentValue }.collect { onOpenChange(it == DrawerValue.Open) } }
+    // The drawer always comes from the layout's start; for the right side, flip the direction around it and back
+    // inside, so it slides in from the right with everything in it the right way round.
+    val outer = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val flip = if (right) androidx.compose.ui.unit.LayoutDirection.Rtl else outer
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides flip) {
     ModalNavigationDrawer(
         drawerState = drawer,
         gesturesEnabled = drawer.isOpen,
         drawerContent = {
-            ModalDrawerSheet {
-                Column(Modifier.verticalScroll(rememberScrollState())) {
+            ModalDrawerSheet { androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides outer) {
+                val below = remember { BelowItems() }
+                Column(Modifier.fillMaxHeight().closeBelow(below) { onOpenChange(false) }.verticalScroll(rememberScrollState())) {
                     Text(APP_NAME, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(28.dp, 20.dp, 16.dp, 12.dp))
                     Page.entries.forEach { p ->
                         NavigationDrawerItem(
@@ -112,13 +132,15 @@ private fun PlainNav(open: Boolean, onOpenChange: (Boolean) -> Unit, page: Page,
                             modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
                         )
                     }
+                    below.Marker()
                     Spacer(Modifier.height(16.dp))
                 }
-            }
+            } }
         },
     ) {
-        content()
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides outer) { content() }
         BackHandler(open) { onOpenChange(false) }
+    }
     }
 }
 
@@ -146,10 +168,13 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val panel = maxWidth * 0.7f
         val panelPx = with(LocalDensity.current) { panel.toPx() }
-        // The menu behind the page, on the right; its rows slide in one after another as the page moves off.
+        val right = vm.menuRight
+        val below = remember { BelowItems() }
+        // The menu behind the page, on the side picked (right by default); its rows slide in one after another as the page moves off.
         // The theme's text colour (this sits outside any Surface, so it would otherwise be black, unreadable in dark mode).
         if (slide.value > 0.001f) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground) { Column(
-            Modifier.align(Alignment.CenterEnd).width(panel).fillMaxHeight().statusBarsPadding().navigationBarsPadding()
+            Modifier.align(if (right) Alignment.CenterEnd else Alignment.CenterStart).width(panel).fillMaxHeight().statusBarsPadding().navigationBarsPadding()
+                .closeBelow(below) { vm.sfx(Sfx.CLOSE); onOpenChange(false) }
                 .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
@@ -157,19 +182,20 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
             Spacer(Modifier.height(44.dp))
             var row = 0
             Page.entries.forEach { p ->
-                GbMenuRow(slide.value, row++, cell, p.icon, p.label, null, current = p == page, enabled = true) {
+                GbMenuRow(right, slide.value, row++, cell, p.icon, p.label, null, current = p == page, enabled = true) {
                     vm.sfx(Sfx.CLICK); onGo(p)
                 }
             }
             HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline)
             actions.forEach { a ->
-                GbMenuRow(slide.value, row++, cell, a.icon, a.label, null, current = false, enabled = a.enabled) {
+                GbMenuRow(right, slide.value, row++, cell, a.icon, a.label, null, current = false, enabled = a.enabled) {
                     vm.sfx(Sfx.CLICK); onOpenChange(false); a.onClick()
                 }
             }
+            below.Marker()
         } }
         Box(Modifier.fillMaxSize().graphicsLayer {
-            var x = -slide.value * panelPx
+            var x = (if (right) -1f else 1f) * slide.value * panelPx
             // Moves in whole grid cells, so the page's pixels stay on the screen grid.
             if (cell != null && cell > 0f) x = kotlin.math.round(x / cell) * cell
             translationX = x
@@ -186,7 +212,7 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
 }
 
 @Composable
-private fun GbMenuRow(slide: Float, row: Int, cell: Float?, icon: ImageVector, label: String, hint: String?, current: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun GbMenuRow(right: Boolean, slide: Float, row: Int, cell: Float?, icon: ImageVector, label: String, hint: String?, current: Boolean, enabled: Boolean, onClick: () -> Unit) {
     val density = LocalDensity.current.density
     val alpha = if (enabled) 1f else 0.4f
     Row(
@@ -194,7 +220,8 @@ private fun GbMenuRow(slide: Float, row: Int, cell: Float?, icon: ImageVector, l
             .graphicsLayer {
                 // Each row arrives a beat after the one above, from the right.
                 val k = ((slide * 1.5f) - row * 0.08f).coerceIn(0f, 1f)
-                var x = (1f - k) * 60f * density
+                // In from the side the menu is on.
+                var x = (if (right) 1f else -1f) * (1f - k) * 60f * density
                 if (cell != null && cell > 0f) x = kotlin.math.round(x / cell) * cell
                 translationX = x
                 this.alpha = k * alpha
@@ -211,3 +238,22 @@ private fun GbMenuRow(slide: Float, row: Int, cell: Float?, icon: ImageVector, l
         }
     }
 }
+
+/**
+ * A tap on the menu's empty space below its last item closes it (not one between items, so a slightly missed
+ * tap on an item does nothing). Put [Marker] after the last item.
+ */
+private class BelowItems {
+    var menu: androidx.compose.ui.layout.LayoutCoordinates? = null
+    var mark: androidx.compose.ui.layout.LayoutCoordinates? = null
+    fun isBelow(y: Float): Boolean {
+        val c = menu ?: return false; val m = mark ?: return false
+        if (!c.isAttached || !m.isAttached) return false
+        return y > c.localPositionOf(m, androidx.compose.ui.geometry.Offset.Zero).y
+    }
+    @Composable fun Marker() = Spacer(Modifier.fillMaxWidth().height(0.dp).onGloballyPositioned { mark = it })
+}
+
+private fun Modifier.closeBelow(b: BelowItems, close: () -> Unit) =
+    onGloballyPositioned { b.menu = it }
+        .pointerInput(Unit) { detectTapGestures { if (b.isBelow(it.y)) close() } }

@@ -101,9 +101,9 @@ fun TrackerScreen(vm: CamViewModel, onMenu: () -> Unit) {
     val song = vm.song
     Scaffold(topBar = {
         TopAppBar(
-            title = { Text("Tracker") },
-            navigationIcon = { if (!LocalGbLook.current) NavButton(vm, onMenu) },
-            actions = { if (LocalGbLook.current) NavButton(vm, onMenu) },
+            title = { BarTitle(vm, Page.TRACKER.label) },
+            navigationIcon = { if (!vm.menuRight) NavButton(vm, onMenu) },
+            actions = { if (vm.menuRight) NavButton(vm, onMenu) },
             colors = gbBarColors(vm.gbTheme),
         )
     }) { pad ->
