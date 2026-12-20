@@ -3,6 +3,8 @@ package dev.vibribbonee.camdump
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class LibraryTest {
@@ -50,5 +52,19 @@ class LibraryTest {
 
     @Test fun greyPhotosHaveNoColour() {
         assertNull(Library.decode(Library.encode(Library.Item(1L, 2L, "x", 128, 112, pixels)))!!.color)
+    }
+
+    @Test fun binnedPhotosAreCrossedOutAndLeaveAfterADay() {
+        val pixels = ByteArray(128 * 112)
+        assertTrue(Library.Item(1L, 2L, "x", 128, 112, pixels, binnedAt = 5L).photo(0).deleted)
+        assertFalse(Library.Item(1L, 2L, "x", 128, 112, pixels).photo(0).deleted)
+        val t = 1_000_000L
+        val day = 24 * Library.HOUR_MS
+        assertFalse(Library.expired(t, t + day - 1, hours = 24))
+        assertTrue(Library.expired(t, t + day, hours = 24))
+        assertFalse(Library.expired(t, t + 1000 * day, hours = -1))
+        assertEquals(24L, Library.hoursLeft(t, t + 1, hours = 24))
+        assertEquals(1L, Library.hoursLeft(t, t + day - 1, hours = 24))
+        assertNull(Library.hoursLeft(t, t, hours = -1))
     }
 }

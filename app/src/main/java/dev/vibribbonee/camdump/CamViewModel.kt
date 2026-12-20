@@ -68,6 +68,12 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var scale by mutableStateOf(prefs.getInt("scale", 4)); private set
     var frame by mutableStateOf(runCatching { FrameMode.valueOf(prefs.getString("frame", "NONE")!!.replace("PLAIN", "MADE")) }.getOrDefault(FrameMode.NONE)); private set
     var showDeleted by mutableStateOf(prefs.getBoolean("showDeleted", false)); private set
+    /** How long the library's bin keeps photos ([Library.BIN_HOURS]). */
+    var binHours by mutableStateOf(prefs.getInt("binHours", 24).also { Library.binHours = it }); private set
+    fun pickBinHours(h: Int) {
+        binHours = h; Library.binHours = h; prefs.edit().putInt("binHours", h).apply()
+        viewModelScope.launch { library = withContext(Dispatchers.IO) { Library.load(ctx) } }
+    }
     /** The picked frame picture as picked (before zoom). */
     private var frameSource: Bitmap? = runCatching { Storage.customFrameFile(app).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) } }.getOrNull()
     var customFrame by mutableStateOf<Bitmap?>(loadFrame()); private set
@@ -485,6 +491,18 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** How many deleted photos would be overwritten by putting [n] photos on the camera (for the warning). */
+    /**
+     * What goes on the cartridge for [list]: a colour picture as its filter shots (3, or 4 with the brightness one),
+     * so a later read can combine them again; the cartridge itself only shows grey.
+     */
+    fun forCartridge(list: List<CameraSave.Photo>): List<CameraSave.Photo> = list.flatMap { p ->
+        val layers = p.color ?: return@flatMap listOf(p)
+        layers.layers.mapIndexedNotNull { ch, px -> px?.let {
+            CameraSave.Photo(p.index, -1, layers.width, layers.height, it, deleted = false, empty = false,
+                label = ColorCombine.Channel.entries[ch].name.lowercase().replaceFirstChar { c -> c.uppercase() }, stem = p.fileStem + "-$ch")
+        } }
+    }
+
     fun putOverwrites(n: Int): Int {
         val shown = save ?: return 0
         return freeSlots(shown).take(n).count { s -> shown.photos.firstOrNull { it.slot == s }?.empty == false }
@@ -673,11 +691,19 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var library by mutableStateOf<List<Library.Item>>(emptyList()); private set
     init { viewModelScope.launch { library = withContext(Dispatchers.IO) { Library.load(ctx) } } }
     /** The library as photos for the grid and the viewer. */
-    val libraryPhotos: List<CameraSave.Photo> by androidx.compose.runtime.derivedStateOf { library.mapIndexed { i, it -> it.photo(i) } }
-    fun inLibrary(p: CameraSave.Photo) = p.inLibrary || library.any { it.samePicture(p) }
+    val libraryPhotos: List<CameraSave.Photo> by androidx.compose.runtime.derivedStateOf {
+        // Numbered by place in the whole library (bin included), so [libraryItem] finds them; the bin only shows
+        // with "Show deleted photos", like deleted photos on the cartridge.
+        library.mapIndexed { i, it -> it.photo(i) }.filter { !it.deleted || showDeleted }
+    }
+    val libraryHasBin get() = library.any { it.binnedAt != null }
+    fun inLibrary(p: CameraSave.Photo) = (p.inLibrary && !p.deleted) || library.any { it.binnedAt == null && it.samePicture(p) }
 
     /** Keeps copies of [photos] on the phone (ones already there are skipped). */
     fun addToLibrary(photos: List<CameraSave.Photo>) = viewModelScope.launch {
+        // Kept again while still in the bin: just take it back out.
+        val fromBin = library.filter { it.binnedAt != null && photos.any { p -> !p.inLibrary && it.samePicture(p) } }
+        if (fromBin.isNotEmpty()) library = withContext(Dispatchers.IO) { Library.unbin(ctx, fromBin.map { it.id }); Library.load(ctx) }
         val new = photos.filter { !it.empty && !inLibrary(it) }.distinctBy { it.pixels.contentHashCode() }
         if (new.isEmpty()) { sfx(Sfx.CLICK); message = if (photos.size == 1) "It's already in the library." else "They're all in the library already."; return@launch }
         try {
@@ -691,13 +717,52 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
 
-    fun removeFromLibrary(p: CameraSave.Photo) = removeFromLibrary(listOf(p))
+    /**
+     * Removes from the library like a delete on the cartridge: stamped and crossed out, kept 24 h in the bin (Undo,
+     * Recover, or Delete forever), then gone for good.
+     */
     fun removeFromLibrary(photos: List<CameraSave.Photo>) = viewModelScope.launch {
-        val items = photos.mapNotNull { library.getOrNull(it.index - CameraSave.LIBRARY_BASE) }
+        val targets = photos.filter { it.inLibrary && !it.deleted }
+        val items = targets.mapNotNull { libraryItem(it) }
         if (items.isEmpty()) return@launch
-        library = withContext(Dispatchers.IO) { items.forEach { Library.remove(ctx, it.id) }; Library.load(ctx) }
-        sfx(Sfx.CLOSE); message = if (items.size == 1) "Removed it from the library." else "Removed ${items.size} photos from the library."
+        // No bin: gone at once, with the explosion of Delete forever.
+        if (binHours == 0) {
+            animateOut(targets.map { it.index }.toSet(), soft = false) {
+                library = withContext(Dispatchers.IO) { items.forEach { Library.remove(ctx, it.id) }; Library.load(ctx) }
+            }
+            message = if (items.size == 1) "Gone for good." else "${items.size} photos are gone for good."
+            return@launch
+        }
+        animateOut(targets.map { it.index }.toSet(), soft = true) {
+            library = withContext(Dispatchers.IO) { Library.bin(ctx, items.map { it.id }); Library.load(ctx) }
+        }
+        libUndo = items.map { it.id }
+        val how = binLabel(binHours).lowercase()
+        undoOffer = if (binHours < 0) (if (items.size == 1) "In the bin." else "${items.size} photos in the bin.")
+            else if (items.size == 1) "In the bin for $how." else "${items.size} photos in the bin for $how."
     }
+
+    /** Takes library photos back out of the bin, with the same return as a recovered cartridge photo. */
+    private fun unbinLibrary(ids: List<Long>) = viewModelScope.launch {
+        library = withContext(Dispatchers.IO) { Library.unbin(ctx, ids); Library.load(ctx) }
+        reviving = library.mapIndexedNotNull { i, it -> if (it.id in ids) CameraSave.LIBRARY_BASE + i else null }.toSet()
+        sfx(Sfx.HEAVENLY)
+        kotlinx.coroutines.delay(REVIVE_MS)
+        reviving = emptySet()
+    }
+
+    /** Library photos in the bin, deleted for good now. */
+    private fun forgetLibrary(photos: List<CameraSave.Photo>) = viewModelScope.launch {
+        val items = photos.filter { it.deleted || binHours == 0 }.mapNotNull { libraryItem(it) }
+        if (items.isEmpty()) return@launch
+        animateOut(photos.map { it.index }.toSet(), soft = false) {
+            library = withContext(Dispatchers.IO) { items.forEach { Library.remove(ctx, it.id) }; Library.load(ctx) }
+        }
+        message = if (items.size == 1) "Gone for good." else "${items.size} photos are gone for good."
+    }
+
+    /** The library photos the last Undo would take back out of the bin. */
+    private var libUndo: List<Long>? = null
 
     fun toggleShowDeleted() { showDeleted = !showDeleted; prefs.edit().putBoolean("showDeleted", showDeleted).apply() }
 
@@ -874,13 +939,17 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var stamping by mutableStateOf(false)
 
     /** Plays the explosion over [indices] and only then shows [after], so the slots burst before they empty. */
-    private suspend fun explodeThen(indices: Set<Int>, after: CameraSave, soft: Boolean = false) {
+    private suspend fun explodeThen(indices: Set<Int>, after: CameraSave, soft: Boolean = false) =
+        animateOut(indices, soft) { save = after }
+
+    /** The stamp ([soft]) or explosion over [indices] (cartridge or library), then [then] changes what's shown. */
+    private suspend fun animateOut(indices: Set<Int>, soft: Boolean, then: suspend () -> Unit) {
         withContext(Dispatchers.Main) {
             stamping = soft
             exploding = indices
             sfx(if (soft) Sfx.STAMP else Sfx.EXPLODE)
             kotlinx.coroutines.delay(EXPLODE_MS + 60L * (indices.size - 1).coerceAtMost(10))
-            save = after
+            then()
             exploding = emptySet()
         }
     }
@@ -925,6 +994,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun deletePhoto(photo: CameraSave.Photo) = deletePhotos(listOf(photo))
 
     fun deletePhotos(list: List<CameraSave.Photo>) {
+        if (list.any { it.inLibrary }) { removeFromLibrary(list.filter { it.inLibrary }); return }
+        libUndo = null
         val shown = save ?: return
         val targets = list.filter { it.slot >= 0 && !it.deleted }
         if (targets.isEmpty()) return
@@ -942,8 +1013,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Puts the album back as it was before the last delete. */
+    /** Puts the album back as it was before the last delete (or the library photos last put in the bin). */
     fun undoDelete() {
+        libUndo?.let { ids -> libUndo = null; unbinLibrary(ids); return }
         val shown = save ?: return
         val old = undoAlbum ?: return
         undoAlbum = null
@@ -991,6 +1063,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      * free slot and added to the album the camera has now.
      */
     fun recoverPhotos(list: List<CameraSave.Photo>) {
+        if (list.any { it.inLibrary }) { unbinLibrary(list.filter { it.inLibrary && it.deleted }.mapNotNull { libraryItem(it)?.id }); return }
         val shown = save ?: return
         val targets = list.filter { it.slot >= 0 && it.deleted && !it.empty }
         if (targets.isEmpty()) return
@@ -1037,6 +1110,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Wipes deleted photos' pictures from the camera for good: they can't be recovered after this. */
     fun forgetPhotos(list: List<CameraSave.Photo>) {
+        if (list.any { it.inLibrary }) { forgetLibrary(list.filter { it.inLibrary }); return }
         val shown = save ?: return
         val targets = list.filter { it.slot >= 0 && it.deleted }
         if (targets.isEmpty()) return

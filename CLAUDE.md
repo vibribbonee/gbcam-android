@@ -115,6 +115,12 @@ Tests live in `app/src/test/...` (save parsing, frames, protocol framing, LCD pr
 - Deletes don't make backups anymore (the user asked: if you delete it you've already saved it). Erase has an optional backup checkbox.
 - **Not yet confirmed on a real Game Boy:** that the Game Boy accepts an album list written by GBCam (the checksum matched a real camera's, so it should), and the free-slot recovery path. If someone reports an odd album on the Game Boy, start there.
 
+### Library bin (0.2.44)
+Removing from the library works like a delete on the cartridge: the stamp lands (`removeFromLibrary` → `animateOut`, the same one `explodeThen` uses), the photo is crossed out and goes in the bin (`Library.bin`, `library/bin.txt`: id + time) for the time picked in Settings → Cartridge → **Library bin** (`binHours`: Instant = straight to the explosion, 1 h, 24 h default, 7 days, Never); crossed-out tiles show the hours left, shown with **Show deleted photos** (one toggle for both pages). Undo, Recover (revive) and Delete forever (explosion) as on the cartridge; `Library.load` deletes what's been in the bin long enough. Library photo numbers are their place in the whole library, bin included (`libraryItem` relies on it). Both grids draw tiles through `GridThumb` (animations, shockwave via the shared `centers`). Colour pictures carry a small R-G-B mark; **Put on cartridge** writes a colour picture as its filter shots (`forCartridge`), so a later read can combine them again.
+
+### Reader card
+`ReaderCard`: plugging the reader in drops a cartridge (8 × 8 blocks, `CART`; Material SdCard icon in plain mode) in from the card's top edge, the card bumps down as it lands (LAND) and **Read cartridge** turns from muted to the primary colour; pulled out, it bumps up and flies out the top (SWISH). GB mode moves in whole grid cells. Not watched with a real reader yet (the emulator has none).
+
 ### QuickDump
 `quickDump()` (menu; or instead of the auto-read with "QuickDump when plugged in", pref `autoDump`; keeps going with the screen off through `CartService`) = a normal read, then every active photo into the library, and only once they're all there the album is emptied (`albumWithout`, stamp animation, Undo offered). Pictures stay in their slots until the camera takes new ones. Not yet tried on the real reader.
 
@@ -145,6 +151,7 @@ Not yet tested on real hardware: the Game Boy accepting GBCam's album edits, rec
 ## Backlog
 
 - **Other readers** (from FlashGBX's drivers, not tried on hardware): GBFlash (CH340 like the GBxCart, or CDC 16C0:27DD) and Joey Jr (0483:5740, Lesserkuma's LK firmware) speak the same commands at 2 Mbaud. `GbxCart.open(kind)`: a CH340 reader that fails at 1 Mbaud is retried at 2 Mbaud; the Joey Jr gets `55 AA` (reply contains "Joey"), then `LK`, and `KL` on close. Live View stays GBxCart-only (`CLK_BOARDS`). 
+- **GB Operator (Epilogue):** not supported. Its USB protocol isn't published; only partial community notes exist (jaames/gb-operator-reverse-engineering: VID 7504 / PID 24600, bulk IN/OUT). Needs someone with one to record its traffic. Sanni's cart reader works stand-alone (SD card): its `.sav` files open with **Open a backup…**.
 - **Later (owner's idea): your own sounds.** Make your own sound effects and music in the app (the Tracker is the start: today it's a separate loop maker, one song, WAV share) and optionally use them as the app's sounds; and hook into the Game Boy Camera's own music maker (Trippy-H, under Play). First find out whether Trippy-H keeps its songs in the cartridge save, and where.
 - **Later (owner's idea): LSDj on the Tracker page.** Through the cart reader: list, export, import, delete and manage LSDj songs in the save, render them to audio, maybe edit. The save format is documented by open tools (liblsdj, lsdpatch): read those first. Editing is the biggest part. Needs the reader to accept non-camera carts (`checkCamera` wants type 0xFC today).
 - Ideas the owner raised (not started): reader firmware updates (risky: a failed flash can leave the reader needing a desktop to recover).

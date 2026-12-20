@@ -93,7 +93,6 @@ fun CamScreen(vm: CamViewModel) {
     var navOpen by remember { mutableStateOf(false) }
     fun go(to: Page) { navOpen = false; if (to != page) vm.settingsPage = null; page = to }
     // Library photos waiting for "Remove from the library?" (from the viewer or a Library selection).
-    var unkeep by remember { mutableStateOf<List<CameraSave.Photo>?>(null) }
     // Photos picked for a bulk delete (by album index). Long-press starts picking; taps add or remove.
     var picked by remember { mutableStateOf(setOf<Int>()) }
     BackHandler(picked.isNotEmpty()) { picked = emptySet() }
@@ -182,8 +181,10 @@ fun CamScreen(vm: CamViewModel) {
     }
     Page.LIBRARY -> {
         BackHandler { vm.sfx(Sfx.CLOSE); go(Page.ALBUM) }
-        LibraryScreen(vm, onMenu = { navOpen = true }, onPrint = { printing = it }, onCombine = { combining = Combine(it) }, onRemove = { unkeep = it },
-            onPut = { confirm = ConfirmAction.PutOnCamera(it, vm.putOverwrites(it.size)) }) { viewing = it }
+        LibraryScreen(vm, onMenu = { navOpen = true }, onPrint = { printing = it }, onCombine = { combining = Combine(it) }, onRemove = { if (vm.binHours == 0) confirm = ConfirmAction.Forget(it) else vm.removeFromLibrary(it) },
+            onRecover = { vm.recoverPhotos(it) }, onForget = { confirm = ConfirmAction.Forget(it) },
+            shove = { i -> shove(centers[i]) }, onPlaced = { i, o -> centers[i] = o },
+            onPut = { vm.forCartridge(it).let { l -> confirm = ConfirmAction.PutOnCamera(l, vm.putOverwrites(l.size), colors = it.any { p -> p.color != null }) } }, onOpen = { viewing = it })
     }
     Page.CAMERA -> {
         BackHandler { vm.sfx(Sfx.CLOSE); go(Page.ALBUM) }
@@ -281,32 +282,12 @@ fun CamScreen(vm: CamViewModel) {
                 }
                 items(shown, key = { it.index }) { p ->
                     val canPick = p.slot >= 0 && !p.empty && vm.readerPresent && vm.busy == null
-                    val boomAt = vm.exploding.sorted().indexOf(p.index)
-                    // Outside GB mode it's an everyday app: deleting just fades the photo out (or dims it when deleted
-                    // photos are shown) and recovering fades it back, instead of the stamp, explosion and shockwave.
-                    val playful = vm.gbMode
-                    val fadeAlpha = remember(p.index) { androidx.compose.animation.core.Animatable(1f) }
-                    if (!playful) {
-                        val gone = boomAt >= 0
-                        val back = p.index in vm.reviving
-                        LaunchedEffect(gone, back) {
-                            when {
-                                back -> { fadeAlpha.snapTo(0f); fadeAlpha.animateTo(1f, androidx.compose.animation.core.tween(300)) }
-                                gone -> fadeAlpha.animateTo(if (vm.showDeleted && vm.stamping) 0.45f else 0f, androidx.compose.animation.core.tween(250))
-                                else -> fadeAlpha.snapTo(1f)
-                            }
-                        }
-                    }
-                    Box(Modifier.graphicsLayer { if (!playful) alpha = fadeAlpha.value }) {
-                    Thumb(p, vm.palette, exploding = playful && boomAt >= 0, stamp = vm.stamping, stayInPlace = vm.showDeleted, shove = if (playful) shove(centers[p.index]) else Offset.Zero,
-                        onPlaced = { centers[p.index] = it }, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = playful && p.index in vm.reviving,
-                        picked = p.index in picked,
+                    GridThumb(vm, p, picked = p.index in picked, shove = shove(centers[p.index]), onPlaced = { centers[p.index] = it },
                         onLongClick = if (canPick) ({ vm.sfx(Sfx.CLICK); picked = picked + p.index }) else null) {
                         when {
                             picked.isEmpty() -> { vm.sfx(Sfx.OPEN); viewing = p }
                             canPick -> { vm.sfx(Sfx.CLICK); picked = picked.toggled(p.index) }
                         }
-                    }
                     }
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
@@ -343,21 +324,9 @@ fun CamScreen(vm: CamViewModel) {
             onGo = { n -> entering = false; viewing = n }, onPrint = { open?.let { printing = listOf(it) } }, onEditBorder = { editBorder = true },
             onRecover = { viewing = null; open?.let { vm.recoverPhoto(it) } },
             onForget = { open?.let { confirm = ConfirmAction.Forget(listOf(it)) }; viewing = null },
-            onUnkeep = { open?.let { unkeep = listOf(it) } },
-            onPut = { open?.let { confirm = ConfirmAction.PutOnCamera(listOf(it), vm.putOverwrites(1)) } },
+            onUnkeep = { open?.let { if (vm.binHours == 0) confirm = ConfirmAction.Forget(listOf(it)) else vm.removeFromLibrary(listOf(it)) }; viewing = null },
+            onPut = { open?.let { o -> vm.forCartridge(listOf(o)).let { l -> confirm = ConfirmAction.PutOnCamera(l, vm.putOverwrites(l.size), colors = o.color != null) } } },
             onColors = { open?.let { p -> vm.libraryItem(p)?.let { item -> item.color?.let { c -> combining = Combine.edit(item.id, c) } } } }) { vm.sfx(Sfx.CLOSE); viewing = null; waiting = null; entering = false }
-    }
-    unkeep?.let { list ->
-        AlertDialog(
-            modifier = Modifier.screenGrid(),
-            onDismissRequest = { unkeep = null },
-            title = { Text(if (list.size == 1) "Remove from the library?" else "Remove ${list.size} photos from the library?") },
-            text = { Text((if (list.size == 1) "${list[0].title} is" else "They're") +
-                " only kept on this phone, so ${if (list.size == 1) "it's" else "they're"} gone for good unless still on the cartridge or saved as a picture.") },
-            confirmButton = { TextButton(shape = btnShape(), onClick = { vm.removeFromLibrary(list); unkeep = null; viewing = null }) {
-                Text("Remove", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(shape = btnShape(), onClick = { unkeep = null }) { Text("Keep it") } },
-        )
     }
     // No printer yet: go straight to finding one; once one is added the print dialog takes over.
     printing?.let { list ->
@@ -426,8 +395,9 @@ internal sealed class ConfirmAction(val title: String, val text: String, val but
         "Photos, Game Face, settings, scores.",
         "Erase everything",
     )
-    class PutOnCamera(val photos: List<CameraSave.Photo>, overwrites: Int) : ConfirmAction(
+    class PutOnCamera(val photos: List<CameraSave.Photo>, overwrites: Int, colors: Boolean = false) : ConfirmAction(
         if (photos.size == 1) "Put it on the cartridge?" else "Put ${photos.size} photos on the cartridge?",
+        (if (colors) "Colors go on as their filter shots. " else "") +
         (if (photos.size == 1) "Goes into a free spot." else "They go into free spots.") +
             when (overwrites) { 0 -> ""; 1 -> " One deleted photo is written over for good."
                 else -> " $overwrites deleted photos are written over for good." },
@@ -447,16 +417,53 @@ internal sealed class ConfirmAction(val title: String, val text: String, val but
 }
 
 
+/** A Game Boy cartridge in 8 × 8 blocks: body (#), label (o). */
+private val CART = listOf("#######.", "#.....##", "#.oooo.#", "#.oooo.#", "#.oooo.#", "#......#", "#......#", "########")
+
 @Composable
 private fun ReaderCard(vm: CamViewModel) {
-    AppCard(Modifier.fillMaxWidth()) {
+    val present = vm.readerPresent
+    val gb = LocalGbLook.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val cell = LocalScreenGrid.current?.cellPx?.toFloat() ?: with(density) { 3.dp.toPx() }
+    // Plugging the reader in: a cartridge drops in from the top of the card, the card bumps down as it lands and
+    // the button lights up. Pulled out: a bump up and it flies back out the top.
+    val slide = remember { androidx.compose.animation.core.Animatable(if (present) 1f else 0f) }
+    val bump = remember { androidx.compose.animation.core.Animatable(0f) }
+    var seen by remember { mutableStateOf(present) }
+    LaunchedEffect(present) {
+        if (present == seen) return@LaunchedEffect
+        seen = present
+        val kick = with(density) { 6.dp.toPx() }
+        if (present) {
+            slide.animateTo(1f, androidx.compose.animation.core.tween(280, easing = androidx.compose.animation.core.FastOutLinearInEasing))
+            vm.sfx(Sfx.LAND)
+            bump.snapTo(kick)
+            bump.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.3f, stiffness = 500f))
+        } else {
+            vm.sfx(Sfx.SWISH)
+            launch {
+                bump.animateTo(-kick, androidx.compose.animation.core.tween(70))
+                bump.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.35f, stiffness = 500f))
+            }
+            slide.animateTo(0f, androidx.compose.animation.core.tween(300, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
+        }
+    }
+    // GB mode moves in whole grid cells.
+    fun snap(px: Float) = if (gb) kotlin.math.round(px / cell) * cell else px
+    val lit by androidx.compose.animation.animateColorAsState(
+        if (present) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant, label = "lit")
+    val litText by androidx.compose.animation.animateColorAsState(
+        if (present) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, label = "litText")
+    AppCard(Modifier.fillMaxWidth().graphicsLayer { translationY = snap(bump.value) }) {
+        Box(Modifier.fillMaxWidth().clipToBounds()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(10.dp).clip(pxCircle()).background(if (vm.readerPresent) Color(0xFF4CAF50) else Color(0xFF9E9E9E)))
+                Box(Modifier.size(10.dp).clip(pxCircle()).background(if (present) Color(0xFF4CAF50) else Color(0xFF9E9E9E)))
                 Spacer(Modifier.width(8.dp))
                 Text(
                     when {
-                        vm.readerPresent -> vm.readerLabel ?: "GBxCart RW connected"
+                        present -> vm.readerLabel ?: "GBxCart RW connected"
                         else -> "Plug in your cart reader"
                     },
                     style = MaterialTheme.typography.bodyMedium,
@@ -468,10 +475,25 @@ private fun ReaderCard(vm: CamViewModel) {
                 if (busy != null) Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(busy, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                     PxProgress(vm.progress)
-                } else Button(shape = btnShape(), onClick = { vm.readCamera() }, modifier = Modifier.fillMaxWidth().height(52.dp)) {
+                } else Button(shape = btnShape(), onClick = { vm.readCamera() }, modifier = Modifier.fillMaxWidth().height(52.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = lit, contentColor = litText)) {
                     GbIcon(Icons.Default.PhotoCamera); Text("Read cartridge")
                 }
             }
+        }
+        // The cartridge, top right; above the card (cut off) while nothing's plugged in.
+        val body = MaterialTheme.colorScheme.onSurface
+        val label = MaterialTheme.colorScheme.primary
+        val size = with(density) { (cell * 8).toDp() }
+        Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 16.dp).size(size).graphicsLayer {
+            translationY = snap(-(1f - slide.value) * (size.toPx() + 12.dp.toPx() + 10.dp.toPx()))
+        }) {
+            if (gb) androidx.compose.foundation.Canvas(Modifier.matchParentSize()) {
+                CART.forEachIndexed { y, row -> row.forEachIndexed { x, c ->
+                    if (c != '.') drawRect(if (c == 'o') label else body, Offset(x * cell, y * cell), androidx.compose.ui.geometry.Size(cell, cell))
+                } }
+            } else Icon(Icons.Default.SdCard, null, Modifier.matchParentSize(), tint = body)
+        }
         }
     }
 }
@@ -594,11 +616,21 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
         if (p.deleted && !gb) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).background(Color(0x99000000), pxShape(10.dp)).padding(3.dp)) {
             Icon(Icons.Default.Delete, "Deleted", Modifier.size(14.dp), tint = Color.White)
         }
-        if (!p.inLibrary) Text(
-            "%02d".format(p.index + 1),
+        // In the library's bin: the hours it has left, where cartridge photos show their number.
+        val label = if (!p.inLibrary) "%02d".format(p.index + 1) else p.binnedAt?.let { Library.hoursLeft(it) }?.let { "${it}h" }
+        if (label != null) Text(
+            label,
             color = Color.White, style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.align(Alignment.BottomEnd).background(Color(0x99000000)).padding(horizontal = 4.dp),
         )
+    }
+    // A colour picture: a little red-green-blue mark in the corner (whole grid cells in GB mode).
+    if (p.color != null) {
+        val cell = LocalScreenGrid.current?.cellPx?.let { with(androidx.compose.ui.platform.LocalDensity.current) { it.toDp() } }
+        val dot = cell?.times(2) ?: 6.dp
+        Row(Modifier.align(Alignment.BottomEnd).padding(4.dp).background(Color.Black).padding(cell ?: 1.dp)) {
+            listOf(Color(0xFFE53935), Color(0xFF43A047), Color(0xFF1E88E5)).forEach { Box(Modifier.size(dot).background(it)) }
+        }
     }
     // Picked: a ring and a check badge in the theme's colours, so it shows in every palette.
     if (picked) {
@@ -728,10 +760,13 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     }
                 }
                 if (p.deleted) {
-                    Text("Deleted, but still there until new pictures are taken.", style = MaterialTheme.typography.bodySmall)
-                    if (p.slot >= 0) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(shape = btnShape(), enabled = vm.readerPresent && vm.busy == null, onClick = onRecover) { GbIcon(Icons.Default.Restore); Text("Recover") }
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.readerPresent && vm.busy == null, onClick = onForget,
+                    // On the cartridge it needs the reader; the library's bin is on the phone.
+                    val can = p.inLibrary || (vm.readerPresent && vm.busy == null)
+                    Text(if (p.inLibrary) p.binnedAt?.let { Library.hoursLeft(it) }?.let { "In the bin: gone in $it h." } ?: "In the bin."
+                        else "Deleted, but still there until new pictures are taken.", style = MaterialTheme.typography.bodySmall)
+                    if (p.slot >= 0 || p.inLibrary) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(shape = btnShape(), enabled = can, onClick = onRecover) { GbIcon(Icons.Default.Restore); Text("Recover") }
+                        OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = can, onClick = onForget,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete forever…") }
                     }
                 }
@@ -742,7 +777,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     }
                     OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onPrint) { GbIcon(Icons.Default.Print); Text("Print") }
                     // The library keeps a copy on the phone, safe from erasing the camera.
-                    if (p.inLibrary) {
+                    if (p.inLibrary && !p.deleted) {
                         if (p.color != null) OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onColors) {
                             GbIcon(Icons.Default.Palette); Text("Colors")
                         }
@@ -750,7 +785,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                             onClick = onPut) { GbIcon(Icons.Default.VideogameAsset); Text("Put on cartridge") }
                         OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onUnkeep,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { GbIcon(Icons.Default.Delete); Text("Remove") }
-                    } else {
+                    } else if (!p.inLibrary) {
                         val kept = vm.inLibrary(p)
                         OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = !kept, onClick = { vm.addToLibrary(listOf(p)) }) {
                             GbIcon(if (kept) Icons.Default.LibraryAddCheck else Icons.Default.LibraryAdd); Text(if (kept) "Kept" else "Keep")
@@ -799,7 +834,9 @@ private fun FontGlyph(c: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<CameraSave.Photo>) -> Unit, onCombine: (List<CameraSave.Photo>) -> Unit,
-                          onRemove: (List<CameraSave.Photo>) -> Unit, onPut: (List<CameraSave.Photo>) -> Unit, onOpen: (CameraSave.Photo) -> Unit) {
+                          onRemove: (List<CameraSave.Photo>) -> Unit, onPut: (List<CameraSave.Photo>) -> Unit, onOpen: (CameraSave.Photo) -> Unit,
+                          onRecover: (List<CameraSave.Photo>) -> Unit, onForget: (List<CameraSave.Photo>) -> Unit,
+                          shove: (Int) -> Offset, onPlaced: (Int, Offset) -> Unit) {
     var fromPrinter by remember { mutableStateOf(false) }
     // Your own picture: picked here, turned into a camera photo in the convert dialog, kept in the library.
     val pickPicture = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(vm::startConvert) }
@@ -829,18 +866,28 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
             item(span = { GridItemSpan(maxLineSpan) }) {
                 if (picked.isNotEmpty()) SelectionBar(vm, pickedPhotos, onAll = { picked = photos.map { it.fileStem }.toSet() },
                     onCancel = { picked = emptySet() }, onShare = { sharePhotos(context, scope, vm, pickedPhotos) }, onPrint = { onPrint(pickedPhotos) }, onCombine = { onCombine(pickedPhotos) }) {
-                    Button(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                        onClick = { onRemove(pickedPhotos) }) { GbIcon(Icons.Default.Delete); Text("Remove") }
-                    FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.readerPresent && vm.save != null && vm.busy == null,
-                        onClick = { onPut(pickedPhotos) }) { GbIcon(Icons.Default.VideogameAsset); Text("Put on cartridge") }
+                    val binned = pickedPhotos.filter { it.deleted }; val kept = pickedPhotos.filter { !it.deleted }
+                    if (binned.isNotEmpty()) {
+                        Button(shape = btnShape(), onClick = { onRecover(binned); picked = emptySet() }) { GbIcon(Icons.Default.Restore); Text("Recover") }
+                        OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { onForget(binned); picked = emptySet() },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete forever…") }
+                    }
+                    if (kept.isNotEmpty()) {
+                        Button(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                            onClick = { onRemove(kept); picked = emptySet() }) { GbIcon(Icons.Default.Delete); Text("Remove") }
+                        FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.readerPresent && vm.save != null && vm.busy == null,
+                            onClick = { onPut(kept) }) { GbIcon(Icons.Default.VideogameAsset); Text("Put on cartridge") }
+                    }
                 }
                 else {
                     val ready = vm.busy == null && photos.isNotEmpty()
                     PhotosHeader(null,
-                        if (photos.size == 1) "1 photo on this phone" else "${photos.size} photos on this phone",
+                        photos.count { !it.deleted }.let { n -> if (n == 1) "1 photo on this phone" else "$n photos on this phone" } +
+                            vm.library.count { it.binnedAt != null }.let { b -> if (b > 0) " · $b in the bin" else "" },
                         onSaveAll = if (ready) ({ vm.saveAll(photos); Unit }) else null,
                         onShareAll = if (ready) ({ sharePhotos(context, scope, vm, photos); Unit }) else null,
                         hint = if (photos.isEmpty()) "Nothing here yet." else null,
+                        showDeleted = if (vm.libraryHasBin) vm.showDeleted else null, onShowDeleted = { vm.toggleShowDeleted() },
                         more = {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { pickPicture.launch("image/*") }) {
@@ -855,13 +902,43 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                 }
             }
             items(photos, key = { it.fileStem }) { p ->
-                val sel = p.fileStem in picked
-                Thumb(p, vm.palette, picked = sel, onLongClick = { vm.sfx(Sfx.CLICK); picked = picked + p.fileStem }) {
+                GridThumb(vm, p, picked = p.fileStem in picked, shove = shove(p.index), onPlaced = { onPlaced(p.index, it) },
+                    onLongClick = { vm.sfx(Sfx.CLICK); picked = picked + p.fileStem }) {
                     if (picked.isEmpty()) { vm.sfx(Sfx.OPEN); onOpen(p) }
                     else { vm.sfx(Sfx.CLICK); picked = picked.toggled(p.fileStem) }
                 }
             }
         }
+    }
+}
+
+/**
+ * A photo in the Cartridge or Library grid with the delete and recover animations (GB mode: stamp, explosion,
+ * shockwave, revive; plain: fades). One for both pages, so deleting looks and feels the same everywhere.
+ */
+@Composable
+private fun GridThumb(vm: CamViewModel, p: CameraSave.Photo, picked: Boolean, shove: Offset, onPlaced: (Offset) -> Unit,
+                      onLongClick: (() -> Unit)?, onClick: () -> Unit) {
+    val boomAt = vm.exploding.sorted().indexOf(p.index)
+    // Outside GB mode it's an everyday app: deleting just fades the photo out (or dims it when deleted
+    // photos are shown) and recovering fades it back, instead of the stamp, explosion and shockwave.
+    val playful = vm.gbMode
+    val fadeAlpha = remember(p.index) { androidx.compose.animation.core.Animatable(1f) }
+    if (!playful) {
+        val gone = boomAt >= 0
+        val back = p.index in vm.reviving
+        LaunchedEffect(gone, back) {
+            when {
+                back -> { fadeAlpha.snapTo(0f); fadeAlpha.animateTo(1f, androidx.compose.animation.core.tween(300)) }
+                gone -> fadeAlpha.animateTo(if (vm.showDeleted && vm.stamping) 0.45f else 0f, androidx.compose.animation.core.tween(250))
+                else -> fadeAlpha.snapTo(1f)
+            }
+        }
+    }
+    Box(Modifier.graphicsLayer { if (!playful) alpha = fadeAlpha.value }) {
+    Thumb(p, vm.palette, exploding = playful && boomAt >= 0, stamp = vm.stamping, stayInPlace = vm.showDeleted, shove = if (playful) shove else Offset.Zero,
+        onPlaced = onPlaced, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = playful && p.index in vm.reviving,
+        picked = picked, onLongClick = onLongClick, onClick = onClick)
     }
 }
 
@@ -1793,7 +1870,11 @@ private fun AppSnackbar(data: SnackbarData) {
     Snackbar(
         modifier = Modifier.padding(12.dp),
         shape = if (LocalGbLook.current) androidx.compose.ui.graphics.RectangleShape else androidx.compose.material3.SnackbarDefaults.shape,
-        action = data.visuals.actionLabel?.let { label -> { TextButton(shape = btnShape(), onClick = { data.performAction() }) { Text(label) } } },
+        // In the bar's own text colour: the theme's button colour is the bar's colour in GB mode (Undo was invisible).
+        action = data.visuals.actionLabel?.let { label -> { TextButton(shape = btnShape(), onClick = { data.performAction() }) {
+            Text(label, color = if (LocalGbLook.current) MaterialTheme.colorScheme.inverseOnSurface else androidx.compose.material3.SnackbarDefaults.actionColor,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+        } } },
         dismissAction = if (data.visuals.withDismissAction) ({ IconButton(onClick = { data.dismiss() }) { SmallIcon(Icons.Default.Close) } }) else null,
     ) { Text(data.visuals.message) }
 }

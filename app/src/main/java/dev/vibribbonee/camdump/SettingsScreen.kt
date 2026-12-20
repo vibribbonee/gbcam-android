@@ -227,6 +227,12 @@ internal fun SettingsScreen(
                         SettingRow("Fast reading", icon = Icons.Default.Speed, subtitle = "Turn off if reads act up") {
                             PxSwitch(vm.fastReads, { vm.toggleFastReads() })
                         }
+                        SettingRow("Library bin", icon = Icons.Default.Delete, subtitle = null) {}
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Library.BIN_HOURS.forEach { h -> PxChip(vm.binHours == h, { vm.pickBinHours(h) }, label = { Text(binLabel(h)) }) }
+                        }
+                        if (vm.binHours == 0) Text("Removed photos are gone at once, no Undo.", color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall)
                         OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.readerPresent && vm.busy == null, onClick = { vm.readRolls() }) {
                             GbIcon(Icons.Default.PhotoLibrary); Text("Photo! rolls to the library")
                         }

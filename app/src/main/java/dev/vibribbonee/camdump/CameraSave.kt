@@ -24,6 +24,8 @@ class CameraSave(val data: ByteArray) {
         val stem: String? = null,
         /** A colour picture from the library: drawn from these instead of [pixels] (which hold its grey version). */
         val color: ColorCombine.Layers? = null,
+        /** A library photo in the bin: when it went in. */
+        val binnedAt: Long? = null,
     ) {
         val title: String get() = label ?: when (index) {
             GAME_FACE -> "Game Face"

@@ -16,12 +16,13 @@ import java.util.Locale
  */
 object Library {
     class Item(val id: Long, val savedAt: Long, val from: String, val width: Int, val height: Int, val pixels: ByteArray,
-               val color: ColorCombine.Layers? = null) {
+               val color: ColorCombine.Layers? = null, val binnedAt: Long? = null) {
         /** As a photo for the viewer, numbered after the camera's own. */
         fun photo(n: Int): CameraSave.Photo {
             val day = SimpleDateFormat("d MMM", Locale.getDefault()).format(Date(savedAt))
-            return CameraSave.Photo(CameraSave.LIBRARY_BASE + n, -1, width, height, pixels, deleted = false, empty = false,
-                label = "$from · $day", stem = "GBCam-library-$id", color = color)
+            // In the bin: crossed out like a deleted photo on the cartridge, until it's gone for good.
+            return CameraSave.Photo(CameraSave.LIBRARY_BASE + n, -1, width, height, pixels, deleted = binnedAt != null, empty = false,
+                label = "$from · $day", stem = "GBCam-library-$id", color = color, binnedAt = binnedAt)
         }
         fun samePicture(p: CameraSave.Photo) = p.width == width && p.height == height && p.pixels.contentEquals(pixels)
     }
@@ -69,9 +70,39 @@ object Library {
 
     private fun dir(ctx: Context) = File(ctx.filesDir, "library").apply { mkdirs() }
 
-    /** Everything kept, newest first. */
-    fun load(ctx: Context): List<Item> =
-        dir(ctx).listFiles { f -> f.name.endsWith(".gbcl") }.orEmpty().mapNotNull { decode(it.readBytes()) }.sortedByDescending { it.savedAt }
+    /** Everything kept, newest first, the ones in the bin marked. Photos 24 h in the bin are deleted for good first. */
+    fun load(ctx: Context, now: Long = System.currentTimeMillis()): List<Item> {
+        val bin = readBin(ctx)
+        val (old, keep) = bin.entries.partition { expired(it.value, now) }
+        if (old.isNotEmpty()) { old.forEach { File(dir(ctx), "${it.key}.gbcl").delete() }; writeBin(ctx, keep.associate { it.key to it.value }) }
+        val left = keep.associate { it.key to it.value }
+        return dir(ctx).listFiles { f -> f.name.endsWith(".gbcl") }.orEmpty().mapNotNull { decode(it.readBytes()) }
+            .map { if (it.id in left) Item(it.id, it.savedAt, it.from, it.width, it.height, it.pixels, it.color, left[it.id]) else it }
+            .sortedByDescending { it.savedAt }
+    }
+
+    // ----- the bin: removed photos stay 24 h, crossed out, so they can still be recovered -----
+
+    /** Choices for how long the bin keeps photos, in hours: 0 = no bin (gone at once), -1 = until deleted by hand. */
+    val BIN_HOURS = listOf(0, 1, 24, 168, -1)
+    const val HOUR_MS = 60 * 60 * 1000L
+    /** Set from the settings: how long the bin keeps photos. */
+    @Volatile var binHours = 24
+    fun expired(binnedAt: Long, now: Long, hours: Int = binHours) = hours >= 0 && now - binnedAt >= hours * HOUR_MS
+    /** Hours left in the bin (at least 1), or null when the bin keeps photos until deleted by hand. */
+    fun hoursLeft(binnedAt: Long, now: Long = System.currentTimeMillis(), hours: Int = binHours): Long? =
+        if (hours < 0) null else ((hours * HOUR_MS - (now - binnedAt) + HOUR_MS - 1) / HOUR_MS).coerceAtLeast(1)
+
+    private fun binFile(ctx: Context) = File(dir(ctx), "bin.txt")
+    /** id → when it went in the bin. */
+    private fun readBin(ctx: Context): Map<Long, Long> = runCatching {
+        binFile(ctx).readLines().mapNotNull { l -> l.split(' ').takeIf { it.size == 2 }?.let { (a, b) -> a.toLongOrNull()?.let { id -> b.toLongOrNull()?.let { id to it } } } }.toMap()
+    }.getOrDefault(emptyMap())
+    private fun writeBin(ctx: Context, bin: Map<Long, Long>) {
+        if (bin.isEmpty()) binFile(ctx).delete() else binFile(ctx).writeText(bin.entries.joinToString("\n") { "${it.key} ${it.value}" })
+    }
+    fun bin(ctx: Context, ids: Collection<Long>, now: Long = System.currentTimeMillis()) = writeBin(ctx, readBin(ctx) + ids.associateWith { now })
+    fun unbin(ctx: Context, ids: Collection<Long>) = writeBin(ctx, readBin(ctx) - ids.toSet())
 
     /** Four pixels per byte, like the camera packs them (values 0..3). */
     private fun pack(px: ByteArray) = ByteArray((px.size + 3) / 4).also { packed ->
@@ -91,5 +122,8 @@ object Library {
         return item
     }
 
-    fun remove(ctx: Context, id: Long) { File(dir(ctx), "$id.gbcl").delete() }
+    fun remove(ctx: Context, id: Long) { File(dir(ctx), "$id.gbcl").delete(); unbin(ctx, listOf(id)) }
 }
+
+/** A bin time as shown in Settings: Instant, 1 h, 24 h, 7 days, Never. */
+fun binLabel(hours: Int) = when (hours) { 0 -> "Instant"; -1 -> "Never"; 168 -> "7 days"; else -> "$hours h" }
