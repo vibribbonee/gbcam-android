@@ -24,6 +24,13 @@ class Haptics(context: Context) {
         runCatching { v.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK)) }
     }
 
+    /** A faint swell rising over [ms], under the Advance intro's ladder. */
+    fun swell(ms: Long) {
+        val v = vibrator ?: return
+        val third = (ms / 3).coerceAtLeast(60)
+        runCatching { v.vibrate(VibrationEffect.createWaveform(longArrayOf(0, third, third, third), intArrayOf(0, 10, 25, 45), -1)) }
+    }
+
     /** One pulse of the charge-up: faint at the start of a load, strong near the end. */
     fun charge(level: Float) {
         val v = vibrator ?: return

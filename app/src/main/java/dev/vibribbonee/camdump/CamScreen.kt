@@ -162,6 +162,8 @@ fun CamScreen(vm: CamViewModel) {
         NavAction("Save .sav file", Icons.Default.SaveAlt, enabled = vm.save != null) { vm.exportSav() },
         NavAction("Print all photos…", Icons.Default.Print, enabled = vm.save != null) { printing = vm.bulkPhotos() },
         NavAction("Keep all in the library", Icons.Default.LibraryAdd, enabled = vm.save != null && !vm.partial) { vm.addToLibrary(vm.bulkPhotos()) },
+        // Read, keep everything in the library, free the camera: back to shooting in seconds.
+        NavAction("QuickDump", Icons.Default.Speed, enabled = vm.readerPresent && vm.busy == null) { vm.quickDump() },
     )
     NavShell(vm, navOpen, { navOpen = it }, page, ::go, navActions) {
     Box(Modifier.fillMaxSize()) {

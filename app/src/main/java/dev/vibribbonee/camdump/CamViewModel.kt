@@ -134,6 +134,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     var autoRead by mutableStateOf(prefs.getBoolean("autoRead", true)); private set
     fun toggleAutoRead() { autoRead = !autoRead; prefs.edit().putBoolean("autoRead", autoRead).apply() }
+    /** QuickDump instead of a plain read when a reader is plugged in (opt-in). */
+    var autoDump by mutableStateOf(prefs.getBoolean("autoDump", false)); private set
+    fun toggleAutoDump() { autoDump = !autoDump; prefs.edit().putBoolean("autoDump", autoDump).apply() }
     private var everChecked = false
 
     /**
@@ -144,7 +147,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val was = readerPresent
         readerPresent = usb.findDevice() != null
         val first = !everChecked; everChecked = true
-        if (autoRead && readerPresent && busy == null && !cartBusy && ((!was && !first) || (first && save == null))) readCamera(auto = true)
+        if (autoRead && readerPresent && busy == null && !cartBusy && ((!was && !first) || (first && save == null))) readCamera(auto = true, dump = autoDump)
     }
 
     // ----- settings -----
@@ -230,8 +233,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleHaptics() { haptics = !haptics; prefs.edit().putBoolean("haptics", haptics).apply(); if (haptics) buzz.play(Sfx.SAVED) }
     /** Plays the sound and the matching buzz, each if switched on. */
     fun sfx(s: Sfx) { if (sounds) fx.play(s); if (haptics) buzz.play(s) }
-    /** One step of the Advance intro's stairway, as letter [i] of [n] takes off. */
-    fun introStep(i: Int, n: Int) { val l = if (n <= 1) 1f else i / (n - 1f); if (sounds) fx.step(l); if (haptics) buzz.charge(0.1f + 0.4f * l) }
+    /** The Advance intro's ladder, climbing for [ms] while the letters fly in. */
+    fun introLadder(ms: Long) { if (sounds) fx.ladder(ms); if (haptics) buzz.swell(ms) }
     /** The menu's page hitting its stop: a thunk and a firm knock. */
     fun navHit() { if (sounds) fx.play(Sfx.LAND); if (haptics) buzz.hit() }
     override fun onCleared() { liveJob?.cancel(); lightOff(); fx.release() }
@@ -289,13 +292,47 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun stopLive() { if (liveJob != null) { liveJob?.cancel(); sfx(Sfx.CLOSE) } }
+    fun stopLive() {
+        if (liveJob != null) { liveJob?.cancel(); sfx(Sfx.CLOSE) }
+        if (phoneOn) { phoneOn = false; sfx(Sfx.CLOSE) }
+    }
+
+    // ----- the phone's own camera, with the Game Boy Camera's limits (same viewfinder, levels and Take picture) -----
+    /** Which camera the Camera page looks through: the cartridge (Live View) or the phone's own. */
+    var phoneSource by mutableStateOf(prefs.getBoolean("phoneSource", false)); private set
+    fun pickSource(phone: Boolean) {
+        if (phone == phoneSource) return
+        stopLive(); lightOff(); liveFrame = null
+        phoneSource = phone; prefs.edit().putBoolean("phoneSource", phone).apply(); sfx(Sfx.CLICK)
+    }
+    /** The phone camera is wanted (the Camera page binds it while this is on). */
+    var phoneOn by mutableStateOf(false); private set
+    var phoneFront by mutableStateOf(prefs.getBoolean("phoneFront", false)); private set
+    fun flipPhone() { lightOff(); phoneFront = !phoneFront; prefs.edit().putBoolean("phoneFront", phoneFront).apply(); sfx(Sfx.CLICK) }
+    private var phoneCam: androidx.camera.core.Camera? = null
+    private var phoneLast = 0L
+
+    fun startPhone() { if (!phoneOn) { phoneOn = true; liveStarting = true; sfx(Sfx.CLICK) } }
+    /** Turns a phone frame's brightness into a picture with the current levels. Called off the main thread. */
+    fun phonePicture(luma: IntArray) = PhoneFrames.picture(luma, liveBrightness, liveContrast, liveSharpen)
+    fun onPhoneFrame(px: ByteArray) = viewModelScope.launch(Dispatchers.Main) {
+        if (!phoneOn) return@launch
+        if (!liveRunning) sfx(Sfx.DETECTED)
+        val t = System.nanoTime(); val fps = if (phoneLast == 0L) 0f else 1e9f / (t - phoneLast).coerceAtLeast(1); phoneLast = t
+        liveFrame = px; liveRunning = true; liveStarting = false
+        liveFps = if (liveFps == 0f) fps else liveFps * 0.8f + fps * 0.2f
+    }
+    fun onPhoneCamera(cam: androidx.camera.core.Camera?) {
+        phoneCam = cam
+        if (cam == null) { liveRunning = false; liveStarting = false; liveFps = 0f; phoneLast = 0L; light = false }
+    }
+    fun onPhoneError(text: String) { phoneOn = false; liveStarting = false; sfx(Sfx.ERROR); message = text }
 
     /** Keeps the picture in the viewfinder in the library. */
     fun snapLive() = viewModelScope.launch {
         val px = liveFrame ?: return@launch
         sfx(Sfx.SHUTTER); liveShots++
-        val p = CameraSave.Photo(99, -1, GbPicture.W, GbPicture.H, px.copyOf(), deleted = false, empty = false, label = "Live View")
+        val p = CameraSave.Photo(99, -1, GbPicture.W, GbPicture.H, px.copyOf(), deleted = false, empty = false, label = if (phoneSource) "Phone camera" else "Live View")
         try {
             library = withContext(Dispatchers.IO) { Library.add(ctx, p); Library.load(ctx) }
             message = "Taken. It's in the library."
@@ -383,8 +420,12 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val cm = ctx.getSystemService(android.hardware.camera2.CameraManager::class.java)
         cm.cameraIdList.firstOrNull { cm.getCameraCharacteristics(it).get(android.hardware.camera2.CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
     }.getOrNull()
-    val hasLight: Boolean by lazy { lightId() != null }
+    private val torch: Boolean by lazy { lightId() != null }
+    /** Whether there's a light to turn on: the phone camera's own flash while it runs, otherwise the torch. */
+    val hasLight: Boolean get() = if (phoneSource) phoneCam?.cameraInfo?.hasFlashUnit() ?: (torch && !phoneFront) else torch
     fun toggleLight() {
+        // While the phone camera runs, the torch belongs to it.
+        phoneCam?.let { cam -> runCatching { cam.cameraControl.enableTorch(!light) }; light = !light; sfx(Sfx.CLICK); return }
         val id = lightId() ?: run { message = "This phone has no light to turn on."; return }
         try {
             ctx.getSystemService(android.hardware.camera2.CameraManager::class.java).setTorchMode(id, !light)
@@ -526,7 +567,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** [auto]: started by plugging in or opening the app; says nothing if there's no camera in the reader. */
-    fun readCamera(auto: Boolean = false) = runOp("Reading photos…", quiet = auto) { cam ->
+    /**
+     * QuickDump: read everything, keep every photo in the library, then free the camera's album so you can get
+     * straight back to taking pictures. The pictures stay in their slots (Show deleted / Undo / Recover still work)
+     * until the camera takes new ones; the album is only changed after the library copies are written.
+     */
+    fun quickDump() = readCamera(dump = true)
+
+    fun readCamera(auto: Boolean = false, dump: Boolean = false) = runOp(if (dump) "QuickDump: reading photos…" else "Reading photos…", quiet = auto) { cam ->
         quietLoad = auto
         readSeed = System.nanoTime()
         cam.checkCamera()
@@ -570,7 +618,23 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (lr != null && !partial) kotlinx.coroutines.delay(LOAD_FX_MS + 150)
         withContext(Dispatchers.Main) { save = s; live = null; partial = false }
         saveSource = "Read from cartridge"
-        sfx(Sfx.SHUTTER); message = "Read ${s.activeCount} photo${if (s.activeCount == 1) "" else "s"} from the camera."
+        sfx(Sfx.SHUTTER)
+        if (!dump) { message = "Read ${s.activeCount} photo${if (s.activeCount == 1) "" else "s"} from the camera."; return@runOp }
+        val keep = s.photos.filter { !it.deleted && !it.empty && it.slot >= 0 }
+        if (keep.isEmpty()) { message = "No photos on the camera to dump."; return@runOp }
+        withContext(Dispatchers.Main) { busy = "QuickDump: keeping ${keep.size} photos…" }
+        val fresh = keep.filter { !inLibrary(it) }.distinctBy { it.pixels.contentHashCode() }
+        library = withContext(Dispatchers.IO) { fresh.forEach { Library.add(ctx, it) }; Library.load(ctx) }
+        // Only free the album once every photo is safely in the library.
+        if (keep.any { !inLibrary(it) }) throw java.io.IOException("Couldn't keep every photo in the library, so the camera wasn't changed.")
+        cam.checkCamera()
+        checkAlbum(cam, s)
+        val album = s.albumWithout(keep.map { it.slot }.toSet())
+        cam.writeAlbum(album)
+        explodeThen(keep.map { it.index }.toSet(), s.withAlbum(album), soft = true)
+        undoAlbum = s.albumState; undoSlots = keep.map { it.slot }.toSet()
+        sfx(Sfx.SAVED)
+        undoOffer = "QuickDump: ${keep.size} photo${if (keep.size == 1) "" else "s"} in the library, the camera is free again."
     }
 
     /** Backs the save up first, then frees all 30 album slots (photos are gone from the camera's view). */

@@ -41,28 +41,26 @@ class SoundFx {
         }
     }
 
-    private val stepTracks = HashMap<Int, AudioTrack>()
+    private var ladderTrack: AudioTrack? = null
 
     /**
-     * One step of the Advance intro's stairway, GBCam's own: a short glide and a high sparkle, [level] 0..1 climbing
-     * an octave and a half and getting brighter. Steps overlap a little, so a run of them shimmers.
+     * The Advance intro's ladder, GBCam's own: a quiet shimmer climbing two octaves for [ms], each rung a short glide
+     * with a high sparkle after it, getting brighter towards the landing chime.
      */
-    fun step(level: Float) {
+    fun ladder(ms: Long) {
         runCatching {
-            val k = (level.coerceIn(0f, 1f) * 15).toInt()
-            val t = stepTracks.getOrPut(k) {
-                val f = 330.0 * Math.pow(2.0, k * 1.5 / 15)
-                val v = 0.07 + 0.10 * k / 15
-                build(render(listOf(Tone(60, f, f * 1.06, duty = 0.125, vol = v, fade = 0.5), Tone(45, f * 2, duty = 0.125, vol = v * 0.6, fade = 1.0))))
-            }
-            if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.stop()
-            t.reloadStaticData()
-            t.play()
+            val rungs = (ms / 110).toInt().coerceIn(4, 20)
+            ladderTrack?.release()
+            ladderTrack = build(render((0 until rungs).flatMap { i ->
+                val f = 330.0 * Math.pow(2.0, 2.0 * i / (rungs - 1))
+                val v = 0.06 + 0.10 * i / (rungs - 1)
+                listOf(Tone(70, f, f * 1.06, duty = 0.125, vol = v, fade = 0.5), Tone(40, f * 2, duty = 0.125, vol = v * 0.6, fade = 1.0))
+            })).also { it.play() }
         }
     }
 
     fun release() {
-        stepTracks.values.forEach { runCatching { it.release() } }; stepTracks.clear()
+        ladderTrack?.let { runCatching { it.release() } }; ladderTrack = null
         chargeTracks.values.forEach { runCatching { it.release() } }; chargeTracks.clear(); tracks.values.forEach { runCatching { it.release() } }; tracks.clear()
     }
 

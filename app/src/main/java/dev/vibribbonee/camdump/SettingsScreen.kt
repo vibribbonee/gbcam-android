@@ -214,6 +214,10 @@ internal fun SettingsScreen(
                     }
                     SettingsPage.CARTRIDGE -> {
                         SettingRow("Read when plugged in", icon = Icons.Default.Usb, subtitle = "Reads the photos as soon as a reader with a camera is plugged in, or is there when GBCam opens") { PxSwitch(vm.autoRead, { vm.toggleAutoRead() }) }
+                        if (vm.autoRead) SettingRow("QuickDump when plugged in", icon = Icons.Default.FlashOn,
+                            subtitle = "Instead of just reading: keeps every photo in the library, then frees the camera's album so you can keep shooting. Undo and Show deleted still work until you take new pictures") {
+                            PxSwitch(vm.autoDump, { vm.toggleAutoDump() })
+                        }
                         SettingRow("Fast reading", icon = Icons.Default.Speed, subtitle = "Reads in bigger pieces, a little faster. If the reader drops data it slows down by itself; turn this off if reads still act up") {
                             PxSwitch(vm.fastReads, { vm.toggleFastReads() })
                         }

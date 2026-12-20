@@ -143,8 +143,8 @@ private fun look(style: IntroStyle, dark: Boolean): Look = when (style) {
 @Composable
 fun IntroScreen(
     style: IntroStyle, text: String, subtitle: String, startedAt: Long, sfx: (Sfx) -> Unit, palette: List<Color>? = null,
-    /** Advance: called as each letter takes off (index, count), for a stairway that climbs and ends with the last one. */
-    step: (Int, Int) -> Unit = { _, _ -> },
+    /** Advance: called once as the first letter takes off, with how long the ladder should climb (until the last letter is in place). */
+    ladder: (Long) -> Unit = { },
     onDone: () -> Unit,
 ) {
     if (style == IntroStyle.OFF) { LaunchedEffect(Unit) { onDone() }; return }
@@ -157,18 +157,19 @@ fun IntroScreen(
     // gone white by then, so the app comes up out of the white; the Game Boy screen blanks first, like an LCD.
     var exitAt by remember { mutableStateOf<Long?>(null) }
     LaunchedEffect(style, startedAt) {
-        var played = android.os.SystemClock.uptimeMillis() - startedAt > style.soundAt + 150
-        // Advance letters take off one after another (same timing as [gba]); a rebuilt screen doesn't replay old steps.
-        val n = name.glyphs.size
-        val gap = min(90L, 700L / n.coerceAtLeast(1))
-        fun launched(at: Long) = if (style != IntroStyle.GBA || at < GBA_FIRST_LETTER) 0 else min(n, ((at - GBA_FIRST_LETTER) / gap + 1).toInt())
-        var stepped = launched(android.os.SystemClock.uptimeMillis() - startedAt - 150)
+        var played: Boolean
+        // Advance: the ladder climbs from the first letter's take-off until the last letter reaches its place, and the
+        // chime lands right then (same timing as [gba]). A rebuilt screen doesn't replay them.
+        val gbaIn = gbaLettersIn(name.glyphs.size)
+        val chimeAt = if (style == IntroStyle.GBA) gbaIn else style.soundAt
+        played = android.os.SystemClock.uptimeMillis() - startedAt > chimeAt + 150
+        var climbed = style != IntroStyle.GBA || android.os.SystemClock.uptimeMillis() - startedAt > GBA_FIRST_LETTER + 150
         while (true) {
             withFrameMillis { }
             val now = android.os.SystemClock.uptimeMillis() - startedAt
             t = now
-            while (exitAt == null && stepped < launched(now)) { step(stepped, n); stepped++ }
-            if (!played && now >= style.soundAt && exitAt == null) { played = true; style.sound?.let(sfx) }
+            if (!climbed && now >= GBA_FIRST_LETTER && exitAt == null) { climbed = true; ladder(gbaIn - GBA_FIRST_LETTER) }
+            if (!played && now >= chimeAt && exitAt == null) { played = true; style.sound?.let(sfx) }
             if (exitAt == null && now >= style.ms) exitAt = style.ms
             val e = exitAt
             if (e != null && now >= e + EXIT_MS) break
@@ -260,8 +261,13 @@ private fun Screen.gbc(name: Letters, sub: Letters, t: Long, c: Look) {
     if (!sub.isEmpty) text(sub, floor((w - sub.width) / 2f), 104f, 1) { _, _, _ -> lerp(c.dim, c.lcd, toWhite) }
 }
 
-/** When the first Advance letter takes off, in ms. */
+/** When the first Advance letter takes off, and how long each one flies (curl in, then bouncy landing), in ms. */
 private const val GBA_FIRST_LETTER = 450L
+private const val GBA_FLY_MS = 1100L
+/** The beat between Advance letters taking off. */
+private fun gbaGap(n: Int) = min(90L, 700L / n.coerceAtLeast(1))
+/** When the last of [n] Advance letters reaches its place (the end of its curl, before the bounce). */
+private fun gbaLettersIn(n: Int) = GBA_FIRST_LETTER + (n - 1).coerceAtLeast(0) * gbaGap(n) + (GBA_FLY_MS * FLY_SHARE).toLong()
 
 /** What an Advance letter goes through while it flies in, pale pink first and blue once it lands. */
 private val GBA_RAINBOW = listOf(0xFFFFC4F0, 0xFFFF70DC, 0xFFFF30B0, 0xFFF02040, 0xFFF88020, 0xFFE8D820, 0xFF40E040, 0xFF20D0E8).map { Color(it) }
@@ -285,8 +291,8 @@ private fun Screen.gba(name: Letters, sub: Letters, t: Long, c: Look) {
     val y0 = 64f - hs / 2f
     val toWhite = ramp((t - 3900) / 300f)
     val n = name.glyphs.size
-    val gapMs = min(90L, 700L / n.coerceAtLeast(1))
-    val flyMs = 1100f
+    val gapMs = gbaGap(n)
+    val flyMs = GBA_FLY_MS.toFloat()
     // Italic: each font row leans right the higher it is.
     fun lean(fy: Float, scale: Float) = (PixelFont.H - 1 - fy) * scale * 0.22f
     fun wash(fx: Int): Float {

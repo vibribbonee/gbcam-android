@@ -25,6 +25,8 @@ import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Cameraswitch
+import androidx.compose.material.icons.filled.VideogameAsset
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
@@ -50,8 +52,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
 /**
- * The Camera page: Live View through the GBxCart RW. The camera cartridge's own sensor takes the pictures, clocked
- * by the reader (no Game Boy needed); the picture you like can be kept in the library.
+ * The Camera page: Live View through the GBxCart RW (the camera cartridge's own sensor, clocked by the reader, no
+ * Game Boy needed) or the phone's own camera with the Game Boy Camera's limits. Both use the same viewfinder, levels
+ * and Take picture; the picture you like goes to the library.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -70,12 +73,29 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
             Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val askCamera = androidx.activity.compose.rememberLauncherForActivityResult(
+                androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
+                if (ok) vm.startPhone() else vm.onPhoneError("GBCam needs the camera permission to look through the phone's camera.")
+            }
+            fun start() {
+                if (!vm.phoneSource) { vm.startLive(); return }
+                if (androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.CAMERA) ==
+                    android.content.pm.PackageManager.PERMISSION_GRANTED) vm.startPhone()
+                else askCamera.launch(android.Manifest.permission.CAMERA)
+            }
+            PhoneCameraFeed(vm.phoneOn, vm.phoneFront, vm::phonePicture, { vm.onPhoneFrame(it) }, vm::onPhoneCamera, vm::onPhoneError)
+            // Which camera looks: the cartridge or the phone.
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PxChip(!vm.phoneSource, { vm.pickSource(false) }, { Text("Camera cart") }, icon = Icons.Default.VideogameAsset)
+                PxChip(vm.phoneSource, { vm.pickSource(true) }, { Text("Phone camera") }, icon = Icons.Default.PhotoCamera)
+            }
             Viewfinder(vm)
-            val canStart = vm.readerPresent && vm.busy == null && !vm.liveStarting
+            val canStart = !vm.liveStarting && (vm.phoneSource || (vm.readerPresent && vm.busy == null))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (vm.liveRunning || vm.liveStarting) FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = { vm.stopLive() }) {
                     GbIcon(Icons.Default.Stop); Text("Stop")
-                } else FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = canStart, onClick = { vm.startLive() }) {
+                } else FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = canStart, onClick = { start() }) {
                     GbIcon(Icons.Default.PlayArrow); Text("Start")
                 }
                 Button(shape = btnShape(), enabled = vm.liveRunning, onClick = { vm.snapLive() }) {
@@ -86,12 +106,16 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
             Level(vm.liveBrightness) { vm.updateLiveBrightness(it) }
             GroupLabel("Contrast ${vm.liveContrast}")
             Level(vm.liveContrast) { vm.updateLiveContrast(it) }
+            if (vm.phoneSource) SettingRow("Front camera", icon = Icons.Default.Cameraswitch, subtitle = "Look through the selfie camera instead of the back one") {
+                PxSwitch(vm.phoneFront, { vm.flipPhone() })
+            }
             SettingRow("Sharpen", icon = Icons.Default.AutoAwesome, subtitle = "The camera's edge boost, up and down as well as sideways") { PxSwitch(vm.liveSharpen, { vm.toggleLiveSharpen() }) }
             if (vm.hasLight) SettingRow("Phone light", icon = Icons.Default.FlashOn, subtitle = "Lights up what the camera looks at when it's dark") {
                 PxSwitch(vm.light, { vm.toggleLight() })
             }
             Text(
-                "The camera cartridge takes the pictures itself, through the reader, with no Game Boy. " +
+                if (vm.phoneSource) "The phone's camera with the Game Boy Camera's limits: 128 × 112, four shades and the camera's own dithering. Pictures you take go to the library, where you can put them on the camera."
+                else "The camera cartridge takes the pictures itself, through the reader, with no Game Boy. " +
                     "Needs a GBxCart RW v1.4 or newer (or a Mini) with firmware L16 or newer. Pictures you take go to the library.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -152,8 +176,9 @@ private fun Viewfinder(vm: CamViewModel) {
         }
         if (!vm.liveRunning) Text(
             when {
-                !vm.readerPresent -> "Plug in the GBxCart RW with the Game Boy Camera in it."
                 vm.liveStarting -> "Waking the camera…"
+                vm.phoneSource -> "Tap Start to look through the phone's camera."
+                !vm.readerPresent -> "Plug in the GBxCart RW with the Game Boy Camera in it."
                 vm.busy != null -> "Busy: ${vm.busy}"
                 else -> "Tap Start to look through the camera."
             },
