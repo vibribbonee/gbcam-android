@@ -237,7 +237,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun introLadder(ms: Long) { if (sounds) fx.ladder(ms); if (haptics) buzz.swell(ms) }
     /** The menu's page hitting its stop: a thunk and a firm knock. */
     fun navHit() { if (sounds) fx.play(Sfx.LAND); if (haptics) buzz.hit() }
-    override fun onCleared() { liveJob?.cancel(); lightOff(); fx.release() }
+    override fun onCleared() {
+        stream.stop(); liveJob?.cancel(); lightOff(); fx.release() }
 
     // ----- Live View: the camera cart takes pictures through the reader, no Game Boy needed -----
     /** The newest picture from Live View, 128 × 112 pixels 0..3, or null when it isn't running. */
@@ -333,6 +334,29 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var liveColor by mutableStateOf<ColorCombine.Layers?>(null); private set
     /** The cart's filter shots so far (red, green, blue). */
     var rgbShots by mutableStateOf<List<ByteArray>>(emptyList()); private set
+    /** The viewfinder streamed to the local network (see [StreamServer]); off by default, off when GBCam closes. */
+    var streamUrl by mutableStateOf<String?>(null); private set
+    private val stream = StreamServer(
+        frame = {
+            val px = liveFrame
+            val color = liveColor?.takeIf { liveColorMode && phoneSource }
+            when {
+                color != null -> Bitmap.createScaledBitmap(Bitmap.createBitmap(color.argb(), GbPicture.W, GbPicture.H, Bitmap.Config.ARGB_8888), GbPicture.W * 4, GbPicture.H * 4, false)
+                px != null -> Bitmap.createScaledBitmap(PhotoRenderer.render(CameraSave.Photo(99, -1, GbPicture.W, GbPicture.H, px, deleted = false, empty = false), palette), GbPicture.W * 4, GbPicture.H * 4, false)
+                else -> null
+            }
+        },
+        version = { System.identityHashCode(liveFrame).toLong() * 31 + System.identityHashCode(liveColor) + palette.hashCode() },
+    )
+    fun toggleStream() {
+        if (streamUrl != null) { stream.stop(); streamUrl = null; sfx(Sfx.CLOSE); return }
+        try {
+            stream.start()
+            streamUrl = "http://${StreamServer.address(ctx) ?: "this-phone"}:${StreamServer.PORT}"
+            sfx(Sfx.CLICK)
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = "Couldn't start the stream." }
+    }
+
     /** Photos for the Combine colors dialog to open with (taken from the Camera page). */
     var combineRequest by mutableStateOf<List<CameraSave.Photo>?>(null)
 

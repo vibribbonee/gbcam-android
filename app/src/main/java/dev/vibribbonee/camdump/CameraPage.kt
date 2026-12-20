@@ -23,6 +23,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
@@ -118,6 +119,12 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
             if (vm.liveColorMode && !vm.phoneSource) Text(
                 listOf("1 of 3: red filter", "2 of 3: green filter", "3 of 3: blue filter")[vm.rgbShots.size.coerceAtMost(2)],
                 style = MaterialTheme.typography.bodyMedium)
+            SettingRow("Stream", icon = Icons.Default.Tv, subtitle = vm.streamUrl ?: "Use it as a camera on a computer") {
+                PxSwitch(vm.streamUrl != null, { vm.toggleStream() })
+            }
+            // Keeps the screen on while streaming, so the camera keeps running.
+            val view = androidx.compose.ui.platform.LocalView.current
+            androidx.compose.runtime.DisposableEffect(vm.streamUrl != null) { view.keepScreenOn = vm.streamUrl != null; onDispose { view.keepScreenOn = false } }
             SettingRow("Sharpen", icon = Icons.Default.AutoAwesome, subtitle = "The camera's edge boost") { PxSwitch(vm.liveSharpen, { vm.toggleLiveSharpen() }) }
             if (vm.hasLight) SettingRow("Phone light", icon = Icons.Default.FlashOn, subtitle = "The phone's torch") {
                 PxSwitch(vm.light, { vm.toggleLight() })

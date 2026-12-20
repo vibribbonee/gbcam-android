@@ -56,6 +56,10 @@ The APK is written to `app/build/outputs/apk/release/app-release.apk`.
 
 GBCam Manager is a free fan-made tool. It isn't affiliated with, endorsed by or sponsored by Nintendo. Game Boy and Game Boy Camera are trademarks of Nintendo, used here only to say what the app works with.
 
+## As a camera on your computer
+
+Turn on **Stream** on the Camera page and open the address it shows on a computer on the same Wi-Fi. In OBS, add it as a media or browser source and start the virtual camera to use it in Discord, Zoom and the like.
+
 ## From a printer emulator
 
 If you have a Game Boy Printer emulator (a microcontroller the Game Boy prints to over the link cable, like the Arduino Game Boy Printer Emulator), plug it into the phone and tap **Library → From printer… → Listen**, then print from the Game Boy. Logs saved from one open there too.
