@@ -154,9 +154,9 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
     val slide = remember { Animatable(0f) }
     LaunchedEffect(open, vm.menuPeek) {
         if (!open && vm.menuPeek) {
-            // A peek: a photo is flying to the Library item; open just enough to show it.
+            // A peek: a photo is flying to the Library item; open all the way so "Library" can be read (no bounce).
             vm.sfx(Sfx.SWISH)
-            slide.animateTo(0.55f, spring(dampingRatio = 0.6f, stiffness = 420f))
+            slide.animateTo(1f, spring(dampingRatio = 0.8f, stiffness = 420f))
         } else if (open) {
             vm.sfx(Sfx.SWISH)
             var landed = false

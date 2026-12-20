@@ -32,6 +32,13 @@ class MainActivity : ComponentActivity() {
         override fun onReceive(context: Context, intent: Intent) = vm.refreshReader()
     }
 
+    // Volume up/down take a picture while the Camera page is open and running; otherwise they change the volume.
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
+        val shutter = keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN
+        if (shutter && vm.cameraPageOpen && vm.liveRunning) { if (event.repeatCount == 0) vm.snapLive(); return true }
+        return super.onKeyDown(keyCode, event)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

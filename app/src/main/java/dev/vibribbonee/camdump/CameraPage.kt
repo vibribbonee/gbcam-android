@@ -5,6 +5,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.TextButton
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -121,15 +124,32 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
             } else SettingRow("Color", icon = Icons.Default.Palette, subtitle = "Three shots: red, green, blue filter") {
                 PxSwitch(vm.liveColorMode, { vm.toggleLiveColor() })
             }
-            if (vm.guided) Text(
-                listOf("1 of 3: red filter", "2 of 3: green filter", "3 of 3: blue filter")[vm.rgbShots.size.coerceAtMost(2)],
-                style = MaterialTheme.typography.bodyMedium)
+            if (vm.guided) {
+                // Which shot is next, as coloured blocks (done ones filled), and a way to start over.
+                Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val tints = listOf(Color(0xFFE53935), Color(0xFF43A047), Color(0xFF1E88E5), MaterialTheme.colorScheme.onSurface)
+                    for (k in 0 until vm.shotsNeeded) {
+                        val done = k < vm.rgbShots.size; val next = k == vm.rgbShots.size
+                        androidx.compose.foundation.layout.Box(Modifier.size(if (next) 22.dp else 16.dp)
+                            .background(if (done) tints[k] else Color.Transparent)
+                            .border(if (next) 3.dp else 2.dp, tints[k]))
+                    }
+                    Text("Next: ${SHOT_NAMES[vm.rgbShots.size.coerceAtMost(vm.shotsNeeded - 1)].lowercase()}",
+                        style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                    if (vm.rgbShots.isNotEmpty()) TextButton(shape = btnShape(), onClick = { vm.restartShots() }) { Text("Start over") }
+                }
+                SettingRow("Brightness shot", icon = Icons.Default.Tune, subtitle = null) { PxSwitch(vm.brightShot, { vm.toggleBrightShot() }) }
+            }
             SettingRow("Stream", icon = Icons.Default.Tv, subtitle = vm.streamUrl ?: "Use it as a camera on a computer") {
                 PxSwitch(vm.streamUrl != null, { vm.toggleStream() })
             }
             // Keeps the screen on while streaming, so the camera keeps running.
             val view = androidx.compose.ui.platform.LocalView.current
-            androidx.compose.runtime.DisposableEffect(vm.streamUrl != null) { view.keepScreenOn = vm.streamUrl != null; onDispose { view.keepScreenOn = false } }
+            // Also while the camera runs, so the phone doesn't go to sleep mid-shot.
+            val awake = vm.streamUrl != null || vm.liveRunning || vm.liveStarting
+            androidx.compose.runtime.DisposableEffect(awake) { view.keepScreenOn = awake; onDispose { view.keepScreenOn = false } }
+            // The volume keys take a picture while this page is open.
+            androidx.compose.runtime.DisposableEffect(Unit) { vm.cameraPageOpen = true; onDispose { vm.cameraPageOpen = false } }
             SettingRow("Sharpen", icon = Icons.Default.AutoAwesome, subtitle = null) { PxSwitch(vm.liveSharpen, { vm.toggleLiveSharpen() }) }
             if (vm.hasLight) SettingRow("Phone light", icon = Icons.Default.FlashOn, subtitle = null) {
                 PxSwitch(vm.light, { vm.toggleLight() })

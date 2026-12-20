@@ -17,6 +17,20 @@ object Storage {
 
     fun stamp(): String = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
 
+    /** The names (without .png) of the pictures GBCam already saved, in any of its folders. */
+    fun savedNames(context: Context): Set<String> = runCatching {
+        context.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, arrayOf(MediaStore.Images.Media.DISPLAY_NAME),
+            "${MediaStore.Images.Media.RELATIVE_PATH} LIKE ?", arrayOf("${Environment.DIRECTORY_PICTURES}/$FOLDER/%"), null)?.use { c ->
+            buildSet { while (c.moveToNext()) add(c.getString(0).removeSuffix(".png")) }
+        }.orEmpty()
+    }.getOrDefault(emptySet())
+
+    /** A name that's the same every time the same picture is saved the same way, so Save all can skip it. */
+    fun contentName(stem: String, bitmap: Bitmap): String {
+        val px = IntArray(bitmap.width * bitmap.height).also { bitmap.getPixels(it, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height) }
+        return "$stem-%08x".format(px.contentHashCode() xor (bitmap.width * 31 + bitmap.height))
+    }
+
     fun savePng(context: Context, bitmap: Bitmap, name: String, subfolder: String): Uri {
         val values = ContentValues().apply {
             put(MediaStore.Images.Media.DISPLAY_NAME, "$name.png")

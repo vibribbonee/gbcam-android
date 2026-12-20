@@ -110,7 +110,7 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         }
         cue(go) { vm.sendLaunch() }
         // To the library: the menu slides open a little just before it flies, to catch it on the Library item.
-        if (!s.toCart) cue((go - 220f).coerceAtLeast(0f)) { vm.menuPeek = true }
+        if (!s.toCart) cue((go - 220f).coerceAtLeast(0f)) { vm.askPeek() }
         // Arriving: a soft thunk into the library, or against the cable at the bottom.
         val arrive = go + fly
         cue(if (s.toCart) arrive else go + fly * 0.8f) { vm.sfx(Sfx.LAND) }
@@ -359,7 +359,7 @@ private fun BitsOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset>)
     LaunchedEffect(s) {
         if (shown.isEmpty()) { s.done.complete(Unit); return@LaunchedEffect }
         val start = withFrameNanos { it }
-        if (!s.toCart) vm.menuPeek = true
+        if (!s.toCart) vm.askPeek()
         var nextTick = 0f; var k = 0
         var end = flyEnd + 60f
         while (t < end) {

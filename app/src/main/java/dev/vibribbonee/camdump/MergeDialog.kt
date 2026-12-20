@@ -108,12 +108,14 @@ fun MergeDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onDismiss: () 
                     }) { GbIcon(androidx.compose.material.icons.Icons.Default.Share); Text("Share") }
                     OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.saveGif(photos, delays[speed]); onDismiss() }) { Text("Save GIF") }
                 }
+                // Cancel here too: as the dialog's own dismiss button it landed on top of this column.
+                TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") }
             } else Button(shape = btnShape(), enabled = result != null, onClick = {
                 val (px, rw, rh) = result ?: return@Button
                 onDismiss(); vm.keepMerged(px, rw, rh, mode.label, photos)
             }) { Text("Keep in library") }
         },
-        dismissButton = { TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = if (mode == Merge.Mode.ANIMATION) null else ({ TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") } }),
     )
 }
 

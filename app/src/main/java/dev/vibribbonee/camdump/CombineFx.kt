@@ -1,5 +1,7 @@
 package dev.vibribbonee.camdump
 
+import androidx.compose.ui.graphics.graphicsLayer
+
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -86,6 +88,8 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         }
         cue(meet) { vm.sendBonkSoft() }
         cue(meet + MERGE) { vm.sfx(Sfx.HEAVENLY) }
+        // The same story as every trip to the library: the menu opens and it lands on Library.
+        cue((meet + MERGE + SHOW - 220f).coerceAtLeast(0f)) { vm.askPeek() }
         cue(meet + MERGE + SHOW) { vm.sendLaunch() }
         cue(total - 80f) { vm.sfx(Sfx.LAND) }
         while (t < total) {
@@ -95,7 +99,7 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         }
         c.done.complete(Unit)
     }
-    Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
+    Box(Modifier.fillMaxSize().graphicsLayer { translationX = -vm.pageShift }.onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
         fun snap(v: Float) = round(v / cell) * cell
         fun snapO(o: Offset) = Offset(snap(o.x), snap(o.y))
         val side = TileSize.px.toFloat().takeIf { it > 0 } ?: (size.width / 3f)
@@ -155,7 +159,9 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
                 val pop = if (show < 160f) sin(PI.toFloat() * show / 160f) else 0f
                 val k = 1f - 0.55f * away
                 val kx = k * (1f + 0.12f * pop); val ky = k * (1f - 0.12f * pop)
-                val exit = Offset(if (c.right) size.width + 2 * cell else -w - 2 * cell, size.height * 0.2f - h / 2f)
+                val row = vm.libraryRowAt?.takeIf { vm.menuPeek }
+                val exit = if (row != null) Offset(row.x - origin.x - w * 0.225f, row.y - origin.y - h * 0.225f)
+                    else Offset(if (c.right) size.width + 2 * cell else -w - 2 * cell, size.height * 0.2f - h / 2f)
                 val pos = if (away <= 0f) mid else quadTo(mid, Offset(mid.x, mid.y - 18 * cell), exit, away * away)
                 val ww = snap(w * kx).coerceAtLeast(cell); val hh = snap(h * ky).coerceAtLeast(cell)
                 val at = snapO(pos + Offset((w - ww) / 2f, (h - hh) / 2f))

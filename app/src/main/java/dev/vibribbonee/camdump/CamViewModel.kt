@@ -48,6 +48,9 @@ enum class LoadEffect(val label: String) {
 /** The picture part of a photo slot (the thumbnail and info block after it aren't compared). */
 private const val PICTURE_BYTES = 0xE00
 
+/** The filter shots in order (Camera page, Color shot by shot / filters). */
+val SHOT_NAMES = listOf("Red filter", "Green filter", "Blue filter", "No filter")
+
 class CamViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx get() = getApplication<Application>()
     private val prefs = app.getSharedPreferences("settings", 0)
@@ -335,6 +338,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             combining = c
             kotlinx.coroutines.withTimeoutOrNull(5000) { c.done.await() }
             if (combining === c) combining = null
+            if (menuPeek) { kotlinx.coroutines.delay(220); menuPeek = false }
         }
     }
     /** Saving to the phone plays a folder taking it in (GB mode, Look & sound → Saving). */
@@ -388,7 +392,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val same = prev != null && ((!now.gameFace.empty && prev.gameFace.pixels.contentEquals(now.gameFace.pixels)) ||
             prev.photos.any { !it.empty && it.slot >= 0 && key(it) in present })
         val seen = older.map { key(it.first) }.toMutableSet()
-        val fresh = if (!same) emptyList() else prev!!.photos.filter { !it.empty && it.slot >= 0 && key(it) !in present && seen.add(key(it)) }
+        // Another cartridge (or this one wiped and refilled): the last read's photos that aren't kept in the library yet,
+        // so swapping cartridges never quietly loses them. Deleted ones only count on the same camera.
+        val fresh = prev?.photos.orEmpty().filter { !it.empty && it.slot >= 0 && key(it) !in present &&
+            (if (same) true else !it.deleted && key(it) !in libraryHashes) && seen.add(key(it)) }
         lostLeft = (older + fresh.map { it to lostReads }).mapIndexed { i, (p, n) ->
             CameraSave.Photo(CameraSave.LOST_BASE + i, -1, p.width, p.height, p.pixels, deleted = false, empty = false,
                 label = "Overwritten ${p.title.lowercase()}".takeIf { p.label == null } ?: p.label, stem = "Overwritten-${p.fileStem}") to n
@@ -506,8 +513,13 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             if (menuPeek) { kotlinx.coroutines.delay(220); menuPeek = false }
         }
     }
-    /** GB mode: the menu slid open a little so a photo can fly onto its Library item ([SendOverlay] opens it). */
+    /** GB mode: the menu slides open so a photo can fly onto its Library item ([SendOverlay], [CombineOverlay] open it). */
     var menuPeek by mutableStateOf(false)
+    /** Look & sound → Open the menu: whether things going to the library open the menu to land on it (else out the side). */
+    var peekMenu by mutableStateOf(prefs.getBoolean("peekMenu", true)); private set
+    fun togglePeekMenu() { peekMenu = !peekMenu; prefs.edit().putBoolean("peekMenu", peekMenu).apply() }
+    /** Opens the menu for a landing, if that's on. */
+    fun askPeek() { if (peekMenu) menuPeek = true }
     /** How far the page is slid aside by the menu (px, + = right), so the flying photos can stay put on screen. */
     var pageShift by androidx.compose.runtime.mutableFloatStateOf(0f)
     /** Where the menu's Library item is (root coordinates), for photos flying into it. */
@@ -536,6 +548,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** The newest picture from Live View, 128 × 112 pixels 0..3, or null when it isn't running. */
     var liveFrame by mutableStateOf<ByteArray?>(null); private set
     var liveRunning by mutableStateOf(false); private set
+    /** The Camera page is on screen: the volume keys work as the shutter (MainActivity). */
+    var cameraPageOpen = false
     var liveStarting by mutableStateOf(false); private set
     var liveFps by mutableStateOf(0f); private set
     /** Counts up with every picture taken, so the viewfinder can flash. */
@@ -626,6 +640,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var liveColor by mutableStateOf<ColorCombine.Layers?>(null); private set
     /** The cart's filter shots so far (red, green, blue). */
     var rgbShots by mutableStateOf<List<ByteArray>>(emptyList()); private set
+    /** Shot by shot / filters: a fourth shot without a filter for the brightness (Combine colors uses it). */
+    var brightShot by mutableStateOf(prefs.getBoolean("brightShot", false)); private set
+    fun toggleBrightShot() { brightShot = !brightShot; prefs.edit().putBoolean("brightShot", brightShot).apply(); rgbShots = emptyList() }
+    val shotsNeeded get() = if (brightShot) 4 else 3
+    /** Throws away the filter shots taken so far (they stay in the library) and starts again at red. */
+    fun restartShots() { if (rgbShots.isNotEmpty()) { rgbShots = emptyList(); sfx(Sfx.CLOSE) } }
+    /** A Take picture still being stored: more taps wait, so quick taps can't mix up the filter shots. */
+    private var snapping = false
     // ----- the tracker: a little chiptune pattern, played with the same sound engine (whether or not app sounds are on) -----
     var song by mutableStateOf(Song.decode(prefs.getString("song", null)) ?: Song.blank()); private set
     var songPlaying by mutableStateOf(false); private set
@@ -704,7 +726,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val style = colorStyle
         val px = when {
             // Shot by shot with simulated filters: the viewfinder shows the channel the next shot is taken through.
-            liveColorMode && style == ColorStyle.STEPS -> PhoneFrames.picture(PhoneFrames.rgb(f)[rgbShots.size.coerceAtMost(2)], liveBrightness, liveContrast, liveSharpen)
+            liveColorMode && style == ColorStyle.STEPS && rgbShots.size < 3 -> PhoneFrames.picture(PhoneFrames.rgb(f)[rgbShots.size], liveBrightness, liveContrast, liveSharpen)
             else -> PhoneFrames.picture(PhoneFrames.luma(f), liveBrightness, liveContrast, liveSharpen)
         }
         val layers = if (!liveColorMode || style != ColorStyle.ONCE) null else PhoneFrames.rgb(f).map { PhoneFrames.picture(it, liveBrightness, liveContrast, liveSharpen) }
@@ -727,20 +749,26 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Keeps the picture in the viewfinder in the library. */
     fun snapLive() = viewModelScope.launch {
+        if (snapping) return@launch
         val px = liveFrame ?: return@launch
+        snapping = true
+        try { snapOne(px) } finally { snapping = false }
+    }
+    private suspend fun snapOne(px: ByteArray) {
         sfx(Sfx.SHUTTER); liveShots++
         val layers = liveColor
-        if (liveColorMode && phoneSource && colorStyle == ColorStyle.ONCE && layers != null) { keepColor(layers); return@launch }
+        if (liveColorMode && phoneSource && colorStyle == ColorStyle.ONCE && layers != null) { keepColor(layers); return }
         if (guided) {
-            // One of three filter shots; the third opens Combine colors with all of them (they're kept in the library too).
+            // One of the filter shots (red, green, blue, and maybe one without); the last opens Combine colors with all of them
+            // (they're kept in the library too). rgbShots moves on before the library write, so the next shot is the next filter.
             val shots = rgbShots + px.copyOf()
-            val names = listOf("Red filter", "Green filter", "Blue filter")
+            val names = SHOT_NAMES
             val photo = CameraSave.Photo(99, -1, GbPicture.W, GbPicture.H, px.copyOf(), deleted = false, empty = false, label = names[shots.size - 1])
-            try { library = withContext(Dispatchers.IO) { Library.add(ctx, photo); Library.load(ctx) } } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; return@launch }
-            if (shots.size < 3) { rgbShots = shots; message = "${names[shots.size - 1]} taken. Now the ${names[shots.size].lowercase()}."; return@launch }
-            rgbShots = emptyList()
+            rgbShots = if (shots.size < shotsNeeded) shots else emptyList()
+            try { library = withContext(Dispatchers.IO) { Library.add(ctx, photo); Library.load(ctx) } } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; return }
+            if (shots.size < shotsNeeded) return
             combineRequest = shots.mapIndexed { i, s -> CameraSave.Photo(99, -1, GbPicture.W, GbPicture.H, s, deleted = false, empty = false, label = names[i]) }
-            return@launch
+            return
         }
         val p = CameraSave.Photo(99, -1, GbPicture.W, GbPicture.H, px.copyOf(), deleted = false, empty = false, label = if (phoneSource) "Phone camera" else "Live View")
         try {
@@ -1193,8 +1221,12 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             viewModelScope.launch {
                 busy = label; progress = null; opOnFile = true
                 try {
-                    withContext(Dispatchers.IO) { block(file) }
-                    worked = true; backupChanged = true
+                    // Like the cartridge, the file changes straight away; only if it can't be written does Save backup show.
+                    val written = withContext(Dispatchers.IO) {
+                        block(file)
+                        backupUri?.let { u -> runCatching { ctx.contentResolver.openOutputStream(u, "wt")!!.use { it.write(file.data) }; true }.getOrDefault(false) } ?: false
+                    }
+                    worked = true; backupChanged = !written
                 } catch (e: Exception) {
                     if (!quiet) { sfx(Sfx.ERROR); message = e.message ?: e.toString() }
                 } finally {
@@ -1614,16 +1646,27 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (list.isEmpty()) { sfx(Sfx.ERROR); message = "There are no photos to save."; return@launch }
         busy = "Saving photos…"
         try {
-            val folder = Storage.stamp()
-            withContext(Dispatchers.IO) {
-                list.forEachIndexed { i, p ->
-                    Storage.savePng(ctx, exportBitmap(p), p.fileStem, folder)
+            val folder = Storage.stamp().take(8)
+            // Pictures already saved the same way (same photo, same look) are skipped, so Save all twice doesn't copy them.
+            var skipped = 0
+            val saved = withContext(Dispatchers.IO) {
+                val have = Storage.savedNames(ctx)
+                list.filterIndexed { i, p ->
+                    val bmp = exportBitmap(p); val name = Storage.contentName(p.fileStem, bmp)
+                    val new = name !in have
+                    if (new) Storage.savePng(ctx, bmp, name, folder) else skipped++
                     progress = (i + 1f) / list.size
+                    new
                 }
             }
             busy = null; progress = null
-            playSave(SaveFx.Kind.PHOTO, list)
-            sfx(Sfx.SAVED); message = "Saved ${list.size} photos to Pictures/GBCam/$folder."
+            if (saved.isNotEmpty()) playSave(SaveFx.Kind.PHOTO, saved)
+            sfx(if (saved.isEmpty()) Sfx.CLICK else Sfx.SAVED)
+            message = when {
+                saved.isEmpty() -> "All of them were saved already."
+                skipped > 0 -> "Saved ${saved.size} new photos to Pictures/GBCam/$folder ($skipped already saved)."
+                else -> "Saved ${saved.size} photos to Pictures/GBCam/$folder."
+            }
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message } finally { busy = null; progress = null }
     }
 

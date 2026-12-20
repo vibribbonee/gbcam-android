@@ -213,6 +213,10 @@ internal fun SettingsScreen(
                         if (vm.gbMode && (vm.sendLook == SendLook.FULL || vm.sendLook == SendLook.SHORT)) SettingRow("Hops into the cartridge", icon = Icons.Default.Mail, subtitle = null) {
                             PxSwitch(vm.sendHop, { vm.toggleSendHop() })
                         }
+                        // Sending, combining and merging to the library all open the menu and land on Library (or fly out the side).
+                        if (vm.gbMode) SettingRow("Land on Library", icon = Icons.Default.Menu, subtitle = null) {
+                            PxSwitch(vm.peekMenu, { vm.togglePeekMenu(); if (vm.peekMenu) { centers[CameraSave.PREVIEW] = sendAt; vm.previewSend() } })
+                        }
                         if (vm.gbMode) SettingRow("Saving", icon = Icons.Default.SaveAlt, subtitle = null) {
                             PxSwitch(vm.saveLook, { vm.toggleSaveLook(); if (vm.saveLook) vm.previewSave() })
                         }

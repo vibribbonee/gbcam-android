@@ -724,7 +724,8 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
         )
     }
     // An animation (play mark) or a merge (layers mark), in the corner like the colour mark.
-    if (p.parts != null) Box(Modifier.align(Alignment.BottomEnd).padding(4.dp).background(Color(0x99000000)).padding(3.dp)) {
+    // Bottom left: the bottom right holds the number or the bin's hours.
+    if (p.parts != null) Box(Modifier.align(Alignment.BottomStart).padding(4.dp).background(Color(0x99000000)).padding(3.dp)) {
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
             // Which kind: from the name it was kept under (the Merge mode's label).
             val kind = p.label?.substringBefore(" ·").orEmpty()
@@ -741,7 +742,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
     if (p.color != null) {
         val cell = LocalScreenGrid.current?.cellPx?.let { with(androidx.compose.ui.platform.LocalDensity.current) { it.toDp() } }
         val dot = cell?.times(2) ?: 6.dp
-        Row(Modifier.align(Alignment.BottomEnd).padding(4.dp).background(Color.Black).padding(cell ?: 1.dp)) {
+        Row(Modifier.align(Alignment.BottomStart).padding(4.dp).background(Color.Black).padding(cell ?: 1.dp)) {
             listOf(Color(0xFFE53935), Color(0xFF43A047), Color(0xFF1E88E5)).forEach { Box(Modifier.size(dot).background(it)) }
         }
     }
@@ -888,7 +889,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     }
                 }
                 ChipRow {
-                    Button(shape = btnShape(), onClick = { vm.savePhoto(p) }) { GbIcon(Icons.Default.Download); Text("Save") }
+                    Button(shape = btnShape(), onClick = { if (vm.gbMode && vm.saveLook) onDismiss(); vm.savePhoto(p) }) { GbIcon(Icons.Default.Download); Text("Save") }
                     OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { sharePhotos(context, scope, vm, listOf(p)) }) {
                         GbIcon(Icons.Default.Share); Text("Share")
                     }
