@@ -377,7 +377,7 @@ private fun SavedPreview(vm: CamViewModel) {
     val at = if (choices.isEmpty()) 0 else vm.previewPhoto.mod(choices.size)
     val photo = choices.getOrNull(at)
     fun step(d: Int) { vm.sfx(Sfx.CLICK); vm.previewPhoto = at + d }
-    val bmp by produceState<ImageBitmap?>(null, photo, vm.palette, vm.scale, vm.frame, vm.frameSpec, vm.customFrame, vm.lcd) {
+    val bmp by produceState<ImageBitmap?>(null, photo, vm.palette, vm.scale, vm.frame, vm.cartFrame, vm.cartFramesRom, vm.frameSpec, vm.customFrame, vm.lcd) {
         value = photo?.let { p -> withContext(Dispatchers.Default) { vm.exportBitmap(p).asImageBitmap() } }
     }
     Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).clip(RectangleShape).padding(12.dp), contentAlignment = Alignment.Center) {

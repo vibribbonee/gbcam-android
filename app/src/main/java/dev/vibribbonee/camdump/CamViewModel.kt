@@ -1044,9 +1044,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         runOp("Reading the cartridge's frames…", onFile = false) { cam -> fetchCartFrames(cam, quiet = false) }
     }
     /** Reads the frames off [cam] and keeps them; [quiet] (alongside a read) says nothing unless it worked. */
-    private suspend fun fetchCartFrames(cam: CartIo, quiet: Boolean) {
+    private suspend fun fetchCartFrames(cam: CartIo, quiet: Boolean): Int {
         val title = cam.checkCamera()
-        if (!CartFrames.knownTitle(title)) { if (!quiet) throw java.io.IOException("This cartridge's frames aren't where GBCam looks."); return }
+        if (!CartFrames.knownTitle(title)) { if (!quiet) throw java.io.IOException("This cartridge's frames aren't where GBCam looks."); return 0 }
         val rom = cam.readRomBanks(CartFrames.FIRST_BANK, CartFrames.BANKS)
         val n = CartFrames.count(rom)
         withContext(Dispatchers.Main) {
@@ -1054,9 +1054,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             else {
                 withContext(Dispatchers.IO) { cartFramesFile.writeBytes(rom) }
                 cartFrameCache.clear(); cartFramesRom = rom
-                if (!quiet) { sfx(Sfx.SAVED); message = "$n frames from the cartridge, in the viewer's frames." }
+                if (!quiet) { sfx(Sfx.SAVED); message = "Saved the cartridge's $n frames. Pick them in the viewer." }
             }
         }
+        return n
     }
 
     fun readRolls() = runOp("Reading Photo! rolls…", onFile = false) { cam ->
@@ -1434,9 +1435,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.Main) { updateLost(prev, s); save = s; live = null; partial = false }
         saveSource = sourceLabel
         // The first time: the cartridge's own frames come along (about a second), so they're there in the viewer.
-        if (cartFramesRom == null) runCatching { fetchCartFrames(cam, quiet = true) }
+        val newFrames = if (cartFramesRom == null) runCatching { fetchCartFrames(cam, quiet = true) }.getOrDefault(0) else 0
+        val framesNote = if (newFrames > 0) " Saved its $newFrames frames too." else ""
         sfx(Sfx.SHUTTER)
-        if (!dump) { message = "Read ${s.activeCount} photo${if (s.activeCount == 1) "" else "s"} from the cartridge."; return@runOp }
+        if (!dump) { message = "Read ${s.activeCount} photo${if (s.activeCount == 1) "" else "s"} from the cartridge.$framesNote"; return@runOp }
         val keep = s.photos.filter { !it.deleted && !it.empty && it.slot >= 0 }
         if (keep.isEmpty()) { message = "No photos on the cartridge."; return@runOp }
         withContext(Dispatchers.Main) { busy = "Moving all: keeping ${keep.size} photos…" }
@@ -1453,7 +1455,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         else explodeThen(keep.map { it.index }.toSet(), s.withAlbum(album), soft = true)
         undoAlbum = s.albumState; undoSlots = keep.map { it.slot }.toSet()
         sfx(Sfx.SAVED)
-        undoOffer = "${keep.size} moved to the library, cartridge free."
+        undoOffer = "${keep.size} moved to the library, cartridge free.$framesNote"
     }
 
     /** Backs the save up first, then frees all 30 album slots (photos are gone from the camera's view). */

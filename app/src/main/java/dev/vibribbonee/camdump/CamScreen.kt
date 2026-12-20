@@ -782,7 +782,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 val p = photo
                 // The LCD look takes a moment to draw, so the preview is made off the main thread.
                 // Drawn at the save size, so zooming in shows exactly what gets saved, dot grid and all.
-                val bmps by produceState<List<androidx.compose.ui.graphics.ImageBitmap>?>(null, p, vm.palette, vm.scale, vm.frame, vm.customFrame, vm.frameSpec, vm.lcd, vm.frameMatch) {
+                val bmps by produceState<List<androidx.compose.ui.graphics.ImageBitmap>?>(null, p, vm.palette, vm.scale, vm.frame, vm.cartFrame, vm.cartFramesRom, vm.customFrame, vm.frameSpec, vm.lcd, vm.frameMatch) {
                     value = withContext(Dispatchers.Default) { p.stills.map { vm.exportBitmap(it).asImageBitmap() } }
                 }
                 // An animation plays its frames here too.
@@ -820,7 +820,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 val b = bmp
                 // The frame and screen look are there from the first moment: the same picture with a blank photo,
                 // with the photo playing in through the window (dot gaps on top when the screen look is on).
-                val shell by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p.index, vm.palette, vm.scale, vm.frame, vm.customFrame, vm.frameSpec, vm.lcd, vm.frameMatch) {
+                val shell by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p.index, vm.palette, vm.scale, vm.frame, vm.cartFrame, vm.cartFramesRom, vm.customFrame, vm.frameSpec, vm.lcd, vm.frameMatch) {
                     val blank = CameraSave.Photo(p.index, -1, 128, 112, ByteArray(128 * 112), deleted = false, empty = false)
                     value = withContext(Dispatchers.Default) { evenPixels(vm.exportBitmap(blank), 2).asImageBitmap() }
                 }
@@ -1069,7 +1069,7 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                 }
             }
             // Grouped by the day they came in: a header per day with Save (that day to the phone) and Select.
-            val days = photos.groupByDay { vm.library.getOrNull(it.index)?.savedAt ?: 0L }
+            val days = photos.groupByDay { vm.libraryItem(it)?.savedAt ?: 0L }
             days.forEach { (day, list) ->
                 item(span = { GridItemSpan(maxLineSpan) }, key = "day-$day") {
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1107,6 +1107,8 @@ internal fun <T> List<T>.groupByDay(at: (T) -> Long): List<Pair<Long, List<T>>> 
 /** "Today", "Yesterday", or the date (with the year when it isn't this year). */
 private fun dayLabel(day: Long): String {
     val d = java.time.LocalDate.ofEpochDay(day); val today = java.time.LocalDate.now()
+    // No date kept (0 = 1 Jan 1970).
+    if (d.year < 2000) return "Earlier"
     return when (d) {
         today -> "Today"
         today.minusDays(1) -> "Yesterday"
@@ -1131,14 +1133,14 @@ private fun SaveAllDialog(vm: CamViewModel, list: List<CameraSave.Photo>, onChan
                 androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxWidth().height(240.dp).noGrid()) { i ->
                     val ph = list[i]
                     // Rendered off the main thread, exactly as Save writes it; shown 1:1 when it fits (no resampling).
-                    val bmp by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(null, ph, vm.palette, vm.scale, vm.frame, vm.lcd) {
+                    val bmp by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(null, ph, vm.palette, vm.scale, vm.frame, vm.cartFrame, vm.cartFramesRom, vm.lcd) {
                         value = withContext(kotlinx.coroutines.Dispatchers.Default) { vm.exportBitmap(ph) }
                     }
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         bmp?.let { Image(it.asImageBitmap(), ph.title, contentScale = ContentScale.Inside, filterQuality = FilterQuality.Low) }
                     }
                 }
-                val b by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(null, p, vm.palette, vm.scale, vm.frame, vm.lcd) {
+                val b by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(null, p, vm.palette, vm.scale, vm.frame, vm.cartFrame, vm.cartFramesRom, vm.lcd) {
                     value = withContext(kotlinx.coroutines.Dispatchers.Default) { vm.exportBitmap(p) }
                 }
                 Text((if (list.size > 1) "${pager.currentPage + 1} / ${list.size} · " else "") +
@@ -1480,7 +1482,7 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
         if (r?.media != null) vm.sfx(Sfx.DETECTED)
         r?.media?.let { m -> vm.printers.firstOrNull { it.id == p.id }?.takeIf { it.mediaId != m.id }?.let { vm.savePrinter(it.copy(mediaId = m.id)) } }
     }
-    val preview by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, first, printer?.media, vm.printScaleTick, vm.printDarkness, vm.printGrid, vm.printFill, vm.printSmooth, vm.lcd, vm.frame, vm.frameSpec, vm.customFrame) {
+    val preview by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, first, printer?.media, vm.printScaleTick, vm.printDarkness, vm.printGrid, vm.printFill, vm.printSmooth, vm.lcd, vm.frame, vm.cartFrame, vm.cartFramesRom, vm.frameSpec, vm.customFrame) {
         value = if (first == null || printer == null) null else withContext(Dispatchers.Default) { dotsBitmap(vm.printPreview(first, printer.media, vm.printScale(printer)), ThermalProfile.of(printer.model)) }
     }
     AlertDialog(
