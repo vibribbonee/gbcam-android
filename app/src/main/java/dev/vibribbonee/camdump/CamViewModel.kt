@@ -586,6 +586,27 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
 
+    /**
+     * Photo!'s extra rolls (see [CameraCart.readRolls]) into the library: every photo in them that isn't there
+     * already, named after its roll. Nothing on the cart changes.
+     */
+    fun readRolls() = runOp("Reading Photo! rolls…") { cam ->
+        cam.checkCamera()
+        val rolls = cam.readRolls(onProgress(quiet = true))
+        var added = 0
+        val have = Library.load(ctx)
+        for ((n, data) in rolls) for (p in CameraSave(data).photos.filter { !it.deleted && !it.empty }) {
+            if (have.any { it.samePicture(p) }) continue
+            Library.add(ctx, CameraSave.Photo(p.index, -1, p.width, p.height, p.pixels, deleted = false, empty = false, label = "Roll $n"), System.currentTimeMillis() + added++)
+        }
+        val lib = Library.load(ctx)
+        withContext(Dispatchers.Main) {
+            library = lib
+            if (rolls.isEmpty()) { sfx(Sfx.WARNING); message = "No Photo! rolls on this cart." }
+            else { sfx(Sfx.SAVED); message = "${rolls.size} roll${if (rolls.size == 1) "" else "s"}, $added new photo${if (added == 1) "" else "s"} in the library." }
+        }
+    }
+
     /** The library entry behind a library photo. */
     fun libraryItem(p: CameraSave.Photo) = library.getOrNull(p.index - CameraSave.LIBRARY_BASE)
 

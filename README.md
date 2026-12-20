@@ -60,6 +60,10 @@ GBCam Manager is a free fan-made tool. It isn't affiliated with, endorsed by or 
 
 Turn on **Stream** on the Camera page and open the address it shows on a computer on the same Wi-Fi. In OBS, add it as a media or browser source and start the virtual camera to use it in Discord, Zoom and the like.
 
+## Photo! rolls
+
+If your camera runs **Photo!** on a flash cart, its extra rolls (up to 7 × 30 photos) can be copied to the Library: Settings → Camera cartridge → **Photo! rolls to the library**. Nothing on the cart changes.
+
 ## Tracker
 
 Make little chiptune loops with GBCam's own sound chip: two pulse channels and noise, 16 steps. Tap squares to place notes, set the tempo, play it as a loop and share it as a WAV.

@@ -172,6 +172,10 @@ class CameraSave(val data: ByteArray) {
             return order + "Magic".toByteArray(Charsets.US_ASCII) + byteArrayOf(sum.toByte(), xor.toByte())
         }
 
+        /** Whether [block] (37 bytes from [at]) is a real album state block: "Magic" and a checksum that adds up. */
+        fun validAlbumBlock(block: ByteArray, at: Int = 0): Boolean =
+            block.size >= at + 37 && albumBlock(block.copyOfRange(at, at + 30)).contentEquals(block.copyOfRange(at, at + 37))
+
         /** 30 × 0xFF (every slot free) + "Magic" + checksum. */
         val ALBUM_EMPTY_BLOCK: ByteArray = albumBlock(ByteArray(30) { 0xFF.toByte() })
     }

@@ -162,7 +162,44 @@ class CameraCart(private val cart: GbxCart) {
         }
     }
 
+    /**
+     * Photo! (a replacement camera ROM on flash carts) keeps up to 7 more "rolls" of 30 photos in the cart's ROM:
+     * roll n is a byte-for-byte copy of the 128 KB save at ROM 0x20000 × (n + 1), two 8 KB RAM banks per 16 KB ROM
+     * bank (gb-photo's slot_to_sector). A roll counts only if its album block is valid. Read-only. Returns
+     * (roll number from 1, save) for each roll in use.
+     */
+    fun readRolls(progress: Progress? = null): List<Pair<Int, ByteArray>> {
+        cart.setModeDmg()
+        try {
+            val used = (0 until ROLLS).filter { n ->
+                selectRom(rollBank(n, 0))
+                CameraSave.validAlbumBlock(cart.readRom(ROM_WINDOW + CameraSave.ALBUM_START, 37))
+            }
+            val total = used.size * ROLL_BANKS
+            var done = 0
+            return used.map { n ->
+                val data = ByteArray(CameraSave.SAVE_SIZE)
+                for (k in 0 until ROLL_BANKS) {
+                    selectRom(rollBank(n, k))
+                    cart.readRom(ROM_WINDOW, ROM_BANK_SIZE).copyInto(data, k * ROM_BANK_SIZE)
+                    progress?.update(++done, total)
+                }
+                n + 1 to data
+            }
+        } finally { selectRom(1) }
+    }
+
+    /** The camera's ROM bank register (MAC-GBD, like MBC5's low byte). */
+    private fun selectRom(bank: Int) = cart.cartWrite(0x2100, bank)
+
     companion object {
+        const val ROLLS = 7
+        const val ROLL_BANKS = 8
+        const val ROM_BANK_SIZE = 0x4000
+        const val ROM_WINDOW = 0x4000
+        /** The 16 KB ROM bank holding part [k] (0..7) of Photo! roll [n] (0..6). */
+        fun rollBank(n: Int, k: Int) = 8 * (n + 1) + k
+
         /** The RAM bank holding a photo slot (two slots per 8 KiB bank, from bank 1). */
         fun bankOf(slot: Int) = CameraSave.slotOffset(slot) / BANK_SIZE
 

@@ -457,7 +457,7 @@ private fun ReaderCard(vm: CamViewModel) {
                 Text(
                     when {
                         vm.readerPresent -> vm.readerLabel ?: "GBxCart RW connected"
-                        else -> "Plug in your GBxCart RW (USB OTG)"
+                        else -> "Plug in your cart reader"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                 )
@@ -770,7 +770,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 TextButton(shape = btnShape(), onClick = { vm.saveOriginal(p) }, contentPadding = PaddingValues(horizontal = 4.dp)) {
                     Text("Save original (${p.width} × ${p.height})", style = MaterialTheme.typography.bodySmall)
                 }
-                Text("Saves ${fw * sc} × ${fh * sc} px to Pictures/${Storage.FOLDER}. ${if (noFrame) "No frame" else vm.frame.label}${if (l.enabled) ", Game Boy screen" else ""}.",
+                Text("${fw * sc} × ${fh * sc} px · ${if (noFrame) "no frame" else vm.frame.label}${if (l.enabled) " · Game Boy screen" else ""}",
                     style = MaterialTheme.typography.bodySmall)
                 }
             }

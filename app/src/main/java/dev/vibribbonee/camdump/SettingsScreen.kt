@@ -161,7 +161,7 @@ internal fun SettingsScreen(
                         if (vm.gbMode) SettingRow("Sounds", icon = Icons.Default.MusicNote, subtitle = "Chiptune blips") { PxSwitch(vm.gbSounds, { vm.toggleGbSounds() }) }
                         // One Intro setting in both modes: plain mode has its one sleek splash (Off / On), GB mode the styles.
                         val introOn = if (vm.gbMode) vm.introStyle != IntroStyle.OFF else vm.plainIntro
-                        SettingRow("Intro", icon = Icons.Default.Movie, subtitle = if (vm.gbMode) "Plays when GBCam opens. Tap it to skip." else "Tap to skip") {
+                        SettingRow("Intro", icon = Icons.Default.Movie, subtitle = "Tap to skip") {
                             if (introOn) TextButton(shape = btnShape(), onClick = { vm.playIntro() }) { Text("Play") }
                         }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -175,7 +175,7 @@ internal fun SettingsScreen(
                         }
                         if (vm.gbMode && vm.introStyle != IntroStyle.OFF) androidx.compose.material3.OutlinedTextField(
                             value = vm.introText, onValueChange = { vm.updateIntroText(it) }, singleLine = true,
-                            label = { Text("Name in the intro") }, supportingText = { Text("Up to 16 letters. Tap the intro to skip it.") },
+                            label = { Text("Name in the intro") }, supportingText = { Text("Up to 16 letters") },
                             modifier = Modifier.fillMaxWidth(),
                         )
                         if (vm.gbMode && vm.introStyle != IntroStyle.OFF) androidx.compose.material3.OutlinedTextField(
@@ -225,6 +225,9 @@ internal fun SettingsScreen(
                         }
                         SettingRow("Fast reading", icon = Icons.Default.Speed, subtitle = "Turn off if reads act up") {
                             PxSwitch(vm.fastReads, { vm.toggleFastReads() })
+                        }
+                        OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.readerPresent && vm.busy == null, onClick = { vm.readRolls() }) {
+                            GbIcon(Icons.Default.PhotoLibrary); Text("Photo! rolls to the library")
                         }
                         // Kept apart from the switches above, in a box marked as risky, so nobody taps one by accident.
                         val err = MaterialTheme.colorScheme.error
