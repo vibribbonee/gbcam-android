@@ -39,11 +39,11 @@ fun sharePhotos(context: Context, scope: CoroutineScope, vm: CamViewModel, photo
 }
 
 /** The one place GBCam opens the share sheet: PNGs already prepared through the FileProvider. */
-fun shareUris(context: Context, uris: ArrayList<android.net.Uri>) {
+fun shareUris(context: Context, uris: ArrayList<android.net.Uri>, type: String = "image/png") {
     if (uris.isEmpty()) return
     val send = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
     else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-    context.startActivity(Intent.createChooser(send.setType("image/png").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+    context.startActivity(Intent.createChooser(send.setType(type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
 }
 
 /** Adds [k] to the set or takes it out. */

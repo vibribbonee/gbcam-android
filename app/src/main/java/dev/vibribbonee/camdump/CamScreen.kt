@@ -189,6 +189,10 @@ fun CamScreen(vm: CamViewModel) {
         BackHandler { vm.sfx(Sfx.CLOSE); go(Page.ALBUM) }
         CameraScreen(vm, onMenu = { navOpen = true })
     }
+    Page.TRACKER -> {
+        BackHandler { vm.sfx(Sfx.CLOSE); go(Page.ALBUM) }
+        TrackerScreen(vm, onMenu = { navOpen = true })
+    }
     Page.ALBUM -> Scaffold(
         topBar = {
             TopAppBar(

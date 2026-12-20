@@ -334,6 +334,26 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var liveColor by mutableStateOf<ColorCombine.Layers?>(null); private set
     /** The cart's filter shots so far (red, green, blue). */
     var rgbShots by mutableStateOf<List<ByteArray>>(emptyList()); private set
+    // ----- the tracker: a little chiptune pattern, played with the same sound engine (whether or not app sounds are on) -----
+    var song by mutableStateOf(Song.decode(prefs.getString("song", null)) ?: Song.blank()); private set
+    var songPlaying by mutableStateOf(false); private set
+    var songSamples = 1; private set
+    private fun keepSong(s: Song) { song = s; prefs.edit().putString("song", s.encode()).apply(); if (songPlaying) playSong() }
+    fun placeNote(ch: Int, step: Int, n: Int) { keepSong(song.with(ch, step, n)); if (n >= 0 && !songPlaying) fx.note(ch, n) }
+    fun setTempo(bpm: Int) { if (bpm != song.bpm) keepSong(song.withBpm(bpm)) }
+    fun clearSong() { stopSong(); keepSong(Song.blank(song.bpm)); sfx(Sfx.DELETED) }
+    fun playSong() { songSamples = fx.playLoop(fx.song(song)); songPlaying = true }
+    fun stopSong() { fx.stopLoop(); songPlaying = false }
+    fun songPosition() = fx.loopPosition()
+    /** The pattern, played four times, as a WAV to share. */
+    suspend fun songUri(): Uri? = try {
+        withContext(Dispatchers.Default) {
+            val once = fx.song(song); val pcm = ShortArray(once.size * 4) { once[it % once.size] }
+            val f = Storage.shareWav(ctx, "GBCam-tracker", pcm, fx.sampleRate)
+            androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+        }
+    } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; null }
+
     /** The viewfinder streamed to the local network (see [StreamServer]); off by default, off when GBCam closes. */
     var streamUrl by mutableStateOf<String?>(null); private set
     private val stream = StreamServer(

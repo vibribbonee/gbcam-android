@@ -60,6 +60,10 @@ GBCam Manager is a free fan-made tool. It isn't affiliated with, endorsed by or 
 
 Turn on **Stream** on the Camera page and open the address it shows on a computer on the same Wi-Fi. In OBS, add it as a media or browser source and start the virtual camera to use it in Discord, Zoom and the like.
 
+## Tracker
+
+Make little chiptune loops with GBCam's own sound chip: two pulse channels and noise, 16 steps. Tap squares to place notes, set the tempo, play it as a loop and share it as a WAV.
+
 ## From a printer emulator
 
 If you have a Game Boy Printer emulator (a microcontroller the Game Boy prints to over the link cable, like the Arduino Game Boy Printer Emulator), plug it into the phone and tap **Library → From printer… → Listen**, then print from the Game Boy. Logs saved from one open there too.

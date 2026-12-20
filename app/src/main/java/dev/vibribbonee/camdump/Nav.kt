@@ -26,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.Settings
@@ -57,6 +58,7 @@ enum class Page(val label: String, val icon: ImageVector, val hint: String) {
     ALBUM("Album", Icons.Default.Collections, "The photos on the camera"),
     LIBRARY("Library", Icons.Default.Bookmarks, "Photos kept on this phone"),
     CAMERA("Camera", Icons.Default.PhotoCamera, "See what the camera sees"),
+    TRACKER("Tracker", Icons.Default.MusicNote, "Make chiptune loops"),
     SETTINGS("Settings", Icons.Default.Settings, "Pictures, printing, app, cartridge"),
 }
 
