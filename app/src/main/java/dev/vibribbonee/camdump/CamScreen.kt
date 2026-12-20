@@ -87,7 +87,7 @@ fun CamScreen(vm: CamViewModel) {
     var editBorder by remember { mutableStateOf(false) }
     var printing by remember { mutableStateOf<List<CameraSave.Photo>?>(null) }
     // Photos being combined into one colour picture.
-    var combining by remember { mutableStateOf<List<CameraSave.Photo>?>(null) }
+    var combining by remember { mutableStateOf<Combine?>(null) }
     var managePrinters by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf(Page.ALBUM) }
     var navOpen by remember { mutableStateOf(false) }
@@ -182,7 +182,7 @@ fun CamScreen(vm: CamViewModel) {
     }
     Page.LIBRARY -> {
         BackHandler { vm.sfx(Sfx.CLOSE); go(Page.ALBUM) }
-        LibraryScreen(vm, onMenu = { navOpen = true }, onPrint = { printing = it }, onCombine = { combining = it }, onRemove = { unkeep = it },
+        LibraryScreen(vm, onMenu = { navOpen = true }, onPrint = { printing = it }, onCombine = { combining = Combine(it) }, onRemove = { unkeep = it },
             onPut = { confirm = ConfirmAction.PutOnCamera(it, vm.putOverwrites(it.size)) }) { viewing = it }
     }
     Page.CAMERA -> {
@@ -241,7 +241,7 @@ fun CamScreen(vm: CamViewModel) {
                             // Selecting: the shared bar, plus the camera's own Recover / Delete.
                             SelectionBar(vm, pickedPhotos, onAll = { picked = shown.filter { it.slot >= 0 && !it.empty }.map { it.index }.toSet() },
                                 onCancel = { picked = emptySet() }, onShare = { sharePhotos(context, scope, vm, pickedPhotos) },
-                                onPrint = { printing = pickedPhotos }, onCombine = { combining = pickedPhotos }) {
+                                onPrint = { printing = pickedPhotos }, onCombine = { combining = Combine(pickedPhotos) }) {
                                 val toRecover = pickedPhotos.filter { it.deleted }
                                 val toDelete = pickedPhotos.filter { !it.deleted }
                                 if (toRecover.isNotEmpty()) FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.readerPresent && vm.busy == null,
@@ -266,7 +266,6 @@ fun CamScreen(vm: CamViewModel) {
                             PhotosHeader("Album", if (vm.partial) "${save.activeCount} of 30 photos · reading the rest…" else "${save.activeCount} of 30 photos · ${vm.saveSource}",
                                 onSaveAll = if (ready) ({ vm.saveAll(); Unit }) else null,
                                 onShareAll = if (ready) ({ sharePhotos(context, scope, vm, vm.bulkPhotos()); Unit }) else null,
-                                hint = if (vm.showDeleted) "Hold a photo to select." else "Hold a photo to select several.",
                                 showDeleted = vm.showDeleted, onShowDeleted = if (vm.partial) null else ({ vm.toggleShowDeleted() }))
                         }
                     }
@@ -341,7 +340,8 @@ fun CamScreen(vm: CamViewModel) {
             onRecover = { viewing = null; open?.let { vm.recoverPhoto(it) } },
             onForget = { open?.let { confirm = ConfirmAction.Forget(listOf(it)) }; viewing = null },
             onUnkeep = { open?.let { unkeep = listOf(it) } },
-            onPut = { open?.let { confirm = ConfirmAction.PutOnCamera(listOf(it), vm.putOverwrites(1)) } }) { vm.sfx(Sfx.CLOSE); viewing = null; waiting = null; entering = false }
+            onPut = { open?.let { confirm = ConfirmAction.PutOnCamera(listOf(it), vm.putOverwrites(1)) } },
+            onColors = { open?.let { p -> vm.libraryItem(p)?.let { item -> item.color?.let { c -> combining = Combine.edit(item.id, c) } } } }) { vm.sfx(Sfx.CLOSE); viewing = null; waiting = null; entering = false }
     }
     unkeep?.let { list ->
         AlertDialog(
@@ -364,9 +364,11 @@ fun CamScreen(vm: CamViewModel) {
     // From the viewer it shows the photo being viewed; from Settings, the first photo.
     if (editBorder) BorderEditor(vm, viewing?.takeIf { it.index != CameraSave.LAST_SEEN }) { editBorder = false }
     vm.converting?.let { src -> ConvertDialog(vm, src) }
-    combining?.let { list -> CombineDialog(vm, list) { combining = null } }
+    combining?.let { job -> CombineDialog(vm, job) { combining = null } }
     // The Camera page's three filter shots open the same dialog.
-    LaunchedEffect(vm.combineRequest) { vm.combineRequest?.let { combining = it; vm.combineRequest = null } }
+    // A library photo open in the viewer follows its entry: new colours after an edit, closed once it's gone.
+    LaunchedEffect(vm.library) { viewing?.let { v -> if (v.inLibrary) viewing = vm.libraryPhotos.firstOrNull { it.stem == v.stem } } }
+    LaunchedEffect(vm.combineRequest) { vm.combineRequest?.let { combining = Combine(it); vm.combineRequest = null } }
     editColor?.let { slot -> ColorDialog(vm.palette.colors[slot], onDismiss = { editColor = null }) { vm.setCustomColor(slot, it); editColor = null } }
     var eraseBackup by remember { mutableStateOf(false) }
     confirm?.let { action ->
@@ -608,7 +610,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List<CameraSave.Photo>, waitingTitle: String = "", entrance: Boolean = false, onGo: (CameraSave.Photo) -> Unit, onPrint: () -> Unit, onEditBorder: () -> Unit, onRecover: () -> Unit, onForget: () -> Unit, onUnkeep: () -> Unit = {}, onPut: () -> Unit = {}, onDismiss: () -> Unit) {
+private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List<CameraSave.Photo>, waitingTitle: String = "", entrance: Boolean = false, onGo: (CameraSave.Photo) -> Unit, onPrint: () -> Unit, onEditBorder: () -> Unit, onRecover: () -> Unit, onForget: () -> Unit, onUnkeep: () -> Unit = {}, onPut: () -> Unit = {}, onColors: () -> Unit = {}, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
@@ -737,6 +739,9 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onPrint) { GbIcon(Icons.Default.Print); Text("Print") }
                     // The library keeps a copy on the phone, safe from erasing the camera.
                     if (p.inLibrary) {
+                        if (p.color != null) OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onColors) {
+                            GbIcon(Icons.Default.Palette); Text("Colors")
+                        }
                         OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.readerPresent && vm.save != null && vm.busy == null && p.width == GbPicture.W && p.height == GbPicture.H,
                             onClick = onPut) { GbIcon(Icons.Default.VideogameAsset); Text("Put on camera") }
                         OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onUnkeep,
@@ -827,7 +832,7 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                 else {
                     val ready = vm.busy == null && photos.isNotEmpty()
                     PhotosHeader(null,
-                        (if (photos.size == 1) "1 photo on this phone" else "${photos.size} photos on this phone") + ". Kept even after the camera is erased.",
+                        if (photos.size == 1) "1 photo on this phone" else "${photos.size} photos on this phone",
                         onSaveAll = if (ready) ({ vm.saveAll(photos); Unit }) else null,
                         onShareAll = if (ready) ({ sharePhotos(context, scope, vm, photos); Unit }) else null,
                         hint = if (photos.isEmpty()) "Nothing here yet." else null,
@@ -1693,28 +1698,43 @@ private fun ConvertDialog(vm: CamViewModel, src: android.graphics.Bitmap) {
     )
 }
 
+/** What the Combine colors dialog opens with: source photos, or a library colour picture to tweak ([editing]). */
+private class Combine(val photos: List<CameraSave.Photo>, val picks: List<ColorCombine.Channel>? = null,
+                      val gains: FloatArray? = null, val editing: Long? = null) {
+    companion object {
+        /** A library colour picture opened again: its layers as photos, in channel order. */
+        fun edit(id: Long, c: ColorCombine.Layers): Combine {
+            val used = c.layers.withIndex().filter { it.value != null }
+            return Combine(used.map { (ch, px) -> CameraSave.Photo(90 + ch, -1, c.width, c.height, px!!, deleted = false, empty = false,
+                label = ColorCombine.Channel.entries[ch].label) }, used.map { ColorCombine.Channel.entries[it.index] }, c.gains.copyOf(), id)
+        }
+    }
+}
+
 /**
  * Three photos taken through red, green and blue filters (and maybe a fourth without one, for the brightness) made
- * into one colour picture. Each photo gets a channel; the preview updates as you change them.
+ * into one colour picture, kept in the library with what it's made of: each photo gets a channel and a strength,
+ * and it can be opened again to change them or split back into photos.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CombineDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onDismiss: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    val context = LocalContext.current
+private fun CombineDialog(vm: CamViewModel, job: Combine, onDismiss: () -> Unit) {
+    val photos = job.photos
     val order = ColorCombine.Channel.entries
-    var picks by remember(photos) { mutableStateOf(photos.indices.map { order[it] }) }
-    fun pick(ch: ColorCombine.Channel) = photos.getOrNull(picks.indexOf(ch))?.pixels
-    val r = pick(ColorCombine.Channel.RED); val g = pick(ColorCombine.Channel.GREEN); val b = pick(ColorCombine.Channel.BLUE)
+    var picks by remember(job) { mutableStateOf(job.picks ?: photos.indices.map { order[it] }) }
+    // Strength per channel as 1..16 blocks, 8 = as taken.
+    var levels by remember(job) { mutableStateOf(List(4) { ch -> ((job.gains?.get(ch) ?: 1f) * 8).roundToInt().coerceIn(1, 16) }) }
     val w = photos[0].width; val h = photos[0].height
-    val color = remember(picks) {
-        if (r == null || g == null || b == null) null
-        else android.graphics.Bitmap.createBitmap(ColorCombine.combine(r, g, b, pick(ColorCombine.Channel.LIGHT)), w, h, android.graphics.Bitmap.Config.ARGB_8888)
+    val layers = remember(picks, levels) {
+        ColorCombine.Layers(w, h, order.map { ch -> photos.getOrNull(picks.indexOf(ch))?.pixels }, FloatArray(4) { levels[it] / 8f })
+    }
+    val color = remember(layers) {
+        if (!layers.complete) null else android.graphics.Bitmap.createBitmap(layers.argb(), w, h, android.graphics.Bitmap.Config.ARGB_8888)
     }
     AlertDialog(
         modifier = Modifier.screenGrid(),
         onDismissRequest = onDismiss,
-        title = { Text("Combine colors") },
+        title = { Text(if (job.editing != null) "Colors" else "Combine colors") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.fillMaxWidth().aspectRatio(w.toFloat() / h).noGrid().background(Color.Black), contentAlignment = Alignment.Center) {
@@ -1726,28 +1746,30 @@ private fun CombineDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onDi
                         Box(Modifier.width(56.dp).aspectRatio(p.width.toFloat() / p.height).noGrid()) {
                             Image(evenPixels(PhotoRenderer.render(p, vm.palette)).asImageBitmap(), p.title, Modifier.fillMaxSize(), filterQuality = FilterQuality.Low)
                         }
-                        FlowRow(Modifier.padding(start = 8.dp).weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            order.filter { it != ColorCombine.Channel.LIGHT || photos.size > 3 }.forEach { ch ->
-                                // Picking a channel that another photo has swaps the two.
-                                PxChip(picks[i] == ch, {
-                                    vm.sfx(Sfx.CLICK)
-                                    val j = picks.indexOf(ch)
-                                    picks = picks.toMutableList().also { l -> if (j >= 0) l[j] = l[i]; l[i] = ch }
-                                }, { Text(ch.label) })
+                        Column(Modifier.padding(start = 8.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                order.filter { it != ColorCombine.Channel.LIGHT || photos.size > 3 }.forEach { ch ->
+                                    // Picking a channel that another photo has swaps the two.
+                                    PxChip(picks[i] == ch, {
+                                        vm.sfx(Sfx.CLICK)
+                                        val j = picks.indexOf(ch)
+                                        picks = picks.toMutableList().also { l -> if (j >= 0) l[j] = l[i]; l[i] = ch }
+                                    }, { Text(ch.label) })
+                                }
                             }
+                            val ch = picks[i].ordinal
+                            Level(levels[ch]) { v -> levels = levels.toMutableList().also { it[ch] = v } }
                         }
                     }
                 }
-                Text(if (photos.size > 3) "Brightness: a shot without a filter."
-                    else "Same view through red, green and blue filters.",
-                    style = MaterialTheme.typography.bodySmall)
+                if (job.editing != null) TextButton(shape = btnShape(), onClick = { vm.splitColor(job.editing); onDismiss() }) {
+                    GbIcon(Icons.Default.Layers); Text("Split into photos")
+                }
             }
         },
         confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = color != null,
-                    onClick = { color?.let { c -> scope.launch { vm.colorUris(c)?.let { shareUris(context, it) } } } }) { GbIcon(Icons.Default.Share); Text("Share") }
-                Button(shape = btnShape(), enabled = color != null, onClick = { color?.let { vm.saveColor(it) }; onDismiss() }) { GbIcon(Icons.Default.Download); Text("Save") }
+            Button(shape = btnShape(), enabled = color != null, onClick = { vm.keepColor(layers, job.editing); onDismiss() }) {
+                GbIcon(Icons.Default.LibraryAdd); Text(if (job.editing != null) "Done" else "Keep in library")
             }
         },
         dismissButton = { TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") } },

@@ -56,7 +56,7 @@ fun <K> Set<K>.toggled(k: K): Set<K> = if (k in this) this - k else this + k
  */
 @Composable
 fun PhotosHeader(
-    title: String?, line: String, onSaveAll: (() -> Unit)?, onShareAll: (() -> Unit)?, hint: String?,
+    title: String?, line: String, onSaveAll: (() -> Unit)?, onShareAll: (() -> Unit)?, hint: String? = null,
     showDeleted: Boolean? = null, onShowDeleted: (() -> Unit)? = null, more: (@Composable () -> Unit)? = null,
 ) {
     Column {
@@ -78,7 +78,7 @@ fun PhotosHeader(
             }
         }
         more?.invoke()
-        Text(hint ?: "Hold a photo to select several.", style = MaterialTheme.typography.bodySmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(hint ?: "Hold a photo to select.", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -99,7 +99,7 @@ fun SelectionBar(
             TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); onAll() }) { Text("All") }
             TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); onCancel() }) { Text("Cancel") }
         }
-        Text("Tap photos to add or remove them.", style = MaterialTheme.typography.bodySmall)
+        Text("Tap to add or remove.", style = MaterialTheme.typography.bodySmall)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             val ready = vm.busy == null
             FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready,

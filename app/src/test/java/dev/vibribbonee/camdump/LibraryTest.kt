@@ -37,4 +37,18 @@ class LibraryTest {
         assertEquals("GBCam-library-42", p.fileStem)
         assertEquals(true, p.title.startsWith("Photo 05 · "))
     }
+
+    @Test fun colourPicturesKeepTheirLayersAndStrengths() {
+        val r = ByteArray(128 * 112) { 0 }; val g = ByteArray(128 * 112) { 3 }; val b = ByteArray(128 * 112) { 2 }
+        val layers = ColorCombine.Layers(128, 112, listOf(r, g, b, null), floatArrayOf(1f, 1f, 0.5f, 1f))
+        val back = Library.decode(Library.encode(Library.Item(5L, 6L, "Color", 128, 112, layers.grey(), layers)))!!
+        val c = back.color!!
+        assertArrayEquals(r, c.layers[0]); assertArrayEquals(g, c.layers[1]); assertArrayEquals(b, c.layers[2])
+        assertNull(c.layers[3])
+        assertEquals(0.5f, c.gains[2], 0f)
+    }
+
+    @Test fun greyPhotosHaveNoColour() {
+        assertNull(Library.decode(Library.encode(Library.Item(1L, 2L, "x", 128, 112, pixels)))!!.color)
+    }
 }

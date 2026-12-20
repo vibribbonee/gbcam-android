@@ -58,7 +58,7 @@ GBCam Manager is a free fan-made tool. It isn't affiliated with, endorsed by or 
 
 ## Colour
 
-Take the same view three times through **red, green and blue** filters (gels or sheets in front of the lens), select the three photos and tap **Combine colors** for one colour picture with up to 64 colours. A fourth photo without a filter can give the brightness. On the Camera page, **Color** does this for you: with the phone camera in one shot, with the camera cart as three guided shots.
+Take the same view three times through **red, green and blue** filters (gels or sheets in front of the lens), select the three photos and tap **Combine colors** for one colour picture with up to 64 colours. It goes into the Library with what it's made of: open it and tap **Colors** to change which photo is which colour, how strong each is, or split it back into photos. A fourth photo without a filter can give the brightness. On the Camera page, **Color** does this for you: with the phone camera in one shot, with the camera cart as three guided shots.
 
 ## Camera page
 

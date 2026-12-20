@@ -178,7 +178,7 @@ private fun Viewfinder(vm: CamViewModel) {
         val color = vm.liveColor?.takeIf { vm.liveColorMode && vm.phoneSource }
         if (frame != null) {
             val bmp = remember(frame, color, vm.palette) {
-                if (color != null) evenPixels(android.graphics.Bitmap.createBitmap(color, GbPicture.W, GbPicture.H, android.graphics.Bitmap.Config.ARGB_8888)).asImageBitmap()
+                if (color != null) evenPixels(android.graphics.Bitmap.createBitmap(color.argb(), GbPicture.W, GbPicture.H, android.graphics.Bitmap.Config.ARGB_8888)).asImageBitmap()
                 else evenPixels(PhotoRenderer.render(CameraSave.Photo(99, -1, GbPicture.W, GbPicture.H, frame, deleted = false, empty = false), vm.palette)).asImageBitmap()
             }
             Image(bmp, "What the camera sees", Modifier.fillMaxSize().graphicsLayer { alpha = if (vm.liveRunning) 1f else 0.5f },

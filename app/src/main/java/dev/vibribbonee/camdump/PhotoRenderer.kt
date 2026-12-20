@@ -87,7 +87,8 @@ object PhotoRenderer {
 
     /** Photo at 1×, in the palette's colors. */
     fun render(photo: CameraSave.Photo, palette: Palette): Bitmap {
-        val px = IntArray(photo.width * photo.height) { palette.argb(photo.pixels[it].toInt()) }
+        // A colour picture keeps its own colours; the palette still colours its frame.
+        val px = photo.color?.takeIf { it.complete }?.argb() ?: IntArray(photo.width * photo.height) { palette.argb(photo.pixels[it].toInt()) }
         return Bitmap.createBitmap(px, photo.width, photo.height, Bitmap.Config.ARGB_8888)
     }
 

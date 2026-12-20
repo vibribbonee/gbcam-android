@@ -329,8 +329,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      */
     var liveColorMode by mutableStateOf(prefs.getBoolean("liveColor", false)); private set
     fun toggleLiveColor() { liveColorMode = !liveColorMode; rgbShots = emptyList(); prefs.edit().putBoolean("liveColor", liveColorMode).apply(); sfx(Sfx.CLICK) }
-    /** The phone camera's colour picture (ARGB) while Color is on. */
-    var liveColor by mutableStateOf<IntArray?>(null); private set
+    /** The phone camera's colour picture while Color is on: each channel as its own camera photo. */
+    var liveColor by mutableStateOf<ColorCombine.Layers?>(null); private set
     /** The cart's filter shots so far (red, green, blue). */
     var rgbShots by mutableStateOf<List<ByteArray>>(emptyList()); private set
     /** Photos for the Combine colors dialog to open with (taken from the Camera page). */
@@ -340,17 +340,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun onPhoneFrame(f: PhoneFrames.Frame) {
         if (!phoneOn) return
         val color = liveColorMode
-        val px: ByteArray; var argb: IntArray? = null
-        if (color) {
-            val (r, g, b) = PhoneFrames.rgb(f).map { PhoneFrames.picture(it, liveBrightness, liveContrast, liveSharpen) }
-            argb = ColorCombine.combine(r, g, b)
-            px = PhoneFrames.picture(PhoneFrames.luma(f), liveBrightness, liveContrast, liveSharpen)
-        } else px = PhoneFrames.picture(PhoneFrames.luma(f), liveBrightness, liveContrast, liveSharpen)
-        showPhoneFrame(px, argb)
+        val px = PhoneFrames.picture(PhoneFrames.luma(f), liveBrightness, liveContrast, liveSharpen)
+        val layers = if (!color) null else PhoneFrames.rgb(f).map { PhoneFrames.picture(it, liveBrightness, liveContrast, liveSharpen) }
+            .let { (r, g, b) -> ColorCombine.Layers(GbPicture.W, GbPicture.H, listOf(r, g, b, null)) }
+        showPhoneFrame(px, layers)
     }
-    private fun showPhoneFrame(px: ByteArray, argb: IntArray?) = viewModelScope.launch(Dispatchers.Main) {
+    private fun showPhoneFrame(px: ByteArray, layers: ColorCombine.Layers?) = viewModelScope.launch(Dispatchers.Main) {
         if (!phoneOn) return@launch
-        liveColor = argb
+        liveColor = layers
         if (!liveRunning) sfx(Sfx.DETECTED)
         val t = System.nanoTime(); val fps = if (phoneLast == 0L) 0f else 1e9f / (t - phoneLast).coerceAtLeast(1); phoneLast = t
         liveFrame = px; liveRunning = true; liveStarting = false
@@ -366,8 +363,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun snapLive() = viewModelScope.launch {
         val px = liveFrame ?: return@launch
         sfx(Sfx.SHUTTER); liveShots++
-        val argb = liveColor
-        if (liveColorMode && phoneSource && argb != null) { saveColor(android.graphics.Bitmap.createBitmap(argb, GbPicture.W, GbPicture.H, Bitmap.Config.ARGB_8888)); return@launch }
+        val layers = liveColor
+        if (liveColorMode && phoneSource && layers != null) { keepColor(layers); return@launch }
         if (liveColorMode && !phoneSource) {
             // One of three filter shots; the third opens Combine colors with all of them (they're kept in the library too).
             val shots = rgbShots + px.copyOf()
@@ -489,18 +486,35 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Photos "Save all" / "Share all" act on. */
     fun bulkPhotos(): List<CameraSave.Photo> = save?.photos?.filter { !it.empty && (showDeleted || !it.deleted) } ?: emptyList()
 
-    /** A colour picture from [ColorCombine], at the save size, to Pictures/GBCam. */
-    fun saveColor(bmp: Bitmap) = viewModelScope.launch {
+    /** The library entry behind a library photo. */
+    fun libraryItem(p: CameraSave.Photo) = library.getOrNull(p.index - CameraSave.LIBRARY_BASE)
+
+    /** A colour picture into the library, kept as its layers; [editing] replaces that entry. */
+    fun keepColor(layers: ColorCombine.Layers, editing: Long? = null) = viewModelScope.launch {
         try {
-            withContext(Dispatchers.IO) { Storage.savePng(ctx, scaledColor(bmp), "GBCam-color-${Storage.stamp()}", "") }
-            sfx(Sfx.SAVED); message = "Saved to Pictures/${Storage.FOLDER}."
+            val at = library.firstOrNull { it.id == editing }?.savedAt ?: System.currentTimeMillis()
+            library = withContext(Dispatchers.IO) { Library.addColor(ctx, layers, editing, savedAt = at); Library.load(ctx) }
+            sfx(Sfx.SAVED); message = if (editing != null) "Updated." else "It's in the library."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
-    suspend fun colorUris(bmp: Bitmap): ArrayList<Uri>? = try {
-        val f = withContext(Dispatchers.IO) { Storage.shareFiles(ctx, listOf("GBCam-color" to scaledColor(bmp))) }
-        ArrayList(f.map { androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", it) })
-    } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; null }
-    private fun scaledColor(bmp: Bitmap) = Bitmap.createScaledBitmap(bmp, bmp.width * scale, bmp.height * scale, false)
+
+    /** A colour picture back into its photos (those not in the library already), and the colour entry removed. */
+    fun splitColor(id: Long) = viewModelScope.launch {
+        val item = library.firstOrNull { it.id == id } ?: return@launch
+        val c = item.color ?: return@launch
+        try {
+            library = withContext(Dispatchers.IO) {
+                var n = 0
+                c.layers.forEachIndexed { ch, px ->
+                    if (px == null || library.any { it.color == null && it.pixels.contentEquals(px) }) return@forEachIndexed
+                    Library.add(ctx, CameraSave.Photo(90 + ch, -1, c.width, c.height, px, deleted = false, empty = false,
+                        label = ColorCombine.Channel.entries[ch].label), System.currentTimeMillis() + n++)
+                }
+                Library.remove(ctx, id); Library.load(ctx)
+            }
+            sfx(Sfx.SAVED); message = "Split into photos."
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
+    }
 
     /** Renders every photo for the share sheet; returns content URIs, or null if there was nothing to share. */
     suspend fun shareAllUris(only: List<CameraSave.Photo>? = null): ArrayList<Uri>? {

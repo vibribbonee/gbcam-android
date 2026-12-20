@@ -9,6 +9,21 @@ package dev.vibribbonee.camdump
 object ColorCombine {
     enum class Channel(val label: String) { RED("Red"), GREEN("Green"), BLUE("Blue"), LIGHT("Brightness") }
 
+    /**
+     * A colour picture kept as what it's made of: the photo for each channel (red, green, blue, and optionally
+     * brightness; same size) and each channel's strength (1.0 = as taken). Can be re-tweaked or split again.
+     */
+    class Layers(val width: Int, val height: Int, val layers: List<ByteArray?>, val gains: FloatArray = FloatArray(4) { 1f }) {
+        init { require(layers.size == 4 && gains.size == 4) }
+        val complete get() = layers[0] != null && layers[1] != null && layers[2] != null
+        fun argb(): IntArray = combine(layers[0]!!, layers[1]!!, layers[2]!!, layers[3], gains)
+        /** The picture's brightness in the camera's four shades: for prints and for putting it on the camera. */
+        fun grey(): ByteArray = argb().let { px -> ByteArray(px.size) { i ->
+            val c = px[i]; val y = (299 * (c shr 16 and 255) + 587 * (c shr 8 and 255) + 114 * (c and 255)) / 1000
+            (3 - (y * 4 / 256).coerceIn(0, 3)).toByte()
+        } }
+    }
+
     /** A photo pixel (0 lightest .. 3 darkest) as light, 0..255. */
     private fun light(v: Byte) = (3 - (v.toInt() and 3)) * 85
 
@@ -16,13 +31,13 @@ object ColorCombine {
      * ARGB pixels from same-size photos: [r], [g], [b] give the channels; [l], if there, replaces the brightness
      * (BT.601 luma) while keeping each pixel's colour.
      */
-    fun combine(r: ByteArray, g: ByteArray, b: ByteArray, l: ByteArray? = null): IntArray {
+    fun combine(r: ByteArray, g: ByteArray, b: ByteArray, l: ByteArray? = null, gains: FloatArray = FloatArray(4) { 1f }): IntArray {
         require(r.size == g.size && g.size == b.size && (l == null || l.size == r.size)) { "The photos must be the same size." }
         return IntArray(r.size) { i ->
-            var rr = light(r[i]).toFloat(); var gg = light(g[i]).toFloat(); var bb = light(b[i]).toFloat()
+            var rr = light(r[i]) * gains[0]; var gg = light(g[i]) * gains[1]; var bb = light(b[i]) * gains[2]
             if (l != null) {
                 val y = 0.299f * rr + 0.587f * gg + 0.114f * bb
-                val target = light(l[i]).toFloat()
+                val target = light(l[i]) * gains[3]
                 // Shift every channel by the same amount: keeps the colour difference, takes the new brightness.
                 val d = target - y
                 rr += d; gg += d; bb += d
