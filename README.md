@@ -56,9 +56,13 @@ The APK is written to `app/build/outputs/apk/release/app-release.apk`.
 
 GBCam Manager is a free fan-made tool. It isn't affiliated with, endorsed by or sponsored by Nintendo. Game Boy and Game Boy Camera are trademarks of Nintendo, used here only to say what the app works with.
 
+## Colour
+
+Take the same view three times through **red, green and blue** filters (gels or sheets in front of the lens), select the three photos and tap **Combine colors** for one colour picture with up to 64 colours. A fourth photo without a filter can give the brightness. On the Camera page, **Color** does this for you: with the phone camera in one shot, with the camera cart as three guided shots.
+
 ## Camera page
 
-Live View through the cart reader, or the **phone camera** with the Game Boy Camera's limits (128 × 112, four shades, its dithering and edge boost). Same brightness, contrast and sharpen controls; pictures go to the Library.
+Live View through the cart reader, or the **phone camera** with the Game Boy Camera's limits (128 × 112, four shades, its dithering and edge boost). Same brightness, contrast and sharpen controls; pictures go to the Library. **Add a picture…** in the Library turns any picture into a camera photo: pinch and drag to pick the part, set brightness and contrast.
 
 ## Credits and license
 

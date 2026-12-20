@@ -130,10 +130,13 @@ val SquareShapes = Shapes(extraSmall = Sq, small = Sq, medium = Sq, large = Sq, 
     if (!LocalGbLook.current) { Checkbox(checked, onChange, enabled = enabled); return }
     val c = MaterialTheme.colorScheme
     val ink = if (enabled) c.primary else c.primary.copy(alpha = 0.38f)
+    // On the screen grid: an 11-cell box with a one-cell line and the pixel tick in the middle.
+    val spec = LocalScreenGrid.current
+    val cell = with(androidx.compose.ui.platform.LocalDensity.current) { (spec?.cellPx ?: 4).toDp() }
     Box(
-        Modifier.padding(12.dp).size(24.dp).border(2.dp, ink).clickable(enabled = enabled) { onChange(!checked) },
+        Modifier.padding(12.dp).size(cell * 11).border(cell, ink).clickable(enabled = enabled) { onChange(!checked) },
         contentAlignment = Alignment.Center,
-    ) { if (checked) Text("×", color = ink) }
+    ) { if (checked) CheckMark(ink) }
 }
 
 /** A 1..[max] picker; in the Game Boy look a row of numbered squares instead of a smooth slider. */

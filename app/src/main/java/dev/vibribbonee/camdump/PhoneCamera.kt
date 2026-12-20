@@ -24,33 +24,58 @@ object PhoneFrames {
      * degrees (clockwise, as CameraX reports it), mirrored for the front camera, cropped from the middle to the
      * camera's shape and shrunk to 128 × 112 by averaging. Returns brightness per pixel, 0..255.
      */
-    fun luma(y: ByteArray, w: Int, h: Int, rowStride: Int, rotation: Int, mirror: Boolean): IntArray {
+    fun luma(y: ByteArray, w: Int, h: Int, rowStride: Int, rotation: Int, mirror: Boolean): IntArray =
+        sample(w, h, rotation, mirror) { px, py -> y[py * rowStride + px].toInt() and 0xFF }
+
+    /** One camera frame: the brightness plane and the two half-size colour planes, as CameraX hands them over. */
+    class Frame(
+        val y: ByteArray, val u: ByteArray, val v: ByteArray, val w: Int, val h: Int,
+        val yStride: Int, val uvStride: Int, val uvPixel: Int, val rotation: Int, val mirror: Boolean,
+    )
+
+    fun luma(f: Frame) = luma(f.y, f.w, f.h, f.yStride, f.rotation, f.mirror)
+
+    /** The frame's red, green and blue light (0..255 each), cropped and shrunk like [luma]. */
+    fun rgb(f: Frame): Array<IntArray> {
+        fun chan(k: Int) = sample(f.w, f.h, f.rotation, f.mirror) { px, py ->
+            val y = f.y[py * f.yStride + px].toInt() and 0xFF
+            val c = (py / 2) * f.uvStride + (px / 2) * f.uvPixel
+            val u = (f.u.getOrElse(c) { 128.toByte() }.toInt() and 0xFF) - 128
+            val v = (f.v.getOrElse(c) { 128.toByte() }.toInt() and 0xFF) - 128
+            when (k) { 0 -> y + 1.402f * v; 1 -> y - 0.344f * u - 0.714f * v; else -> y + 1.772f * u }.toInt().coerceIn(0, 255)
+        }
+        return arrayOf(chan(0), chan(1), chan(2))
+    }
+
+    /**
+     * Shared by [luma] and [rgb]: the frame turned upright by [rotation] degrees (clockwise, as CameraX reports it),
+     * mirrored for the front camera, cropped from the middle to the camera's shape and shrunk to 128 × 112 by
+     * averaging four samples per pixel of [at] (frame x, y → value).
+     */
+    private inline fun sample(w: Int, h: Int, rotation: Int, mirror: Boolean, at: (Int, Int) -> Int): IntArray {
         val sideways = rotation == 90 || rotation == 270
         val rw = if (sideways) h else w; val rh = if (sideways) w else h
         val ow = GbPicture.W; val oh = GbPicture.H
-        // The largest 128:112 window in the upright picture, centred.
         val cw: Float; val ch: Float
         if (rw * oh > rh * ow) { ch = rh.toFloat(); cw = ch * ow / oh } else { cw = rw.toFloat(); ch = cw * oh / ow }
         val x0 = (rw - cw) / 2f; val y0 = (rh - ch) / 2f
         val sx = cw / ow; val sy = ch / oh
-        fun at(u: Int, v: Int): Int {
-            val uu = if (mirror) rw - 1 - u else u
-            val (px, py) = when (rotation) {
-                90 -> v to (h - 1 - uu)
-                180 -> (w - 1 - uu) to (h - 1 - v)
-                270 -> (w - 1 - v) to uu
-                else -> uu to v
-            }
-            return y[py.coerceIn(0, h - 1) * rowStride + px.coerceIn(0, w - 1)].toInt() and 0xFF
-        }
         return IntArray(ow * oh) { i ->
             val ox = i % ow; val oy = i / ow
             // Four samples per output pixel: enough to keep fine detail from shimmering, cheap enough for every frame.
             var sum = 0
             for (k in 0 until 4) {
-                val u = (x0 + (ox + 0.25f + 0.5f * (k and 1)) * sx).toInt().coerceIn(0, rw - 1)
+                val u0 = (x0 + (ox + 0.25f + 0.5f * (k and 1)) * sx).toInt().coerceIn(0, rw - 1)
                 val v = (y0 + (oy + 0.25f + 0.5f * (k shr 1)) * sy).toInt().coerceIn(0, rh - 1)
-                sum += at(u, v)
+                val u = if (mirror) rw - 1 - u0 else u0
+                val px: Int; val py: Int
+                when (rotation) {
+                    90 -> { px = v; py = h - 1 - u }
+                    180 -> { px = w - 1 - u; py = h - 1 - v }
+                    270 -> { px = w - 1 - v; py = u }
+                    else -> { px = u; py = v }
+                }
+                sum += at(px.coerceIn(0, w - 1), py.coerceIn(0, h - 1))
             }
             sum / 4
         }
@@ -68,12 +93,12 @@ object PhoneFrames {
 }
 
 /**
- * Runs the phone camera while [on]: binds CameraX to the screen's lifecycle, turns each frame into a Game Boy
- * Camera picture and hands it to [onFrame] (on a background thread). [onCamera] gets the bound camera (for the
+ * Runs the phone camera while [on]: binds CameraX to the screen's lifecycle and hands each frame to [onFrame] (on a
+ * background thread, which can take its time: frames that arrive meanwhile are dropped). [onCamera] gets the bound camera (for the
  * torch), or null once it stops.
  */
 @Composable
-fun PhoneCameraFeed(on: Boolean, front: Boolean, picture: (IntArray) -> ByteArray, onFrame: (ByteArray) -> Unit, onCamera: (Camera?) -> Unit, onError: (String) -> Unit) {
+fun PhoneCameraFeed(on: Boolean, front: Boolean, onFrame: (PhoneFrames.Frame) -> Unit, onCamera: (Camera?) -> Unit, onError: (String) -> Unit) {
     val ctx = LocalContext.current
     val owner = LocalLifecycleOwner.current
     DisposableEffect(on, front) {
@@ -91,14 +116,12 @@ fun PhoneCameraFeed(on: Boolean, front: Boolean, picture: (IntArray) -> ByteArra
                         ResolutionStrategy(Size(640, 480), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)).build())
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .build()
-                var buf = ByteArray(0)
                 analysis.setAnalyzer(exec) { img ->
                     try {
-                        val plane = img.planes[0]
-                        val b = plane.buffer
-                        if (buf.size != b.remaining()) buf = ByteArray(b.remaining())
-                        b.get(buf)
-                        onFrame(picture(PhoneFrames.luma(buf, img.width, img.height, plane.rowStride, img.imageInfo.rotationDegrees, front)))
+                        val (yp, up, vp) = img.planes
+                        fun bytes(b: java.nio.ByteBuffer) = ByteArray(b.remaining()).also { b.get(it) }
+                        onFrame(PhoneFrames.Frame(bytes(yp.buffer), bytes(up.buffer), bytes(vp.buffer), img.width, img.height,
+                            yp.rowStride, up.rowStride, up.pixelStride, img.imageInfo.rotationDegrees, front))
                     } catch (_: Exception) {
                     } finally { img.close() }
                 }

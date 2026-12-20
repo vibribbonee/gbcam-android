@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
@@ -32,6 +33,7 @@ object PixelIcons {
         "Settings" to "..#.#.. .#####. ##...## .#...#. ##...## .#####. ..#.#..",
         "Tune" to "##.#### ....... ####.## ....... #.##### ....... ###.###",
         "Close" to "#.....# .#...#. ..#.#.. ...#... ..#.#.. .#...#. #.....#",
+        "Check" to "....... ......# .....## #...##. ##.##.. .###... ..#....",
         "Palette" to ".####.. #....#. #.#.#.# #.....# #.#..#. #...#.. .###...",
         "Tv" to "####### #.....# #.....# #.....# ####### ..#.#.. .#####.",
         "Layers" to "#####.. #...##. #...##. #...##. ######. .#####. .......",
@@ -90,6 +92,12 @@ private fun ImageVector.shortName() = name.substringAfterLast('.')
         PixelIcon(icon.shortName())
     } else Icon(icon, null)
     if (gap) Spacer(Modifier.width(6.dp))
+}
+
+/** A tick: the pixel one in GB mode, the regular one otherwise. For picked photos, swatches and checkboxes. */
+@Composable fun CheckMark(color: Color = LocalContentColor.current) {
+    if (LocalGbLook.current) PixelIcon("Check", color)
+    else Icon(androidx.compose.material.icons.Icons.Default.Check, null, Modifier.size(16.dp), tint = color)
 }
 
 /** A small icon for chips and setting rows. */

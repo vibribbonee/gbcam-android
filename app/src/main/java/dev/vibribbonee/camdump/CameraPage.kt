@@ -22,6 +22,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.FlashOn
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
@@ -84,7 +85,7 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
                     android.content.pm.PackageManager.PERMISSION_GRANTED) vm.startPhone()
                 else askCamera.launch(android.Manifest.permission.CAMERA)
             }
-            PhoneCameraFeed(vm.phoneOn, vm.phoneFront, vm::phonePicture, { vm.onPhoneFrame(it) }, vm::onPhoneCamera, vm::onPhoneError)
+            PhoneCameraFeed(vm.phoneOn, vm.phoneFront, vm::onPhoneFrame, vm::onPhoneCamera, vm::onPhoneError)
             // Which camera looks: the cartridge or the phone.
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PxChip(!vm.phoneSource, { vm.pickSource(false) }, { Text("Camera cart") }, icon = Icons.Default.VideogameAsset)
@@ -109,6 +110,14 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
             if (vm.phoneSource) SettingRow("Front camera", icon = Icons.Default.Cameraswitch, subtitle = "Look through the selfie camera instead of the back one") {
                 PxSwitch(vm.phoneFront, { vm.flipPhone() })
             }
+            SettingRow("Color", icon = Icons.Default.Palette,
+                subtitle = if (vm.phoneSource) "Each color goes through the camera's dithering on its own: up to 64 colors. Saved as a color picture"
+                else "The camera only sees grey: take three shots through red, green and blue filters, then they're combined") {
+                PxSwitch(vm.liveColorMode, { vm.toggleLiveColor() })
+            }
+            if (vm.liveColorMode && !vm.phoneSource) Text(
+                listOf("Shot 1 of 3: hold the red filter in front of the lens.", "Shot 2 of 3: now the green filter.", "Shot 3 of 3: now the blue filter.")[vm.rgbShots.size.coerceAtMost(2)],
+                style = MaterialTheme.typography.bodyMedium)
             SettingRow("Sharpen", icon = Icons.Default.AutoAwesome, subtitle = "The camera's edge boost, up and down as well as sideways") { PxSwitch(vm.liveSharpen, { vm.toggleLiveSharpen() }) }
             if (vm.hasLight) SettingRow("Phone light", icon = Icons.Default.FlashOn, subtitle = "Lights up what the camera looks at when it's dark") {
                 PxSwitch(vm.light, { vm.toggleLight() })
@@ -167,9 +176,11 @@ private fun Viewfinder(vm: CamViewModel) {
             .border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp)),
         contentAlignment = Alignment.Center,
     ) {
+        val color = vm.liveColor?.takeIf { vm.liveColorMode && vm.phoneSource }
         if (frame != null) {
-            val bmp = remember(frame, vm.palette) {
-                evenPixels(PhotoRenderer.render(CameraSave.Photo(99, -1, GbPicture.W, GbPicture.H, frame, deleted = false, empty = false), vm.palette)).asImageBitmap()
+            val bmp = remember(frame, color, vm.palette) {
+                if (color != null) evenPixels(android.graphics.Bitmap.createBitmap(color, GbPicture.W, GbPicture.H, android.graphics.Bitmap.Config.ARGB_8888)).asImageBitmap()
+                else evenPixels(PhotoRenderer.render(CameraSave.Photo(99, -1, GbPicture.W, GbPicture.H, frame, deleted = false, empty = false), vm.palette)).asImageBitmap()
             }
             Image(bmp, "What the camera sees", Modifier.fillMaxSize().graphicsLayer { alpha = if (vm.liveRunning) 1f else 0.5f },
                 contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.Low)

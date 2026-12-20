@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.FilledTonalButton
@@ -32,9 +33,14 @@ import kotlinx.coroutines.launch
 // The pieces the Album and the Library share, so both pages look and work the same: the header with Save all /
 // Share all, the selection bar (Save, Share, Print, plus each page's own actions) and sharing itself.
 
-/** Opens the share sheet with [photos] rendered the way they'd be saved. The one place GBCam shares pictures. */
+/** Opens the share sheet with [photos] rendered the way they'd be saved. */
 fun sharePhotos(context: Context, scope: CoroutineScope, vm: CamViewModel, photos: List<CameraSave.Photo>) = scope.launch {
-    val uris = vm.shareAllUris(photos) ?: return@launch
+    shareUris(context, vm.shareAllUris(photos) ?: return@launch)
+}
+
+/** The one place GBCam opens the share sheet: PNGs already prepared through the FileProvider. */
+fun shareUris(context: Context, uris: ArrayList<android.net.Uri>) {
+    if (uris.isEmpty()) return
     val send = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
     else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
     context.startActivity(Intent.createChooser(send.setType("image/png").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
@@ -85,7 +91,7 @@ fun PhotosHeader(
 @Composable
 fun SelectionBar(
     vm: CamViewModel, photos: List<CameraSave.Photo>, onAll: () -> Unit, onCancel: () -> Unit,
-    onShare: () -> Unit, onPrint: () -> Unit, extra: @Composable FlowRowScope.() -> Unit = {},
+    onShare: () -> Unit, onPrint: () -> Unit, onCombine: (() -> Unit)? = null, extra: @Composable FlowRowScope.() -> Unit = {},
 ) {
     Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -100,6 +106,9 @@ fun SelectionBar(
                 onClick = { vm.saveAll(photos); onCancel() }) { GbIcon(Icons.Default.Download); Text("Save") }
             FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = onShare) { GbIcon(Icons.Default.Share); Text("Share") }
             FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = onPrint) { GbIcon(Icons.Default.Print); Text("Print") }
+            // Three photos through red, green and blue filters (and maybe one without) make one colour picture.
+            if (onCombine != null && photos.size in 3..4 && photos.all { it.width == photos[0].width && it.height == photos[0].height })
+                FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = onCombine) { GbIcon(Icons.Default.Palette); Text("Combine colors") }
             extra()
         }
     }

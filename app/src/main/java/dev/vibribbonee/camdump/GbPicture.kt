@@ -126,14 +126,25 @@ object GbPicture {
 }
 
 /**
- * A phone picture as the camera sensor would see it: cropped to fill 128 × 112 from the middle, shrunk with
- * smoothing, then brightness per pixel (0..255) for [GbPicture.fromLuma].
+ * The part of a phone picture that fills the camera's 128 × 112 shape: the largest such window, made [zoom] times
+ * smaller, centred on ([cx], [cy]) (0..1 across the picture) but kept inside it. Returns left, top, width, height.
  */
-fun cameraLuma(src: android.graphics.Bitmap): IntArray {
+fun cameraWindow(srcW: Int, srcH: Int, zoom: Float = 1f, cx: Float = 0.5f, cy: Float = 0.5f): IntArray {
     val w = GbPicture.W; val h = GbPicture.H
-    val scale = maxOf(w.toFloat() / src.width, h.toFloat() / src.height)
-    val cw = (w / scale).toInt().coerceIn(1, src.width); val ch = (h / scale).toInt().coerceIn(1, src.height)
-    val crop = android.graphics.Bitmap.createBitmap(src, (src.width - cw) / 2, (src.height - ch) / 2, cw, ch)
+    val fit = minOf(srcW.toFloat() / w, srcH.toFloat() / h) / zoom.coerceAtLeast(1f)
+    val cw = (w * fit).toInt().coerceIn(1, srcW); val ch = (h * fit).toInt().coerceIn(1, srcH)
+    val left = (cx * srcW - cw / 2f).toInt().coerceIn(0, srcW - cw); val top = (cy * srcH - ch / 2f).toInt().coerceIn(0, srcH - ch)
+    return intArrayOf(left, top, cw, ch)
+}
+
+/**
+ * A phone picture as the camera sensor would see it: the [cameraWindow] for [zoom] and centre ([cx], [cy]), shrunk
+ * with smoothing to 128 × 112, then brightness per pixel (0..255) for [GbPicture.fromLuma].
+ */
+fun cameraLuma(src: android.graphics.Bitmap, zoom: Float = 1f, cx: Float = 0.5f, cy: Float = 0.5f): IntArray {
+    val w = GbPicture.W; val h = GbPicture.H
+    val (left, top, cw, ch) = cameraWindow(src.width, src.height, zoom, cx, cy)
+    val crop = android.graphics.Bitmap.createBitmap(src, left, top, cw, ch)
     val small = android.graphics.Bitmap.createScaledBitmap(crop, w, h, true)
     val px = IntArray(w * h).also { small.getPixels(it, 0, w, 0, 0, w, h) }
     return IntArray(w * h) { i -> val c = px[i]; (((c shr 16) and 0xFF) * 299 + ((c shr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000 }

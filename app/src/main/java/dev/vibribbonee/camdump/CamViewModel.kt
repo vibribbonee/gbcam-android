@@ -302,7 +302,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var phoneSource by mutableStateOf(prefs.getBoolean("phoneSource", false)); private set
     fun pickSource(phone: Boolean) {
         if (phone == phoneSource) return
-        stopLive(); lightOff(); liveFrame = null
+        stopLive(); lightOff(); liveFrame = null; liveColor = null; rgbShots = emptyList()
         phoneSource = phone; prefs.edit().putBoolean("phoneSource", phone).apply(); sfx(Sfx.CLICK)
     }
     /** The phone camera is wanted (the Camera page binds it while this is on). */
@@ -313,10 +313,35 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     private var phoneLast = 0L
 
     fun startPhone() { if (!phoneOn) { phoneOn = true; liveStarting = true; sfx(Sfx.CLICK) } }
-    /** Turns a phone frame's brightness into a picture with the current levels. Called off the main thread. */
-    fun phonePicture(luma: IntArray) = PhoneFrames.picture(luma, liveBrightness, liveContrast, liveSharpen)
-    fun onPhoneFrame(px: ByteArray) = viewModelScope.launch(Dispatchers.Main) {
+    /**
+     * Color on the Camera page. Phone camera: each colour channel goes through the camera's dithering on its own (64
+     * colours, one shot). Camera cart (its sensor only sees grey): three shots through red, green and blue filters,
+     * then Combine colors.
+     */
+    var liveColorMode by mutableStateOf(prefs.getBoolean("liveColor", false)); private set
+    fun toggleLiveColor() { liveColorMode = !liveColorMode; rgbShots = emptyList(); prefs.edit().putBoolean("liveColor", liveColorMode).apply(); sfx(Sfx.CLICK) }
+    /** The phone camera's colour picture (ARGB) while Color is on. */
+    var liveColor by mutableStateOf<IntArray?>(null); private set
+    /** The cart's filter shots so far (red, green, blue). */
+    var rgbShots by mutableStateOf<List<ByteArray>>(emptyList()); private set
+    /** Photos for the Combine colors dialog to open with (taken from the Camera page). */
+    var combineRequest by mutableStateOf<List<CameraSave.Photo>?>(null)
+
+    /** Turns a phone frame into a picture with the current levels, in grey or colour. Called off the main thread. */
+    fun onPhoneFrame(f: PhoneFrames.Frame) {
+        if (!phoneOn) return
+        val color = liveColorMode
+        val px: ByteArray; var argb: IntArray? = null
+        if (color) {
+            val (r, g, b) = PhoneFrames.rgb(f).map { PhoneFrames.picture(it, liveBrightness, liveContrast, liveSharpen) }
+            argb = ColorCombine.combine(r, g, b)
+            px = PhoneFrames.picture(PhoneFrames.luma(f), liveBrightness, liveContrast, liveSharpen)
+        } else px = PhoneFrames.picture(PhoneFrames.luma(f), liveBrightness, liveContrast, liveSharpen)
+        showPhoneFrame(px, argb)
+    }
+    private fun showPhoneFrame(px: ByteArray, argb: IntArray?) = viewModelScope.launch(Dispatchers.Main) {
         if (!phoneOn) return@launch
+        liveColor = argb
         if (!liveRunning) sfx(Sfx.DETECTED)
         val t = System.nanoTime(); val fps = if (phoneLast == 0L) 0f else 1e9f / (t - phoneLast).coerceAtLeast(1); phoneLast = t
         liveFrame = px; liveRunning = true; liveStarting = false
@@ -332,6 +357,19 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun snapLive() = viewModelScope.launch {
         val px = liveFrame ?: return@launch
         sfx(Sfx.SHUTTER); liveShots++
+        val argb = liveColor
+        if (liveColorMode && phoneSource && argb != null) { saveColor(android.graphics.Bitmap.createBitmap(argb, GbPicture.W, GbPicture.H, Bitmap.Config.ARGB_8888)); return@launch }
+        if (liveColorMode && !phoneSource) {
+            // One of three filter shots; the third opens Combine colors with all of them (they're kept in the library too).
+            val shots = rgbShots + px.copyOf()
+            val names = listOf("Red filter", "Green filter", "Blue filter")
+            val photo = CameraSave.Photo(99, -1, GbPicture.W, GbPicture.H, px.copyOf(), deleted = false, empty = false, label = names[shots.size - 1])
+            try { library = withContext(Dispatchers.IO) { Library.add(ctx, photo); Library.load(ctx) } } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; return@launch }
+            if (shots.size < 3) { rgbShots = shots; message = "${names[shots.size - 1]} taken. Now the ${names[shots.size].lowercase()}."; return@launch }
+            rgbShots = emptyList()
+            combineRequest = shots.mapIndexed { i, s -> CameraSave.Photo(99, -1, GbPicture.W, GbPicture.H, s, deleted = false, empty = false, label = names[i]) }
+            return@launch
+        }
         val p = CameraSave.Photo(99, -1, GbPicture.W, GbPicture.H, px.copyOf(), deleted = false, empty = false, label = if (phoneSource) "Phone camera" else "Live View")
         try {
             library = withContext(Dispatchers.IO) { Library.add(ctx, p); Library.load(ctx) }
@@ -341,8 +379,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     // ----- your own pictures, and library photos back onto the camera -----
 
-    /** A phone picture being turned into a camera photo: its brightness per pixel, before the camera's dithering. */
-    var converting by mutableStateOf<IntArray?>(null); private set
+    /** A phone picture being turned into a camera photo (shrunk to at most 1024 px), with where it's cropped. */
+    var converting by mutableStateOf<Bitmap?>(null); private set
+    var convertZoom by mutableStateOf(1f)
+    var convertX by mutableStateOf(0.5f)
+    var convertY by mutableStateOf(0.5f)
     var convertBrightness by mutableIntStateOf(GbPicture.DEFAULT_BRIGHTNESS)
     var convertContrast by mutableIntStateOf(GbPicture.DEFAULT_CONTRAST)
 
@@ -351,17 +392,19 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             converting = withContext(Dispatchers.IO) {
                 val src = ctx.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it) }
                     ?: throw java.io.IOException("That file isn't a picture GBCam can open.")
-                cameraLuma(src)
+                val k = 1024f / maxOf(src.width, src.height)
+                if (k < 1f) Bitmap.createScaledBitmap(src, (src.width * k).toInt().coerceAtLeast(1), (src.height * k).toInt().coerceAtLeast(1), true) else src
             }
             convertBrightness = GbPicture.DEFAULT_BRIGHTNESS; convertContrast = GbPicture.DEFAULT_CONTRAST
+            convertZoom = 1f; convertX = 0.5f; convertY = 0.5f
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
     fun cancelConvert() { converting = null }
 
     /** Keeps the converted picture in the library, from where it can be printed, shared or put on the camera. */
     fun keepConverted() = viewModelScope.launch {
-        val luma = converting ?: return@launch
-        val px = GbPicture.fromLuma(luma, convertBrightness, convertContrast)
+        val src = converting ?: return@launch
+        val px = GbPicture.fromLuma(cameraLuma(src, convertZoom, convertX, convertY), convertBrightness, convertContrast)
         val p = CameraSave.Photo(98, -1, GbPicture.W, GbPicture.H, px, deleted = false, empty = false, label = "Your picture")
         try {
             library = withContext(Dispatchers.IO) { Library.add(ctx, p); Library.load(ctx) }
@@ -436,6 +479,19 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Photos "Save all" / "Share all" act on. */
     fun bulkPhotos(): List<CameraSave.Photo> = save?.photos?.filter { !it.empty && (showDeleted || !it.deleted) } ?: emptyList()
+
+    /** A colour picture from [ColorCombine], at the save size, to Pictures/GBCam. */
+    fun saveColor(bmp: Bitmap) = viewModelScope.launch {
+        try {
+            withContext(Dispatchers.IO) { Storage.savePng(ctx, scaledColor(bmp), "GBCam-color-${Storage.stamp()}", "") }
+            sfx(Sfx.SAVED); message = "Saved the color picture to Pictures/${Storage.FOLDER}."
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
+    }
+    suspend fun colorUris(bmp: Bitmap): ArrayList<Uri>? = try {
+        val f = withContext(Dispatchers.IO) { Storage.shareFiles(ctx, listOf("GBCam-color" to scaledColor(bmp))) }
+        ArrayList(f.map { androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", it) })
+    } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; null }
+    private fun scaledColor(bmp: Bitmap) = Bitmap.createScaledBitmap(bmp, bmp.width * scale, bmp.height * scale, false)
 
     /** Renders every photo for the share sheet; returns content URIs, or null if there was nothing to share. */
     suspend fun shareAllUris(only: List<CameraSave.Photo>? = null): ArrayList<Uri>? {

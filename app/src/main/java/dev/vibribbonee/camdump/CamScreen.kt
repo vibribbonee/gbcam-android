@@ -48,6 +48,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -85,6 +86,8 @@ fun CamScreen(vm: CamViewModel) {
     var editColor by remember { mutableStateOf<Int?>(null) }
     var editBorder by remember { mutableStateOf(false) }
     var printing by remember { mutableStateOf<List<CameraSave.Photo>?>(null) }
+    // Photos being combined into one colour picture.
+    var combining by remember { mutableStateOf<List<CameraSave.Photo>?>(null) }
     var managePrinters by remember { mutableStateOf(false) }
     var page by remember { mutableStateOf(Page.ALBUM) }
     var navOpen by remember { mutableStateOf(false) }
@@ -178,7 +181,7 @@ fun CamScreen(vm: CamViewModel) {
     }
     Page.LIBRARY -> {
         BackHandler { vm.sfx(Sfx.CLOSE); go(Page.ALBUM) }
-        LibraryScreen(vm, onMenu = { navOpen = true }, onPrint = { printing = it }, onRemove = { unkeep = it },
+        LibraryScreen(vm, onMenu = { navOpen = true }, onPrint = { printing = it }, onCombine = { combining = it }, onRemove = { unkeep = it },
             onPut = { confirm = ConfirmAction.PutOnCamera(it, vm.putOverwrites(it.size)) }) { viewing = it }
     }
     Page.CAMERA -> {
@@ -237,7 +240,7 @@ fun CamScreen(vm: CamViewModel) {
                             // Selecting: the shared bar, plus the camera's own Recover / Delete.
                             SelectionBar(vm, pickedPhotos, onAll = { picked = shown.filter { it.slot >= 0 && !it.empty }.map { it.index }.toSet() },
                                 onCancel = { picked = emptySet() }, onShare = { sharePhotos(context, scope, vm, pickedPhotos) },
-                                onPrint = { printing = pickedPhotos }) {
+                                onPrint = { printing = pickedPhotos }, onCombine = { combining = pickedPhotos }) {
                                 val toRecover = pickedPhotos.filter { it.deleted }
                                 val toDelete = pickedPhotos.filter { !it.deleted }
                                 if (toRecover.isNotEmpty()) FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.readerPresent && vm.busy == null,
@@ -313,7 +316,7 @@ fun CamScreen(vm: CamViewModel) {
     }
     }
     // One place for messages, whichever page is showing.
-    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { AppSnackbar(it) }
     }
     }
 
@@ -359,7 +362,10 @@ fun CamScreen(vm: CamViewModel) {
     if (managePrinters) PrintersDialog(vm) { managePrinters = false }
     // From the viewer it shows the photo being viewed; from Settings, the first photo.
     if (editBorder) BorderEditor(vm, viewing?.takeIf { it.index != CameraSave.LAST_SEEN }) { editBorder = false }
-    vm.converting?.let { luma -> ConvertDialog(vm, luma) }
+    vm.converting?.let { src -> ConvertDialog(vm, src) }
+    combining?.let { list -> CombineDialog(vm, list) { combining = null } }
+    // The Camera page's three filter shots open the same dialog.
+    LaunchedEffect(vm.combineRequest) { vm.combineRequest?.let { combining = it; vm.combineRequest = null } }
     editColor?.let { slot -> ColorDialog(vm.palette.colors[slot], onDismiss = { editColor = null }) { vm.setCustomColor(slot, it); editColor = null } }
     var eraseBackup by remember { mutableStateOf(false) }
     confirm?.let { action ->
@@ -593,7 +599,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
         Box(Modifier.align(Alignment.TopStart).padding(4.dp).size(22.dp).clip(pxShape(11.dp))
             .background(MaterialTheme.colorScheme.primary).border(2.dp, MaterialTheme.colorScheme.onPrimary, pxShape(11.dp)),
             contentAlignment = Alignment.Center) {
-            Text("✓", color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelMedium)
+            CheckMark(MaterialTheme.colorScheme.onPrimary)
         }
     }
     }
@@ -642,15 +648,15 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 // with the photo playing in through the window (dot gaps on top when the screen look is on).
                 val shell by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p.index, vm.palette, vm.scale, vm.frame, vm.customFrame, vm.frameSpec, vm.lcd, vm.frameMatch) {
                     val blank = CameraSave.Photo(p.index, -1, 128, 112, ByteArray(128 * 112), deleted = false, empty = false)
-                    value = withContext(Dispatchers.Default) { vm.exportBitmap(blank).asImageBitmap() }
+                    value = withContext(Dispatchers.Default) { evenPixels(vm.exportBitmap(blank), 2).asImageBitmap() }
                 }
                 val sh = shell
                 if (playIn || b == null) Box(Modifier.fillMaxWidth().aspectRatio((b ?: sh)?.let { it.width.toFloat() / it.height } ?: (128f / 112f)),
                     contentAlignment = Alignment.Center) {
                     if (playIn && sh != null) BoxWithConstraints(Modifier.fillMaxSize()) {
-                        Image(sh, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.None)
+                        Image(sh, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.Low)
                         // The window in the shell: the frame is centred on the 128×112 photo, at the shell's own scale.
-                        val k = sh.width / (if (vm.lcd.enabled) maxOf(vm.scale, LcdSpec.MIN_SCALE) else vm.scale).toFloat()
+                        val k = sh.width / 2f / (if (vm.lcd.enabled) maxOf(vm.scale, LcdSpec.MIN_SCALE) else vm.scale).toFloat()
                         val fw = k; val fh = sh.height * k / sh.width
                         val left = ((fw / 2f).toInt() - 64) / fw; val top = ((fh / 2f).toInt() - 56) / fh
                         Box(Modifier.offset(x = maxWidth * left, y = maxHeight * top).size(maxWidth * (128f / fw), maxHeight * (112f / fh))) {
@@ -782,7 +788,7 @@ private fun FontGlyph(c: String) {
 /** Photos kept on the phone: a grid like the album's, opening in the same viewer. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<CameraSave.Photo>) -> Unit,
+private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<CameraSave.Photo>) -> Unit, onCombine: (List<CameraSave.Photo>) -> Unit,
                           onRemove: (List<CameraSave.Photo>) -> Unit, onPut: (List<CameraSave.Photo>) -> Unit, onOpen: (CameraSave.Photo) -> Unit) {
     // Your own picture: picked here, turned into a camera photo in the convert dialog, kept in the library.
     val pickPicture = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(vm::startConvert) }
@@ -811,7 +817,7 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
         ) {
             item(span = { GridItemSpan(maxLineSpan) }) {
                 if (picked.isNotEmpty()) SelectionBar(vm, pickedPhotos, onAll = { picked = photos.map { it.fileStem }.toSet() },
-                    onCancel = { picked = emptySet() }, onShare = { sharePhotos(context, scope, vm, pickedPhotos) }, onPrint = { onPrint(pickedPhotos) }) {
+                    onCancel = { picked = emptySet() }, onShare = { sharePhotos(context, scope, vm, pickedPhotos) }, onPrint = { onPrint(pickedPhotos) }, onCombine = { onCombine(pickedPhotos) }) {
                     Button(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                         onClick = { onRemove(pickedPhotos) }) { GbIcon(Icons.Default.Delete); Text("Remove") }
                     FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.readerPresent && vm.save != null && vm.busy == null,
@@ -908,7 +914,7 @@ private fun FrameStrip(vm: CamViewModel, p: CameraSave.Photo) {
             val sel = vm.frame == c.mode && (c.spec == null || c.spec == vm.frameSpec)
             val thumb by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p, vm.palette, c.mode, c.spec, vm.customFrame, vm.frameMatch) {
                 value = withContext(Dispatchers.Default) {
-                    PhotoRenderer.export(p, vm.palette, 1, c.mode, vm.customFrame, vm.flashgbxFrame, c.spec ?: vm.frameSpec, LcdSpec(), vm.frameMatch).asImageBitmap()
+                    evenPixels(PhotoRenderer.export(p, vm.palette, 1, c.mode, vm.customFrame, vm.flashgbxFrame, c.spec ?: vm.frameSpec, LcdSpec(), vm.frameMatch)).asImageBitmap()
                 }
             }
             Column(
@@ -922,7 +928,7 @@ private fun FrameStrip(vm: CamViewModel, p: CameraSave.Photo) {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Box(Modifier.fillMaxWidth().aspectRatio(160f / 144f), contentAlignment = Alignment.Center) {
-                    thumb?.let { Image(it, null, Modifier.fillMaxWidth().aspectRatio(it.width.toFloat() / it.height).noGrid(), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.None) }
+                    thumb?.let { Image(it, null, Modifier.fillMaxWidth().aspectRatio(it.width.toFloat() / it.height).noGrid(), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.Low) }
                 }
                 Text(c.label, style = MaterialTheme.typography.labelSmall, maxLines = 2, minLines = 2,
                     textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 2.dp))
@@ -1089,7 +1095,7 @@ private fun SlotPicker(label: String, selected: Int, palette: Palette, onPick: (
                     .clickable { onPick(i) }
                     .semantics { if (i == selected) contentDescription = "Picked" },
                 contentAlignment = Alignment.Center,
-            ) { if (i == selected) Text("✓", color = mark, style = MaterialTheme.typography.titleMedium) }
+            ) { if (i == selected) CheckMark(mark) }
         }
     }
 }
@@ -1409,25 +1415,28 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
         .then(if (onClick != null) Modifier.combinedClickable(onLongClickLabel = onLongClick?.let { "Select" }, onLongClick = onLongClick, onClick = onClick) else Modifier)
         .then(if (picked) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, pxShape(6.dp)) else Modifier)) {
         if (p != null) {
-            val bmp = remember(p, palette) { PhotoRenderer.render(p, palette).asImageBitmap() }
+            // Every frame of every effect draws from ×3 pictures with smoothing, like the album: even pixels at any size.
             // Once in, the same even-pixel picture the album shows, so nothing changes when the album takes over.
             val even = remember(p, palette) { evenPixels(PhotoRenderer.render(p, palette)).asImageBitmap() }
             // Mosaic: the photo in ever smaller blocks. Fade: the camera's own fade-in, one shade step at a time.
             val mosaic = remember(p, palette, effect) {
                 if (effect != LoadEffect.MOSAIC) emptyList() else {
                     val full = PhotoRenderer.render(p, palette)
-                    listOf(16, 8, 4, 2).map { b -> android.graphics.Bitmap.createScaledBitmap(full, 128 / b, 112 / b, true).asImageBitmap() }
+                    listOf(16, 8, 4, 2).map { b ->
+                        val small = android.graphics.Bitmap.createScaledBitmap(full, 128 / b, 112 / b, true)
+                        android.graphics.Bitmap.createScaledBitmap(small, 128 * 3, 112 * 3, false).asImageBitmap()
+                    }
                 }
             }
             val fades = remember(p, palette, effect) {
                 if (effect != LoadEffect.FADE) emptyList() else (0..2).map { k ->
                     PhotoRenderer.render(CameraSave.Photo(p.index, p.slot, p.width, p.height,
-                        ByteArray(p.pixels.size) { i -> minOf(p.pixels[i].toInt(), k).toByte() }, p.deleted, p.empty), palette).asImageBitmap()
+                        ByteArray(p.pixels.size) { i -> minOf(p.pixels[i].toInt(), k).toByte() }, p.deleted, p.empty), palette).let { evenPixels(it) }.asImageBitmap()
                 }
             }
             // Pop blinks the photo in with its shades swapped, like a Game Boy screen flashing.
             val inverted = remember(p, palette, effect) {
-                if (effect != LoadEffect.OFF) null else PhotoRenderer.render(p, palette.copy(colors = palette.colors.reversed())).asImageBitmap()
+                if (effect != LoadEffect.OFF) null else evenPixels(PhotoRenderer.render(p, palette.copy(colors = palette.colors.reversed()))).asImageBitmap()
             }
             val a = remember(index) { androidx.compose.animation.core.Animatable(0f) }
             val scatter = remember(index) {
@@ -1469,8 +1478,8 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
                     // Moving tiles step a whole photo pixel at a time, like Game Boy sprites (Shuffle, Tetris).
                     val x = kotlin.math.round(xf / px) * px; val y = kotlin.math.round(yf / py) * py
                     val x0 = x.roundToInt(); val y0 = y.roundToInt()
-                    drawImage(bmp, IntOffset(tx * 8, ty * 8), IntSize(8, 8), IntOffset(x0, y0),
-                        IntSize((x + cw).roundToInt() - x0, (y + ch).roundToInt() - y0), filterQuality = FilterQuality.None)
+                    drawImage(even, IntOffset(tx * 8, ty * 8).x3(), IntSize(8, 8).x3(), IntOffset(x0, y0),
+                        IntSize((x + cw).roundToInt() - x0, (y + ch).roundToInt() - y0), filterQuality = FilterQuality.Low)
                 }
                 when (effect) {
                     LoadEffect.PIXELS -> {
@@ -1504,16 +1513,16 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
                         if (shownH > 0) {
                             val py = size.height / 112f
                             val top = size.height - shownH * py
-                            drawImage(bmp, IntOffset(0, 0), IntSize(128, shownH), IntOffset(0, top.roundToInt()),
-                                IntSize(size.width.roundToInt(), size.height.roundToInt() - top.roundToInt()), filterQuality = FilterQuality.None)
+                            drawImage(even, IntOffset(0, 0).x3(), IntSize(128, shownH).x3(), IntOffset(0, top.roundToInt()),
+                                IntSize(size.width.roundToInt(), size.height.roundToInt() - top.roundToInt()), filterQuality = FilterQuality.Low)
                             // The slot's shadow along the bottom while it's still printing.
                             if (fed < 1f) drawRect(Color.Black.copy(alpha = 0.25f), Offset(0f, size.height - py), Size(size.width, py))
                         }
                     }
                     LoadEffect.MOSAIC -> {
                         val k = (v * 5).toInt().coerceAtMost(4)
-                        val img = if (k < 4) mosaic.getOrNull(k) else bmp
-                        if (img != null) drawImage(img, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.None)
+                        val img = if (k < 4) mosaic.getOrNull(k) else even
+                        if (img != null) drawImage(img, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Low)
                     }
                     LoadEffect.DISSOLVE -> {
                         // 4×4-pixel cells land in a random order, each with a quick flash.
@@ -1524,29 +1533,29 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
                             if (q <= 0f) continue
                             val cx = c % 32 * 4; val cy = c / 32 * 4
                             val x0 = (cx * px).roundToInt(); val y0 = (cy * py).roundToInt()
-                            drawImage(bmp, IntOffset(cx, cy), IntSize(4, 4), IntOffset(x0, y0),
-                                IntSize(((cx + 4) * px).roundToInt() - x0, ((cy + 4) * py).roundToInt() - y0), filterQuality = FilterQuality.None)
+                            drawImage(even, IntOffset(cx, cy).x3(), IntSize(4, 4).x3(), IntOffset(x0, y0),
+                                IntSize(((cx + 4) * px).roundToInt() - x0, ((cy + 4) * py).roundToInt() - y0), filterQuality = FilterQuality.Low)
                             if (q < 1f) drawRect(Color.White.copy(alpha = 0.7f * (1f - q)), Offset(x0.toFloat(), y0.toFloat()), Size(4 * px, 4 * py))
                         }
                     }
                     LoadEffect.FADE -> {
                         val k = (v * 4).toInt().coerceAtMost(3)
-                        val img = if (k < 3) fades.getOrNull(k) else bmp
-                        if (img != null) drawImage(img, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.None)
+                        val img = if (k < 3) fades.getOrNull(k) else even
+                        if (img != null) drawImage(img, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Low)
                     }
                     LoadEffect.SCANLINE -> {
                         // A bright line sweeps down, drawing the photo one pixel row at a time.
                         val rows = (v * 112f).roundToInt().coerceIn(0, 112)
                         val py = size.height / 112f
-                        if (rows > 0) drawImage(bmp, IntOffset(0, 0), IntSize(128, rows), IntOffset(0, 0),
-                            IntSize(size.width.roundToInt(), (rows * py).roundToInt()), filterQuality = FilterQuality.None)
+                        if (rows > 0) drawImage(even, IntOffset(0, 0).x3(), IntSize(128, rows).x3(), IntOffset(0, 0),
+                            IntSize(size.width.roundToInt(), (rows * py).roundToInt()), filterQuality = FilterQuality.Low)
                         if (rows < 112) {
                             drawRect(Color.White.copy(alpha = 0.9f), Offset(0f, rows * py), Size(size.width, py * 1.5f))
                             drawRect(Color.White.copy(alpha = 0.25f), Offset(0f, (rows - 3) * py), Size(size.width, py * 3f))
                         }
                     }
-                    LoadEffect.SMOOTH -> drawImage(bmp, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
-                        alpha = (v * 1.6f).coerceIn(0f, 1f), filterQuality = FilterQuality.None)
+                    LoadEffect.SMOOTH -> drawImage(even, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                        alpha = (v * 1.6f).coerceIn(0f, 1f), filterQuality = FilterQuality.Low)
                     LoadEffect.OFF -> {
                         // In at once, no scaling (that would mix pixel sizes): a white flash, then a couple of
                         // blinks between the photo and its swapped shades.
@@ -1554,8 +1563,8 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
                         when (popStep(v)) {
                             0 -> {}
                             1 -> drawRect(Color.White)
-                            2, 4 -> inverted?.let { drawImage(it, dstSize = dst, filterQuality = FilterQuality.None) }
-                            else -> drawImage(bmp, dstSize = dst, filterQuality = FilterQuality.None)
+                            2, 4 -> inverted?.let { drawImage(it, dstSize = dst, filterQuality = FilterQuality.Low) }
+                            else -> drawImage(even, dstSize = dst, filterQuality = FilterQuality.Low)
                         }
                     }
                     LoadEffect.SPIRAL -> {
@@ -1570,11 +1579,11 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
                         val py = size.height / 112f
                         if (rows > 0) for (band in 0 until 14) {
                             val y0 = (band * 8 * py).roundToInt()
-                            drawImage(bmp, IntOffset(0, band * 8), IntSize(128, rows), IntOffset(0, y0),
-                                IntSize(size.width.roundToInt(), ((band * 8 + rows) * py).roundToInt() - y0), filterQuality = FilterQuality.None)
+                            drawImage(even, IntOffset(0, band * 8).x3(), IntSize(128, rows).x3(), IntOffset(0, y0),
+                                IntSize(size.width.roundToInt(), ((band * 8 + rows) * py).roundToInt() - y0), filterQuality = FilterQuality.Low)
                         }
                     }
-                    LoadEffect.RANDOM_PHOTO, LoadEffect.RANDOM_READ -> drawImage(bmp, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.None)
+                    LoadEffect.RANDOM_PHOTO, LoadEffect.RANDOM_READ -> drawImage(even, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Low)
                 }
             }
         }
@@ -1637,11 +1646,13 @@ private fun tetrisFall(v: Float, k: Int): Float {
 }
 
 /**
- * Your own picture turned into a Game Boy Camera photo: 128 × 112, four shades, the camera's own dithering. Brightness
- * and contrast work like the camera's; the preview is in the picked palette.
+ * Your own picture turned into a Game Boy Camera photo: 128 × 112, four shades, the camera's own dithering. Pinch to
+ * zoom and drag to place it in the frame; brightness and contrast work like the camera's; the preview is in the
+ * picked palette.
  */
 @Composable
-private fun ConvertDialog(vm: CamViewModel, luma: IntArray) {
+private fun ConvertDialog(vm: CamViewModel, src: android.graphics.Bitmap) {
+    val luma = remember(src, vm.convertZoom, vm.convertX, vm.convertY) { cameraLuma(src, vm.convertZoom, vm.convertX, vm.convertY) }
     val px = remember(luma, vm.convertBrightness, vm.convertContrast) { GbPicture.fromLuma(luma, vm.convertBrightness, vm.convertContrast) }
     val bmp = remember(px, vm.palette) {
         val p = CameraSave.Photo(98, -1, GbPicture.W, GbPicture.H, px, deleted = false, empty = false)
@@ -1653,13 +1664,26 @@ private fun ConvertDialog(vm: CamViewModel, luma: IntArray) {
         title = { Text("Your picture") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Image(bmp, "Your picture as a Game Boy Camera photo", Modifier.fillMaxWidth().aspectRatio(128f / 112f).noGrid(),
+                // Pinch and drag move the picture under the frame: dragging right shows more of its left side.
+                Image(bmp, "Your picture as a Game Boy Camera photo. Pinch to zoom, drag to move it.",
+                    Modifier.fillMaxWidth().aspectRatio(128f / 112f).noGrid().pointerInput(src) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            vm.convertZoom = (vm.convertZoom * zoom).coerceIn(1f, 8f)
+                            val win = cameraWindow(src.width, src.height, vm.convertZoom, vm.convertX, vm.convertY)
+                            val perPx = win[2].toFloat() / size.width
+                            // Keep the centre where the window can actually go, so a drag back moves at once.
+                            val halfW = win[2] / 2f / src.width; val halfH = win[3] / 2f / src.height
+                            vm.convertX = (vm.convertX - pan.x * perPx / src.width).coerceIn(halfW, 1f - halfW)
+                            vm.convertY = (vm.convertY - pan.y * perPx / src.height).coerceIn(halfH, 1f - halfH)
+                        }
+                    },
                     filterQuality = FilterQuality.Low)
+                Text("Pinch to zoom, drag to move it in the frame.", style = MaterialTheme.typography.bodySmall)
                 Text("Brightness", style = MaterialTheme.typography.titleSmall)
                 Level(vm.convertBrightness) { vm.convertBrightness = it }
                 Text("Contrast", style = MaterialTheme.typography.titleSmall)
                 Level(vm.convertContrast) { vm.convertContrast = it }
-                Text("Cropped from the middle to the camera's 128 × 112, in its four shades. It goes to the library, where you can put it on the camera.",
+                Text("The camera's 128 × 112 in its four shades. It goes to the library, where you can put it on the camera.",
                     style = MaterialTheme.typography.bodySmall)
             }
         },
@@ -1667,3 +1691,79 @@ private fun ConvertDialog(vm: CamViewModel, luma: IntArray) {
         dismissButton = { TextButton(shape = btnShape(), onClick = { vm.cancelConvert() }) { Text("Cancel") } },
     )
 }
+
+/**
+ * Three photos taken through red, green and blue filters (and maybe a fourth without one, for the brightness) made
+ * into one colour picture. Each photo gets a channel; the preview updates as you change them.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun CombineDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    val order = ColorCombine.Channel.entries
+    var picks by remember(photos) { mutableStateOf(photos.indices.map { order[it] }) }
+    fun pick(ch: ColorCombine.Channel) = photos.getOrNull(picks.indexOf(ch))?.pixels
+    val r = pick(ColorCombine.Channel.RED); val g = pick(ColorCombine.Channel.GREEN); val b = pick(ColorCombine.Channel.BLUE)
+    val w = photos[0].width; val h = photos[0].height
+    val color = remember(picks) {
+        if (r == null || g == null || b == null) null
+        else android.graphics.Bitmap.createBitmap(ColorCombine.combine(r, g, b, pick(ColorCombine.Channel.LIGHT)), w, h, android.graphics.Bitmap.Config.ARGB_8888)
+    }
+    AlertDialog(
+        modifier = Modifier.screenGrid(),
+        onDismissRequest = onDismiss,
+        title = { Text("Combine colors") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.fillMaxWidth().aspectRatio(w.toFloat() / h).noGrid().background(Color.Black), contentAlignment = Alignment.Center) {
+                    if (color != null) Image(evenPixels(color).asImageBitmap(), "The colour picture", Modifier.fillMaxSize(), filterQuality = FilterQuality.Low)
+                    else Text("Pick a photo for red, green and blue.", color = Color.White, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(16.dp))
+                }
+                photos.forEachIndexed { i, p ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.width(56.dp).aspectRatio(p.width.toFloat() / p.height).noGrid()) {
+                            Image(evenPixels(PhotoRenderer.render(p, vm.palette)).asImageBitmap(), p.title, Modifier.fillMaxSize(), filterQuality = FilterQuality.Low)
+                        }
+                        FlowRow(Modifier.padding(start = 8.dp).weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            order.filter { it != ColorCombine.Channel.LIGHT || photos.size > 3 }.forEach { ch ->
+                                // Picking a channel that another photo has swaps the two.
+                                PxChip(picks[i] == ch, {
+                                    vm.sfx(Sfx.CLICK)
+                                    val j = picks.indexOf(ch)
+                                    picks = picks.toMutableList().also { l -> if (j >= 0) l[j] = l[i]; l[i] = ch }
+                                }, { Text(ch.label) })
+                            }
+                        }
+                    }
+                }
+                Text(if (photos.size > 3) "The brightness photo is one taken without a filter: it gives the detail, the other three the color."
+                    else "Take the same view three times through red, green and blue filters. Saves at ×${vm.scale}.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = color != null,
+                    onClick = { color?.let { c -> scope.launch { vm.colorUris(c)?.let { shareUris(context, it) } } } }) { GbIcon(Icons.Default.Share); Text("Share") }
+                Button(shape = btnShape(), enabled = color != null, onClick = { color?.let { vm.saveColor(it) }; onDismiss() }) { GbIcon(Icons.Default.Download); Text("Save") }
+            }
+        },
+        dismissButton = { TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+/** The app's messages: the regular snackbar, with the pixel ✕ in GB mode instead of the smooth one. */
+@Composable
+private fun AppSnackbar(data: SnackbarData) {
+    Snackbar(
+        modifier = Modifier.padding(12.dp),
+        shape = if (LocalGbLook.current) androidx.compose.ui.graphics.RectangleShape else androidx.compose.material3.SnackbarDefaults.shape,
+        action = data.visuals.actionLabel?.let { label -> { TextButton(shape = btnShape(), onClick = { data.performAction() }) { Text(label) } } },
+        dismissAction = if (data.visuals.withDismissAction) ({ IconButton(onClick = { data.dismiss() }) { SmallIcon(Icons.Default.Close) } }) else null,
+    ) { Text(data.visuals.message) }
+}
+
+/** Source rectangles on the ×3 even-pixel pictures ([evenPixels]) the load-in effects draw from. */
+private fun IntOffset.x3() = IntOffset(x * 3, y * 3)
+private fun IntSize.x3() = IntSize(width * 3, height * 3)

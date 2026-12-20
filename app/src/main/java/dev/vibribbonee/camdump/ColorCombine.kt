@@ -1,0 +1,34 @@
+package dev.vibribbonee.camdump
+
+/**
+ * Colour pictures from Game Boy Camera photos taken through red, green and blue filters (gels or sheets in front of
+ * the lens): each photo's brightness becomes one colour channel. Four shades per channel make up to 64 colours.
+ * An optional fourth photo taken without a filter can give the brightness, with the colour from the other three
+ * (like LRGB in astrophotography): sharper and less noisy.
+ */
+object ColorCombine {
+    enum class Channel(val label: String) { RED("Red"), GREEN("Green"), BLUE("Blue"), LIGHT("Brightness") }
+
+    /** A photo pixel (0 lightest .. 3 darkest) as light, 0..255. */
+    private fun light(v: Byte) = (3 - (v.toInt() and 3)) * 85
+
+    /**
+     * ARGB pixels from same-size photos: [r], [g], [b] give the channels; [l], if there, replaces the brightness
+     * (BT.601 luma) while keeping each pixel's colour.
+     */
+    fun combine(r: ByteArray, g: ByteArray, b: ByteArray, l: ByteArray? = null): IntArray {
+        require(r.size == g.size && g.size == b.size && (l == null || l.size == r.size)) { "The photos must be the same size." }
+        return IntArray(r.size) { i ->
+            var rr = light(r[i]).toFloat(); var gg = light(g[i]).toFloat(); var bb = light(b[i]).toFloat()
+            if (l != null) {
+                val y = 0.299f * rr + 0.587f * gg + 0.114f * bb
+                val target = light(l[i]).toFloat()
+                // Shift every channel by the same amount: keeps the colour difference, takes the new brightness.
+                val d = target - y
+                rr += d; gg += d; bb += d
+            }
+            fun c(v: Float) = v.toInt().coerceIn(0, 255)
+            (0xFF shl 24) or (c(rr) shl 16) or (c(gg) shl 8) or c(bb)
+        }
+    }
+}
