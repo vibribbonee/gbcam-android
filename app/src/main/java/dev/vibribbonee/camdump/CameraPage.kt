@@ -77,7 +77,7 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
             val ctx = androidx.compose.ui.platform.LocalContext.current
             val askCamera = androidx.activity.compose.rememberLauncherForActivityResult(
                 androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
-                if (ok) vm.startPhone() else vm.onPhoneError("GBCam needs the camera permission to look through the phone's camera.")
+                if (ok) vm.startPhone() else vm.onPhoneError("Needs camera permission.")
             }
             fun start() {
                 if (!vm.phoneSource) { vm.startLive(); return }
@@ -86,8 +86,8 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
                 else askCamera.launch(android.Manifest.permission.CAMERA)
             }
             PhoneCameraFeed(vm.phoneOn, vm.phoneFront, vm::onPhoneFrame, vm::onPhoneCamera, vm::onPhoneError)
-            // Which camera looks: the cartridge or the phone.
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Which camera looks: the cartridge or the phone (only once the phone camera is turned on in Settings).
+            if (vm.phoneCamera) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PxChip(!vm.phoneSource, { vm.pickSource(false) }, { Text("Camera cart") }, icon = Icons.Default.VideogameAsset)
                 PxChip(vm.phoneSource, { vm.pickSource(true) }, { Text("Phone camera") }, icon = Icons.Default.PhotoCamera)
             }
@@ -107,25 +107,24 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
             Level(vm.liveBrightness) { vm.updateLiveBrightness(it) }
             GroupLabel("Contrast ${vm.liveContrast}")
             Level(vm.liveContrast) { vm.updateLiveContrast(it) }
-            if (vm.phoneSource) SettingRow("Front camera", icon = Icons.Default.Cameraswitch, subtitle = "Look through the selfie camera instead of the back one") {
+            if (vm.phoneSource) SettingRow("Front camera", icon = Icons.Default.Cameraswitch, subtitle = "Selfie camera") {
                 PxSwitch(vm.phoneFront, { vm.flipPhone() })
             }
             SettingRow("Color", icon = Icons.Default.Palette,
-                subtitle = if (vm.phoneSource) "Each color goes through the camera's dithering on its own: up to 64 colors. Saved as a color picture"
-                else "The camera only sees grey: take three shots through red, green and blue filters, then they're combined") {
+                subtitle = if (vm.phoneSource) "Up to 64 colors"
+                else "Three shots: red, green, blue filter") {
                 PxSwitch(vm.liveColorMode, { vm.toggleLiveColor() })
             }
             if (vm.liveColorMode && !vm.phoneSource) Text(
-                listOf("Shot 1 of 3: hold the red filter in front of the lens.", "Shot 2 of 3: now the green filter.", "Shot 3 of 3: now the blue filter.")[vm.rgbShots.size.coerceAtMost(2)],
+                listOf("1 of 3: red filter", "2 of 3: green filter", "3 of 3: blue filter")[vm.rgbShots.size.coerceAtMost(2)],
                 style = MaterialTheme.typography.bodyMedium)
-            SettingRow("Sharpen", icon = Icons.Default.AutoAwesome, subtitle = "The camera's edge boost, up and down as well as sideways") { PxSwitch(vm.liveSharpen, { vm.toggleLiveSharpen() }) }
-            if (vm.hasLight) SettingRow("Phone light", icon = Icons.Default.FlashOn, subtitle = "Lights up what the camera looks at when it's dark") {
+            SettingRow("Sharpen", icon = Icons.Default.AutoAwesome, subtitle = "The camera's edge boost") { PxSwitch(vm.liveSharpen, { vm.toggleLiveSharpen() }) }
+            if (vm.hasLight) SettingRow("Phone light", icon = Icons.Default.FlashOn, subtitle = "The phone's torch") {
                 PxSwitch(vm.light, { vm.toggleLight() })
             }
             Text(
-                if (vm.phoneSource) "The phone's camera with the Game Boy Camera's limits: 128 × 112, four shades and the camera's own dithering. Pictures you take go to the library, where you can put them on the camera."
-                else "The camera cartridge takes the pictures itself, through the reader, with no Game Boy. " +
-                    "Needs a GBxCart RW v1.4 or newer (or a Mini) with firmware L16 or newer. Pictures you take go to the library.",
+                if (vm.phoneSource) "Pictures go to the library."
+                else "Needs a GBxCart RW v1.4+ with firmware L16+. Pictures go to the library.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -189,7 +188,7 @@ private fun Viewfinder(vm: CamViewModel) {
             when {
                 vm.liveStarting -> "Waking the camera…"
                 vm.phoneSource -> "Tap Start to look through the phone's camera."
-                !vm.readerPresent -> "Plug in the GBxCart RW with the Game Boy Camera in it."
+                !vm.readerPresent -> "Plug in the reader with the camera."
                 vm.busy != null -> "Busy: ${vm.busy}"
                 else -> "Tap Start to look through the camera."
             },

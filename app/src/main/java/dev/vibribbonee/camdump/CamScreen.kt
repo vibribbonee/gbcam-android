@@ -138,6 +138,7 @@ fun CamScreen(vm: CamViewModel) {
     }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
+    val askNotify = rememberAskNotify()
     val updater = remember { Updater.get(context) }
     val update by updater.status.collectAsState()
     var updateLater by remember { mutableStateOf(false) }
@@ -166,7 +167,7 @@ fun CamScreen(vm: CamViewModel) {
         NavAction("Print all photos…", Icons.Default.Print, enabled = vm.save != null) { printing = vm.bulkPhotos() },
         NavAction("Keep all in the library", Icons.Default.LibraryAdd, enabled = vm.save != null && !vm.partial) { vm.addToLibrary(vm.bulkPhotos()) },
         // Read, keep everything in the library, free the camera: back to shooting in seconds.
-        NavAction("QuickDump", Icons.Default.Speed, enabled = vm.readerPresent && vm.busy == null) { vm.quickDump() },
+        NavAction("QuickDump", Icons.Default.Speed, enabled = vm.readerPresent && vm.busy == null) { askNotify { vm.quickDump() } },
     )
     NavShell(vm, navOpen, { navOpen = it }, page, ::go, navActions) {
     Box(Modifier.fillMaxSize()) {
@@ -265,7 +266,7 @@ fun CamScreen(vm: CamViewModel) {
                             PhotosHeader("Album", if (vm.partial) "${save.activeCount} of 30 photos · reading the rest…" else "${save.activeCount} of 30 photos · ${vm.saveSource}",
                                 onSaveAll = if (ready) ({ vm.saveAll(); Unit }) else null,
                                 onShareAll = if (ready) ({ sharePhotos(context, scope, vm, vm.bulkPhotos()); Unit }) else null,
-                                hint = if (vm.showDeleted) "Hold a photo to select several, deleted ones too." else "Hold a photo to select several.",
+                                hint = if (vm.showDeleted) "Hold a photo to select." else "Hold a photo to select several.",
                                 showDeleted = vm.showDeleted, onShowDeleted = if (vm.partial) null else ({ vm.toggleShowDeleted() }))
                         }
                     }
@@ -406,35 +407,35 @@ fun CamScreen(vm: CamViewModel) {
 internal sealed class ConfirmAction(val title: String, val text: String, val button: String) {
     class DeleteMany(val photos: List<CameraSave.Photo>) : ConfirmAction(
         if (photos.size == 1) "Delete ${photos[0].title}?" else "Delete ${photos.size} photos?",
-        "They're removed from the camera, like deleting them on the camera itself, and the photos after them move up. You can undo it right after.",
+        "You can undo it right after.",
         "Delete",
     )
     class DeleteOne(val photo: CameraSave.Photo) : ConfirmAction(
         "Delete ${photo.title}?",
-        "It's removed from the camera, like deleting it on the camera itself, and the photos after it move up one.",
+        "Removed from the camera's album.",
         "Delete",
     )
     data object EraseAll : ConfirmAction(
         "Erase all save data?",
-        "Everything on the camera is wiped: photos, Game Face, settings and scores, like FlashGBX's \"Erase cartridge save data\".",
+        "Photos, Game Face, settings, scores.",
         "Erase everything",
     )
     class PutOnCamera(val photos: List<CameraSave.Photo>, overwrites: Int) : ConfirmAction(
         if (photos.size == 1) "Put it on the camera?" else "Put ${photos.size} photos on the camera?",
-        (if (photos.size == 1) "It goes into a free spot in the camera's album, like a photo the camera took." else "They go into free spots in the camera's album, like photos the camera took.") +
+        (if (photos.size == 1) "Goes into a free spot in the album." else "They go into free spots in the album.") +
             when (overwrites) { 0 -> ""; 1 -> " One deleted photo on the camera is written over, so it can't be recovered any more."
                 else -> " $overwrites deleted photos on the camera are written over, so they can't be recovered any more." },
         "Put on camera",
     )
     class Forget(val photos: List<CameraSave.Photo>) : ConfirmAction(
         if (photos.size == 1) "Delete ${photos[0].title} forever?" else "Delete ${photos.size} photos forever?",
-        if (photos.size == 1) "The picture is wiped from the camera, so it can't be recovered any more."
-        else "Their pictures are wiped from the camera, so they can't be recovered any more.",
+        if (photos.size == 1) "Can't be recovered after this."
+        else "Can't be recovered after this.",
         "Delete forever",
     )
     class Restore(val uri: android.net.Uri) : ConfirmAction(
         "Write this save to the camera?",
-        "The camera's current save is replaced with the file you picked. GBCam backs the current one up to Download/GBCam first.",
+        "Replaces the camera's save. The current one is backed up first.",
         "Write",
     )
 }
@@ -721,7 +722,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     }
                 }
                 if (p.deleted) {
-                    Text("Deleted on the camera, but still there until you take new pictures.", style = MaterialTheme.typography.bodySmall)
+                    Text("Deleted, but still there until new pictures are taken.", style = MaterialTheme.typography.bodySmall)
                     if (p.slot >= 0) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(shape = btnShape(), enabled = vm.readerPresent && vm.busy == null, onClick = onRecover) { GbIcon(Icons.Default.Restore); Text("Recover") }
                         OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.readerPresent && vm.busy == null, onClick = onForget,
@@ -758,7 +759,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 }
                 // The untouched picture, for archiving or other tools.
                 TextButton(shape = btnShape(), onClick = { vm.saveOriginal(p) }, contentPadding = PaddingValues(horizontal = 4.dp)) {
-                    Text("Save original (${p.width} × ${p.height}, the camera's greys)", style = MaterialTheme.typography.bodySmall)
+                    Text("Save original (${p.width} × ${p.height})", style = MaterialTheme.typography.bodySmall)
                 }
                 Text("Saves ${fw * sc} × ${fh * sc} px to Pictures/${Storage.FOLDER}. ${if (noFrame) "No frame" else vm.frame.label}${if (l.enabled) ", Game Boy screen" else ""}.",
                     style = MaterialTheme.typography.bodySmall)
@@ -829,7 +830,7 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                         (if (photos.size == 1) "1 photo on this phone" else "${photos.size} photos on this phone") + ". Kept even after the camera is erased.",
                         onSaveAll = if (ready) ({ vm.saveAll(photos); Unit }) else null,
                         onShareAll = if (ready) ({ sharePhotos(context, scope, vm, photos); Unit }) else null,
-                        hint = if (photos.isEmpty()) "Nothing here yet. Open a photo and tap Keep, add a picture, or take one on the Camera page." else null,
+                        hint = if (photos.isEmpty()) "Nothing here yet." else null,
                         more = {
                             OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { pickPicture.launch("image/*") }) {
                                 GbIcon(Icons.Default.FolderOpen); Text("Add a picture…")
@@ -1064,7 +1065,7 @@ private fun BorderEditor(vm: CamViewModel, photo: CameraSave.Photo? = null, onDi
                         Text("Line around the photo", Modifier.padding(start = 8.dp))
                     }
                     if (spec.outline) SlotPicker("Line color", spec.outlineColor, vm.palette) { spec = spec.copy(outlineColor = it) }
-                    Text("Colors come from the palette you pick, so the border changes with it.", style = MaterialTheme.typography.bodySmall)
+                    Text("Follows the palette.", style = MaterialTheme.typography.bodySmall)
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
                     TextButton(shape = btnShape(), onClick = { spec = FrameSpec() }) { Text("Reset") }
@@ -1148,7 +1149,7 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (vm.printers.isEmpty()) {
-                    Text("No printer yet. Add your Brother label printer or Epson receipt printer first, on Wi-Fi or plugged in by USB.")
+                    Text("No printer yet.")
                     OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onManage) { Text("Find printers…") }
                     return@Column
                 }
@@ -1191,13 +1192,13 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                     }
                     Text("Darkness", style = MaterialTheme.typography.titleSmall)
                     PxSteps(vm.printDarkness, PrintJobs.DARKNESS_STEPS) { vm.updatePrintDarkness(it) }
-                    Text("Labels print a bit darker than the preview: go lighter if the middle shades fill in.", style = MaterialTheme.typography.bodySmall)
+                    Text("Prints come out a bit darker than this.", style = MaterialTheme.typography.bodySmall)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Smooth", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                         PxSwitch(vm.printSmooth, { vm.updatePrintSmooth(it) })
                     }
-                    Text(if (vm.printSmooth) "Prints the Game Boy screen look in fine dots. Shadow prints darker, so try a lower darkness."
-                        else "Each pixel as a block of dots, like the Game Boy Printer.", style = MaterialTheme.typography.bodySmall)
+                    Text(if (vm.printSmooth) "The Game Boy screen look, in fine dots."
+                        else "Pixels as blocks of dots.", style = MaterialTheme.typography.bodySmall)
                     // The same effect switches as the photo viewer; the print preview above follows them.
                     if (vm.printSmooth) {
                         val l = vm.lcd
@@ -1212,14 +1213,14 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                         Text("Fill width", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                         PxSwitch(vm.printFill, { vm.updatePrintFill(it) })
                     }
-                    Text(if (vm.printSmooth) "Crops the empty white at the sides so the picture reaches the edge the printer can print."
-                        else "Bigger even pixels to the edge the printer can reach, trimming the outer edge of the border. Needs a frame.", style = MaterialTheme.typography.bodySmall)
+                    Text(if (vm.printSmooth) "Crops the white sides."
+                        else "Bigger pixels, trims the border's edge.", style = MaterialTheme.typography.bodySmall)
                     if (!vm.printSmooth && PrintJobs.gridFits(printer.media)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("Grid", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                             PxSwitch(vm.printGrid, { vm.updatePrintGrid(it) })
                         }
-                        Text("White lines between pixels, like the Game Boy screen.", style = MaterialTheme.typography.bodySmall)
+                        Text("Lines between pixels.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -1324,7 +1325,7 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                     val (h, port) = manualHost.split(":").let { it[0] to (it.getOrNull(1)?.toIntOrNull() ?: 9100) }
                     vm.addPrinter(SavedPrinter(manualModel, null, h, port, manualModel.media.first().id)); manualHost = ""
                 }) { Text("Add printer") }
-                Text("Printers found on the Wi-Fi are remembered by name, so they keep working when their IP address changes.", style = MaterialTheme.typography.bodySmall)
+                Text("Found on your Wi-Fi or USB.", style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = { Button(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); onDismiss() }) { Text("Done") } },
@@ -1678,12 +1679,12 @@ private fun ConvertDialog(vm: CamViewModel, src: android.graphics.Bitmap) {
                         }
                     },
                     filterQuality = FilterQuality.Low)
-                Text("Pinch to zoom, drag to move it in the frame.", style = MaterialTheme.typography.bodySmall)
+                Text("Pinch and drag to frame it.", style = MaterialTheme.typography.bodySmall)
                 Text("Brightness", style = MaterialTheme.typography.titleSmall)
                 Level(vm.convertBrightness) { vm.convertBrightness = it }
                 Text("Contrast", style = MaterialTheme.typography.titleSmall)
                 Level(vm.convertContrast) { vm.convertContrast = it }
-                Text("The camera's 128 × 112 in its four shades. It goes to the library, where you can put it on the camera.",
+                Text("Goes to the library.",
                     style = MaterialTheme.typography.bodySmall)
             }
         },
@@ -1718,7 +1719,7 @@ private fun CombineDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onDi
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box(Modifier.fillMaxWidth().aspectRatio(w.toFloat() / h).noGrid().background(Color.Black), contentAlignment = Alignment.Center) {
                     if (color != null) Image(evenPixels(color).asImageBitmap(), "The colour picture", Modifier.fillMaxSize(), filterQuality = FilterQuality.Low)
-                    else Text("Pick a photo for red, green and blue.", color = Color.White, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(16.dp))
+                    else Text("Pick red, green and blue.", color = Color.White, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(16.dp))
                 }
                 photos.forEachIndexed { i, p ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1737,8 +1738,8 @@ private fun CombineDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onDi
                         }
                     }
                 }
-                Text(if (photos.size > 3) "The brightness photo is one taken without a filter: it gives the detail, the other three the color."
-                    else "Take the same view three times through red, green and blue filters. Saves at ×${vm.scale}.",
+                Text(if (photos.size > 3) "Brightness: a shot without a filter."
+                    else "Same view through red, green and blue filters.",
                     style = MaterialTheme.typography.bodySmall)
             }
         },

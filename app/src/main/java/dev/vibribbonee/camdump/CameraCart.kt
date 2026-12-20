@@ -21,7 +21,7 @@ class CameraCart(private val cart: GbxCart) {
             val title = header.copyOfRange(0x134, 0x144).toString(Charsets.US_ASCII).trimEnd('\u0000', ' ')
             throw IOException(
                 if (title.isBlank() || header.all { it == 0xFF.toByte() } || header.all { it == 0.toByte() })
-                    "No cartridge found. Reseat the Game Boy Camera and try again."
+                    "No cartridge found. Reseat it."
                 else "\"$title\" isn't a Game Boy Camera (cartridge type 0x%02X).".format(type)
             )
         }
@@ -98,7 +98,7 @@ class CameraCart(private val cart: GbxCart) {
                     val off = bank * BANK_SIZE + pos
                     val got = cart.readRam(pos, CHUNK)
                     for (i in 0 until CHUNK) if (got[i] != image[off + i]) {
-                        throw IOException("Verify failed at 0x%05X. Clean the cartridge contacts and try again.".format(off + i))
+                        throw IOException("Verify failed at 0x%05X. Clean the contacts.".format(off + i))
                     }
                     pos += CHUNK
                     progress.update(CameraSave.SAVE_SIZE + off + CHUNK, CameraSave.SAVE_SIZE * 2)
@@ -141,7 +141,7 @@ class CameraCart(private val cart: GbxCart) {
                 cart.writeRam(pos + done, bytes.copyOfRange(done, done + n))
                 done += n
             }
-            if (!cart.readRam(pos, bytes.size).contentEquals(bytes)) throw IOException("Verify failed. Clean the cartridge contacts and try again.")
+            if (!cart.readRam(pos, bytes.size).contentEquals(bytes)) throw IOException("Verify failed. Clean the contacts.")
         } finally {
             cart.endRamAccess()
         }
@@ -156,7 +156,7 @@ class CameraCart(private val cart: GbxCart) {
             cart.selectRamBank(0)
             cart.writeRam(0x11B2, block)
             val back = cart.readRam(0x11B2, block.size)
-            if (!back.contentEquals(block)) throw IOException("Verify failed. Clean the cartridge contacts and try again.")
+            if (!back.contentEquals(block)) throw IOException("Verify failed. Clean the contacts.")
         } finally {
             cart.endRamAccess()
         }

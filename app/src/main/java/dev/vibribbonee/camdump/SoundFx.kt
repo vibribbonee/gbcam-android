@@ -49,14 +49,30 @@ class SoundFx {
      */
     fun ladder(ms: Long) {
         runCatching {
-            val rungs = (ms / 110).toInt().coerceIn(4, 20)
+            // Harp-like: plucked notes climbing a major pentatonic (GBCam's own run), each ringing on under the next,
+            // spread over the letters' flight so the last one rings as the last letter lands.
+            val scale = intArrayOf(0, 2, 4, 7, 9)
+            val plucks = (ms / 75).toInt().coerceIn(6, 16)
+            val step = ms.toInt() / plucks
             ladderTrack?.release()
-            ladderTrack = build(render((0 until rungs).flatMap { i ->
-                val f = 330.0 * Math.pow(2.0, 2.0 * i / (rungs - 1))
-                val v = 0.06 + 0.10 * i / (rungs - 1)
-                listOf(Tone(70, f, f * 1.06, duty = 0.125, vol = v, fade = 0.5), Tone(40, f * 2, duty = 0.125, vol = v * 0.6, fade = 1.0))
+            ladderTrack = build(mix((0 until plucks).map { i ->
+                val semis = 12 * (i / 5) + scale[i % 5]
+                val f = 392.0 * Math.pow(2.0, semis / 12.0)
+                val v = 0.10 + 0.08 * i / (plucks - 1)
+                i * step to render(listOf(
+                    Tone(14, f, duty = 0.5, vol = v, fade = 0.1),
+                    Tone(420, f, duty = 0.25, vol = v * 0.8, fade = 1.0),
+                ))
             })).also { it.play() }
         }
+    }
+
+    /** Sounds laid over each other: (start ms, samples) pairs, summed and clipped. */
+    private fun mix(parts: List<Pair<Int, ShortArray>>): ShortArray {
+        val len = parts.maxOf { (at, pcm) -> at * rate / 1000 + pcm.size }
+        val acc = IntArray(len)
+        for ((at, pcm) in parts) { val o = at * rate / 1000; for (i in pcm.indices) acc[o + i] += pcm[i] }
+        return ShortArray(len) { acc[it].coerceIn(-32768, 32767).toShort() }
     }
 
     fun release() {
@@ -74,7 +90,7 @@ class SoundFx {
     /** One sound part: a square wave (duty 0.125–0.5) or noise, with a frequency sweep and a volume fade. */
     private class Tone(val ms: Int, val hz: Double, val toHz: Double = hz, val duty: Double = 0.5, val vol: Double = 0.5, val fade: Double = 1.0, val noise: Boolean = false)
 
-    private fun synth(s: Sfx): ShortArray = render(when (s) {
+    private fun synth(s: Sfx): ShortArray = if (s == Sfx.BOOT_GBA) bling() else render(when (s) {
         Sfx.CLICK -> listOf(Tone(28, 1760.0, 1320.0, duty = 0.25, vol = 0.35))
         // A photo has landed: a quick upward chirp.
         Sfx.POP -> listOf(Tone(26, 520.0, 1560.0, duty = 0.25, vol = 0.3), Tone(30, 1560.0, 1560.0, duty = 0.5, vol = 0.12))
@@ -167,12 +183,7 @@ class SoundFx {
             Tone(85, 784.0, duty = 0.5, vol = 0.30, fade = 0.3),
             Tone(850, 1568.0, duty = 0.5, vol = 0.30, fade = 1.0),
         )
-        Sfx.BOOT_GBA -> listOf(
-            Tone(120, 392.0, 523.0, duty = 0.5, vol = 0.22, fade = 0.3),
-            Tone(110, 659.0, duty = 0.25, vol = 0.22, fade = 0.4),
-            Tone(110, 784.0, duty = 0.25, vol = 0.22, fade = 0.4),
-            Tone(900, 1047.0, 1052.0, duty = 0.5, vol = 0.24, fade = 1.0),
-        )
+        Sfx.BOOT_GBA -> emptyList()
         Sfx.ERROR -> listOf(
             Tone(110, 330.0, duty = 0.5, vol = 0.32, fade = 0.5),
             Tone(220, 233.0, 196.0, duty = 0.5, vol = 0.32, fade = 1.0),
@@ -185,6 +196,17 @@ class SoundFx {
      * notes droop), and are made at 4x the output rate and softened before being brought down, so the square
      * waves don't alias the way naive digital squares do.
      */
+    /**
+     * Advance: the "bling" as the sparkle crosses the name. A quick run of high bell notes over a soft chord that
+     * rings out. GBCam's own notes.
+     */
+    private fun bling() = mix(listOf(
+        0 to render(listOf(Tone(55, 1568.0, duty = 0.25, vol = 0.20, fade = 0.3), Tone(55, 2093.0, duty = 0.25, vol = 0.20, fade = 0.3),
+            Tone(900, 2637.0, 2645.0, duty = 0.125, vol = 0.22, fade = 1.0))),
+        110 to render(listOf(Tone(950, 1319.0, duty = 0.5, vol = 0.08, fade = 1.0))),
+        110 to render(listOf(Tone(950, 784.0, duty = 0.5, vol = 0.07, fade = 1.0))),
+    ))
+
     private fun render(parts: List<Tone>): ShortArray {
         val os = 4
         val hi = rate * os

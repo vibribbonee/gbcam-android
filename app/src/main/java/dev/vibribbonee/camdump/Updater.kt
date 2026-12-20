@@ -147,8 +147,8 @@ class Updater private constructor(private val context: Context) {
                 ?.let { context.startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> {}
             PackageInstaller.STATUS_FAILURE_CONFLICT, PackageInstaller.STATUS_FAILURE_INCOMPATIBLE ->
-                _status.update { it.copy(message = "Android refused this update. It may be signed with another key: uninstall GBCam, then install the new version.") }
-            PackageInstaller.STATUS_FAILURE_STORAGE -> _status.update { it.copy(message = "There isn't enough free space on your phone for the update.") }
+                _status.update { it.copy(message = "Android refused it. Uninstall GBCam, then install the new version.") }
+            PackageInstaller.STATUS_FAILURE_STORAGE -> _status.update { it.copy(message = "Not enough free space.") }
             else -> _status.update { it.copy(message = "Android couldn't install the update.") }
         }
     }

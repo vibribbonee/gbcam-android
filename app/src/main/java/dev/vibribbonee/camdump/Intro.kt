@@ -54,7 +54,7 @@ enum class IntroStyle(val label: String, val w: Int, val h: Int, val ms: Long, v
     /** Revealed left to right, each part yellow, red, magenta, green, then blue; the notes halfway through; a hold; fade to white. */
     GBC("Color", 160, 144, 2400, 550, Sfx.BOOT_GBC),
     /** Small line fades in; letters fly in big and shrink into place through a rainbow to blue; magenta wash; fade. */
-    GBA("Advance", 240, 160, 4200, 2100, Sfx.BOOT_GBA),
+    GBA("Advance", 240, 160, 3700, 0, Sfx.BOOT_GBA),
 }
 
 /** Lit pixels of each letter of [text] in font units, with the letter's left edge. */
@@ -161,7 +161,7 @@ fun IntroScreen(
         // Advance: the ladder climbs from the first letter's take-off until the last letter reaches its place, and the
         // chime lands right then (same timing as [gba]). A rebuilt screen doesn't replay them.
         val gbaIn = gbaLettersIn(name.glyphs.size)
-        val chimeAt = if (style == IntroStyle.GBA) gbaIn else style.soundAt
+        val chimeAt = if (style == IntroStyle.GBA) gbaWashAt(name.glyphs.size) else style.soundAt
         played = android.os.SystemClock.uptimeMillis() - startedAt > chimeAt + 150
         var climbed = style != IntroStyle.GBA || android.os.SystemClock.uptimeMillis() - startedAt > GBA_FIRST_LETTER + 150
         while (true) {
@@ -267,6 +267,8 @@ private const val GBA_FLY_MS = 1100L
 /** The beat between Advance letters taking off. */
 private fun gbaGap(n: Int) = min(90L, 700L / n.coerceAtLeast(1))
 /** When the last of [n] Advance letters reaches its place (the end of its curl, before the bounce). */
+/** When the sparkle starts across the name (and the bling plays): right after the last letter's landing wobble. */
+private fun gbaWashAt(n: Int) = gbaLettersIn(n) + 250
 private fun gbaLettersIn(n: Int) = GBA_FIRST_LETTER + (n - 1).coerceAtLeast(0) * gbaGap(n) + (GBA_FLY_MS * FLY_SHARE).toLong()
 
 /** What an Advance letter goes through while it flies in, pale pink first and blue once it lands. */
@@ -289,7 +291,8 @@ private fun Screen.gba(name: Letters, sub: Letters, t: Long, c: Look) {
     val hs = PixelFont.H * k
     val x0 = floor((w - name.width * k) / 2f)
     val y0 = 64f - hs / 2f
-    val toWhite = ramp((t - 3900) / 300f)
+    val toWhite = ramp((t - 3400) / 300f)
+    val washAt = gbaWashAt(name.glyphs.size)
     val n = name.glyphs.size
     val gapMs = gbaGap(n)
     val flyMs = GBA_FLY_MS.toFloat()
@@ -297,12 +300,12 @@ private fun Screen.gba(name: Letters, sub: Letters, t: Long, c: Look) {
     fun lean(fy: Float, scale: Float) = (PixelFont.H - 1 - fy) * scale * 0.22f
     fun wash(fx: Int): Float {
         val u = fx.toFloat() / name.width
-        val front = (t - 2350) / 450f; val back = (t - 2700) / 650f
+        val front = (t - washAt) / 450f; val back = (t - washAt - 350) / 650f
         return ramp((front - u) * 4f) * ramp((u - back) * 4f)
     }
     if (!sub.isEmpty) {
         val a = ramp(t / 450f)
-        val glint = (t - 2850) / 450f
+        val glint = (t - washAt - 500) / 450f
         text(sub, floor((w - sub.width) / 2f), 116f, 1) { _, fx, fy ->
             val g = ramp(1f - abs(fx.toFloat() / sub.width - fy * 0.04f - glint) * 7f)
             lerp(lerp(lerp(c.lcd, c.dim, a), Color.White, g * 0.85f), c.lcd, toWhite)

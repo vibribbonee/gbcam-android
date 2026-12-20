@@ -31,9 +31,9 @@ class UsbAccess(private val context: Context) {
     /** Opens the reader, asking for USB permission first if Android hasn't granted it yet. */
     suspend fun open(): GbxCart {
         val device = findDevice()
-            ?: throw IOException("No GBxCart RW found. Plug it into the phone with a USB OTG cable or adapter.")
+            ?: throw IOException("No GBxCart RW found.")
         if (!usb.hasPermission(device) && !requestPermission(device)) {
-            throw IOException("USB access was declined. Tap Read again and allow GBCam to use the GBxCart RW.")
+            throw IOException("USB access declined.")
         }
         val driver = prober.probeDevice(device) ?: throw IOException("This USB device isn't supported.")
         val connection = usb.openDevice(device) ?: throw IOException("Couldn't open the GBxCart RW.")

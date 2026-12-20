@@ -61,12 +61,12 @@ fun PaletteStrip(vm: CamViewModel) {
 }
 
 private enum class SettingsPage(val title: String, val summary: String, val icon: ImageVector) {
-    LOOK("Look & sound", "GB mode, sounds, haptics, intro and how photos appear", Icons.Default.VideogameAsset),
-    PICTURES("Palettes & frames", "Your own palette colors and frame image", Icons.Default.Palette),
+    LOOK("Look & sound", "GB mode, sounds, intro", Icons.Default.VideogameAsset),
+    PICTURES("Palettes & frames", "Your own colors and frame", Icons.Default.Palette),
     /** Not a page: opens printer setup straight away. */
-    PRINTERS("Printers", "Set up label and receipt printers", Icons.Default.Print),
-    CARTRIDGE("Camera cartridge", "Reading, write or erase the save", Icons.Default.Usb),
-    ABOUT("Updates & about", "Version, updates and credits", Icons.Default.Info),
+    PRINTERS("Printers", "Set up printers", Icons.Default.Print),
+    CARTRIDGE("Camera cartridge", "Reading and the save", Icons.Default.Usb),
+    ABOUT("Updates & about", "Version and credits", Icons.Default.Info),
 }
 
 /** Set-once options, grouped by what they affect. Things you see change (palette, frame, print darkness, camera levels) stay where you see them. */
@@ -82,6 +82,7 @@ internal fun SettingsScreen(
     onConfirm: (ConfirmAction) -> Unit,
     onWriteSav: () -> Unit,
 ) {
+    val askNotify = rememberAskNotify()
     var page by rememberSaveable { mutableStateOf<SettingsPage?>(null) }
     androidx.activity.compose.BackHandler(page != null) { page = null }
     val context = LocalContext.current
@@ -129,7 +130,7 @@ internal fun SettingsScreen(
             ) {
                 when (current) {
                     SettingsPage.PICTURES -> {
-                        Text("Palette, frame, size and the Game Boy screen look are picked in the photo viewer, where you see them change. Here you make your own.",
+                        Text("Pick them in the photo viewer. Make your own here.",
                             style = MaterialTheme.typography.bodySmall)
                         Text("Colors of ${vm.palette.name}", style = MaterialTheme.typography.titleSmall)
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -149,18 +150,18 @@ internal fun SettingsScreen(
                                 label = { Text("Remove ${vm.palette.name}") })
                         }
                         Text("Your own frame image", style = MaterialTheme.typography.titleSmall)
-                        Text("A picture at least 160 × 144. A see-through middle puts the photo underneath it.", style = MaterialTheme.typography.bodySmall)
+                        Text("At least 160 × 144, see-through middle.", style = MaterialTheme.typography.bodySmall)
                         // Picking one switches the frame to it; after that it's one of the frames in the viewer.
                         AssistChip(onClick = onPickFrame, label = { Text(if (vm.customFrame == null) "Pick a picture…" else "Change…") }, border = chipBorder())
                     }
                     SettingsPage.PRINTERS -> {}
                     SettingsPage.LOOK -> {
-                        SettingRow("GB mode", icon = Icons.Default.VideogameAsset, subtitle = "Game Boy colors from the palette, chiptune sounds and a start-up intro") { PxSwitch(vm.gbMode, { vm.toggleGbMode() }) }
-                        if (vm.gbMode) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = "The little gaps between pixels of a Game Boy screen, over the whole app") { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
-                        if (vm.gbMode) SettingRow("Sounds", icon = Icons.Default.MusicNote, subtitle = "Chiptune blips for taps, loading, saving and printing, and the intro's chime") { PxSwitch(vm.gbSounds, { vm.toggleGbSounds() }) }
+                        SettingRow("GB mode", icon = Icons.Default.VideogameAsset, subtitle = "Colors, sounds and an intro") { PxSwitch(vm.gbMode, { vm.toggleGbMode() }) }
+                        if (vm.gbMode) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = "Pixel gaps over the app") { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
+                        if (vm.gbMode) SettingRow("Sounds", icon = Icons.Default.MusicNote, subtitle = "Chiptune blips") { PxSwitch(vm.gbSounds, { vm.toggleGbSounds() }) }
                         // One Intro setting in both modes: plain mode has its one sleek splash (Off / On), GB mode the styles.
                         val introOn = if (vm.gbMode) vm.introStyle != IntroStyle.OFF else vm.plainIntro
-                        SettingRow("Intro", icon = Icons.Default.Movie, subtitle = if (vm.gbMode) "Plays when GBCam opens. Tap it to skip." else "A short splash with the app's name when GBCam opens. Tap it to skip.") {
+                        SettingRow("Intro", icon = Icons.Default.Movie, subtitle = if (vm.gbMode) "Plays when GBCam opens. Tap it to skip." else "Tap to skip") {
                             if (introOn) TextButton(shape = btnShape(), onClick = { vm.playIntro() }) { Text("Play") }
                         }
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -169,7 +170,7 @@ internal fun SettingsScreen(
                                 PxChip(vm.plainIntro == on, { if (vm.plainIntro != on) vm.togglePlainIntro() }, label = { Text(if (on) "On" else "Off") })
                             }
                         }
-                        if (vm.gbMode && vm.introStyle == IntroStyle.DMG) SettingRow("Intro in palette colors", icon = Icons.Default.Palette, subtitle = "Draws the Game Boy intro in the picked palette instead of its green") {
+                        if (vm.gbMode && vm.introStyle == IntroStyle.DMG) SettingRow("Intro in palette colors", icon = Icons.Default.Palette, subtitle = "In your palette") {
                             PxSwitch(vm.introPalette, { vm.toggleIntroPalette() })
                         }
                         if (vm.gbMode && vm.introStyle != IntroStyle.OFF) androidx.compose.material3.OutlinedTextField(
@@ -181,7 +182,7 @@ internal fun SettingsScreen(
                             value = vm.introSub, onValueChange = { vm.updateIntroSub(it) }, singleLine = true,
                             label = { Text("Small line below (optional)") }, modifier = Modifier.fillMaxWidth(),
                         )
-                        SettingRow("Haptics", icon = Icons.Default.Vibration, subtitle = "A little buzz with taps, saves, prints and warnings") { PxSwitch(vm.haptics, { vm.toggleHaptics() }) }
+                        SettingRow("Haptics", icon = Icons.Default.Vibration, subtitle = "A little buzz") { PxSwitch(vm.haptics, { vm.toggleHaptics() }) }
                         if (vm.gbMode) Text("Photos appear while reading", style = MaterialTheme.typography.bodyLarge)
                         var replay by remember { mutableIntStateOf(0) }
                         if (vm.gbMode) FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -199,12 +200,12 @@ internal fun SettingsScreen(
                         }
                     }
                     SettingsPage.ABOUT -> {
-                        SettingRow("Look for updates", icon = Icons.Default.SystemUpdate, subtitle = "Checks GitHub for a new version when you open GBCam") { PxSwitch(auto, { updater.setAutomatic(it) }) }
+                        SettingRow("Look for updates", icon = Icons.Default.SystemUpdate, subtitle = "When GBCam opens") { PxSwitch(auto, { updater.setAutomatic(it) }) }
                         SettingRow("Version ${updater.installed}", icon = Icons.Default.Info, subtitle = null) {
                             OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { updater.check() }) { Text("Check now") }
                         }
                         Text("Credits", style = MaterialTheme.typography.titleSmall)
-                        Text("The cart reader protocol, save layout, palettes and the FlashGBX frame come from FlashGBX by Lesserkuma, so GBCam is free software under the GPL-3.0 like it. Brother printing follows brother_ql and ptouch. Sounds and the Game Boy screen look are GBCam's own.",
+                        Text("Based on FlashGBX by Lesserkuma (GPL-3.0). Brother printing follows brother_ql and ptouch.",
                             style = MaterialTheme.typography.bodySmall)
                         Text("Not affiliated with Nintendo, insideGadgets or Lesserkuma.", style = MaterialTheme.typography.bodySmall)
                         val links = androidx.compose.ui.platform.LocalUriHandler.current
@@ -213,12 +214,16 @@ internal fun SettingsScreen(
                         }
                     }
                     SettingsPage.CARTRIDGE -> {
-                        SettingRow("Read when plugged in", icon = Icons.Default.Usb, subtitle = "Reads the photos as soon as a reader with a camera is plugged in, or is there when GBCam opens") { PxSwitch(vm.autoRead, { vm.toggleAutoRead() }) }
+                        SettingRow("Read when plugged in", icon = Icons.Default.Usb, subtitle = "As soon as the reader is in") { PxSwitch(vm.autoRead, { vm.toggleAutoRead() }) }
                         if (vm.autoRead) SettingRow("QuickDump when plugged in", icon = Icons.Default.FlashOn,
-                            subtitle = "Instead of just reading: keeps every photo in the library, then frees the camera's album so you can keep shooting. Undo and Show deleted still work until you take new pictures") {
-                            PxSwitch(vm.autoDump, { vm.toggleAutoDump() })
+                            subtitle = "Everything to the library, camera freed") {
+                            PxSwitch(vm.autoDump, { askNotify { vm.toggleAutoDump() } })
                         }
-                        SettingRow("Fast reading", icon = Icons.Default.Speed, subtitle = "Reads in bigger pieces, a little faster. If the reader drops data it slows down by itself; turn this off if reads still act up") {
+                        SettingRow("Phone camera", icon = androidx.compose.material.icons.Icons.Default.PhotoCamera,
+                            subtitle = "On the Camera page, with Game Boy limits") {
+                            PxSwitch(vm.phoneCamera, { vm.togglePhoneCamera() })
+                        }
+                        SettingRow("Fast reading", icon = Icons.Default.Speed, subtitle = "Turn off if reads act up") {
                             PxSwitch(vm.fastReads, { vm.toggleFastReads() })
                         }
                         // Kept apart from the switches above, in a box marked as risky, so nobody taps one by accident.
@@ -230,7 +235,7 @@ internal fun SettingsScreen(
                                     SmallIcon(Icons.Default.Warning, err)
                                     Text("Changes what's on the camera", style = MaterialTheme.typography.titleSmall, color = err, modifier = Modifier.padding(start = 8.dp))
                                 }
-                                Text("Each one asks first. Writing a .sav saves a full backup to Download/GBCam first, and erasing can. Deleted photos stay recoverable until you take new ones.",
+                                Text("Each one asks first.",
                                     style = MaterialTheme.typography.bodySmall)
                                 val danger = ButtonDefaults.outlinedButtonColors(contentColor = err)
                                 val dangerBorder = BorderStroke(2.dp, err)
@@ -263,7 +268,7 @@ private fun SavedPreview(vm: CamViewModel) {
     Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).clip(RectangleShape).padding(12.dp), contentAlignment = Alignment.Center) {
         val b = bmp
         when {
-            photo == null -> Text("Read photos from the camera to preview how saved pictures look.", style = MaterialTheme.typography.bodySmall)
+            photo == null -> Text("Read the camera to see a preview.", style = MaterialTheme.typography.bodySmall)
             b == null -> Box(Modifier.height(200.dp), contentAlignment = Alignment.Center) { PxProgress(null) }
             else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
