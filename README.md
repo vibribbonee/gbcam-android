@@ -25,7 +25,7 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 **Photos**
 - Reads the 30 photos, the Game Face, the last seen image, deleted photos, and photos the camera just overwrote
 - Palettes, frames and borders (yours too), saved at 1× to 10× with sharp pixels
-- Super Game Boy borders and Photo! frames: read them off your own cartridges, or open a game file
+- Super Game Boy borders, the camera's 18 frames and Photo! frames: read them off your own cartridges, or open game files (Super Game Boy files too)
 - Screen looks: the original Game Boy screen, or an old tube TV (RGB to composite cable, NTSC or PAL)
 
 **Library**

@@ -17,6 +17,9 @@ object CartFrames {
     /** Whether [title] (the cartridge header's) is a camera ROM with this layout. */
     fun knownTitle(title: String) = title.startsWith("GAMEBOYCAMERA") || (title.startsWith("POCKETCAMERA") && !title.startsWith("POCKETCAMERA_SN"))
 
+    /** What its frames are called here. */
+    fun name(title: String) = (if (title.startsWith("POCKET")) "Pocket Camera" else "Camera") + if (title.removePrefix("GAMEBOYCAMERA").trim(' ', '_').startsWith("G")) " Gold" else ""
+
     private fun start(n: Int) = if (n < 9) n * STRIDE else 0x4000 + (n - 9) * STRIDE
 
     /** The map's cells (column, row) in stored order. */

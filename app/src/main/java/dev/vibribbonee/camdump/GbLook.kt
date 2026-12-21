@@ -310,21 +310,27 @@ private object GridHoles {
         actionIconContentColor = ink, navigationIconContentColor = ink)
 }
 
-/** GB mode's "Super colors" when on: like a Super Game Boy, every part of the screen has four colours of its own. */
+/** Theme matching (GB mode): the bar, the menu and the bar for picked photos in the intro's own colours. */
 val LocalSuper = staticCompositionLocalOf<SuperColors?> { null }
 
 /** The page keeps the photos' palette; the top bar, the menu and the bar for picked photos each get their own. */
 class SuperColors(val bar: androidx.compose.material3.ColorScheme, val menu: androidx.compose.material3.ColorScheme, val picked: androidx.compose.material3.ColorScheme) {
     companion object {
+        // The Color's teal, grape and dandelion shells; the Advance's indigo, glacier and fuchsia. The darkest is the bar.
+        private val color = listOf(listOf(0xE4FCF4, 0x78D8C8, 0x189890, 0x086060), listOf(0xF4ECFC, 0xC0A0E8, 0x7848B8, 0x401878), listOf(0xFFF6D0, 0xF8C838, 0xD04870, 0x901840))
+        private val advance = listOf(listOf(0xECECFC, 0xA8A4E8, 0x5850C0, 0x282490), listOf(0xF0F8FC, 0xB4D0E8, 0x5878A8, 0x203868), listOf(0xFCF0F6, 0xF0A8C8, 0xC04888, 0x802058))
         private val own = listOf(listOf(0xF8E8C8, 0xE0A050, 0xA83020, 0x301848), listOf(0xE8F0F8, 0x90B8E8, 0x3860A8, 0x101838), listOf(0xF0F8D8, 0xA8D060, 0x387840, 0x102818))
         private fun light(c: Int) = 299 * (c shr 16 and 255) + 587 * (c shr 8 and 255) + 114 * (c and 255)
 
-        /** [game]: the picked border's game's own colours, used where text stays readable in them. */
+        /** A Super Game Boy's: [game], the picked border's game's own colours, where text stays readable in them. */
         fun sets(game: List<List<Int>>): List<List<Int>> {
             val good = game.map { it.sortedByDescending(::light) }.filter { light(it.first()) - light(it.last()) > 140_000 }.distinct()
             return own.indices.map { if (good.isEmpty()) own[it] else good[it % good.size] }
         }
-        fun of(game: List<List<Int>>, dark: Boolean) = sets(game).map { gameBoyScheme(Palette("Super", it), dark) }.let { (a, b, c) -> SuperColors(a, b, c) }
+        /** Null: everything in the palette, like a Game Boy. */
+        fun of(intro: IntroStyle, game: List<List<Int>>, dark: Boolean): SuperColors? = when (intro) {
+            IntroStyle.GBC -> color; IntroStyle.GBA -> advance; IntroStyle.SGB -> sets(game); else -> null
+        }?.map { gameBoyScheme(Palette("Theme", it), dark) }?.let { (a, b, c) -> SuperColors(a, b, c) }
     }
 }
 

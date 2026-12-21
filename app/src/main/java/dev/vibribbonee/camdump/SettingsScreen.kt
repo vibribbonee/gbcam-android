@@ -75,7 +75,7 @@ private enum class SettingsPage(val title: String, val summary: String, val icon
     LOOK("Look", "GB mode, intro, menu", Icons.Default.VideogameAsset),
     SOUND("Sound & feel", "Sounds and haptics", Icons.Default.MusicNote),
     EFFECTS("Effects", "What every action looks like", Icons.Default.AutoAwesome),
-    PICTURES("Palettes & frames", "Your own colors and frames", Icons.Default.Palette),
+    PICTURES("Palettes", "Make your own colors", Icons.Default.Palette),
     /** Not a page: opens printer setup straight away. */
     PRINTERS("Printers", "Set up printers", Icons.Default.Print),
     CARTRIDGE("Cartridge", "Reading and backups", Icons.Default.Usb),
@@ -91,7 +91,6 @@ internal fun SettingsScreen(
     centers: MutableMap<Int, androidx.compose.ui.geometry.Offset>,
     onMenu: () -> Unit,
     onEditColor: (Int) -> Unit,
-    onEditBorder: () -> Unit,
     onPrinters: () -> Unit,
     onConfirm: (ConfirmAction) -> Unit,
     onWriteSav: () -> Unit,
@@ -146,8 +145,6 @@ internal fun SettingsScreen(
             ) {
                 when (current) {
                     SettingsPage.PICTURES -> {
-                        Text("Pick them in the photo viewer. Make your own here.",
-                            style = MaterialTheme.typography.bodySmall)
                         Text("Colors of ${vm.palette.name}", style = MaterialTheme.typography.titleSmall)
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             vm.palette.colors.forEachIndexed { slot, c ->
@@ -165,15 +162,13 @@ internal fun SettingsScreen(
                             else AssistChip(onClick = { vm.sfx(Sfx.CLICK); vm.deleteSavedPalette(vm.palette) }, border = chipBorder(),
                                 label = { Text("Remove ${vm.palette.name}") })
                         }
-                        Text("Frames", style = MaterialTheme.typography.titleSmall)
-                        FramesPanel(vm)
+                        PaletteStrip(vm)
                     }
                     SettingsPage.PRINTERS -> {}
                     SettingsPage.LOOK -> {
                         Group("Look") {
                             SettingRow("GB mode", icon = Icons.Default.VideogameAsset, subtitle = null) { PxSwitch(vm.gbMode, { vm.switchGbMode() }) }
                             if (vm.gbMode) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = null) { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
-                            if (vm.gbMode && (vm.superOpen || vm.superColors)) SettingRow("Super colors", icon = Icons.Default.Palette, subtitle = "Bar and menu in their own colors") { PxSwitch(vm.superColors, { vm.toggleSuperColors() }) }
                             SettingRow("Menu on the right", icon = Icons.Default.Menu, subtitle = null) { PxSwitch(vm.menuRight, { vm.toggleMenuSide() }) }
                         }
                         Group("Intro") {
@@ -188,6 +183,8 @@ internal fun SettingsScreen(
                                     PxChip(vm.plainIntro == on, { if (vm.plainIntro != on) vm.togglePlainIntro() }, label = { Text(if (on) "On" else "Off") })
                                 }
                             }
+                            if (vm.gbMode && vm.introStyle != IntroStyle.OFF) SettingRow("Theme matching", icon = Icons.Default.Palette,
+                                subtitle = if (vm.introStyle == IntroStyle.DMG) "Game Boy follows your palette" else "Bar and menu in the intro's colors") { PxSwitch(vm.themeMatch, { vm.toggleThemeMatch() }) }
                             if (vm.gbMode && vm.introStyle != IntroStyle.OFF) SettingRow("Height", icon = Icons.Default.UnfoldMore, subtitle = null) {}
                             if (vm.gbMode && vm.introStyle != IntroStyle.OFF) ChipRow { IntroPlace.entries.forEach { p -> PxChip(vm.introPlace == p, { vm.pickIntroPlace(p) }, label = { Text(p.label) }) } }
                             if (vm.gbMode && vm.introStyle == IntroStyle.DMG) SettingRow("Intro in palette colors", icon = Icons.Default.Palette, subtitle = null) {
@@ -428,10 +425,6 @@ internal fun SettingsScreen(
                         OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.readerPresent && vm.busy == null, onClick = { vm.readRolls() }) {
                             GbIcon(Icons.Default.PhotoLibrary); Text("Photo! rolls to the library")
                         }
-                        // The camera's own frames, from its ROM: kept on this phone, then picked like any frame.
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.readerPresent && vm.busy == null, onClick = { vm.readCartFrames() }) {
-                            GbIcon(Icons.Default.Image); Text(if (vm.cartFramesRom == null) "Get the cartridge's frames" else "Read the frames again")
-                        }
                         // Kept apart from the switches above, in a box marked as risky, so nobody taps one by accident.
                         val err = MaterialTheme.colorScheme.error
                         androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth().padding(top = 16.dp), shape = pxShape(12.dp),
@@ -458,42 +451,6 @@ internal fun SettingsScreen(
         }
     }
 }
-
-
-/** A photo exactly as it would be saved with the current settings, at the top of the settings. */
-@Composable
-private fun SavedPreview(vm: CamViewModel) {
-    // Every photo can be the test picture: the album, then Game Face and Last Seen. Shared by the sheet and the page.
-    val choices = remember(vm.save) { vm.save?.let { s -> s.photos.filter { !it.deleted && !it.empty } + listOfNotNull(s.gameFace, s.lastSeen) } ?: emptyList() }
-    val at = if (choices.isEmpty()) 0 else vm.previewPhoto.mod(choices.size)
-    val photo = choices.getOrNull(at)
-    fun step(d: Int) { vm.sfx(Sfx.CLICK); vm.previewPhoto = at + d }
-    val bmp by produceState<ImageBitmap?>(null, photo, vm.lookKey) {
-        value = photo?.let { p -> withContext(Dispatchers.Default) { vm.exportBitmap(p).asImageBitmap() } }
-    }
-    Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).clip(RectangleShape).padding(12.dp), contentAlignment = Alignment.Center) {
-        val b = bmp
-        when {
-            photo == null -> Text("Read the cartridge to see a preview.", style = MaterialTheme.typography.bodySmall)
-            b == null -> Box(Modifier.height(200.dp), contentAlignment = Alignment.Center) { PxProgress(null) }
-            else -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(shape = btnShape(), onClick = { step(-1) }, enabled = choices.size > 1) { Text("<", style = MaterialTheme.typography.titleLarge) }
-                    Image(
-                        b, "Preview of a saved picture. Tap for the next photo.",
-                        Modifier.weight(1f).height(220.dp).noGrid().clickable(enabled = choices.size > 1) { step(1) },
-                        contentScale = ContentScale.Fit,
-                        // Smooth only when shrinking a big save; pixel-sharp when enlarging.
-                        filterQuality = FilterQuality.Medium,
-                    )
-                    TextButton(shape = btnShape(), onClick = { step(1) }, enabled = choices.size > 1) { Text(">", style = MaterialTheme.typography.titleLarge) }
-                }
-                Text("${photo?.title} · ${at + 1} of ${choices.size}", style = MaterialTheme.typography.labelSmall)
-            }
-        }
-    }
-}
-
 
 /** A box of related settings with a short header, so a page reads as a few groups instead of one long list. */
 @Composable

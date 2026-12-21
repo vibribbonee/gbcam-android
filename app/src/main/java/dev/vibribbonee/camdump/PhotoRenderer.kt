@@ -49,7 +49,7 @@ object Palettes {
     const val DEFAULT_INDEX = 3
 }
 
-enum class FrameMode(val label: String) { NONE("No frame"), FLASHGBX("FlashGBX"), MADE("My border"), CUSTOM("My frame image"), CART("Cartridge frame") }
+enum class FrameMode(val label: String) { NONE("No frame"), FLASHGBX("FlashGBX"), MADE("My border"), CUSTOM("My frame image") }
 
 enum class FramePattern(val label: String) { NONE("Solid"), DOTS("Dots"), STRIPES("Stripes"), CHECKER("Checker"), GRID("Grid") }
 
@@ -142,8 +142,6 @@ object PhotoRenderer {
         lcd: LcdSpec = LcdSpec(),
         /** The frame's own palette; null: a made one follows [palette], a picture keeps its colours. */
         frameInk: Palette? = null,
-        /** One of the cartridge's own frames, in the palette ([CartFrames]). */
-        cartFrame: Bitmap? = null,
         /** A Super Game Boy border ([SgbBorder]) that goes around the framed picture. */
         around: Bitmap? = null,
         /** The border redrawn in this palette; null keeps its own colours. */
@@ -156,7 +154,6 @@ object PhotoRenderer {
             val base: Bitmap? = when (frame) {
                 FrameMode.NONE -> null
                 FrameMode.FLASHGBX -> flashgbxFrame?.let { f -> frameInk?.let { toPalette(f, it) } ?: f.copy(Bitmap.Config.ARGB_8888, true) }
-                FrameMode.CART -> cartFrame?.copy(Bitmap.Config.ARGB_8888, true)
                 FrameMode.MADE -> madeFrame(spec, frameInk ?: palette)
                 FrameMode.CUSTOM -> customFrame?.takeIf { it.width >= 160 && it.height >= 144 }
                     ?.let { f -> frameInk?.let { toPalette(f, it) } ?: f.copy(Bitmap.Config.ARGB_8888, true) }

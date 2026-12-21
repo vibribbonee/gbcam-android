@@ -184,13 +184,11 @@ fun CamScreen(vm: CamViewModel) {
     }
     LaunchedEffect(vm.message) {
         vm.message?.let {
-            androidx.compose.runtime.snapshotFlow { vm.sending == null && vm.exploding.isEmpty() && vm.saving == null && vm.combining == null }.first { idle -> idle }
+            androidx.compose.runtime.snapshotFlow { vm.sending == null && vm.exploding.isEmpty() && vm.saving == null && vm.combining == null && vm.framesOut == null && vm.framesDue.isEmpty() }.first { idle -> idle }
             snackbar.showSnackbar(it, withDismissAction = true); vm.message = null
         }
     }
 
-    var frames by remember { mutableStateOf(false) }
-    if (frames) FramesDialog(vm) { frames = false }
     vm.borderOffer?.let { game ->
         AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { vm.borderOffer = null }, title = { Text(game) },
             text = { Text("Not a camera, but it has a Super Game Boy border.") },
@@ -213,16 +211,20 @@ fun CamScreen(vm: CamViewModel) {
         BackHandler { back() }
         SettingsScreen(
             vm, centers = centers, onMenu = { navOpen = true },
-            onEditColor = { editColor = it }, onEditBorder = { editBorder = true },
+            onEditColor = { editColor = it },
             onPrinters = { managePrinters = true }, onConfirm = { confirm = it }, onWriteSav = { restoreSav.launch(arrayOf("*/*")) },
         )
     }
     Page.LIBRARY -> {
         BackHandler { vm.sfx(Sfx.CLOSE); back() }
         LibraryScreen(vm, onMenu = { navOpen = true }, onPrint = { printing = it }, onCombine = { combining = Combine(it) }, onRemove = { if (vm.binHours == 0) confirm = ConfirmAction.Forget(it) else vm.removeFromLibrary(it) },
-            onRecover = { vm.recoverPhotos(it) }, onForget = { confirm = ConfirmAction.Forget(it) }, onFrames = { vm.sfx(Sfx.OPEN); frames = true },
+            onRecover = { vm.recoverPhotos(it) }, onForget = { confirm = ConfirmAction.Forget(it) },
             shove = { i -> shove(centers[i]) }, onPlaced = { i, o -> centers.place(i, o) },
             onPut = { vm.forCartridge(it).let { l -> confirm = ConfirmAction.PutOnCamera(l, vm.putOverwrites(l.size), colors = it.any { p -> p.color != null }) } }, onOpen = { viewing = it })
+    }
+    Page.FRAMES -> {
+        BackHandler { vm.sfx(Sfx.CLOSE); back() }
+        FramesScreen(vm, onMenu = { navOpen = true }, onEditBorder = { editBorder = true })
     }
     Page.CAMERA -> {
         BackHandler { vm.sfx(Sfx.CLOSE); back() }
@@ -378,7 +380,7 @@ fun CamScreen(vm: CamViewModel) {
     }
     vm.saveAsk?.let { list -> SaveAllDialog(vm, list, onChangeLook = { p -> vm.saveAsk = null; viewing = p }) }
     // Gone to the Library while something was on its way there: the rest plays from that side.
-    LaunchedEffect(page) { vm.libraryPage(page == Page.LIBRARY); if (page != Page.ALBUM) vm.letGo() }
+    LaunchedEffect(page) { vm.libraryPage(page == Page.LIBRARY); vm.onFramesPage = page == Page.FRAMES; if (page != Page.ALBUM) vm.letGo() }
     SendOverlay(vm, centers)
     CombineOverlay(vm, centers)
     ArrivalOverlay(vm, centers, onLibrary = page == Page.LIBRARY && !navOpen)
@@ -1129,7 +1131,7 @@ private fun FontGlyph(c: String) {
 private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<CameraSave.Photo>) -> Unit, onCombine: (List<CameraSave.Photo>) -> Unit,
                           onRemove: (List<CameraSave.Photo>) -> Unit, onPut: (List<CameraSave.Photo>) -> Unit, onOpen: (CameraSave.Photo) -> Unit,
                           onRecover: (List<CameraSave.Photo>) -> Unit, onForget: (List<CameraSave.Photo>) -> Unit,
-                          onFrames: () -> Unit, shove: (Int) -> Offset, onPlaced: (Int, Offset) -> Unit) {
+                          shove: (Int) -> Offset, onPlaced: (Int, Offset) -> Unit) {
     var fromPrinter by remember { mutableStateOf(false) }
     // Your own picture: picked here, turned into a camera photo in the convert dialog, kept in the library.
     val pickPicture = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(vm::startConvert) }
@@ -1200,9 +1202,6 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                                 }
                                 OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { fromPrinter = true }) {
                                     GbIcon(Icons.Default.Print); Text("From printer…")
-                                }
-                                OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onFrames) {
-                                    GbIcon(Icons.Default.CropOriginal); Text("Frames")
                                 }
                             }
                         })

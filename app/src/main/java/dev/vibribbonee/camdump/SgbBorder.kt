@@ -84,7 +84,7 @@ object SgbBorder {
         return l[0] - l[3] >= 80 && l.zipWithNext().all { (a, b) -> a - b >= 8 }
     }
     private fun five(v: Int) = ((v and 31) shl 3) or ((v and 31) shr 2)
-    private fun rgb(c: Int) = (five(c) shl 16) or (five(c shr 5) shl 8) or five(c shr 10)
+    internal fun rgb(c: Int) = (five(c) shl 16) or (five(c shr 5) shl 8) or five(c shr 10)
 
     /** What the Super Game Boy copies: the first 256 tiles on the screen, left to right and down, as they're drawn. */
     private fun screen(gb: MiniGb): ByteArray {

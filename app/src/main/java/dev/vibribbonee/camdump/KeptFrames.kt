@@ -43,6 +43,8 @@ object KeptFrames {
             it.optJSONArray("palettes")?.let { l -> List(l.length()) { k -> l.getJSONArray(k).let { p -> List(p.length()) { n -> p.getInt(n) } } } }?.filter { p -> p.size == 4 }.orEmpty())
     } } }
 
+    /** Pictures of deleted ones. */
+    fun tidy(c: Context) { val ids = load(c).map { "${it.id}.png" }.toSet(); if (list(c).exists()) dir(c).listFiles { f -> f.name.endsWith(".png") && f.name !in ids && System.currentTimeMillis() - f.lastModified() > 60_000 }?.forEach { it.delete() } }
     fun picture(c: Context, id: Long): Bitmap? = runCatching { BitmapFactory.decodeFile(file(c, id).path) }.getOrNull()
     fun write(c: Context, id: Long, b: Bitmap) { file(c, id).outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) } }
 
