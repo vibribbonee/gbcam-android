@@ -5,23 +5,36 @@ import android.content.Context
 import android.content.pm.PackageManager
 
 /**
- * The home-screen icon follows GB mode: the pixel camera with it on, the smooth one with it off. They're two
- * launcher entries (activity aliases) for the same screen; only one is turned on at a time.
+ * The home-screen icon follows the look: the smooth camera in the plain look; in Retro mode the theme's own camera
+ * (Game Boy = the pixel one; Color, Advance, Super, Player their own, drawn by tools/make_console_icons.py). They're
+ * launcher entries (activity aliases) for the same screen; only one is turned on at a time. Some launchers drop a
+ * home-screen shortcut when the entry changes.
  */
 object LauncherIcon {
-    private const val RETRO = "dev.vibribbonee.camdump.LauncherRetro"
-    private const val MODERN = "dev.vibribbonee.camdump.LauncherModern"
+    private const val PKG = "dev.vibribbonee.camdump"
+    private const val MODERN = "$PKG.LauncherModern"
+    private val BY_THEME = mapOf(
+        IntroStyle.DMG to "$PKG.LauncherRetro", IntroStyle.GBC to "$PKG.LauncherColor", IntroStyle.GBA to "$PKG.LauncherAdvance",
+        IntroStyle.SGB to "$PKG.LauncherSuper", IntroStyle.GBP to "$PKG.LauncherPlayer",
+    )
+    private val ALL = listOf(MODERN) + BY_THEME.values
 
-    fun apply(ctx: Context, retro: Boolean) {
+    /** Which entry fits: plain look = the modern one, Retro mode = [theme]'s. */
+    fun entryFor(retro: Boolean, theme: IntroStyle): String = if (!retro) MODERN else BY_THEME[theme] ?: BY_THEME.getValue(IntroStyle.DMG)
+
+    fun apply(ctx: Context, retro: Boolean, theme: IntroStyle) {
         val pm = ctx.packageManager
-        fun set(name: String, on: Boolean) {
-            val c = ComponentName(ctx.packageName, name)
-            val want = if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-            val now = pm.getComponentEnabledSetting(c)
-            val isOn = if (now == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) name == MODERN else now == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
-            if (isOn != on) runCatching { pm.setComponentEnabledSetting(c, want, PackageManager.DONT_KILL_APP) }
+        val want = entryFor(retro, theme)
+        fun isOn(name: String): Boolean {
+            val now = pm.getComponentEnabledSetting(ComponentName(ctx.packageName, name))
+            return if (now == PackageManager.COMPONENT_ENABLED_STATE_DEFAULT) name == MODERN else now == PackageManager.COMPONENT_ENABLED_STATE_ENABLED
         }
-        // Turn the new one on before the old one off, so there's always one on the home screen.
-        if (retro) { set(RETRO, true); set(MODERN, false) } else { set(MODERN, true); set(RETRO, false) }
+        fun set(name: String, on: Boolean) {
+            if (isOn(name) != on) runCatching { pm.setComponentEnabledSetting(ComponentName(ctx.packageName, name),
+                if (on) PackageManager.COMPONENT_ENABLED_STATE_ENABLED else PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP) }
+        }
+        // Turn the new one on before the others off, so there's always one on the home screen.
+        set(want, true)
+        ALL.filter { it != want }.forEach { set(it, false) }
     }
 }

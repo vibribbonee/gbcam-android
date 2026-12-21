@@ -42,7 +42,7 @@ fun ModeSwitchOverlay(vm: CamViewModel, layer: GraphicsLayer) {
         try {
             t = 0f; new = null
             old = levels(layer.toImageBitmap())
-            vm.toggleGbMode(icon = false)
+            vm.toggleGbMode()
             // Let the new look draw (under the still picture) before recording it.
             repeat(3) { withFrameNanos { } }
             new = levels(layer.toImageBitmap())

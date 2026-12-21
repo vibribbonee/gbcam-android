@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.withContext
@@ -619,8 +620,6 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun switchTick(level: Float) { if (gbSounds) fx.charge(0.15f + 0.8f * level) }
     fun switchLanded() {
         if (gbSounds) fx.play(Sfx.LAND); if (haptics) buzz.play(Sfx.LAND)
-        // Switching the icon makes the system busy for a moment: only once the wave is done.
-        viewModelScope.launch(Dispatchers.IO) { LauncherIcon.apply(ctx, gbMode) }
     }
     /** Sounds in GB mode (on by default); off keeps the look and the intro but mutes taps, loading and the chimes. */
     var gbSounds by mutableStateOf(prefs.getBoolean("gbSounds", true)); private set
@@ -644,8 +643,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** One sound per Game Boy channel, a new one cutting off the last (see [SoundFx.gbChannels]). */
     var gbChannels by mutableStateOf(prefs.getBoolean("gbChannels", false)); private set
     fun toggleGbChannels() { gbChannels = !gbChannels; fx.gbChannels = gbChannels; prefs.edit().putBoolean("gbChannels", gbChannels).apply() }
-    /** Switches the look; [icon] = also switch the home-screen icon now (the wave does that once it has landed). */
-    fun toggleGbMode(icon: Boolean = true) { gbMode = !gbMode; prefs.edit().putBoolean("gbMode", gbMode).apply(); if (icon) LauncherIcon.apply(ctx, gbMode) }
+    /** Switches the look (the home-screen icon follows once things are quiet). */
+    fun toggleGbMode() { gbMode = !gbMode; prefs.edit().putBoolean("gbMode", gbMode).apply() }
     /** Which Settings page is open (by name), kept here so switching GB mode doesn't send you back to the list. */
     var settingsPage by mutableStateOf<String?>(null)
     /** The menu button and the menu on the right (default) or the left, the same in both looks. */
@@ -893,6 +892,16 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var pageTurn by mutableStateOf<PageTurn?>(null)
     /** Picked in the menu: the menu itself slides the pages (GbNav). */
     var pageSwap by mutableStateOf<PageTurn?>(null)
+    // The home-screen icon follows the look (plain, or Retro mode's theme). The one place it's switched: once things are
+    // quiet (switching it makes the system busy for a moment), after the mode wave, an intro, an unlock or a page turn.
+    init {
+        viewModelScope.launch {
+            androidx.compose.runtime.snapshotFlow { gbMode to theme }.drop(1).collectLatest { (retro, t) ->
+                do kotlinx.coroutines.delay(800) while (modeSwitching || introStartedAt != null || unlocking.isLocked || pageTurn != null || pageSwap != null)
+                kotlinx.coroutines.withContext(Dispatchers.IO) { LauncherIcon.apply(ctx, retro, t) }
+            }
+        }
+    }
     /** The menu closes at once, under the picture of the old page. */
     var menuShut = false
     /** Goes to another page by way of the effect; [change] always happens, right away when there's none. */

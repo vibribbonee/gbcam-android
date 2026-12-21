@@ -51,7 +51,7 @@ class MainActivity : ComponentActivity() {
             ContextCompat.RECEIVER_EXPORTED,
         )
         if (savedInstanceState == null && vm.introOn) vm.playIntro()
-        LauncherIcon.apply(this, vm.gbMode)
+        LauncherIcon.apply(this, vm.gbMode, vm.theme)
         setContent {
             val dark = isSystemInDarkTheme()
             val gb = vm.gbTheme

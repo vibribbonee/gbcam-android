@@ -99,12 +99,9 @@ private fun ImageVector.shortName() = name.substringAfterLast('.')
     val b = PixelIcons.get(name) ?: return
     val spec = LocalScreenGrid.current
     val side = if (spec != null) with(LocalDensity.current) { (7 * spec.unit).toDp() } else 14.dp
-    // Advance: twice the pixels (Scale2x), like its letters.
-    val n = if (spec?.fine == true) 14 else 7
-    val px = if (n == 14) androidx.compose.runtime.remember(name) { ConsoleFonts.scale2x(b, 7, 7) } else b
     Canvas(Modifier.size(side)) {
-        val p = size.width / n
-        for (i in px.indices) if (px[i]) drawRect(color, Offset((i % n) * p, (i / n) * p), Size(p, p))
+        val p = size.width / 7
+        for (i in b.indices) if (b[i]) drawRect(color, Offset((i % 7) * p, (i / 7) * p), Size(p, p))
     }
 }
 

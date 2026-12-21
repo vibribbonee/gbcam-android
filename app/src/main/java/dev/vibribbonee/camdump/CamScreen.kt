@@ -1,5 +1,7 @@
 package dev.vibribbonee.camdump
 
+import androidx.compose.ui.unit.toSize
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.activity.compose.BackHandler
@@ -105,7 +107,8 @@ fun CamScreen(vm: CamViewModel) {
     // The pages you came through: back to the one before goes backwards, anywhere else is a step forward.
     var trail by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(arrayListOf<Page>()) }
     fun go(to: Page) {
-        if (to == page) { navOpen = false; return }
+        // The page you're on again (dock or menu): back to its top, e.g. from a Settings page to the list.
+        if (to == page) { navOpen = false; vm.settingsPage = null; return }
         val back = trail.lastOrNull() == to || (trail.isEmpty() && to == Page.ALBUM)
         trail = ArrayList(if (back) trail.dropLast(1) else (trail + page).takeLast(8))
         vm.turnPage(forward = !back, menu = navOpen) { navOpen = false; vm.settingsPage = null; page = to }
@@ -658,7 +661,9 @@ internal fun MutableMap<Int, Offset>.place(index: Int, at: Offset) { if (at.isSp
 private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = false, out: DeleteLook = DeleteLook.STAMP, back: ReviveLook = ReviveLook.GLOW, stayInPlace: Boolean = false,
                   /** Also on the other side: kept in the library (a cartridge photo), or on the cartridge (a library photo). */
                   elsewhere: Boolean = false,
-                  shove: () -> Offset = { Offset.Zero }, onPlaced: (Offset) -> Unit = {}, explodeDelay: Long = 0, reviving: Boolean = false, picked: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+                  shove: () -> Offset = { Offset.Zero }, onPlaced: (Offset) -> Unit = {}, explodeDelay: Long = 0, reviving: Boolean = false, picked: Boolean = false, onLongClick: (() -> Unit)? = null,
+                  /** Player: in its glass block ([PlayerLook.cube]), which moves, breaks and comes [near] as a whole. */
+                  cubed: Boolean = false, near: () -> Float = { 0f }, onClick: () -> Unit) {
     val stamp = out == DeleteLook.STAMP
     // An animation plays its frames.
     val bmps = remember(p.pixels, p.color, p.parts, palette) { p.stills.map { Thumbs.of(it, palette) } }
@@ -724,6 +729,25 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                 translationX += if (t in 0.001f..0.3f) kotlin.math.sin(t * 90f) * 6f * (1f - t / 0.3f) else 0f
             }
         }
+        .then(if (!cubed) Modifier else Modifier
+            // Blown up: the glass block bursts (grows a little and fades) and the pieces fly out of it.
+            .drawWithContent {
+                drawContent()
+                if (out == DeleteLook.EXPLODE && t >= 0.3f) {
+                    val q = (t - 0.3f) / 0.7f
+                    val c = Offset(size.width / 2, size.height / 2)
+                    shards.forEach { (ang, speed, slot, sz) ->
+                        val d = q * speed * size.width * 0.75f
+                        val pos = c + Offset(kotlin.math.cos(ang) * d, kotlin.math.sin(ang) * d + q * q * size.height * 0.3f)
+                        val s = size.width / 128f * kotlin.math.max(1, kotlin.math.round(8f * sz * (1f - q * 0.5f)).toInt())
+                        // Bits of the photo and of the blue glass.
+                        val col = if (slot.toInt() % 2 == 0) Color(0xFF000000 or palette.colors[slot.toInt()].toLong()) else Color(0xFF6C8CFF)
+                        drawRect(col.copy(alpha = 1f - q), pos - Offset(s / 2, s / 2), androidx.compose.ui.geometry.Size(s, s))
+                    }
+                }
+            }
+            .graphicsLayer { if (out == DeleteLook.EXPLODE && t > 0.3f) { val q = ((t - 0.3f) / 0.3f).coerceIn(0f, 1f); alpha = 1f - q; scaleX = 1f + 0.25f * q; scaleY = scaleX } }
+            .then(with(PlayerLook) { Modifier.cube(true, p.index, near) }))
         .drawWithContent {
             drawContent()
             if (g > 0f && g < 1f && back == ReviveLook.DEVELOP) {
@@ -756,7 +780,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
             } else if (t > 0f && out == DeleteLook.EXPLODE) {
                 // Flash over the picture, then shards flying out and fading.
                 if (t < 0.45f) drawRect(Color.White.copy(alpha = (if (t < 0.3f) t / 0.3f else (0.45f - t) / 0.15f).coerceIn(0f, 1f) * 0.8f))
-                if (t >= 0.3f) {
+                if (t >= 0.3f && !cubed) {
                     val q = (t - 0.3f) / 0.7f
                     val c = Offset(size.width / 2, size.height / 2)
                     val u = size.width / 128f
@@ -1364,14 +1388,19 @@ internal fun GridThumb(vm: CamViewModel, p: CameraSave.Photo, picked: Boolean, s
             }
         }
     }
+    // Player: a picked block comes near; tapped, it comes near and back as the photo opens.
+    val near = remember(p.index) { androidx.compose.animation.core.Animatable(if (picked) 1f else 0f) }
+    LaunchedEffect(picked) { near.animateTo(if (picked) 1f else 0f, androidx.compose.animation.core.spring(dampingRatio = 0.5f, stiffness = 300f)) }
     // On its way: the photo itself is the one flying off, so its spot is empty meanwhile.
     // Waiting to arrive (just sent to the library): it shows once its envelope opens on the Library page.
     val sent by remember(p.index) { androidx.compose.runtime.derivedStateOf { vm.sending?.gone(p.index) == true } }
     val arriving by remember(p.index) { androidx.compose.runtime.derivedStateOf { p.index in vm.arrivingIdx } }
     val away = sent || arriving
-    Box(Modifier.zIndex(if (playful && boomAt >= 0) 1f else 0f).graphicsLayer { alpha = if (away) 0f else if (!playful) fadeAlpha.value else 1f }
-        .then(with(PlayerLook) { Modifier.cube(vm.playerLook, p.index) })
+    Box(Modifier.zIndex(if (playful && boomAt >= 0) 1f else if (near.value > 0.01f) 2f else 0f).graphicsLayer { alpha = if (away) 0f else if (!playful) fadeAlpha.value else 1f }
         .turnsUp(vm, p).rubbedOut(vm, p.index, if (vm.playerLook) Color.Black else MaterialTheme.colorScheme.background)) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val tap: () -> Unit = if (!vm.playerLook) onClick else ({ onClick(); scope.launch { near.animateTo(1f, androidx.compose.animation.core.tween(160))
+        kotlinx.coroutines.delay(500); near.animateTo(if (picked) 1f else 0f, androidx.compose.animation.core.tween(400)) }; Unit })
     // Picked: it hops up a few cells.
     val hop = remember(p.index) { androidx.compose.animation.core.Animatable(0f) }
     var was by remember(p.index) { mutableStateOf(picked) }
@@ -1384,13 +1413,14 @@ internal fun GridThumb(vm: CamViewModel, p: CameraSave.Photo, picked: Boolean, s
     val elsewhere = hash in if (p.inLibrary) vm.cartHashes else vm.libraryHashes
     Thumb(p, vm.palette, exploding = playful && boomAt >= 0, out = vm.outLook, back = vm.reviveLook, stayInPlace = vm.showDeleted, elsewhere = elsewhere, shove = { (if (playful) shove() else Offset.Zero) - Offset(0f, hop.value.times(3f).roundToInt() * cellPx) },
         onPlaced = onPlaced, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = playful && p.index in vm.reviving,
-        picked = picked, onLongClick = onLongClick, onClick = onClick)
+        picked = picked, onLongClick = onLongClick, onClick = tap, cubed = vm.playerLook, near = { near.value })
     }
 }
 
 /** Where a photo was until it was deleted just now: its place stays empty, so the others stay where they are. */
 @Composable
-private fun EmptyPlace() = Box(Modifier.fillMaxWidth().aspectRatio(128f / 112f).border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), pxShape(6.dp)))
+private fun EmptyPlace() = if (LocalPlayerLook.current) with(PlayerLook) { EmptyCube(99) }
+    else Box(Modifier.fillMaxWidth().aspectRatio(128f / 112f).border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), pxShape(6.dp)))
 
 /** Thin lines in the screen's own colour between the pixels, like the Game Boy screen look's dot grid. */
 @Composable
@@ -1952,12 +1982,17 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
     // Opened big it's in a window over everything: nothing can fall into that.
     @Suppress("NAME_SHADOWING") val effect = if (bare && effect == LoadEffect.PARCEL) LoadEffect.PIXELS else effect
     val gb = LocalGbLook.current
+    // Player: in its glass block from the start, like the finished album's; things fly onto the photo inside it.
+    val cubed = LocalPlayerLook.current && !bare
     var bounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     Box(Modifier.fillMaxWidth().aspectRatio(128f / 112f).noGrid()
-        .then(if (effect.flies || effect == LoadEffect.PARCEL) Modifier.onGloballyPositioned { bounds = androidx.compose.ui.geometry.Rect(it.localToRoot(Offset.Zero), Size(it.size.width.toFloat(), it.size.height.toFloat())) } else Modifier)
+        .then(if (effect.flies || effect == LoadEffect.PARCEL) Modifier.onGloballyPositioned {
+            val r = androidx.compose.ui.geometry.Rect(it.localToRoot(Offset.Zero), Size(it.size.width.toFloat(), it.size.height.toFloat()))
+            bounds = if (cubed) PlayerLook.photoSpot(r, it.findRootCoordinates().size.toSize()) else r } else Modifier)
         .graphicsLayer { if (picked && !gb) { scaleX = 0.86f; scaleY = 0.86f } }
+        .then(with(PlayerLook) { Modifier.cube(cubed, index) })
         // The same outline as the finished album's photos, so nothing changes when the album takes over.
-        .then(if (bare) Modifier else Modifier.clip(pxShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
+        .then(if (bare || cubed) Modifier else Modifier.clip(pxShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
             .border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp)))
         .then(if (onClick != null) Modifier.combinedClickable(onLongClickLabel = onLongClick?.let { "Select" }, onLongClick = onLongClick, onClick = onClick) else Modifier)
         .then(if (picked) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, pxShape(6.dp)) else Modifier)) {

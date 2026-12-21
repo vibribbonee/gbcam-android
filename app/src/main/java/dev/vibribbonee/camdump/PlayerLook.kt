@@ -158,11 +158,6 @@ object PlayerLook {
     }
 
     /**
-     * A switch made of little lit cubes, like the console's sound and screen settings: a 9 × 3 field of small cubes and
-     * one big cube that rolls over it, tipping over its bottom edge face by face (it rocks a little as it lands). On,
-     * the small cubes it has rolled over light up lime; off they stay dark green.
-     */
-    /**
      * A cube seen from straight above, resting on the ground over x0..x0+s, y0..y0+s, tipped [theta] (0..90°, radians) over
      * its right bottom edge toward the next spot. At rest only its top shows, a flat square; while it tips, that edge
      * stays down, the rest rises toward the viewer (perspective from just above its middle) and the left side comes up.
@@ -207,19 +202,17 @@ object PlayerLook {
 
     @androidx.compose.runtime.Composable
     fun CubeSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
-        val p by androidx.compose.animation.core.animateFloatAsState(if (checked) 2f else 0f,
-            androidx.compose.animation.core.tween(520, easing = androidx.compose.animation.core.LinearEasing), label = "roll")
-        androidx.compose.foundation.Canvas(Modifier.size(58.dp, 24.dp)
+        val p by androidx.compose.animation.core.animateFloatAsState(if (checked) 1f else 0f,
+            androidx.compose.animation.core.tween(380, easing = androidx.compose.animation.core.LinearEasing), label = "roll")
+        androidx.compose.foundation.Canvas(Modifier.size(50.dp, 24.dp)
             .toggleable(checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange)) {
-            // Seen from above: a 9 × 3 path of small squares and a cube over three of them, rolling face by face to the
+            // Seen from above: a 6 × 3 path of small squares and a cube over three of them, rolling over once to the
             // other end, lighting the squares it passes. Flat at rest.
             val gap = 1.dp.toPx(); val c = (size.height - 2 * gap) / 3; val s = 3 * c + 2 * gap
-            val left = (size.width - 9 * c - 8 * gap) / 2; val top = size.height - s
-            val k = kotlin.math.floor(p).coerceIn(0f, 1f); val raw = (p - k).coerceIn(0f, 1f)
-            val f = raw - kotlin.math.sin(2 * Math.PI.toFloat() * raw) / (2 * Math.PI.toFloat())   // rests a moment on each face
-            val x0 = left + k * (s + gap)
-            cubeField(left, top, c, gap, 9, 3, x0 + s * f)
-            topCube(x0, top, s, Math.PI.toFloat() / 2 * f, if (p > 1f) Color(0xFFB4F034) else Color(0xFFB0BCCC))
+            val left = (size.width - 6 * c - 5 * gap) / 2; val top = size.height - s
+            val f = p - kotlin.math.sin(2 * Math.PI.toFloat() * p) / (2 * Math.PI.toFloat())   // eases on and off its faces
+            cubeField(left, top, c, gap, 6, 3, left + s * f)
+            topCube(left, top, s, Math.PI.toFloat() / 2 * f, if (f > 0.5f) Color(0xFFB4F034) else Color(0xFFB0BCCC))
         }
     }
 
@@ -287,30 +280,53 @@ object PlayerLook {
      * back of each cube is its front pulled toward that point, so cubes below it show their tops, cubes to its left
      * their right sides, and the walls on the near side are seen through the front glass. Scrolling moves them through it.
      */
+    private const val CUBE_K = 0.84f      // the block's size in its tile
+    private const val PHOTO_K = 0.86f     // the photo's size in the block
+    /** The depth of a block at [at] (-1..1 across and down from the screen's middle), for a block [w] wide. */
+    private fun depthShift(at: Offset, w: Float) = Offset(at.x.coerceIn(-1f, 1f), at.y.coerceIn(-1f, 1f)) * (w * 0.17f)
+
+    /**
+     * Where the photo shows inside the glass block that a tile at [tile] (root coordinates) becomes, on a screen [root]
+     * big: for things flying onto a photo ([FlyIn], [Parcel]) so they land in the block, not on the bare tile.
+     */
+    fun photoSpot(tile: androidx.compose.ui.geometry.Rect, root: androidx.compose.ui.geometry.Size): androidx.compose.ui.geometry.Rect {
+        val c = tile.center
+        val at = Offset((root.width / 2f - c.x) / (root.width / 2f), (root.height / 2f - c.y) / (root.height / 2f))
+        val s = depthShift(at, tile.width) * (0.2f * CUBE_K)
+        val k = CUBE_K * PHOTO_K
+        return androidx.compose.ui.geometry.Rect(c + s - Offset(tile.width * k / 2f, tile.height * k / 2f), androidx.compose.ui.geometry.Size(tile.width * k, tile.height * k))
+    }
+
+    /**
+     * [near] (0..1, read while drawing): the block comes toward you, as the console's picked save does: bigger, swaying
+     * further and quicker, lit up light blue.
+     */
     @androidx.compose.runtime.Composable
-    fun Modifier.cube(on: Boolean, seed: Int): Modifier {
+    fun Modifier.cube(on: Boolean, seed: Int, near: () -> Float = { 0f }): Modifier {
         if (!on) return this
         // Each block turns a little on its own, slowly, out of step with its neighbours.
         val t by androidx.compose.animation.core.rememberInfiniteTransition(label = "tilt").animateFloat(0f, 1f,
             androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(7000, easing = androidx.compose.animation.core.LinearEasing)), label = "tilt")
         // Where the tile is on screen: -1..1 across and down from the middle; read only while drawing.
         val toCentre = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(Offset.Zero) }
-        val k = 0.72f
+        val k = CUBE_K
         return this.onGloballyPositioned { c ->
             val root = c.findRootCoordinates().size
             val mid = c.positionInRoot() + Offset(c.size.width / 2f, c.size.height / 2f)
             toCentre.value = Offset((root.width / 2f - mid.x) / (root.width / 2f), (root.height / 2f - mid.y) / (root.height / 2f))
         }.graphicsLayer {
-            scaleX = k; scaleY = k
+            val n = near()
+            scaleX = k * (1f + 0.5f * n); scaleY = scaleX
             val a = (t + (seed * 0.37f) % 1f) * 2f * Math.PI.toFloat()
-            rotationY = 9f * kotlin.math.sin(a); rotationX = 5f * kotlin.math.sin(a * 2f + seed); cameraDistance = 9f * density
+            rotationY = 9f * kotlin.math.sin(a) + n * 13f * kotlin.math.sin(a * 4.7f)
+            rotationX = 5f * kotlin.math.sin(a * 2f + seed) + n * 9f * kotlin.math.sin(a * 4.7f + 1.6f); cameraDistance = 9f * density
         }.drawWithContent {
             val w = size.width; val h = size.height
             // The back is the front shrunk a little and shifted toward the screen's middle: evenly more the further the
             // block is from it, as deep as the console's (about a sixth of its width) only at the screen's edges, so the
             // sides turn slowly and steadily while scrolling instead of flipping near the middle.
             val c0 = Offset(w / 2, h / 2); val at = toCentre.value
-            val shift = Offset(at.x.coerceIn(-1f, 1f), at.y.coerceIn(-1f, 1f)) * (w * 0.17f)
+            val shift = depthShift(at, w)
             fun back(p: Offset, d: Float = 1f) = p + ((c0 + (p - c0) * 0.9f + shift) - p) * d
             val tl = Offset(0f, 0f); val tr = Offset(w, 0f); val br = Offset(w, h); val bl = Offset(0f, h)
             fun quad(a: Offset, b: Offset, c: Offset, d: Offset) = androidx.compose.ui.graphics.Path().apply { moveTo(a.x, a.y); lineTo(b.x, b.y); lineTo(c.x, c.y); lineTo(d.x, d.y); close() }
@@ -330,7 +346,7 @@ object PlayerLook {
             )
             for ((path, brush) in walls) drawPath(path, brush)
             // The photo, just behind the front glass, filling most of it.
-            withTransform({ translate(shift.x * 0.2f, shift.y * 0.2f); scale(0.86f, 0.86f, c0) }) {
+            withTransform({ translate(shift.x * 0.2f, shift.y * 0.2f); scale(PHOTO_K, PHOTO_K, c0) }) {
                 this@drawWithContent.drawContent()
             }
             // The edges where the walls meet, catching the light.
@@ -344,6 +360,12 @@ object PlayerLook {
                 start = Offset(0f, 0f), end = Offset(w, h)))
             drawRoundRect(Brush.linearGradient(listOf(Color(0xFFC8D8FF), Color(0xFF5878FF), Color(0xFF2840E0)), Offset.Zero, Offset(w, h)),
                 cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(line * 2.5f))
+            // Near: lit up, light blue glass and a bright rim.
+            val n = near()
+            if (n > 0.01f) {
+                drawRect(Color(0xFF8CE0FF).copy(alpha = 0.28f * n))
+                drawRoundRect(Color(0xFFB8F0FF).copy(alpha = n), cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(line * 3f))
+            }
         }
     }
 

@@ -24,7 +24,7 @@ class PxGlyph(val w: Int, val h: Int, val px: BooleanArray, val adv: Int) {
  */
 object ConsoleFonts {
     /** Bump when a drawing changes, so built fonts are made again. */
-    private const val VERSION = 4
+    private const val VERSION = 5
 
     /** The glyphs of [kind]'s font, [bold] or not. Game Boy's own is the res font; this builds it the same way. */
     fun glyphs(kind: IntroStyle, bold: Boolean): Map<Int, PxGlyph> = withSmall(PixelFont.glyphs.filterKeys { it <= 0xFFFF }).mapValues { (_, b) ->
@@ -37,25 +37,9 @@ object ConsoleFonts {
             else -> {}
         }
         if (bold) g = chunky(g)
-        // Advance: a sharper screen, so its letters have twice the pixels (Scale2x rounds the diagonals) at half the size.
-        if (kind == IntroStyle.GBA) scale2x(g) else g
-    }
-
-    /** Scale2x on a glyph: each pixel becomes four, corners filled in along diagonals. Width, height, advance doubled. */
-    fun scale2x(g: PxGlyph): PxGlyph = PxGlyph(g.w * 2, g.h * 2, scale2x(g.px, g.w, g.h), g.adv * 2)
-
-    fun scale2x(px: BooleanArray, w: Int, h: Int): BooleanArray {
-        fun at(x: Int, y: Int) = x in 0 until w && y in 0 until h && px[y * w + x]
-        val out = BooleanArray(w * h * 4)
-        for (y in 0 until h) for (x in 0 until w) {
-            val e = at(x, y); val b = at(x, y - 1); val d = at(x - 1, y); val f = at(x + 1, y); val hh = at(x, y + 1)
-            val same = b != hh && d != f
-            val e0 = if (same && d == b) d else e; val e1 = if (same && b == f) f else e
-            val e2 = if (same && d == hh) d else e; val e3 = if (same && hh == f) f else e
-            val o = (2 * y) * 2 * w + 2 * x
-            out[o] = e0; out[o + 1] = e1; out[o + 2 * w] = e2; out[o + 2 * w + 1] = e3
-        }
-        return out
+        // Advance too keeps whole, crisp font pixels (Scale2x at half size read as smooth type on a phone); its
+        // sharper screen shows in its finer lines and outlines instead.
+        g
     }
 
     /** The 5×7 font has capitals only: small letters get the capital's drawing, like the res font. */
@@ -102,9 +86,8 @@ object ConsoleFonts {
         if (kind == IntroStyle.DMG || kind == IntroStyle.OFF) return PixelFamily
         val key = "${kind.name.lowercase()}-$VERSION"
         built[key]?.let { return it }
-        val k = if (kind == IntroStyle.GBA) 2 else 1
-        val reg = file(ctx, key) { PixelTtf.build(glyphs(kind, false), em = 8 * k, top = 7 * k, name = "GBCam ${kind.label}", bold = false) }
-        val bold = file(ctx, "$key-bold") { PixelTtf.build(glyphs(kind, true), em = 8 * k, top = 7 * k, name = "GBCam ${kind.label}", bold = true) }
+        val reg = file(ctx, key) { PixelTtf.build(glyphs(kind, false), em = 8, top = 7, name = "GBCam ${kind.label}", bold = false) }
+        val bold = file(ctx, "$key-bold") { PixelTtf.build(glyphs(kind, true), em = 8, top = 7, name = "GBCam ${kind.label}", bold = true) }
         return FontFamily(Font(reg), Font(bold, FontWeight.Bold)).also { built[key] = it }
     }
 

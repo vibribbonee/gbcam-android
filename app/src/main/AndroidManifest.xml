@@ -51,7 +51,7 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:theme="@android:style/Theme.NoDisplay" />
-        <!-- Two home-screen entries; LauncherIcon turns on the one that matches GB mode. -->
+        <!-- One home-screen entry per look; LauncherIcon turns on the one that matches (plain, or Retro mode's theme). -->
         <activity-alias
             android:name=".LauncherModern"
             android:targetActivity=".LaunchActivity"
@@ -67,6 +67,50 @@
             android:name=".LauncherRetro"
             android:targetActivity=".LaunchActivity"
             android:icon="@drawable/ic_launcher_retro"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherColor"
+            android:targetActivity=".LaunchActivity"
+            android:icon="@drawable/ic_launcher_color"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherAdvance"
+            android:targetActivity=".LaunchActivity"
+            android:icon="@drawable/ic_launcher_advance"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherSuper"
+            android:targetActivity=".LaunchActivity"
+            android:icon="@drawable/ic_launcher_super"
+            android:enabled="false"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity-alias>
+        <activity-alias
+            android:name=".LauncherPlayer"
+            android:targetActivity=".LaunchActivity"
+            android:icon="@drawable/ic_launcher_player"
             android:enabled="false"
             android:exported="true">
             <intent-filter>

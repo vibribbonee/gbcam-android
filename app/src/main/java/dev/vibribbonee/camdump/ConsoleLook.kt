@@ -31,14 +31,14 @@ internal fun DrawScope.consoleGrid(kind: IntroStyle, o: Offset, cell: Float, dar
         IntroStyle.GBA -> {
             // Three stripes per cell, each a third wide (whole device pixels), then the gaps.
             val third = max(1f, round(cell / 3f))
-            val tints = listOf(Color(0xFFFF2020), Color(0xFF20FF40), Color(0xFF3040FF)).map { it.copy(alpha = if (dark) 0.07f else 0.05f) }
+            val tints = listOf(Color(0xFFFF2020), Color(0xFF20FF40), Color(0xFF3040FF)).map { it.copy(alpha = if (dark) 0.12f else 0.09f) }
             var x = x0
             while (x < size.width) {
                 tints.forEachIndexed { i, c -> val l = x + i * third; val r = if (i == 2) x + cell else l + third
                     if (r > 0) drawRect(c, Offset(l, 0f), Size(r - l, size.height)) }
                 x += cell
             }
-            columns(gap, g); rows(gap.copy(alpha = gap.alpha * 0.5f), g)
+            columns(gap, g); rows(gap.copy(alpha = gap.alpha * 0.8f), g)
         }
         IntroStyle.SGB, IntroStyle.GBP -> {
             val t = max(1f, round(cell * 0.3f))

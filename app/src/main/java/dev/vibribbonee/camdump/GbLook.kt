@@ -306,7 +306,9 @@ private object GridHoles {
     return this.onGloballyPositioned { origin.value = it.positionInWindow(); root.value = it.findRootCoordinates() }.drawWithContent {
         drawContent()
         val o = origin.value
-        val cell = spec.cellPx.toFloat()
+        // Advance: the text is drawn in half cells, but its grid at the other themes' size: at a third of that its
+        // stripes and gaps blend into a flat tint, and the screen looks smooth.
+        val cell = (if (kind == IntroStyle.GBA) spec.unit else spec.cellPx).toFloat()
         val gap = if (spec.dark) Color.Black.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.32f)
         val g = kotlin.math.max(1f, kotlin.math.round(cell * 0.16f))
         val holes = androidx.compose.ui.graphics.Path()

@@ -439,10 +439,10 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
   fun interrupted(name: String, moments: List<Long>, library: Boolean = false, prepare: () -> Unit = {}, what: () -> Unit) {
     start("phoneCamera" to true); hit("Later"); val log = StringBuilder(); var n = 0
     val ways = linkedMapOf<String, () -> Unit>("nothing" to { }, "back" to { back() }, "Library" to { toPage("Library") }, "Cartridge" to { toPage("Cartridge") }, "Camera" to { toPage("Camera") }, "Settings" to { toPage("Settings") },
-      "menu" to { hit("MENU", last = false); step(300); back() }, "again" to { what() }, "plain look" to { vm.toggleGbMode(false); step(400); vm.toggleGbMode(false) },
+      "menu" to { hit("MENU", last = false); step(300); back() }, "again" to { what() }, "plain look" to { vm.toggleGbMode(); step(400); vm.toggleGbMode() },
       "recreate" to { scen.recreate(); scen.onActivity { act = it } }, "away" to { scen.moveToState(androidx.lifecycle.Lifecycle.State.CREATED); step(3000); scen.moveToState(androidx.lifecycle.Lifecycle.State.RESUMED) })
     for ((w, f) in ways) for (at in moments) { missed.clear()
-      try { if (!vm.gbMode) vm.toggleGbMode(false); home(); toPage(if (library) "Library" else "Cartridge"); missed.clear(); prepare(); step(200); vm.message = null; vm.undoOffer = null
+      try { if (!vm.gbMode) vm.toggleGbMode(); home(); toPage(if (library) "Library" else "Cartridge"); missed.clear(); prepare(); step(200); vm.message = null; vm.undoOffer = null
         val had = vm.library.size; what(); step(at); f(); var t = 0; val left = { listOfNotNull("sending".takeIf { vm.sending != null }, "combining".takeIf { vm.combining != null }, "splitting".takeIf { vm.splitting != null }, "printing".takeIf { vm.printing != null }, "saving".takeIf { vm.saving != null }, "wiping".takeIf { vm.wiping != null },
           "exploding".takeIf { vm.exploding.isNotEmpty() }, "reviving".takeIf { vm.reviving.isNotEmpty() }, "menu".takeIf { vm.menuPeek }, "extra".takeIf { vm.extra != null }, "frames".takeIf { vm.framesOut != null || vm.framesDue.isNotEmpty() }, "parcel".takeIf { Parcel.busy }, "shots".takeIf { vm.shots.isNotEmpty() }, "page".takeIf { vm.pageTurn != null || vm.pageSwap != null }, "deleted".takeIf { vm.deletedTurn != 0 }, "arrivals ${vm.arrivals.size}".takeIf { vm.arrivals.isNotEmpty() }, "arriving ${vm.arrivalPlaying.size}".takeIf { vm.arrivalPlaying.isNotEmpty() }) }
         while (left().isNotEmpty() && t < 14000) { step(96); t += 96 }
@@ -651,7 +651,7 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
   fun consoleThemes() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     start(); hit("Later"); val all = listOf(IntroStyle.DMG, IntroStyle.GBC, IntroStyle.GBA, IntroStyle.SGB, IntroStyle.GBP)
     all.forEach { t -> r.runOnUiThread { vm.pickTheme(t) }; step(400); snap(t.label) }
-    r.runOnUiThread { vm.toggleGbMode(icon = false) }; step(600)
+    r.runOnUiThread { vm.toggleGbMode() }; step(600)
     all.forEach { t -> r.runOnUiThread { vm.pickTheme(t) }; step(400); snap("plain " + t.label) }; board("consoleThemes", 2, 5) }
   /** Copy two photos of the open backup into another backup: they're there after, on top of its own. */
   fun copyToBackup() { start(); hit("Later"); val app = RuntimeEnvironment.getApplication(); val f2 = File(app.cacheDir, "other.sav"); f2.writeBytes(save(3))
@@ -711,6 +711,39 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     for (k in 1..4) { drag(160f); step(700); snap("down $k") }
     r.runOnUiThread { vm.pickTheme(IntroStyle.SGB) }; step(600); hit("Menu", last = false); step(900); snap("Super menu")
     r.runOnUiThread { vm.pickTheme(IntroStyle.GBP) }; step(600); hit("Menu", last = false); step(900); snap("Player menu"); board("cubeScroll", 1, 7) }
+  /** Player: photos filling in (Fly in, Data bits, Package) land inside their glass blocks; the page is cut along the dock's curve. */
+  fun playerFill() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    start(); hit("Later"); r.runOnUiThread { vm.pickTheme(IntroStyle.GBP) }; step(800)
+    for (e in listOf(LoadEffect.FLY, LoadEffect.BITS, LoadEffect.PARCEL)) { vm.live = null; step(200); readIn(e, 9); for (k in 1..4) { step(500); snap("${e.label} $k") } }
+    many(30); step(800); drag(400f); step(700); snap("curve"); board("playerFill", 2, 7) }
+  /** Player: bigger blocks, a picked one come near, a stamp and an explosion moving the whole block; Advance's letters. */
+  fun playerCubes() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    many(12); r.runOnUiThread { vm.pickTheme(IntroStyle.GBP) }; step(900); snap("blocks")
+    fun tile(i: Int) = r.onAllNodes(hasContentDescription(vm.save!!.photos.first { it.index == i }.title) and hasClickAction()).onFirst().fetchSemanticsNode().boundsInRoot.center
+    val at = tile(vm.save!!.photos.first().index); r.onRoot().performTouchInput { down(at) }; step(900); r.onRoot().performTouchInput { up() }; step(700); snap("picked")
+    hit("Cancel", last = false); step(700)
+    val two = vm.save!!.photos.filter { !it.deleted && !it.empty }.take(1)
+    r.runOnUiThread { vm.deletePhotos(two) }; for (k in 1..4) { step(150); snap("stamp $k") }; step(2500)
+    r.runOnUiThread { vm.toggleShowDeleted() }; step(600)
+    val gone = vm.save!!.photos.filter { it.deleted && !it.empty }.take(1)
+    r.runOnUiThread { vm.forgetPhotos(gone) }; for (k in 1..4) { step(180); snap("boom $k") }; step(2500); snap("after")
+    r.runOnUiThread { vm.pickTheme(IntroStyle.GBA) }; step(900); snap("Advance"); board("playerCubes", 2, 6) }
+  /** Survey: every effect caught twice mid-play in one theme, to see which still look like the Game Boy's in the others. */
+  fun survey(t: IntroStyle) { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    many(12); r.runOnUiThread { vm.pickTheme(t) }; step(1200); vm.message = null; step(200)
+    val ps = vm.save!!.photos.filter { !it.deleted && !it.empty }
+    val list = listOf<Pair<String, () -> Unit>>(
+      "send" to { vm.previewSend() }, "package" to { vm.previewBundle() }, "move all" to { vm.previewMove() }, "save" to { vm.previewSave() },
+      "combine" to { vm.previewCombine() }, "print" to { vm.previewPrint() }, "delete" to { vm.previewDelete(ps[4].index) }, "recover" to { vm.previewRevive(ps[4].index) },
+      "erase" to { vm.previewErase(ps[6].index, ps[7].index) }, "plug in" to { vm.pickPlugLook(PlugLook.entries.first { it.overlay }) },
+      "fly in" to { readIn(LoadEffect.FLY, 6) }, "package in" to { readIn(LoadEffect.PARCEL, 6) })
+    for ((n, f) in list) { r.runOnUiThread { f() }; step(450); snap("$n ·"); step(650); snap("$n ··"); step(3000); vm.message = null; vm.undoOffer = null; step(300) }
+    board("survey${t.name}", 2, 8) }
+  fun surveyDMG() = survey(IntroStyle.DMG)
+  fun surveyGBC() = survey(IntroStyle.GBC)
+  fun surveyGBA() = survey(IntroStyle.GBA)
+  fun surveySGB() = survey(IntroStyle.SGB)
+  fun surveyGBP() = survey(IntroStyle.GBP)
   /** Player: a switch caught mid-roll (seen from above), then frames and borders in their glass blocks. */
   fun playerControls() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     withBorders(); vm.framesCame(fakeRom()); step(4000); r.runOnUiThread { vm.pickTheme(IntroStyle.GBP) }; step(800)

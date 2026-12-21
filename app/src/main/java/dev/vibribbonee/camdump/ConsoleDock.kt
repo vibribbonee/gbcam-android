@@ -150,6 +150,19 @@ private fun SuperTile(icon: String, label: String, tint: Color?, picked: Boolean
     }
 }
 
+/** The Player dock's top edge: [EDGE_TOP] down in the middle, [EDGE_DIP] higher at the sides (a curve). */
+internal val EDGE_TOP = 30.dp
+internal val EDGE_DIP = 12.dp
+
+/** The page above the Player dock, cut along the dock's curve (its bottom edge [EDGE_DIP] higher at the sides). */
+internal object AboveCurve : androidx.compose.ui.graphics.Shape {
+    override fun createOutline(size: Size, layoutDirection: androidx.compose.ui.unit.LayoutDirection, density: androidx.compose.ui.unit.Density): androidx.compose.ui.graphics.Outline {
+        val d = with(density) { EDGE_DIP.toPx() }; val w = size.width; val h = size.height
+        return androidx.compose.ui.graphics.Outline.Generic(Path().apply {
+            moveTo(0f, 0f); lineTo(w, 0f); lineTo(w, h - d); quadraticTo(w / 2, h + d, 0f, h - d); close() })
+    }
+}
+
 @Composable
 private fun PlayerDock(page: Page, go: (Page) -> Unit, placed: (Page, androidx.compose.ui.layout.LayoutCoordinates) -> Unit, onMenu: () -> Unit) {
     val cyan = Color(0xFF34D8F4)
@@ -158,7 +171,7 @@ private fun PlayerDock(page: Page, go: (Page) -> Unit, placed: (Page, androidx.c
     val onGo: (Page) -> Unit = { click(); go(it) }
     Box(Modifier.fillMaxWidth().drawBehind {
         // Fine lines, pink on the left to lavender on the right, under a silver edge that dips in the middle.
-        val top = 30.dp.toPx(); val dip = 12.dp.toPx()
+        val top = EDGE_TOP.toPx(); val dip = EDGE_DIP.toPx()
         val edge = Path().apply { moveTo(0f, top - dip); quadraticTo(size.width / 2, top + dip, size.width, top - dip); lineTo(size.width, size.height); lineTo(0f, size.height); close() }
         drawPath(edge, Color.Black)
         clipPath(edge) {

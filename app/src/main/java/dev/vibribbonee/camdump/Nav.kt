@@ -11,6 +11,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -68,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -102,12 +104,23 @@ fun NavShell(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Unit, p
     }
     // Super and Player keep their menu at the bottom (ConsoleDock): no side menu; what isn't a page rises out of
     // the dock's Menu button (DockMenu).
-    if (kind != null && dockFor(kind, vm.gbMode)) Column(Modifier.fillMaxSize()) {
+    // Player: the page goes on under the dock's curve and is cut along it, not in a straight line.
+    if (kind == IntroStyle.GBP && dockFor(kind, vm.gbMode)) Box(Modifier.fillMaxSize()) {
+        var dockH by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+        val under = with(androidx.compose.ui.platform.LocalDensity.current) { (dockH.toDp() - EDGE_TOP).coerceAtLeast(0.dp) }
+        Box(Modifier.fillMaxSize().padding(bottom = under).clip(AboveCurve).consumeWindowInsets(WindowInsets.navigationBars)) {
+            content()
+            DockMenu(kind, open, actions) { onOpenChange(false) }
+        }
+        Box(Modifier.align(Alignment.BottomCenter).onSizeChanged { dockH = it.height }) {
+            ConsoleDock(kind, page, onGo, placed = { p, c -> vm.dockIcons[p] = c }, bump = vm.dockHitPage to vm.dockHit) { onOpenChange(!open) }
+        }
+    } else if (kind != null && dockFor(kind, vm.gbMode)) Column(Modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).clipToBounds().consumeWindowInsets(WindowInsets.navigationBars)) {
             content()
             DockMenu(kind, open, actions) { onOpenChange(false) }
         }
-        ConsoleDock(kind, page, onGo, placed = { p, c -> vm.dockIcons[p] = c }, bump = vm.dockHitPage to vm.dockHit) { onOpenChange(true) }
+        ConsoleDock(kind, page, onGo, placed = { p, c -> vm.dockIcons[p] = c }, bump = vm.dockHitPage to vm.dockHit) { onOpenChange(!open) }
     } else shell()
 }
 
