@@ -261,6 +261,14 @@ abstract class AnimBase {
   fun toPage(p: String) { hit("MENU", last = false); step(500); pick(p) }
   /** The menu's own item [p], not a button on the page with the same name: the menu is at the right edge. */
   fun pick(p: String) { try { val all = r.onAllNodes(hasText(p, ignoreCase = true) and hasClickAction()); val n = all.fetchSemanticsNodes(); val k = n.indices.maxByOrNull { n[it].boundsInRoot.left } ?: error("none"); all[k].performClick(); step(700) } catch (e: Throwable) { missed += p } }
+  /** The Player intro's sound as a WAV, to listen to without a phone. */
+  fun playerSound() { val pcm = SoundFx().synth(Sfx.BOOT_GBP); val b = java.nio.ByteBuffer.allocate(44 + pcm.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    b.put("RIFF".toByteArray()).putInt(36 + pcm.size * 2).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(22050).putInt(44100).putShort(2).putShort(16).put("data".toByteArray()).putInt(pcm.size * 2)
+    pcm.forEach { b.putShort(it) }; File(out, "playerSound.wav").writeBytes(b.array()) }
+  /** The print dialog (one photo, three photos) and the printers list, in Retro mode and plain. */
+  fun printPanel() { for (gb in listOf(true, false)) { start("gbMode" to gb); hit("Later"); epson(); vm.addPrinter(SavedPrinter(PrinterModel.QL, "Label printer", "192.0.2.11", 9100, PrinterModel.QL.media.first().id)); step(200)
+    hit(photos[0].title, last = false); hit("Print"); Thread.sleep(500); snap("print $gb"); back(); back()
+    toPage("SETTINGS"); hit("Printers"); Thread.sleep(400); snap("printers $gb"); back(); back() }; board("printPanel", 2, 4) }
   fun epson() = vm.addPrinter(SavedPrinter(PrinterModel.EPSON, "Receipt printer", "192.0.2.10", 9100, PrinterModel.EPSON.media.first().id))
   fun settings() { start("phoneCamera" to true); hit("Later"); toPage("SETTINGS"); for (n in listOf("Look", "Sound & feel", "Effects", "Palettes", "Cartridge", "Updates & about")) { hit(n); snap(n); back() }; board("settings", 3, 6) }
   fun popups() { start(); hit("Later"); epson(); step(200); hit(photos[0].title, last = false); snap("viewer"); hit("Frame"); snap("frames"); hit("My border"); hit("Edit border"); snap("border"); back(); hit("Palette"); snap("palettes")

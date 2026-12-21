@@ -235,20 +235,55 @@ class SoundFx {
         i * 85 to render(listOf(Tone(18, 0.0, noise = true, vol = 0.05), Tone(110, 1175.0 * Math.pow(2.0, intArrayOf(0, 7, 3, 10, 5, 12, 8)[i % 7] / 12.0), duty = 0.125, vol = 0.09, fade = 1.0)))
     } + listOf(392.0, 587.0, 988.0).mapIndexed { i, f -> 1300 + i * 70 to render(listOf(Tone(1100, f, duty = 0.5, vol = 0.12, fade = 1.0))) })
 
-    /** Player: a soft thud as the cube lands, a wooden tock per roll climbing up a scale, then a wide warm chord as it lights up. GBCam's own notes. */
     /**
-     * Player: a soft thud as the cube lands, a wooden tock per roll climbing a scale, a bigger thud in the middle,
-     * the shutter's two clicks, then a wide warm chord under the name. GBCam's own notes.
+     * Player: not held to the Game Boy's four channels. Soft sine and triangle voices with an echo, as from a TV: a deep
+     * thump as the cube lands, a marimba note per tile step climbing a pentatonic scale, soft tocks as it rocks, a
+     * bright tink as the band closes, a rising whoosh as it drops, then right on the impact a boom, a noise burst and a
+     * wide chord that rings out under the blast and the name. GBCam's own notes.
      */
     private fun cube(): ShortArray {
-        fun thud(ms: Int, hz: Double) = render(listOf(Tone(20, 0.0, noise = true, vol = 0.14), Tone(ms, hz, hz / 2, duty = 0.5, vol = 0.22)))
-        val click = render(listOf(Tone(14, 0.0, noise = true, vol = 0.2), Tone(10, 1800.0, duty = 0.125, vol = 0.08)))
-        return mix(listOf(GBP_LAND.toInt() - 60 to thud(70, 130.0), GBP_SNAP.toInt() - 50 to thud(90, 110.0), GBP_HOP.toInt() + 200 to click, GBP_SNAP.toInt() + 40 to click, GBP_SNAP.toInt() + 170 to click) +
-            // A soft tap each time it rocks back while it hesitates.
-            GBP_ROCKS.map { it.toInt() to render(listOf(Tone(12, 0.0, noise = true, vol = 0.07), Tone(30, 196.0, duty = 0.5, vol = 0.08, fade = 1.0))) } +
-            (0 until GBP_ROLLS).map { i -> (GBP_LAND + i * GBP_ROLL + GBP_ROLL * 85 / 100).toInt() to
-                render(listOf(Tone(10, 0.0, noise = true, vol = 0.06), Tone(60, 392.0 * Math.pow(2.0, intArrayOf(0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28, 31)[i] / 12.0), duty = 0.25, vol = 0.12, fade = 1.0))) } +
-            listOf(262.0, 392.0, 523.0, 659.0, 988.0).mapIndexed { i, f -> GBP_GLOW.toInt() + i * 40 to render(listOf(Tone(1300, f, duty = if (i < 2) 0.5 else 0.25, vol = 0.09, fade = 1.0))) })
+        val total = (GBP_SNAP + 3200).toInt()
+        val out = DoubleArray(total * rate / 1000)
+        val rnd = java.util.Random(7)
+        /** One voice at [at] ms: [hz] sliding to [toHz], sine plus [tri] of a triangle, a click of an attack and an exponential decay. */
+        fun voice(at: Long, ms: Int, hz: Double, vol: Double, decay: Double, toHz: Double = hz, tri: Double = 0.0, attack: Double = 4.0) {
+            val o = (at * rate / 1000).toInt(); val n = ms * rate / 1000; var ph = 0.0
+            for (i in 0 until n) { val tt = i / rate.toDouble(); val f = hz + (toHz - hz) * i / n
+                ph += f / rate; val p = ph % 1.0
+                val w = (1 - tri) * kotlin.math.sin(2 * Math.PI * p) + tri * (4 * kotlin.math.abs(p - 0.5) - 1)
+                val env = minOf(1.0, tt * 1000 / attack) * kotlin.math.exp(-tt / decay)
+                if (o + i < out.size) out[o + i] += w * env * vol }
+        }
+        fun noise(at: Long, ms: Int, vol: Double, decay: Double, rising: Boolean = false) {
+            val o = (at * rate / 1000).toInt(); val n = ms * rate / 1000; var lp = 0.0
+            for (i in 0 until n) { val tt = i / rate.toDouble(); val k = if (rising) (i.toDouble() / n).let { 0.02 + 0.3 * it * it } else 0.25
+                lp += (rnd.nextDouble() * 2 - 1 - lp) * k
+                val env = if (rising) (i.toDouble() / n).let { it * it } else kotlin.math.exp(-tt / decay)
+                if (o + i < out.size) out[o + i] += lp * env * vol }
+        }
+        // Lands: a deep thump.
+        voice(GBP_LAND - 40, 260, 110.0, 0.45, 0.07, toHz = 45.0); noise(GBP_LAND - 40, 60, 0.25, 0.02)
+        // Each tile step: a marimba note (fundamental plus a soft fourth partial), climbing.
+        val steps = intArrayOf(0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28, 31)
+        for (i in 0 until GBP_ROLLS) { val at = GBP_LAND + i * GBP_ROLL + GBP_ROLL * 85 / 100; val f = 262.0 * Math.pow(2.0, steps[i] / 12.0)
+            voice(at, 420, f, 0.22, 0.12, tri = 0.2); voice(at, 90, f * 4, 0.05, 0.02); noise(at, 12, 0.08, 0.004) }
+        // Rocking: two soft wooden tocks, low.
+        GBP_ROCKS.forEach { voice(it, 160, 196.0, 0.16, 0.04, tri = 0.4); noise(it, 10, 0.06, 0.004) }
+        // The band closes: a bright tink.
+        listOf(1568.0, 2093.0).forEach { voice(GBP_HOP + 200, 500, it, 0.07, 0.15) }
+        // It tips and drops: a rising whoosh into the impact.
+        noise(GBP_HOP + GBP_WIG, (GBP_SNAP - GBP_HOP - GBP_WIG).toInt(), 0.3, 1.0, rising = true)
+        voice(GBP_HOP + GBP_WIG, (GBP_SNAP - GBP_HOP - GBP_WIG).toInt(), 330.0, 0.06, 1.0, toHz = 990.0, tri = 0.5, attack = 200.0)
+        // The blast, right on the impact: a boom, a burst, the shutter's click and a wide chord that rings out.
+        voice(GBP_SNAP - 20, 900, 90.0, 0.6, 0.25, toHz = 32.0); noise(GBP_SNAP - 20, 700, 0.45, 0.18); noise(GBP_SNAP + 30, 14, 0.25, 0.003)
+        listOf(131.0, 196.0, 262.0, 330.0, 392.0, 587.0, 784.0, 1047.0).forEachIndexed { i, f ->
+            voice(GBP_SNAP - 10 + i * 12, 3000, f, if (i < 3) 0.14 else 0.09, 0.9, tri = 0.35, attack = 8.0) }
+        // A light sparkle as the name rises.
+        listOf(1319.0, 1568.0, 2093.0, 2637.0).forEachIndexed { i, f -> voice(GBP_GLOW + i * 70, 400, f, 0.035, 0.12) }
+        // An echo off the room, then soft clipping into 16 bits.
+        val d = 190 * rate / 1000
+        for (i in d until out.size) out[i] += out[i - d] * 0.32
+        return ShortArray(out.size) { (kotlin.math.tanh(out[it] * 0.9) * 26000).toInt().toShort() }
     }
 
     private fun render(parts: List<Tone>): ShortArray {

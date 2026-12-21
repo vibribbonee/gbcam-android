@@ -1629,9 +1629,9 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                 if (vm.printers.size == 1) Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(printer?.let { printerName(vm, it) } ?: "", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                     TextButton(shape = btnShape(), onClick = onManage) { Text("Printers…") }
-                } else ChipRow {
-                    vm.printers.forEach { p -> PxChip(p.id == printer?.id, { chosen = p.id }, { Text(printerName(vm, p)) }) }
-                    AssistChip(onClick = onManage, label = { Text("Printers…") }, border = if (LocalGbLook.current) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else AssistChipDefaults.assistChipBorder(true))
+                } else Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f)) { ChipRow { vm.printers.forEach { p -> PxChip(p.id == printer?.id, { chosen = p.id }, { Text(printerName(vm, p)) }) } } }
+                    TextButton(shape = btnShape(), onClick = onManage) { Text("Printers…") }
                 }
                 if (printer != null) {
                     val d = detected
@@ -1641,11 +1641,11 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                             Text(printer.media.label, style = MaterialTheme.typography.titleSmall)
                             if (!epson) Text(
                                 when {
-                                    detecting -> "Checking the printer…"
-                                    d == null -> "Couldn't check the printer"
-                                    d.media?.id == printer.media.id -> "Detected in the printer"
+                                    detecting -> "Checking…"
+                                    d == null -> "Couldn't check"
+                                    d.media?.id == printer.media.id -> "In the printer"
                                     d.media != null -> "Printer has ${d.media.label}"
-                                    else -> "Printer has \"${d.reported}\": pick the closest size"
+                                    else -> "Printer has \"${d.reported}\""
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                             )
@@ -1664,13 +1664,12 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                     }
                     Text("Darkness", style = MaterialTheme.typography.titleSmall)
                     PxSteps(vm.printDarkness, PrintJobs.DARKNESS_STEPS) { vm.updatePrintDarkness(it) }
-                    Text("Prints come out a bit darker than this.", style = MaterialTheme.typography.bodySmall)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Smooth", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                        PxSwitch(vm.printSmooth, { vm.updatePrintSmooth(it) })
+                    // Smooth = the screen look in fine dots; Fill width = bigger pixels (Smooth: white sides cut); Grid = lines between pixels.
+                    ChipRow {
+                        PxChip(vm.printSmooth, { vm.updatePrintSmooth(!vm.printSmooth) }, { Text("Smooth") })
+                        PxChip(vm.printFill, { vm.updatePrintFill(!vm.printFill) }, { Text("Fill width") })
+                        if (!vm.printSmooth && PrintJobs.gridFits(printer.media)) PxChip(vm.printGrid, { vm.updatePrintGrid(!vm.printGrid) }, { Text("Grid") })
                     }
-                    Text(if (vm.printSmooth) "The Game Boy screen look, in fine dots."
-                        else "Pixels as blocks of dots.", style = MaterialTheme.typography.bodySmall)
                     // The same effect switches as the photo viewer; the print preview above follows them.
                     if (vm.printSmooth) {
                         val l = vm.lcd
@@ -1680,19 +1679,6 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                             PxChip(l.boldGrid, { vm.updateLcd(l.copy(enabled = true, boldGrid = !l.boldGrid)) }, { Text("Bold grid") })
                             PxChip(l.grain, { vm.updateLcd(l.copy(enabled = true, grain = !l.grain)) }, { Text("Grain") })
                         }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Fill width", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                        PxSwitch(vm.printFill, { vm.updatePrintFill(it) })
-                    }
-                    Text(if (vm.printSmooth) "Crops the white sides."
-                        else "Bigger pixels, trims the border's edge.", style = MaterialTheme.typography.bodySmall)
-                    if (!vm.printSmooth && PrintJobs.gridFits(printer.media)) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("Grid", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                            PxSwitch(vm.printGrid, { vm.updatePrintGrid(it) })
-                        }
-                        Text("Lines between pixels.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
@@ -1704,11 +1690,12 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
     )
 }
 
-private fun printerName(vm: CamViewModel, p: SavedPrinter): String = when {
-    vm.printers.count { it.model == p.model } <= 1 -> p.model.label
-    p.isUsb -> "${p.model.label} (USB)"
-    else -> "${p.model.label} (${p.serviceName ?: p.host})"
-}
+/** The model without its maker ("QL-710W"), with how it's reached when there are two of the same. */
+private fun printerName(vm: CamViewModel, p: SavedPrinter): String = p.model.short.let { n -> when {
+    vm.printers.count { it.model == p.model } <= 1 -> n
+    p.isUsb -> "$n (USB)"
+    else -> "$n (${p.serviceName ?: p.host})"
+} }
 
 private fun dotsBitmap(d: Dots, profile: ThermalProfile): androidx.compose.ui.graphics.ImageBitmap {
     // As it comes out on thermal paper (dot gain, blotchy dark areas, deep grey ink), not plain black and white.
@@ -1731,11 +1718,11 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (vm.printers.isNotEmpty()) {
-                    Text("Added", style = MaterialTheme.typography.titleSmall)
-                    vm.printers.forEach { p ->
+                    vm.printers.forEachIndexed { i, p ->
+                        if (i > 0) HorizontalDivider()
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text(p.model.label)
+                                Text(p.model.label, style = MaterialTheme.typography.titleSmall)
                                 Text(when {
                                     p.isUsb -> "USB"
                                     p.serviceName != null -> "Wi-Fi"
@@ -1758,7 +1745,7 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(m?.label ?: UsbPrinter.name(d))
-                                Text(if (m == null) "Not a printer GBCam knows" else "USB", style = MaterialTheme.typography.bodySmall)
+                                Text(if (m == null) "Unknown printer" else "USB", style = MaterialTheme.typography.bodySmall)
                             }
                             m?.let { model ->
                                 Button(shape = btnShape(), onClick = { vm.addPrinter(SavedPrinter(model, UsbPrinter.key(d), "usb", 0, model.media.first().id)) }) { Text("Add") }
@@ -1777,7 +1764,7 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(f.model?.label ?: f.serviceName)
-                            Text(if (f.model == null) "Not a printer GBCam knows" else f.host, style = MaterialTheme.typography.bodySmall)
+                            Text(if (f.model == null) "Unknown printer" else f.host, style = MaterialTheme.typography.bodySmall)
                         }
                         f.model?.let { m ->
                             Button(shape = btnShape(), onClick = { vm.addPrinter(SavedPrinter(m, f.serviceName, f.host, f.port, m.media.first().id)) }) { Text("Add") }
@@ -1787,7 +1774,7 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                 HorizontalDivider()
                 Text("Add by address", style = MaterialTheme.typography.titleSmall)
                 ChipRow {
-                    PrinterModel.entries.forEach { m -> PxChip(manualModel == m, { manualModel = m }, { Text(m.label) }) }
+                    PrinterModel.entries.forEach { m -> PxChip(manualModel == m, { manualModel = m }, { Text(m.short) }) }
                 }
                 OutlinedTextField(
                     manualHost, { manualHost = it.trim() }, label = { Text("IP address") }, singleLine = true,
@@ -1799,7 +1786,6 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                     val (h, port) = manualHost.split(":").let { it[0] to (it.getOrNull(1)?.toIntOrNull() ?: 9100) }
                     vm.addPrinter(SavedPrinter(manualModel, null, h, port, manualModel.media.first().id)); manualHost = ""
                 }) { Text("Add printer") }
-                Text("Found on your Wi-Fi or USB.", style = MaterialTheme.typography.bodySmall)
             }
         },
         confirmButton = { Button(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); onDismiss() }) { Text("Done") } },
@@ -1817,8 +1803,9 @@ private fun PrinterCalibrate(vm: CamViewModel, p: SavedPrinter) {
     var strip by remember(p.id) { mutableStateOf<List<Double>?>(null) }
     val tuned = remember(vm.printScaleTick, p.id, p.mediaId) { vm.printScale(p) != 1.0 }
     val speed = remember(vm.printScaleTick, p.id) { vm.printSpeed(p) }
-    if (p.model.speeds.isNotEmpty()) Column {
-        Text("Speed (slow is cleaner)", style = MaterialTheme.typography.bodySmall)
+    // Slow is cleaner; each speed has its own calibration.
+    if (p.model.speeds.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+        Text("Speed", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 12.dp))
         ChipRow { p.model.speeds.forEach { s -> PxChip(speed == s, { vm.pickPrintSpeed(p, s); strip = null }, { Text(s.label) }) } }
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1828,7 +1815,7 @@ private fun PrinterCalibrate(vm: CamViewModel, p: SavedPrinter) {
         }) { GbIcon(Icons.Default.Print); Text("Calibrate") }
     }
     strip?.let { st ->
-        Text("Which printed row looks good?", style = MaterialTheme.typography.bodyMedium)
+        Text("Which row looks right?", style = MaterialTheme.typography.bodyMedium)
         // The four boxes as they should come out, and the two ways it goes wrong.
         ShadeBoxes("Good", listOf(0xFFF4F2EC, 0xFFB4B2AE, 0xFF6C6A6A, 0xFF201E20), good = true)
         ShadeBoxes("Too light", listOf(0xFFF4F2EC, 0xFFEAE8E2, 0xFFB0AEAA, 0xFF504E50), good = false)

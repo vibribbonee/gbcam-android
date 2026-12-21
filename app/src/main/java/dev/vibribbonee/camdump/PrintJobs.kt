@@ -17,6 +17,9 @@ enum class PrinterModel(val label: String, val mdnsTy: String) {
     PT("Brother PT-E550W", "pt-e550w"),
     EPSON("Epson TM-T70II", "tm-t70ii");
 
+    /** Without the maker, for chips. */
+    val short get() = label.substringAfter(' ')
+
     /** The speeds it can be told, its usual one first. The QL knows quality first or speed first; the PT has no choice. */
     val speeds: List<PrintSpeed> get() = when (this) {
         QL -> listOf(PrintSpeed.SLOW, PrintSpeed.FAST)

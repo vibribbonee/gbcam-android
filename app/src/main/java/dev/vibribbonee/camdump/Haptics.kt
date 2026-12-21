@@ -42,6 +42,22 @@ class Haptics(context: Context) {
         }
     }
 
+    /**
+     * The Player intro, felt along with its sound: a thump as the cube lands, a tick on every tile step, a soft one each
+     * time it rocks back, a click as the band closes and a heavy thump when it drops in for the flash.
+     */
+    private fun playerSteps(): VibrationEffect {
+        val hits = listOf(GBP_LAND - 20 to 150) + (0 until GBP_ROLLS).map { GBP_LAND + it * GBP_ROLL + GBP_ROLL * 85 / 100 to 80 } +
+            GBP_ROCKS.map { it to 45 } + listOf(GBP_HOP + 200 to 110, GBP_SNAP - 20 to 255)
+        val times = ArrayList<Long>(); val amps = ArrayList<Int>(); var at = 0L
+        for ((t, a) in hits.sortedBy { it.first }) {
+            val len = if (a >= 150) 40L else 14L
+            if (t > at) { times += t - at; amps += 0 }
+            times += len; amps += a; at = t + len
+        }
+        return VibrationEffect.createWaveform(times.toLongArray(), amps.toIntArray(), -1)
+    }
+
     private fun effect(s: Sfx): VibrationEffect = when (s) {
         Sfx.CLICK -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_TICK)
         Sfx.POP -> VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
@@ -61,7 +77,8 @@ class Haptics(context: Context) {
         // Short-short-long, like the fanfare.
         Sfx.PRINT -> VibrationEffect.createWaveform(longArrayOf(0, 30, 60, 30, 60, 120), intArrayOf(0, 140, 0, 160, 0, 220), -1)
         Sfx.WARNING -> VibrationEffect.createWaveform(longArrayOf(0, 60, 60, 60), intArrayOf(0, 200, 0, 200), -1)
-        Sfx.BOOT_DMG, Sfx.BOOT_GBC, Sfx.BOOT_GBA, Sfx.BOOT_SGB, Sfx.BOOT_GBP -> VibrationEffect.createWaveform(longArrayOf(0, 40, 80, 60), intArrayOf(0, 60, 0, 120), -1)
+        Sfx.BOOT_DMG, Sfx.BOOT_GBC, Sfx.BOOT_GBA, Sfx.BOOT_SGB -> VibrationEffect.createWaveform(longArrayOf(0, 40, 80, 60), intArrayOf(0, 60, 0, 120), -1)
+        Sfx.BOOT_GBP -> playerSteps()
         Sfx.ERROR -> VibrationEffect.createWaveform(longArrayOf(0, 160), intArrayOf(0, 255), -1)
     }
 }
