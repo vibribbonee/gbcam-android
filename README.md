@@ -18,14 +18,15 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 
 1. Install the APK from [Releases](../../releases/latest). After that it updates itself.
 2. Plug in the reader with the camera in it. Allow USB when Android asks.
-3. Your photos appear. Tap one to look at it, save it or share it. Hold one to select more.
+3. Your photos appear. Tap one to look at it, save it or share it. Hold one and slide to select more.
 
 ## What it does
 
 **Photos**
 - Reads the 30 photos, the Game Face, the last seen image, deleted photos, and photos the camera just overwrote
 - Palettes, frames and borders (yours too), saved at 1× to 10× with sharp pixels
-- Screen looks: the original Game Boy screen, or an old tube TV
+- Super Game Boy borders and Photo! frames: read them off your own cartridges, or open a game file
+- Screen looks: the original Game Boy screen, or an old tube TV (RGB to composite cable, NTSC or PAL)
 
 **Library**
 - Keeps photos on the phone, so you can empty the cartridge and keep shooting
@@ -49,7 +50,7 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 - Only the QL-710W has been tried so far
 
 **And**
-- **GB mode**: the whole app in Game Boy style, with sounds, effects and a boot intro (Settings → Look)
+- **GB mode**: the whole app in Game Boy style, with sounds, effects and boot intros (Settings → Look)
 - `.sav` backups: save, open, edit and write back
 - Reads Game Boy Printer emulators and Photo! rolls
 

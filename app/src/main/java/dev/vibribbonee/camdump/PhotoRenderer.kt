@@ -176,7 +176,7 @@ object PhotoRenderer {
             }
         }
         if (around != null && pic.width <= 160 && pic.height <= 144) pic = wrap(pic, aroundInk?.let { toPalette(around, it) } ?: around, palette)
-        if (lcd.enabled && lcd.crt) return CrtRenderer.render(pic, maxOf(scale, LcdSpec.MIN_SCALE))
+        if (lcd.enabled && lcd.crt) return CrtRenderer.render(pic, maxOf(scale, LcdSpec.MIN_SCALE), lcd)
         if (lcd.enabled) return LcdRenderer.render(pic, palette.colors[0], lcd, maxOf(scale, LcdSpec.MIN_SCALE))
         val s = scale.coerceIn(1, 10)
         return if (s == 1) pic else Bitmap.createScaledBitmap(pic, pic.width * s, pic.height * s, false)

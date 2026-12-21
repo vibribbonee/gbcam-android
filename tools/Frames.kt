@@ -158,6 +158,65 @@ abstract class AnimBase {
   fun wipe() { start(); vm.pickEraseLook(EraseLook.WIPE); step(100)
     val f = vm.javaClass.getDeclaredField("wiping\$delegate"); f.isAccessible = true
     @Suppress("UNCHECKED_CAST") (f.get(vm) as androidx.compose.runtime.MutableState<Wiping?>).value = Wiping(photos.map { it.index }.toSet()); sheet("wipe", 16, 70) }
+  /** Every cable, glass and kind of TV, a corner of a grey and a colour photo. */
+  fun crts() { start(); val c = shots(); val tv = LcdSpec(true, crt = true)
+    val looks = listOf(tv, tv.copy(cable = Cable.COMPONENT), tv.copy(cable = Cable.S_VIDEO), tv.copy(cable = Cable.COMPOSITE), tv.copy(cable = Cable.COMPOSITE, pal = true), tv.copy(mask = Mask.SLOTS), tv.copy(mask = Mask.DOTS))
+    val o = Bitmap.createBitmap(looks.size * 390, 2 * 390, Bitmap.Config.ARGB_8888); val cv = android.graphics.Canvas(o)
+    looks.forEachIndexed { i, l -> listOf(photos[0], CameraSave.Photo(0, -1, 128, 112, c.grey(), false, false, color = c)).forEachIndexed { j, p ->
+      val b = PhotoRenderer.export(p, Palettes.builtIn.first(), 6, FrameMode.NONE, null, null, lcd = l); cv.drawBitmap(b, android.graphics.Rect(120, 120, 500, 500), android.graphics.Rect(i * 390, j * 390, i * 390 + 380, j * 390 + 380), null) } }
+    File(out, "crts.png").outputStream().use { o.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+  fun superColors() { start("superColors" to true); snap("page"); hit("MENU"); step(900); snap("menu"); back(); step(700); hit(photos[0].title, last = false, long = true); step(400); snap("picked"); board("superColors", 3, 5) }
+  /** Hold a photo, slide down over the others, wait at the edge (it scrolls along), and slide back a bit. */
+  fun dragPick() { many(30); fun tile(i: Int) = r.onAllNodes(hasContentDescription(photos[i].title) and hasClickAction()).onFirst().fetchSemanticsNode().boundsInRoot.center
+    val from = tile(0); val to = androidx.compose.ui.geometry.Offset(from.x, act.resources.displayMetrics.heightPixels * 0.6f)
+    r.onRoot().performTouchInput { down(from) }; step(800); snap("held")
+    r.onRoot().performTouchInput { for (k in 1..6) moveTo(from + (to - from) * (k / 6f)) }; step(300); snap("slid")
+    val low = androidx.compose.ui.geometry.Offset(tile(1).x, act.resources.displayMetrics.heightPixels * 0.8f); r.onRoot().performTouchInput { moveTo(low) }; step(900); snap("edge")
+    r.onRoot().performTouchInput { moveTo(to) }; step(300); snap("back"); r.onRoot().performTouchInput { up() }; step(500); snap("let go"); board("dragPick", 3, 5) }
+  private fun goes(look: Int, name: String) { start("deleteLook" to look); hit("Later"); vm.previewDelete(photos[4].index); step(16); sheet(name, 16, if (look == 1) 80 else 50, 8, 5) }
+  private fun jumps(n: Int, name: String, look: Int = 2) { many(30, "bundleLook" to look); kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend(photos.take(n), move = true) }; step(16); sheet(name, 24, if (n > 9) 90 else 75, 8, 5) }
+  fun jumpFew() = jumps(4, "jumpFew")
+  fun jumpMany() = jumps(14, "jumpMany")
+  fun gulpFront() = jumps(9, "gulpFront", 1)
+  /** Effects tapped at random moments, also while the menu is sliding, and the menu itself: it always comes to rest shut. */
+  private fun fuzz(part: Int) { start(); hit("Later"); vm.openSettings("EFFECTS"); step(300); val log = StringBuilder(); vm.pickSendLook(SendLook.FULL)
+    for (seed in part * 100 until part * 100 + 10) { val r2 = java.util.Random(seed.toLong()); val did = mutableListOf<String>()
+      repeat(2 + r2.nextInt(4)) { val k = r2.nextInt(9); did += "$k"
+        r.runOnUiThread { when (k) { 0 -> { vm.pickSendLook(SendLook.shown[r2.nextInt(SendLook.shown.size)]); vm.previewSend() }; 1 -> { vm.pickBundleLook(BundleLook.entries[r2.nextInt(3)]); vm.previewBundle() }; 2 -> vm.previewCart()
+          3 -> vm.previewMove(); 4 -> { vm.pickHitLook(LibraryHit.entries[r2.nextInt(LibraryHit.entries.size)]); vm.previewLanding() }; 5 -> vm.previewCombine(); 6 -> vm.pickPageLook(PageLook.entries[r2.nextInt(PageLook.entries.size)]); 7 -> vm.togglePeekMenu(); else -> vm.previewSave() } }
+        val w = listOf(30L, 120L, 400L, 900L, 1600L, 2600L)[r2.nextInt(6)]; did += "+$w"; step(w) }
+      if (!vm.peekMenu) r.runOnUiThread { vm.togglePeekMenu() }
+      step(9000); log.append("$seed ${if (vm.menuPeek || kotlin.math.abs(vm.pageShift) >= 1f) "STUCK" else "ok"} shift ${vm.pageShift} $did\n"); r.runOnUiThread { vm.menuPeek = false }; step(1500) }
+    File(out, "fuzz$part.txt").writeText(log.toString()) }
+  fun fuzz0() = fuzz(0)
+  fun fuzz1() = fuzz(1)
+  fun fuzz2() = fuzz(2)
+  /** Scrolled down first, so there are photos where the envelope, box or truck comes: they get out of its way. */
+  private fun under(name: String, look: Int, n: Int, truck: Boolean = false) { many(30, "bundleLook" to look); step(3500); drag(420f); step(900); val p = vm.save!!.photos.filter { !it.deleted }.sortedBy { it.index }.drop(6).take(n)
+    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend(p, move = true, truck = truck) }; sheet(name, 24, 70, 8) }
+  fun underGulp() = under("underGulp", 1, 9)
+  fun underHop() = under("underHop", 2, 14)
+  fun underTruck() = under("underTruck", 0, 18, truck = true)
+  private fun underSave(style: Int, name: String) { many(30, "saveStyle" to style); step(3500); drag(420f); step(900); val p = vm.save!!.photos.filter { !it.deleted }.sortedBy { it.index }.drop(9).take(9)
+    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSave(SaveFx.Kind.PHOTO, p) }; sheet(name, 24, 80, 8) }
+  fun underBook() = underSave(4, "underBook")
+  fun underFolder() = underSave(0, "underFolder")
+  /** Only the Combining colors styles, one tapped while another is at any point. */
+  fun fuzzCombine() { start(); hit("Later"); vm.openSettings("EFFECTS"); step(300); val log = StringBuilder()
+    for (look in CombineLook.entries) for (wait in listOf(1200L, 1700L, 2100L, 2400L, 2700L, 3000L, 3300L)) { r.runOnUiThread { vm.pickCombineLook(CombineLook.entries[0]); vm.previewCombine() }; step(wait)
+      r.runOnUiThread { vm.pickCombineLook(look); vm.previewCombine() }; step(7000)
+      log.append("$look after $wait ${if (vm.menuPeek || kotlin.math.abs(vm.pageShift) >= 1f) "STUCK" else "ok"} shift ${vm.pageShift}\n"); r.runOnUiThread { vm.menuPeek = false }; step(1500) }
+    File(out, "fuzzCombine.txt").writeText(log.toString()) }
+  /** Two menu items tapped right after each other. */
+  fun twoTaps() { start("pageLook" to 0); hit("Later"); hit("MENU", last = false); step(900)
+    fun tap(t: String) = r.onAllNodes(hasText(t, ignoreCase = true) and hasClickAction()).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+    tap("Camera"); step(60); tap("Settings"); step(3000); File(out, "twoTaps.txt").writeText("shift ${vm.pageShift}") }
+  fun delShred() = goes(1, "delShred")
+  fun delFall() = goes(2, "delFall")
+  fun develop() { start("reviveLook" to 1); hit("Later"); vm.previewRevive(photos[4].index); step(16); sheet("develop", 12, 80, 6, 5) }
+  fun wipeScroll() { many(30, "eraseLook" to 1); val all = (0 until 30).toSet(); vm.previewErase(*all.toIntArray()); step(250); drag(500f); sheet("wipeScroll", 16, 60, 8, 5) }
+  fun setFrames() { withBorders(); toPage("Settings"); hit("Palettes & frames"); step(500); snap("page"); hit("MADE UP GAME 2"); step(400); snap("picked"); board("setFrames", 2, 2) }
+  fun tvChips() { start("lcd" to "true,1,false,true,true,true,3,0,false"); hit("Later"); hit(photos[0].title, last = false); step(900); snap("viewer"); hit("Glass: Stripes"); step(300); snap("glass"); board("tvChips", 2, 2) }
   fun crt() { start(); val c = shots()
     val pics = listOf(PhotoRenderer.export(photos[0], vm.palette, 6, FrameMode.NONE, null, null, lcd = LcdSpec(true, crt = true)),
       PhotoRenderer.export(CameraSave.Photo(0, -1, 128, 112, c.grey(), false, false, color = c), vm.palette, 6, FrameMode.NONE, null, null, lcd = LcdSpec(true, crt = true)))
@@ -468,6 +527,24 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
   fun truckSpin() { start("truckSign" to 1); hit("Later"); kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend(photos.take(3), move = true, truck = true) }; step(1500); sheet("truckSpin", 32, 90, 8) }
   fun menuBoard() { start("phoneCamera" to true); hit("Later"); hit("MENU", last = false); step(900); snap("menu"); back(); hit(photos[0].title, last = false); step(500); snap("viewer"); board("menuBoard", 1, 2) }
   fun truckLeft() = truck(false, 2, "truckLeft")
+  /** A full cartridge instead of nine photos. */
+  fun many(n: Int, vararg p: Pair<String, Any>) { start(*p); hit("Later"); val f = File(RuntimeEnvironment.getApplication().cacheDir, "many.sav"); f.writeBytes(save(n)); vm.openSaveFile(Uri.fromFile(f)); step(1500) }
+  fun drag(up: Float) { r.onAllNodes(hasScrollToIndexAction()).onFirst().performTouchInput { swipe(androidx.compose.ui.geometry.Offset(width / 2f, height * 0.7f), androidx.compose.ui.geometry.Offset(width / 2f, height * 0.7f - up), 120) } }
+  fun later(f: suspend () -> Unit) { kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { f() } }
+  /** Everything kept while the page is halfway down: some are further up, some further down. */
+  fun scoopAll() { many(30); drag(900f); step(900); later { vm.playSend(photos, move = false) }; step(16); sheet("scoopAll", 32, 75) }
+  /** Scrolling while they're being picked up. */
+  fun scoopScroll() { many(30); later { vm.playSend(photos.take(12), move = false) }; step(300); drag(500f); sheet("scoopScroll", 24, 60) }
+  fun saveMany(st: Int, name: String) { many(12, "saveStyle" to st); step(300); later { vm.playSave(SaveFx.Kind.PHOTO, photos) }; step(16); sheet(name, 24, 100) }
+  fun saveFolder() = saveMany(0, "saveFolder")
+  fun savePhone() = saveMany(1, "savePhone")
+  fun saveDrop() = saveMany(2, "saveDrop")
+  fun saveBook() = saveMany(4, "saveBook")
+  /** Deleting from an opened backup: the places stay; then Undo. */
+  fun places() { many(12); drag(300f); step(700); snap("before"); vm.deletePhotos(listOf(photos[3], photos[7])); step(3500); snap("deleted"); vm.undoDelete(); step(3500); snap("undone"); vm.toggleShowDeleted(); step(900); vm.deletePhotos(listOf(photos[4])); step(3500); snap("shown"); toPage("LIBRARY"); step(900); toPage("CARTRIDGE"); step(900); snap("back again"); board("places", 2, 5) }
+  /** The package while the page is scrolled: no second one. */
+  fun parcelScroll() { start(); hit("Later"); vm.pickLoadEffect(LoadEffect.PARCEL); val f = File(RuntimeEnvironment.getApplication().cacheDir, "many.sav"); f.writeBytes(save(30)); val e = RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0); vm.pickBackupEffect(-1); vm.openSaveFile(Uri.fromFile(f)); step(1900); drag(700f); sheet("parcelScroll", 32, 130) }
+  fun superIntro() { start("nosave" to true, "introOn" to true, "intro" to "SGB"); r.runOnUiThread { vm.playIntro() }; sheet("superIntro", 24, 120) }
   fun intTruck() = interrupted("truck", listOf(500, 1500, 2700)) { kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend(photos.take(4), move = false, truck = true) } }
   /** A made-up Super Game Boy border: stripes and dots around a see-through hole. */
   private fun border(k: Int): Bitmap = Bitmap.createBitmap(IntArray(256 * 224) { i -> val x = i % 256; val y = i / 256

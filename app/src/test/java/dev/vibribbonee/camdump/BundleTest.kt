@@ -28,14 +28,14 @@ class BundleTest {
         for (homes in listOf(page, page.take(2), listOf(page[2], page[8]), page.map { it - Offset(0f, 850f) }, List(4) { page[4] }, listOf(Offset(180f, 2150f), Offset(860f, 2150f)))) {
             val s = Scoop(homes, photo, w, h, screen, hold)
             for (i in homes.indices) {
-                val at = s.at(i, 0f, 4f)
+                val at = s.at(i, homes[i], 0f, 4f)
                 assertEquals(homes[i].x, at.x, 1f); assertEquals(homes[i].y, at.y, 1f)
                 assertTrue("in by the end: ${s.inAt[i]}", s.inAt[i] <= Scoop.TRAVEL)
                 // Its edge sticks out of the mouth until it shuts, then it's inside, within the sides.
-                val end = s.at(i, Scoop.TRAVEL, 4f)
+                val end = s.at(i, homes[i], Scoop.TRAVEL, 4f)
                 assertTrue(end.y - photo.height / 2 < hold.y && end.y + photo.height / 2 < hold.y + h)
                 assertTrue(end.x - photo.width / 2 >= hold.x && end.x + photo.width / 2 <= hold.x + w)
-                assertTrue(s.at(i, Scoop.TRAVEL, 4f, show = 0f).y - photo.height / 2 >= hold.y - 1f)
+                assertTrue(s.at(i, homes[i], Scoop.TRAVEL, 4f, show = 0f).y - photo.height / 2 >= hold.y - 1f)
             }
             // Ends up in the middle at the top, and never jumps sideways.
             assertEquals(hold.x + w / 2f, s.middle(Scoop.TRAVEL), 1f); assertEquals(hold.y, s.top(Scoop.TRAVEL), 1f)

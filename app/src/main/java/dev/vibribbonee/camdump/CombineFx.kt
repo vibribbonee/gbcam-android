@@ -96,8 +96,8 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
     val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
     var origin by remember { mutableStateOf(Offset.Zero) }
     var t by remember(c) { mutableFloatStateOf(0f) }
-    // Where they came from, as it was: the page may slide aside for the menu meanwhile.
-    val homes = remember(c) { c.shots.map { centers[it.index] } }  // null: not on screen, up from the bottom edge
+    // Where they leave from: their tiles, wherever those are scrolled to by then.
+    val homes = remember(c) { c.shots.map { centers[it.index] }.toTypedArray() }  // null: not on screen, up from the bottom edge
     val gains = c.result.color?.gains
     val pics = remember(c, pal) { c.shots.mapIndexed { i, p ->
         evenPixels(if (c.mix == CombineMix.LIGHT) channelPicture(p, c.channels[i], gains?.getOrNull(c.channels[i]) ?: 1f) else PhotoRenderer.render(p, pal)).asImageBitmap()
@@ -125,6 +125,7 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         while (true) {
             val now = withFrameNanos { it }
             t = (now - start) / 1_000_000f
+            for (i in homes.indices) if (t < i * 60f) centers[c.shots[i].index]?.let { homes[i] = it }
             while (cues.isNotEmpty() && cues.firstKey() <= t) cues.remove(cues.firstKey())!!.invoke()
             if (t < meet + MERGE + SHOW + if (c.stays) 0f else AWAY) continue
             c.done.complete(Unit)

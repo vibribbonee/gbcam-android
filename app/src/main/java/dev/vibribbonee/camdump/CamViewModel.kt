@@ -251,7 +251,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Palettes the user saved, by name ("My palette 1", …), kept one per line as name<TAB>colors. */
     var savedPalettes by mutableStateOf(loadSaved()); private set
     /** The colours of the picked border's game, there while the border is. */
+    val gameInks: List<List<Int>> get() = borders.firstOrNull { it.id == around }?.palettes.orEmpty()
     val gamePalettes: List<Palette> get() = borders.firstOrNull { it.id == around }?.palettes.orEmpty().let { l -> l.mapIndexed { i, c -> Palette(if (l.size == 1) "Game" else "Game ${i + 1}", c) } }
+    /** The order they're shown in: the picked border's own game first, it's there because of what was just picked. */
+    val paletteOrder: List<Int> get() { val game = gamePalettes.map { it.name }; return palettes.let { l -> l.indices.sortedBy { l[it].name !in game } } }
     val palettes: List<Palette> get() = Palettes.builtIn + savedPalettes + gamePalettes + customPalette
     fun isSaved(p: Palette) = savedPalettes.any { it.name == p.name }
 
@@ -391,6 +394,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** GB mode's screen grid over the whole app (on by default). */
     var gbGrid by mutableStateOf(prefs.getBoolean("gbGrid", true)); private set
+    /** Bar, menu and page each in their own colours ([SuperColors]). */
+    var superColors by mutableStateOf(prefs.getBoolean("superColors", false)); private set
+    fun toggleSuperColors() { superColors = !superColors; prefs.edit().putBoolean("superColors", superColors).apply(); sfx(Sfx.CLICK) }
     fun toggleGbGrid() { gbGrid = !gbGrid; prefs.edit().putBoolean("gbGrid", gbGrid).apply(); sfx(Sfx.CLICK) }
     private val fx = SoundFx().also { it.gbChannels = prefs.getBoolean("gbChannels", false) }
     /** One sound per Game Boy channel, a new one cutting off the last (see [SoundFx.gbChannels]). */
@@ -518,6 +524,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                                     at: List<Pair<Int, Int>>? = null): Combining? {
         if (!gbMode || combineLook == CombineLook.OFF || shots.isEmpty()) return null
         val c = Combining(shots.take(MANY), channels.take(MANY), result, combineLook, menuRight, mix, frameMs, stays = onLibraryPage, at = at?.take(MANY))
+        if (!onLibraryPage) stillPage()
         return withContext(Dispatchers.Main) {
             combining?.done?.complete(Unit)
             landPage = Page.LIBRARY
@@ -646,7 +653,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.Main) {
             saving?.done?.complete(Unit)
             saving = s
-            kotlinx.coroutines.withTimeoutOrNull(3000) { s.done.await() }
+            kotlinx.coroutines.withTimeoutOrNull(5000) { s.done.await() }
             if (saving === s) saving = null
         }
     }
@@ -737,7 +744,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val shots = px.mapIndexed { k, it -> CameraSave.Photo(CameraSave.PREVIEW - k, -1, p.width, p.height, it, false, false, label = p.title) }
         playCombine(shots, listOf(0, 1, 2), CameraSave.Photo(CameraSave.PREVIEW, -1, p.width, p.height, p.pixels, false, false, label = p.title,
             color = ColorCombine.Layers(p.width, p.height, px + null)), CombineMix.LIGHT)
-        combining = null
+            // Only its own: another preview may be playing by now.
+            ?.let { if (combining === it) combining = null }
     }
 
     /** Photos picked for Merge… (double exposure, HDR, panorama, animation); the dialog shows while set. */
@@ -876,7 +884,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         // On the Library page they arrive right there ([ArrivalOverlay]).
         if (!toCart && !toFile && onLibraryPage) { withContext(Dispatchers.Main) { left() }; return }
         stillPage()
-        val s = Sending(photos, move, sendLook == SendLook.FULL, toCart, menuRight, sendHop, result, truck = truck, bits = sendLook == SendLook.BITS, vacuum = sendLook == SendLook.VACUUM, count = count, scoop = bundleLook == BundleLook.SCOOP, toFile = toFile)
+        val s = Sending(photos, move, sendLook == SendLook.FULL, toCart, menuRight, sendHop, result, truck = truck, bits = sendLook == SendLook.BITS, vacuum = sendLook == SendLook.VACUUM, count = count, scoop = bundleLook == BundleLook.SCOOP, upright = bundleLook == BundleLook.HOP, toFile = toFile)
         withContext(Dispatchers.Main) {
             sending?.done?.complete(Unit)
             if (toCart) menuPeek = false
@@ -906,11 +914,23 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun landOnLibrary() {
         if (!menuPeek) return
         if (hitLook != LibraryHit.OFF) { libraryHit++; if (haptics) buzz.hit() }
-        val hit = libraryHit
-        kotlinx.coroutines.delay(520); if (hit == libraryHit && sending == null && combining == null) menuPeek = false
+        peekUntil = android.os.SystemClock.uptimeMillis() + 520
+        peekJob?.join()
     }
+    private var peekUntil = 0L; private var peekJob: kotlinx.coroutines.Job? = null
+    /** Whether something is still on its way to the menu's item. */
+    private val coming get() = sending?.toCart == false || combining != null
     /** Opens the menu for a landing, if that's on. */
-    fun askPeek() { if (peekMenu) menuPeek = true }
+    fun askPeek() {
+        if (!peekMenu) return
+        menuPeek = true
+        // The one place that closes it again, whatever was tapped meanwhile: once nothing is coming any more.
+        peekUntil = android.os.SystemClock.uptimeMillis() + 700
+        if (peekJob?.isActive != true) peekJob = viewModelScope.launch(Dispatchers.Main) {
+            while (menuPeek && (coming || android.os.SystemClock.uptimeMillis() < peekUntil)) kotlinx.coroutines.delay(16)
+            menuPeek = false
+        }
+    }
     /** How far the page is slid aside by the menu (px, + = right), so the flying photos can stay put on screen. */
     var pageShift by androidx.compose.runtime.mutableFloatStateOf(0f)
     /** The menu item things land on: Library, or Cartridge when photos go into an opened backup (no reader, so no port). */
@@ -1609,7 +1629,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (items.isEmpty()) return@launch
         // No bin: gone at once, with the explosion of Delete forever.
         if (binHours == 0) {
-            animateOut(targets.map { it.index }.toSet(), soft = false) {
+            eraseOut(targets.map { it.index }.toSet()) {
                 library = withContext(Dispatchers.IO) { items.forEach { Library.remove(ctx, it.id) }; Library.load(ctx) }
             }
             message = if (items.size == 1) "Gone for good." else "${items.size} photos are gone for good."
@@ -1634,7 +1654,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     private fun forgetLibrary(photos: List<CameraSave.Photo>) = viewModelScope.launch {
         val items = photos.filter { it.deleted || binHours == 0 }.mapNotNull { libraryItem(it) }
         if (items.isEmpty()) return@launch
-        animateOut(photos.map { it.index }.toSet(), soft = false) {
+        eraseOut(photos.map { it.index }.toSet()) {
             library = withContext(Dispatchers.IO) { items.forEach { Library.remove(ctx, it.id) }; Library.load(ctx) }
         }
         message = if (items.size == 1) "Gone for good." else "${items.size} photos are gone for good."
@@ -1887,13 +1907,27 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun explodeThen(indices: Set<Int>, after: CameraSave, soft: Boolean = false) =
         animateOut(indices, soft) { save = after }
 
-    /** The stamp ([soft]) or explosion over [indices] (cartridge or library), then [then] changes what's shown. */
-    private suspend fun animateOut(indices: Set<Int>, soft: Boolean, then: suspend () -> Unit) {
+    /** How photos go when they're deleted, and how they come back. */
+    var deleteLook by mutableStateOf(DeleteLook.entries.getOrNull(prefs.getInt("deleteLook", 0)) ?: DeleteLook.STAMP); private set
+    fun pickDeleteLook(l: DeleteLook) { deleteLook = l; prefs.edit().putInt("deleteLook", l.ordinal).apply() }
+    var reviveLook by mutableStateOf(ReviveLook.entries.getOrNull(prefs.getInt("reviveLook", 0)) ?: ReviveLook.GLOW); private set
+    fun pickReviveLook(l: ReviveLook) { reviveLook = l; prefs.edit().putInt("reviveLook", l.ordinal).apply() }
+    /** What [exploding] looks like right now. */
+    var outLook by mutableStateOf(DeleteLook.STAMP); private set
+
+    /** The photos at [indices] (cartridge or library) go, as [look]; then [then] changes what's shown. [soft]: they can be recovered. */
+    private suspend fun animateOut(indices: Set<Int>, soft: Boolean, look: DeleteLook = deleteLook, then: suspend () -> Unit) {
         withContext(Dispatchers.Main) {
-            stamping = soft
+            // Outside GB mode they just fade.
+            val l = if (gbMode) look else if (soft) DeleteLook.STAMP else DeleteLook.EXPLODE
+            if (l == DeleteLook.OFF) { sfx(Sfx.CLICK); then(); return@withContext }
+            stamping = soft; outLook = l
             exploding = indices
-            sfx(if (soft) Sfx.STAMP else Sfx.EXPLODE)
-            kotlinx.coroutines.delay(EXPLODE_MS + 60L * (indices.size - 1).coerceAtMost(10))
+            sfx(when (l) { DeleteLook.STAMP -> Sfx.STAMP; DeleteLook.EXPLODE -> Sfx.EXPLODE; else -> Sfx.SWISH })
+            val ms = l.ms + 60L * (indices.size - 1).coerceAtMost(10)
+            if (l == DeleteLook.SHRED) { repeat((ms / 90).toInt()) { sendTick(0.5f + 0.2f * (it % 2)); kotlinx.coroutines.delay(90) }; kotlinx.coroutines.delay(ms % 90) }
+            else kotlinx.coroutines.delay(ms)
+            if (l == DeleteLook.FALL) sfx(Sfx.LAND)
             then()
             exploding = emptySet()
         }
@@ -1985,7 +2019,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var wiping by mutableStateOf<Wiping?>(null); private set
     /** Everything goes at once, the way it's set; plain mode just fades. */
     private suspend fun eraseOut(indices: Set<Int>, then: suspend () -> Unit) = when {
-        !gbMode || eraseLook == EraseLook.EXPLODE -> animateOut(indices, false, then)
+        !gbMode || eraseLook == EraseLook.EXPLODE -> animateOut(indices, false, DeleteLook.EXPLODE, then)
+        eraseLook == EraseLook.SHRED -> animateOut(indices, false, DeleteLook.SHRED, then)
         eraseLook == EraseLook.OFF -> then()
         else -> withContext(Dispatchers.Main) {
             val w = Wiping(indices); wiping = w
@@ -1993,7 +2028,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             then(); if (wiping === w) wiping = null
         }
     }
-    fun previewErase(index: Int) = viewModelScope.launch { eraseOut(setOf(index)) { } }
+    fun previewDelete(index: Int) = viewModelScope.launch { animateOut(setOf(index), true) { } }
+    fun previewRevive(index: Int) = viewModelScope.launch { revive(setOf(index)) }
+    fun previewErase(vararg index: Int) = viewModelScope.launch { eraseOut(index.toSet()) { } }
 
     /** FlashGBX-style full erase: wipes everything incl. Game Face and settings. Backs up first. */
     fun eraseEverything(backup: Boolean) = runOp("Erasing save data…", onFile = false) { cam ->
@@ -2013,9 +2050,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** A recovered photo's index while its heavenly return plays on the grid. */
     var reviving by mutableStateOf<Set<Int>>(emptySet())
     private suspend fun revive(indices: Set<Int>) = withContext(Dispatchers.Main) {
+        val l = if (gbMode) reviveLook else ReviveLook.GLOW
+        if (l == ReviveLook.OFF) { sfx(Sfx.CLICK); return@withContext }
         reviving = indices
-        sfx(Sfx.HEAVENLY)
-        kotlinx.coroutines.delay(REVIVE_MS)
+        sfx(if (l == ReviveLook.GLOW) Sfx.HEAVENLY else Sfx.SAVED)
+        kotlinx.coroutines.delay(l.ms)
         reviving = emptySet()
     }
 
@@ -2088,7 +2127,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             }
             saveSource = sourceLabel
             withContext(Dispatchers.Main) { hold() }
-            explodeThen(targets.map { it.index }.toSet(), after)
+            eraseOut(targets.map { it.index }.toSet()) { save = after }
             message = if (targets.size == 1) "${targets[0].title} is gone for good." else "${targets.size} photos are gone for good."
         }
     }

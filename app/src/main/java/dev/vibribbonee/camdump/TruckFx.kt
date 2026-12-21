@@ -16,6 +16,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -99,34 +100,30 @@ internal fun TruckOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset
         var next = 0
         while (t < end) {
             t = (withFrameNanos { it } - start) / 1e6f
-            homes.follow(full, origin) { t >= leaps[it] }
+            // It drives right over the grid: photos in its way jump up as it comes, and drop back behind it.
+            val road = Road(full, cell, if (s.right) 1f else -1f); val mid = road.x(t, go); val ahead = road.w * 0.35f * (1f - t / T_IN).coerceIn(0f, 1f)
+            homes.follow(full, origin, t, Size(road.w, road.h), Rect(mid - road.long / 2f - (if (s.right) 0f else ahead), road.ground - road.wheel - road.box.height, mid + road.long / 2f + (if (s.right) ahead else 0f), road.ground),
+                Offset(0f, -1f)) { t >= leaps[it] }
             while (next < cues.size && cues[next].first <= t) cues[next++].second()
         }
         s.done.complete(Unit)
     }
     Box(Modifier.fillMaxSize().graphicsLayer { translationX = -vm.pageShift }.onGloballyPositioned { origin = it.positionInRoot(); screen = it.size }.drawBehind {
         fun snap(v: Float) = round(v / cell) * cell
-        val w = snap(TileSize.on(size)); val h = snap(TileSize.on(size) * 112f / 128f)
-        val box = Size(snap(w * 1.35f), h + 8 * cell); val cab = snap(w * 0.55f); val wheel = snap(w * 0.14f).coerceAtLeast(4 * cell)
-        val long = box.width + cab; val dir = if (s.right) 1f else -1f
+        val dir = if (s.right) 1f else -1f
+        val road = Road(size, cell, dir); val w = road.w; val h = road.h; val box = road.box; val cab = road.cab; val wheel = road.wheel; val long = road.long
         val inside = shown.indices.count { t >= inAt(it) }
         fun home(i: Int) = homes[i] ?: Offset(size.width / 2f, -h)
         val jolt = ((t - T_IN) / T_JOLT).let { if (it in 0f..1f) it else -1f }
-        // In from the side it's not going to, braking hard at the end; off with a little step back first.
-        val f = (t / T_IN).coerceIn(0f, 1f).let { q -> val fast = 2f * T_BRAKE / (1f + T_BRAKE)
-            if (q < T_BRAKE) fast * q / T_BRAKE else 1f - (1f - fast) * ((1f - q) / (1f - T_BRAKE)).pow(2) }
         val o = ((t - go) / T_GO).coerceIn(0f, 1f)
-        // It stops with its nose just short of the edge it leaves by, so there's room behind it.
-        val park = size.width / 2f + dir * ((size.width - long) / 2f - 4 * cell).coerceAtLeast(0f)
-        val come = size.width + long; val leave = long + 12 * cell
-        val x = park - dir * come * (1f - f) + dir * (if (o < 0.18f) -4 * cell * sin(PI.toFloat() * o / 0.36f) else leave * ((o - 0.18f) / 0.82f).let { it * it } - 4 * cell * (1f - (o - 0.18f) / 0.82f))
+        val x = road.x(t, go)
         val since = shown.indices.map { t - inAt(it) }.filter { it >= 0f }.minOrNull() ?: 999f
         val dip = (if (since < 120f) sin(PI.toFloat() * since / 120f) * 2 * cell else 0f) + 2 * cell * inside / shown.size
         // Stopping throws the body forward and down on its springs, then back.
         val spring = if (jolt >= 0f) sin(jolt * 2.5f * 2f * PI.toFloat()) * (1f - jolt) else if (t in T_IN * T_BRAKE..T_IN) 0.6f else 0f
         val lurch = snap(spring * 2.4f * cell); val nose = snap(spring.coerceAtLeast(0f) * 2 * cell)
         val rough = if (t < T_IN || o > 0f) (if ((x / (6 * cell)).toInt() % 2 == 0) cell else 0f) else 0f
-        val ground = snap(size.height * 0.86f); val floor = ground - wheel - snap(dip) + 2 * cell
+        val ground = road.ground; val floor = ground - wheel - snap(dip) + 2 * cell
         // The truck's own space: u from its back forward, mirrored when it goes left.
         val back = snap(x - dir * long / 2f)
         fun rect(u: Float, y: Float, uw: Float, vh: Float, c: Color) = drawRect(c, Offset(if (dir > 0f) back + u else back - u - uw, y - rough), Size(uw, vh))
@@ -192,12 +189,32 @@ internal fun TruckOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset
         }
         // Leaping over the roof and down to behind the tailgate.
         shown.indices.sortedByDescending { leaps[it] }.forEach { i ->
-            val g = (t - leaps[i]) / T_HOP; if (g < 0f || g >= 1f) return@forEach
+            val g = (t - leaps[i]) / T_HOP; if (g >= 1f) return@forEach
+            if (g < 0f) { homes[i]?.let { drawPhoto(pics[i], it, Size(w, h), cell, shades[3]) }; return@forEach }
             val at = home(i)
             val over = Offset((at.x + behind.x) / 2f, minOf(at.y, top) - h * 1.3f)
             drawPhoto(pics[i], at * ((1f - g) * (1f - g)) + over * (2f * g * (1f - g)) + behind * (g * g), Size(w, h), cell, shades[3])
         }
     })
+}
+
+/** The truck's sizes on a screen of [size], and where it drives. */
+private class Road(val size: Size, val cell: Float, val dir: Float) {
+    private fun snap(v: Float) = round(v / cell) * cell
+    val w = snap(TileSize.on(size)); val h = snap(TileSize.on(size) * 112f / 128f)
+    val box = Size(snap(w * 1.35f), h + 8 * cell); val cab = snap(w * 0.55f); val wheel = snap(w * 0.14f).coerceAtLeast(4 * cell)
+    val long = box.width + cab; val ground = snap(size.height * 0.86f)
+    /** Its middle at [t], leaving at [go]. */
+    fun x(t: Float, go: Float): Float {
+        // In from the side it's not going to, braking hard at the end; off with a little step back first.
+        val f = (t / T_IN).coerceIn(0f, 1f).let { q -> val fast = 2f * T_BRAKE / (1f + T_BRAKE)
+            if (q < T_BRAKE) fast * q / T_BRAKE else 1f - (1f - fast) * ((1f - q) / (1f - T_BRAKE)).pow(2) }
+        val o = ((t - go) / T_GO).coerceIn(0f, 1f)
+        // It stops with its nose just short of the edge it leaves by, so there's room behind it.
+        val park = size.width / 2f + dir * ((size.width - long) / 2f - 4 * cell).coerceAtLeast(0f)
+        val come = size.width + long; val leave = long + 12 * cell
+        return park - dir * come * (1f - f) + dir * (if (o < 0.18f) -4 * cell * sin(PI.toFloat() * o / 0.36f) else leave * ((o - 0.18f) / 0.82f).let { it * it } - 4 * cell * (1f - (o - 0.18f) / 0.82f))
+    }
 }
 
 private const val SPINS = 6

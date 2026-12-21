@@ -34,7 +34,7 @@ private const val BLANK_MS = 90L
 
 /** Super: when the pen starts, how long it writes, and when the second line starts to light up. */
 private const val SGB_WRITE = 350L
-private const val SGB_PEN = 1200L
+private const val SGB_PEN = 1300L
 private const val SGB_BLUE = SGB_WRITE + SGB_PEN + 100L
 
 /** How high the intro's screen sits: a share of the room above it. */
@@ -63,12 +63,12 @@ enum class IntroStyle(val label: String, val w: Int, val h: Int, val ms: Long, v
     GBC("Color", 160, 144, 2400, 550, Sfx.BOOT_GBC),
     /** Small line fades in; letters fly in big and shrink into place through a rainbow to blue; magenta wash; fade. */
     GBA("Advance", 240, 160, 3700, 0, Sfx.BOOT_GBA),
-    /** On a TV: black; the name is written in red with sparks at the pen's tip, the small line lights up blue under it; fade to black. */
+    /** On a TV: black; the name is written in red with sparks at the pen's tip, the second line comes up blue under it; fade to black. */
     SGB("Super", 256, 224, 3900, SGB_WRITE, Sfx.BOOT_SGB),
 }
 
 /** Lit pixels of each letter of [text] in font units, with the letter's left edge. */
-private class Letters(text: String) {
+private class Letters(val text: String) {
     val glyphs: List<Pair<Int, List<Pair<Int, Int>>>> = text.codePoints().toArray().mapIndexed { i, cp ->
         val pts = ArrayList<Pair<Int, Int>>()
         PixelFont.draw(String(Character.toChars(cp)), 0, 0, 1) { x, y -> pts += x to y }
@@ -361,45 +361,97 @@ private fun Screen.gba(name: Letters, sub: Letters, t: Long, c: Look) {
 }
 
 /**
- * Super: a slanted name written from left to right as if by a pen, white-hot at the tip and red once it's down, throwing
- * sparks that fall and go out. Its line sweeps off under it to the right. The small line comes up in blue, a hold,
- * then everything goes dark.
+ * Super: a slanted name in red, written stroke by stroke as if by a pen with a few sparks at its tip, a line running
+ * on from its foot and off the screen. The second line comes up big and blue under it, a hold, then everything goes dark.
  */
 private fun Screen.sgb(name: Letters, sub: Letters, t: Long, c: Look) {
-    val k = scaleFor(name, 200, 5)
-    val hs = PixelFont.H * k; val slant = hs * 0.3f; val long = name.width * k
-    val x0 = floor((w - long - slant) / 2f); val y0 = 92f - hs
+    val p = penned(name.text, w)
     val dark = 1f - ramp((t - 3450) / 400f)
-    fun lit(col: Color, a: Float = 1f) = lerp(Color.Black, col, (a * dark).coerceIn(0f, 1f))
-    val pen = (t - SGB_WRITE) / SGB_PEN.toFloat()
-    // Slower at the start, then it gets going.
-    val at = ramp(pen).let { it * (0.7f + 0.3f * it) } * long
-    name.glyphs.forEach { (gx, pts) -> for ((fx, fy) in pts) {
-        val x = (gx + fx) * k; if (x > at) continue
-        val lean = (PixelFont.H - 1 - fy) * k * 0.3f
-        // Hot when it's just written.
-        val hot = (1f - (at - x) / (k * 7f)).coerceIn(0f, 1f).let { if (pen >= 1f) it * (1f - ramp((pen - 1f) * 4f)) else it }
-        // Lighter on top, like something round.
-        val col = lerp(lerp(c.ink, Color(0xFFFF9088), if (fy < 3) 0.45f else 0f), Color.White, hot)
-        block(x0 + x + lean, y0 + fy * k, x0 + x + lean + k, y0 + fy * k + k, lit(col))
-    } }
-    // The line under it: from the first letter on, thicker in the middle, and out to the right past the name.
-    val sweep = ramp((pen - 0.75f) / 0.45f).let { it * it }; val from = x0 + long * 0.1f; val to = x0 + long + slant + 22f
-    if (sweep > 0f) { val end = from + (to - from) * sweep; var x = from
-        while (x < end) { val u = (x - from) / (to - from); val thick = 1 + round(3 * kotlin.math.sin(Math.PI.toFloat() * u.coerceIn(0f, 1f)) * k / 5f)
-            val y = y0 + hs + 6 + round(5f * (1f - u) * (1f - u)); block(x, y, x + 1, y + thick, lit(if (end - x < 10 && sweep < 1f) Color.White else c.ink)); x += 1f } }
-    // Sparks: each leaves the tip at its own moment, goes up a little and falls.
-    for (i in 0 until 70) {
-        val born = SGB_WRITE + i * (SGB_PEN * 1.2f) / 70f; val age = (t - born) / 520f
-        if (age !in 0f..1f) continue
-        val r1 = ((i * 73) % 101) / 101f; val r2 = ((i * 37) % 89) / 89f
-        val p = ramp((born - SGB_WRITE) / SGB_PEN); val tipX = x0 + p * (0.7f + 0.3f * p) * long + slant * r2
-        val sx = tipX + (r1 - 0.35f) * 46f * age; val sy = y0 + hs * r2 - 16f * age * (0.4f + r1) + 46f * age * age
-        block(sx, sy, sx + if (i % 5 == 0) 2f else 1f, sy + if (i % 5 == 0) 2f else 1f, lit(if (age < 0.3f) Color.White else if (i % 3 == 0) Color(0xFFFFE070) else Color(0xFFFF6048), 1f - age * age))
+    fun lit(col: Color, a: Float) = lerp(Color.Black, col, (a * dark).coerceIn(0f, 1f))
+    /** How far the pen has come; past the end of the line only the sparks go on. */
+    val at = ((t - SGB_WRITE) / SGB_PEN.toFloat()).coerceAtLeast(0f) * p.long
+    // Just written it's dark red still. A blue shadow under it.
+    fun glow(r: Penned.Run) = ramp((at - r.s) / (p.long * 0.08f))
+    val shade = Color(0xFF2828B0)
+    if (at > 0f) {
+        for (r in p.runs) if (r.s < at) block(r.x + 1f, r.y + 1f, r.x + r.n + 1f, r.y + 2f, lit(shade, glow(r)))
+        for (r in p.runs) if (r.s < at) block(r.x.toFloat(), r.y.toFloat(), r.x + r.n.toFloat(), r.y + 1f, lit(c.ink, 0.25f + 0.75f * glow(r)))
+        // Sparks: at the tip, and a few straggling along what's just been written.
+        val tick = (t / 50).toInt()
+        for (i in 0 until 6) {
+            val o = p.at(at - i * i * p.long * 0.008f - (tick * (i + 3) * 7 % 5)) ?: continue
+            val z = if (i > 0 && (tick + i) % 3 == 0) 1f else 2f; val x = round(o.x) + (tick * (i + 1) % 3 - 1) * minOf(i, 1); val y = round(o.y) + ((tick + i) % 3 - 1) * minOf(i, 1)
+            block(x, y, x + z, y + z, lit(if ((tick + i) % 2 == 0) Color(0xFFFFE878) else Color(0xFFFF9048), 1f))
+        }
     }
     if (!sub.isEmpty) {
-        val a = ramp((t - SGB_BLUE) / 700f); val ks = scaleFor(sub, 200, 2); val x = floor((w - sub.width * ks) / 2f)
+        val a = ramp((t - SGB_BLUE) / 700f); val ks = scaleFor(sub, 216, 3); val x = floor((w - (sub.width - (PixelFont.ADVANCE - PixelFont.W)) * ks - 1f) / 2f)
         // Twice, a pixel apart: bold.
-        for (d in 0..1) text(sub, x + d, 112f, ks) { _, _, fy -> lit(lerp(c.dim, Color.White, if (fy < 2) 0.35f else 0f), a) }
+        for (d in 0..1) text(sub, x + d, 102f, ks) { _, _, _ -> lit(c.dim, a) }
     }
+}
+
+/** How a letter is written: its strokes in order, each through points on a 5 × 7 grid (x then y). A point given twice is a corner. */
+private val STROKES = mapOf('A' to "06 06 20 20 46 46/14 34", 'B' to "00 00 06 06/00 00 20 30 41 32 23 03 03 23 33 44 45 36 26 06", 'C' to "41 30 10 01 05 16 36 45",
+    'D' to "00 00 06 06/00 00 20 31 42 44 35 26 06", 'E' to "40 40 00 00 06 06 46/03 33", 'F' to "40 40 00 00 06/03 33", 'G' to "41 30 10 01 05 16 36 45 43 43 23",
+    'H' to "00 06/40 46/03 43", 'I' to "00 06", 'J' to "40 40 44 36 16 05", 'K' to "00 06/40 03 03 46", 'L' to "00 00 06 06 46", 'M' to "06 06 00 00 24 24 40 40 46",
+    'N' to "06 06 00 00 46 46 40", 'O' to "20 10 01 05 16 36 45 41 30 20", 'P' to "06 06 00 00 30 41 42 33 03", 'Q' to "20 10 01 05 16 36 45 41 30 20/34 46",
+    'R' to "06 06 00 00 30 41 42 33 03/23 46", 'S' to "41 30 10 01 02 13 33 44 45 36 16 05", 'T' to "00 40/20 26", 'U' to "00 00 04 16 36 44 40", 'V' to "00 00 26 26 40",
+    'W' to "00 00 16 16 22 22 36 36 40", 'X' to "00 46/40 06", 'Y' to "00 23 23 40/23 26", 'Z' to "00 00 40 40 06 06 46",
+    '0' to "20 10 01 05 16 36 45 41 30 20", '1' to "01 20 20 26", '2' to "01 10 30 41 42 06 06 46", '3' to "01 10 30 41 42 33 23 23 33 44 45 36 16 05", '4' to "36 36 30 30 04 04 44",
+    '5' to "40 40 00 00 03 13 33 44 45 36 16 05", '6' to "30 10 02 05 16 36 45 44 33 13 04", '7' to "00 00 40 40 16", '8' to "23 12 11 20 30 41 32 13 04 05 16 36 45 44 33 23",
+    '9' to "43 33 13 02 01 10 30 41 44 36 16", '-' to "13 33", '.' to "05 06", '!' to "00 04/06 06", '\'' to "00 01")
+
+/** A name as the pen writes it: [runs] of pixels, each with how far along ([long] in all, in pixels) it's written. */
+private class Penned(val runs: List<Run>, private val path: List<Pair<Float, Offset>>, val long: Float) {
+    class Run(val x: Int, val y: Int, val n: Int, val s: Float)
+    /** Where the pen is at [s]; null before it starts and once it's off the screen. */
+    fun at(s: Float): Offset? { if (s < 0f || s > path.last().first) return null
+        val i = path.binarySearchBy(s) { it.first }; return path[if (i >= 0) i else (-i - 1).coerceAtMost(path.size - 1)].second }
+}
+private var lastPenned: Pair<String, Penned>? = null
+private fun penned(text: String, w: Int): Penned {
+    lastPenned?.let { if (it.first == text) return it.second }
+    // Every letter's strokes, as wide as the letter is; one there's no strokes for goes dot by dot, nearest first.
+    var pen = 0f; val strokes = ArrayList<List<Offset>>()
+    for (cp in text.uppercase().codePoints().toArray()) {
+        if (Character.isWhitespace(cp)) { pen += 3f; continue }
+        val l: List<List<Offset>> = STROKES[cp.toChar().takeIf { cp < 0x10000 }]?.split('/')?.map { st -> st.split(' ').map { Offset((it[0] - '0').toFloat(), (it[1] - '0').toFloat()) } } ?: run {
+            val left = ArrayList<Offset>(); PixelFont.draw(String(Character.toChars(cp)), 0, 0, 1) { x, y -> left += Offset(x.toFloat(), y.toFloat()) }
+            val out = ArrayList<List<Offset>>(); var tip = Offset.Zero
+            while (left.isNotEmpty()) { val next = left.minBy { (it - tip).getDistanceSquared() }; left -= next; out += listOf(if ((next - tip).getDistanceSquared() < 2.5f) tip else next, next); tip = next }
+            out
+        }
+        if (l.isEmpty()) continue
+        val x0 = l.minOf { s -> s.minOf { it.x } }; val x1 = l.maxOf { s -> s.maxOf { it.x } }
+        l.forEach { s -> strokes += s.map { it + Offset(pen - x0, 0f) } }; pen += x1 - x0 + 1.6f
+    }
+    val wide = (pen - 1.6f).coerceAtLeast(1f); val k = minOf(180f / wide, 6f); val base = 90f
+    val left = (w - wide * k - 6 * k * 0.3f) / 2f
+    fun on(u: Offset) = Offset(left + u.x * k + (6 - u.y) * k * 0.3f, base + (u.y - 6) * k)
+    val path = ArrayList<Pair<Float, Offset>>(); var s = 0f; val born = HashMap<Int, Float>()
+    fun dab(o: Offset, ink: Boolean) { path += s to o
+        if (ink) for (dy in -1..1) for (dx in -1..1) { val x = round(o.x).toInt() + dx; val y = round(o.y).toInt() + dy; if (x in 0 until w && y >= 0) born.putIfAbsent(y * 1024 + x, s) } }
+    fun line(a: Offset, b: Offset, ink: Boolean = true) { val n = ((b - a).getDistance() / 0.8f).toInt().coerceAtLeast(1); for (q in 0..n) { dab(a + (b - a) * (q / n.toFloat()), ink); s += if (q == n) 0f else (b - a).getDistance() / n } }
+    fun stroke(p: List<Offset>) { for (j in 0 until p.size - 1) {
+        val b = p[j]; val c = p[j + 1]; if (b == c) continue
+        val a = p.getOrElse(j - 1) { b }; val d = p.getOrElse(j + 2) { c }; var was = b
+        // Curved through its points.
+        for (q in 1..8) { val u = q / 8f; val u2 = u * u; val u3 = u2 * u
+            val now = (b * 2f + (c - a) * u + (a * 2f - b * 5f + c * 4f - d) * u2 + (b * 3f - a - c * 3f + d) * u3) * 0.5f
+            line(on(was), on(now)); was = now }
+    }; if (p.size == 1 || p.distinct().size == 1) dab(on(p[0]), true) }
+    // The line at its feet sticks out as far on both sides, so it all sits in the middle.
+    val from = (left - 16f).coerceAtLeast(6f); val feet = strokes.flatten().filter { it.y >= 5.9f }.map { on(it).x }
+    line(Offset(from, base), Offset(feet.minOrNull() ?: left, base))
+    strokes.forEach(::stroke)
+    line(Offset(feet.maxOrNull() ?: (w - left), base), Offset(w - from, base))
+    val long = s
+    line(Offset(w - from, base), Offset(w + 4f, base), ink = false)
+    // Neighbours written at about the same moment are drawn as one.
+    val runs = ArrayList<Penned.Run>(); val step = long / 60f
+    for ((y, row) in born.entries.groupBy { it.key / 1024 }) { val r = row.sortedBy { it.key }; var i = 0
+        while (i < r.size) { var j = i + 1; while (j < r.size && r[j].key == r[j - 1].key + 1 && (r[j].value / step).toInt() == (r[i].value / step).toInt()) j++
+            runs += Penned.Run(r[i].key % 1024, y, j - i, r[i].value); i = j } }
+    return Penned(runs, path, long).also { lastPenned = text to it }
 }

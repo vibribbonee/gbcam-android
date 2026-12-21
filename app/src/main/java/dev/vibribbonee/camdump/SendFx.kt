@@ -15,6 +15,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -59,6 +60,8 @@ class Sending(val photos: List<CameraSave.Photo>, val move: Boolean, val full: B
               val vacuum: Boolean = false,
               /** How many are really going: more than fly ([photos] can be a few of them). */
               val count: Int = photos.size,
+              /** Upright, the photos jumping in from above ([BundleLook.HOP]). */
+              val upright: Boolean = false,
               /** Several at once: the bundle swoops up and takes them in, instead of them hopping into it. */
               val scoop: Boolean = true,
               /** Into an opened backup: like to the library, but onto Cartridge in the menu. */
@@ -79,22 +82,40 @@ class Sending(val photos: List<CameraSave.Photo>, val move: Boolean, val full: B
 internal class Homes(private val ids: List<Int>, private val centers: Map<Int, Offset>, private val off: MutableMap<Int, Boolean>) {
     private val seen = Array(ids.size) { centers[ids[it]] }
     private val left = arrayOfNulls<Offset>(ids.size)
+    private val moved = Array(ids.size) { Offset.Zero }
+    private val out = FloatArray(ids.size); private val setOff = BooleanArray(ids.size); private var last = 0f
     val onScreen = seen.none { it == null }
     /** Where they are now, on a page at [origin]; all of them on screen at the start. */
     fun plan(origin: Offset) = seen.map { (it ?: Offset.Zero) - origin }
     /** Every frame, before drawing: the ones that are [leaving] do, from where they are. */
-    fun follow(size: Size, origin: Offset, leaving: (Int) -> Boolean) = ids.forEachIndexed { i, id ->
-        if (left[i] != null) return@forEachIndexed
-        val now = centers[id]; if (now != null) seen[i] = now
-        if (!leaving(i)) return@forEachIndexed
+    fun follow(size: Size, origin: Offset, leaving: (Int) -> Boolean) = follow(size, origin, 0f, Size.Zero, null, Offset.Zero, leaving)
+    /**
+     * The same with something solid at [solid] (now, or in a moment): nothing goes through it, so photos of [photo]'s size
+     * lying there slip out from under it first, towards its open side ([open]), and wait there until it's their turn. When
+     * it moves on before that, they drop back.
+     */
+    fun follow(size: Size, origin: Offset, t: Float, photo: Size, solid: Rect?, open: Offset, leaving: (Int) -> Boolean) { val dt = t - last; last = t; ids.forEachIndexed { i, id ->
+        val now = centers[id]; if (now != null && left[i] == null) seen[i] = now
+        val turn = leaving(i)
+        val covered = solid != null && !setOff[i] && (left[i] ?: now?.minus(origin))?.let { c -> clearOf(c, photo, solid, open)?.also { moved[i] = it - c } } != null
+        // Once it's on its way in it stays its course.
+        if (!setOff[i]) { if (turn) setOff[i] = true else out[i] = (out[i] + (if (covered) dt else -dt) / 170f).coerceIn(0f, 1f) }
+        if (left[i] != null || !turn && !covered) return@forEachIndexed
         val was = seen[i]?.let { it - origin }
         // Scrolled away meanwhile: in over the edge it went off; never there: up from below.
         left[i] = when { was == null -> Offset(size.width / 2f, size.height * 1.12f); now != null -> was
             else -> Offset(was.x, size.height * if (was.y < size.height / 2f) -0.12f else 1.12f) }
         off[id] = true
-    }
-    /** Where photo [i] left from; null = it hasn't yet. */
-    operator fun get(i: Int) = left[i]
+    } }
+    /** Where photo [i] sets off from; null = it's still just its tile. */
+    operator fun get(i: Int) = left[i]?.let { it + moved[i] * (out[i] * out[i] * (3f - 2f * out[i])) }
+}
+
+/** Where a photo with its middle at [c] goes to get out from under [solid], on its [open] side; null = it isn't under it. */
+internal fun clearOf(c: Offset, photo: Size, solid: Rect, open: Offset): Offset? {
+    if (!Rect(c - Offset(photo.width / 2f, photo.height / 2f), photo).overlaps(solid)) return null
+    return Offset(when { open.x < 0f -> solid.left - photo.width / 2f; open.x > 0f -> solid.right + photo.width / 2f; else -> c.x },
+        when { open.y < 0f -> solid.top - photo.height / 2f; open.y > 0f -> solid.bottom + photo.height / 2f; else -> c.y })
 }
 
 /** One grid tile's side in pixels, from the last tile laid out (all tiles are the same size). */
@@ -205,7 +226,9 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         while (t < end) {
             val now = withFrameNanos { it }
             t = (now - start) / 1_000_000f
-            homes.follow(full, origin) { i -> t >= (sc?.leaves(i) ?: (i * BundleTime.STEP)) }
+            if (sc != null) homes.follow(full, origin) { i -> t >= sc.leaves(i) }
+            else { val (photo, w, h, hold) = sizes(full, cell, bundle)
+                homes.follow(full, origin, t, photo, Rect(if (s.upright) low(hold, h, 0f) else hold, Size(w, h)), Offset(0f, if (s.upright) -1f else 1f)) { i -> t >= i * BundleTime.STEP } }
             while (cues.isNotEmpty() && cues.firstKey() <= t) cues.remove(cues.firstKey())!!.invoke()
             if (res == null) continue
             if (resultAt == null && res.isCompleted && t >= arrive) {
@@ -245,8 +268,8 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         val sc = scoop
         if (scooping && gt0 < BundleTime.READY) { if (sc != null) drawScoop(bundle, sc, shades, pics, homes::get, riders, late, below.size, above.size, cell, t, gt0, fat) }
         else if (gt0 < BundleTime.READY) drawFilling(bundle, shades, pics, List(pics.size) { homes[it] },
-            photo, at, w, h, cell, t, gt0, fat)
-        else drawPacket(bundle, shades, gt0, SendPath(at, out, w, h, cell, s.full, s.toCart, s.right, size.width, resultAt, ok, size.height, s.hop, exit), fat, front = !scooping)
+            photo, if (s.upright && gt0 < BundleTime.READY) low(at, h, gt0) else at, w, h, cell, t, gt0, fat, s.upright)
+        else drawPacket(bundle, shades, gt0, SendPath(at, out, w, h, cell, s.full, s.toCart, s.right, size.width, resultAt, ok, size.height, s.hop, exit), fat, front = !scooping && !s.upright)
         // The bonk: a burst of blocks out of the port and a flash along the bottom edge.
         val r = resultAt
         if (r != null && !ok && gt0 > r) {
@@ -273,6 +296,12 @@ private fun sizes(size: Size, cell: Float, bundle: Bundle): Sizes {
     val w = snap(photo.width * bundle.wide, cell); val h = snap(photo.height * bundle.high, cell)
     // It stops low enough for its open flap (or lids) to stay on screen.
     return Sizes(photo, w, h, Offset(size.width / 2f - w / 2f, minOf(h * 0.72f, size.height * 0.24f)))
+}
+
+/** Room above for the photos to jump: it waits further down, and comes up to [at] once it's shut. */
+private fun low(at: Offset, h: Float, gt: Float): Offset {
+    val up = ((gt - BundleTime.TURN) / (BundleTime.READY - BundleTime.TURN)).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+    return at + Offset(0f, h * 0.7f * (1f - up))
 }
 
 /** A stuffed bundle strains: it swells and gives, more the fuller it is. */

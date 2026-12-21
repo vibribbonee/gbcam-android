@@ -20,10 +20,14 @@ data class LcdSpec(
     val grain: Boolean = true,
     /** A tube TV ([CrtRenderer]) in place of the Game Boy screen. */
     val crt: Boolean = false,
+    /** The TV: what it's plugged in with, its glass, and a European one ([pal]) or not. */
+    val cable: Cable = Cable.RGB,
+    val mask: Mask = Mask.STRIPES,
+    val pal: Boolean = false,
 ) {
     /** What the picture is shown on, or null for nothing. */
-    val label: String? get() = if (!enabled) null else if (crt) "CRT" else "Game Boy screen"
-    fun encode() = listOf(enabled, shadow, boldGrid, bezel, grain, crt).joinToString(",")
+    val label: String? get() = if (!enabled) null else if (crt) (if (cable == Cable.RGB) "CRT" else "CRT, ${cable.label}") else "Game Boy screen"
+    fun encode() = listOf(enabled, shadow, boldGrid, bezel, grain, crt, cable.ordinal, mask.ordinal, pal).joinToString(",")
 
     companion object {
         /** The DMG grid needs room: below this many output pixels per Game Boy pixel it turns to mush. */
@@ -31,7 +35,8 @@ data class LcdSpec(
 
         fun decode(s: String?): LcdSpec = runCatching {
             val f = s!!.split(",")
-            LcdSpec(f[0].toBoolean(), f[1].toInt(), f[2].toBoolean(), f[3].toBoolean(), f[4].toBoolean(), f.getOrNull(5).toBoolean())
+            LcdSpec(f[0].toBoolean(), f[1].toInt(), f[2].toBoolean(), f[3].toBoolean(), f[4].toBoolean(), f.getOrNull(5).toBoolean(),
+                Cable.entries.getOrNull(f.getOrNull(6)?.toIntOrNull() ?: 0) ?: Cable.RGB, Mask.entries.getOrNull(f.getOrNull(7)?.toIntOrNull() ?: 0) ?: Mask.STRIPES, f.getOrNull(8).toBoolean())
         }.getOrDefault(LcdSpec())
     }
 }

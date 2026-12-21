@@ -16,6 +16,7 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -68,7 +69,7 @@ internal fun VacuumOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offse
         var gone = 0; var end = Float.MAX_VALUE; var hum = V_OUT
         while (t < end) {
             t = (withFrameNanos { it } - start) / 1e6f
-            homes.follow(full, origin) { t >= V_OUT + it * step }
+            homes.follow(full, origin, t, Size(TileSize.on(full), TileSize.on(full) * 112f / 128f), nozzleAt(full, s, cell), if (s.toCart) Offset(0f, -1f) else Offset(if (s.right) -1f else 1f, 0f)) { t >= V_OUT + it * step }
             if (gone == shown.size) s.packed = true
             while (gone < shown.size && t >= swallowed(gone)) { vm.sfx(Sfx.POP); vm.sendTick(0.4f + 0.6f * gone / shown.size); gone++ }
             if (away == null && t >= hum) { vm.sendTick(0.1f); hum = t + 90f }
@@ -119,6 +120,7 @@ internal fun VacuumOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offse
         // Tugged off their spots one by one, faster and faster to just before the lip.
         shown.indices.reversed().forEach { i ->
             val at = homes[i] ?: return@forEach; val e = stage(i)
+            if (e < 0f) { drawPhoto(pics[i], at, Size(w, h), cell, shades[3]); return@forEach }
             if (e < V_TUG) { drawPhoto(pics[i], at + Offset(if ((e / 32f).toInt() % 2 == 0) cell else -cell, 0f), Size(w, h), cell, shades[3]); return@forEach }
             val f = (e - V_TUG) / V_FLY; if (f >= 1f) return@forEach
             val g = f * f; val bend = before - d * (long * 0.9f)
@@ -131,6 +133,13 @@ internal fun VacuumOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offse
             drawPhoto(pics[i], Offset(lip.x + side * size.width * e, lip.y - long / 2f - size.height * (1.9f * e - 3.4f * e * e)), Size(w, h), cell, shades[3])
         }
     })
+}
+
+/** What the nozzle covers on a screen of [size]. */
+private fun nozzleAt(size: Size, s: Sending, cell: Float): Rect {
+    val side = TileSize.on(size); val half = (if (s.toCart) side else side * 112f / 128f) / 2f + 3 * cell; val reach = half * 0.62f + 13 * cell; val y = size.height * 0.3f
+    return when { s.toCart -> Rect(size.width / 2f - half, size.height - reach, size.width / 2f + half, size.height)
+        s.right -> Rect(size.width - reach, y - half, size.width, y + half); else -> Rect(0f, y - half, reach, y + half) }
 }
 
 /** The nozzle and its ribbed hose, in rows from the lip in. */

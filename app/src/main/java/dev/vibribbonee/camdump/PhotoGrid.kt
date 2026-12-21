@@ -120,6 +120,7 @@ fun SelectionBar(
     lead: @Composable RowScope.() -> Unit = {},
     extra: @Composable RowScope.() -> Unit = {},
 ) {
+    InColors(LocalSuper.current?.picked) {
     // Pinned at the bottom of the page while selecting, so it's there however far down you are.
     val c = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().gridCover().background(c.surface).drawBehind { drawRect(c.primary, size = androidx.compose.ui.geometry.Size(size.width, 2.dp.toPx())) }
@@ -151,5 +152,6 @@ fun SelectionBar(
                 onClick = { vm.merging = photos }) { GbIcon(Icons.Default.Layers); Text("Merge…") }
             extra()
         }
+    }
     }
 }

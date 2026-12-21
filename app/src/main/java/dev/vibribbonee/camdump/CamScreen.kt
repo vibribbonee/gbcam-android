@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -70,6 +71,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
@@ -122,11 +124,13 @@ fun CamScreen(vm: CamViewModel) {
     LaunchedEffect(vm.exploding) {
         val ids = vm.exploding.sorted()
         if (ids.isEmpty()) return@LaunchedEffect
-        val hit = (EXPLODE_MS * if (vm.stamping) 0.35 else 0.3).toLong()
+        // Only what comes down hard shakes the rest.
+        if (vm.gbMode && vm.outLook != DeleteLook.STAMP && vm.outLook != DeleteLook.EXPLODE) return@LaunchedEffect
+        val hit = (EXPLODE_MS * if (vm.outLook == DeleteLook.STAMP) 0.35 else 0.3).toLong()
         ids.forEachIndexed { i, id ->
             launch {
                 kotlinx.coroutines.delay(60L * i.coerceAtMost(10) + hit)
-                centers[id]?.let { waves += Wave(it, System.nanoTime(), if (vm.stamping) 14f else 24f) }
+                centers[id]?.let { waves += Wave(it, System.nanoTime(), if (vm.outLook == DeleteLook.STAMP) 14f else 24f) }
             }
         }
     }
@@ -169,7 +173,6 @@ fun CamScreen(vm: CamViewModel) {
     val restoreSav = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { confirm = ConfirmAction.Restore(it) }
     }
-    val pickFrame = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(vm::setCustomFrame) }
 
     // Messages wait until a send has played (the envelope's gone), so they don't land before it does.
     LaunchedEffect(vm.undoOffer) {
@@ -210,7 +213,7 @@ fun CamScreen(vm: CamViewModel) {
         BackHandler { back() }
         SettingsScreen(
             vm, centers = centers, onMenu = { navOpen = true },
-            onEditColor = { editColor = it }, onPickFrame = { pickFrame.launch("image/*") }, onEditBorder = { editBorder = true },
+            onEditColor = { editColor = it }, onEditBorder = { editBorder = true },
             onPrinters = { managePrinters = true }, onConfirm = { confirm = it }, onWriteSav = { restoreSav.launch(arrayOf("*/*")) },
         )
     }
@@ -284,12 +287,17 @@ fun CamScreen(vm: CamViewModel) {
         // Deleted photos wiped for good are blank, so they aren't shown at all.
         // Deleted photos only once the whole save is in.
         val shown = vm.cartPhotos; val places = vm.cartPlaces
+        val grid = rememberLazyGridState(); val held = remember { mutableStateOf<Int?>(null) }
+        if (vm.live == null) KeepReady(grid, shown, vm.palette)
         LazyVerticalGrid(
+            state = grid,
             columns = GridCells.Adaptive(104.dp),
             contentPadding = PaddingValues(16.dp, pad.calculateTopPadding() + 8.dp, 16.dp, pad.calculateBottomPadding() + 24.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().dragPick(grid, held,
+                vm.live?.let { l -> List(l.count) { "live$it" to it } } ?: (places.mapNotNull { (slot, p) -> p?.takeIf { it.slot >= 0 && !it.empty }?.let { "slot$slot" to it.index } } + vm.lost.map { "lost${it.index}" to it.index }),
+                picked) { if (it != picked) { vm.sfx(Sfx.CLICK); picked = it } },
         ) {
             update.newer?.takeIf { !updateLater }?.let { r ->
                 item(span = { GridItemSpan(maxLineSpan) }) { UpdateCard(vm, r, update.progress, onUpdate = updater::install, onLater = { updateLater = true }) }
@@ -306,7 +314,7 @@ fun CamScreen(vm: CamViewModel) {
                 // Every square works from the start: open one before it's read and the viewer waits for it; hold to select.
                 items(live.count, key = { "live$it" }) { i ->
                     LiveThumb(i, live.photos[i], vm.palette, vm.effectFor(i), vm::loadSound, picked = i in picked,
-                        onLongClick = { vm.sfx(Sfx.CLICK); picked = picked + i }) {
+                        onLongClick = { vm.sfx(Sfx.CLICK); held.value = i; picked = picked + i }) {
                         when {
                             picked.isNotEmpty() -> { vm.sfx(Sfx.CLICK); picked = picked.toggled(i) }
                             live.photos[i] != null -> { vm.sfx(Sfx.OPEN); entering = false; viewing = live.photos[i] }
@@ -339,8 +347,8 @@ fun CamScreen(vm: CamViewModel) {
                     val p = photo ?: return@items EmptyPlace()
                     // Holding works without the reader (Save, Share, Print, Keep); the cartridge's own actions say if they can't.
                     val canPick = p.slot >= 0 && !p.empty && vm.busy == null
-                    GridThumb(vm, p, picked = p.index in picked, shove = shove(centers[p.index]), onPlaced = { centers.place(p.index, it) },
-                        onLongClick = if (canPick) ({ vm.sfx(Sfx.CLICK); picked = picked + p.index }) else null) {
+                    GridThumb(vm, p, picked = p.index in picked, shove = { shove(centers[p.index]) }, onPlaced = { centers.place(p.index, it) },
+                        onLongClick = if (canPick) ({ vm.sfx(Sfx.CLICK); held.value = p.index; picked = picked + p.index }) else null) {
                         when {
                             picked.isEmpty() -> { vm.sfx(Sfx.OPEN); viewing = p }
                             canPick -> { vm.sfx(Sfx.CLICK); picked = picked.toggled(p.index) }
@@ -349,8 +357,8 @@ fun CamScreen(vm: CamViewModel) {
                 }
                 // Written over since the last read: still here (with a "!") until they're kept, put back or time out.
                 if (!vm.partial) items(vm.lost, key = { "lost${it.index}" }) { p ->
-                    GridThumb(vm, p, picked = p.index in picked, shove = shove(centers[p.index]), onPlaced = { centers.place(p.index, it) },
-                        onLongClick = { vm.sfx(Sfx.CLICK); picked = picked + p.index }) {
+                    GridThumb(vm, p, picked = p.index in picked, shove = { shove(centers[p.index]) }, onPlaced = { centers.place(p.index, it) },
+                        onLongClick = { vm.sfx(Sfx.CLICK); held.value = p.index; picked = picked + p.index }) {
                         if (picked.isEmpty()) { vm.sfx(Sfx.OPEN); viewing = p } else { vm.sfx(Sfx.CLICK); picked = picked.toggled(p.index) }
                     }
                 }
@@ -616,16 +624,20 @@ internal fun ReaderCard(vm: CamViewModel, onOpenBackup: () -> Unit, onLibrary: (
     }
 }
 
+/** The order a recovered photo's patches come up in ([ReviveLook.DEVELOP]). */
+private val PATCHES = (0 until 224).shuffled(kotlin.random.Random(5))
+
 /** Where a tile is, or that it's gone (unspecified). */
 internal fun MutableMap<Int, Offset>.place(index: Int, at: Offset) { if (at.isSpecified) put(index, at) else remove(index) }
 
 @Composable
-private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = false, stamp: Boolean = false, stayInPlace: Boolean = false,
+private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = false, out: DeleteLook = DeleteLook.STAMP, back: ReviveLook = ReviveLook.GLOW, stayInPlace: Boolean = false,
                   /** Also on the other side: kept in the library (a cartridge photo), or on the cartridge (a library photo). */
                   elsewhere: Boolean = false,
-                  shove: Offset = Offset.Zero, onPlaced: (Offset) -> Unit = {}, explodeDelay: Long = 0, reviving: Boolean = false, picked: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+                  shove: () -> Offset = { Offset.Zero }, onPlaced: (Offset) -> Unit = {}, explodeDelay: Long = 0, reviving: Boolean = false, picked: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+    val stamp = out == DeleteLook.STAMP
     // An animation plays its frames.
-    val bmps = remember(p, palette) { p.stills.map { evenPixels(PhotoRenderer.render(it, palette)).asImageBitmap() } }
+    val bmps = remember(p.pixels, p.color, p.parts, palette) { p.stills.map { Thumbs.of(it, palette) } }
     var frameAt by remember(p) { mutableStateOf(0) }
     if (bmps.size > 1) LaunchedEffect(p) { while (true) { kotlinx.coroutines.delay(p.frameMs.coerceAtLeast(60).toLong()); frameAt = (frameAt + 1) % bmps.size } }
     val bmp = bmps[frameAt % bmps.size]
@@ -634,14 +646,14 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
     // Explosion: a quick shake, then the picture flashes, shrinks away and bursts into palette-coloured pixels.
     val boom = remember(p.index) { androidx.compose.animation.core.Animatable(0f) }
     LaunchedEffect(exploding) {
-        if (exploding) { kotlinx.coroutines.delay(explodeDelay); boom.animateTo(1f, androidx.compose.animation.core.tween(EXPLODE_MS.toInt() - 50, easing = androidx.compose.animation.core.LinearEasing)) }
+        if (exploding) { kotlinx.coroutines.delay(explodeDelay); boom.animateTo(1f, androidx.compose.animation.core.tween(out.ms.toInt() - 50, easing = androidx.compose.animation.core.LinearEasing)) }
         else boom.snapTo(0f)
     }
     val t = boom.value
     // Recovery: a beam of light, the picture fading in from white, and sparkles drifting up.
     val glow = remember(p.index) { androidx.compose.animation.core.Animatable(0f) }
     LaunchedEffect(reviving) {
-        if (reviving) { glow.snapTo(0f); glow.animateTo(1f, androidx.compose.animation.core.tween(REVIVE_MS.toInt(), easing = androidx.compose.animation.core.LinearEasing)) }
+        if (reviving) { glow.snapTo(0f); glow.animateTo(1f, androidx.compose.animation.core.tween(back.ms.toInt().coerceAtLeast(1), easing = androidx.compose.animation.core.LinearEasing)) }
         else glow.snapTo(0f)
     }
     val g = glow.value
@@ -656,9 +668,9 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
     Box(Modifier
         .onGloballyPositioned { at = it.localToRoot(Offset(it.size.width / 2f, it.size.height / 2f)); onPlaced(at); TileSize.px = it.size.width }
         .graphicsLayer {
-            translationX = shove.x; translationY = shove.y
+            shove().let { translationX = it.x; translationY = it.y }
             // Recovering: it lifts off, floats with a gentle bob while it heals, then settles back down.
-            if (g > 0f && g < 1f) {
+            if (g > 0f && g < 1f && back == ReviveLook.GLOW) {
                 val rise = kotlin.math.sin((g / 0.25f).coerceAtMost(1f) * Math.PI.toFloat() / 2)
                 val settle = ((g - 0.8f) / 0.2f).coerceIn(0f, 1f)
                 val lift = rise * (1f - settle * settle)
@@ -679,13 +691,24 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                     translationY += drop * drop * size.height * 0.5f
                     alpha = 1f - drop
                 }
-            } else {
+            } else if (out == DeleteLook.FALL && t > 0f) {
+                // Works loose with a little hop, then drops off the screen, in whole photo pixels.
+                val u = size.width / 128f
+                val y = if (t < 0.25f) -6f * kotlin.math.sin(t / 0.25f * Math.PI.toFloat()) else ((t - 0.25f) / 0.75f).let { it * it } * 1200f
+                translationY += y.roundToInt() * u
+            } else if (out == DeleteLook.EXPLODE) {
                 translationX += if (t in 0.001f..0.3f) kotlin.math.sin(t * 90f) * 6f * (1f - t / 0.3f) else 0f
             }
         }
         .drawWithContent {
             drawContent()
-            if (g > 0f && g < 1f) {
+            if (g > 0f && g < 1f && back == ReviveLook.DEVELOP) {
+                // Blank paper first; the picture comes up in patches.
+                val u = size.width / 16f; val v = size.height / 14f
+                for (k in 0 until 224) { val born = PATCHES[k] / 224f * 0.75f + 0.1f
+                    if (g < born) drawRect(light, Offset(k % 16 * u, k / 16 * v), androidx.compose.ui.geometry.Size(u + 0.5f, v + 0.5f))
+                    else if (g < born + 0.12f) drawRect(light.copy(alpha = 0.5f), Offset(k % 16 * u, k / 16 * v), androidx.compose.ui.geometry.Size(u + 0.5f, v + 0.5f)) }
+            } else if (g > 0f && g < 1f) {
                 // White wash fading off the picture, a soft beam, and rising sparkles.
                 drawRect(Color.White.copy(alpha = (1f - g / 0.6f).coerceIn(0f, 1f) * 0.9f))
                 val beam = (if (g < 0.3f) g / 0.3f else (1f - g) / 0.7f).coerceIn(0f, 1f)
@@ -706,7 +729,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                 val k = (t / 0.35f).coerceIn(0f, 1f)
                 if (t >= 0.35f) drawRect(Color.Black.copy(alpha = ((t - 0.35f) / 0.2f).coerceIn(0f, 1f) * DELETED_DIM))
                 pixelX(light, dark, -((1f - k) * (1f - k) * 96f).toInt())
-            } else if (t > 0f) {
+            } else if (t > 0f && out == DeleteLook.EXPLODE) {
                 // Flash over the picture, then shards flying out and fading.
                 if (t < 0.45f) drawRect(Color.White.copy(alpha = (if (t < 0.3f) t / 0.3f else (0.45f - t) / 0.15f).coerceIn(0f, 1f) * 0.8f))
                 if (t >= 0.3f) {
@@ -725,7 +748,8 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
             }
         }) {
     Box(Modifier
-        .graphicsLayer { if (!stamp) alpha = if (t < 0.3f) 1f else (1f - (t - 0.3f) / 0.2f).coerceIn(0f, 1f) }
+        .shredded(if (out == DeleteLook.SHRED) t else 0f, dark, light)
+        .graphicsLayer { if (out == DeleteLook.EXPLODE) alpha = if (t < 0.3f) 1f else (1f - (t - 0.3f) / 0.2f).coerceIn(0f, 1f) }
         // Picked photos shrink a little, except in GB mode, where the ring and tick say it (shrinking mixes pixel sizes).
         .graphicsLayer { if (picked && !gb) { scaleX = 0.86f; scaleY = 0.86f } }
         .clip(pxShape(6.dp)).border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp))
@@ -962,11 +986,11 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 } else {
                     // Without GB mode: ordinary drop-down menus.
                     ChipRow {
-                        val pals = vm.palettes
+                        val order = vm.paletteOrder; val pals = order.map { vm.palettes[it] }
                         @Composable fun inks(around: Boolean) { val inks = Inks(vm, around); MenuChip((if (around) "Border colors: " else "Frame colors: ") + inks.items[inks.picked].first, Icons.Default.Palette, inks.items.map { it.first }, inks.picked, onPick = inks::pick) }
                         if (colors != null) PxChip(false, colors, { Text("Colors…") }, icon = Icons.Default.Palette)
                         else if (p.color == null) MenuChip("Palette: ${vm.palette.short}", Icons.Default.Palette, pals.map { it.name }, pals.indexOfFirst { it.name == vm.palette.name },
-                            leading = { i -> Row(Modifier.size(40.dp, 16.dp).clip(pxShape(3.dp))) { pals[i].colors.forEach { c -> Box(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF000000 or c.toLong()))) } } }) { vm.selectPalette(it) }
+                            leading = { i -> Row(Modifier.size(40.dp, 16.dp).clip(pxShape(3.dp))) { pals[i].colors.forEach { c -> Box(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF000000 or c.toLong()))) } } }) { vm.selectPalette(order[it]) }
                         val fc = frameChoices(vm)
                         MenuChip("Frame: $frameName", Icons.Default.CropOriginal, fc.map { it.label },
                             fc.indexOfFirst { it.picked(vm) }) { i -> fc[i].pick(vm) }
@@ -987,6 +1011,21 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     PxChip(!l.enabled, { vm.updateLcd(l.copy(enabled = false)) }, { Text("Off") })
                     PxChip(l.enabled && !l.crt, { vm.updateLcd(l.copy(enabled = true, crt = false)) }, { Text("Game Boy") }, icon = Icons.Default.VideogameAsset)
                     PxChip(l.enabled && l.crt, { vm.updateLcd(l.copy(enabled = true, crt = true)) }, { Text("CRT") }, icon = Icons.Default.Tv)
+                }
+                if (l.enabled && l.crt) {
+                    fun pick(n: LcdSpec) { vm.sfx(Sfx.CLICK); vm.updateLcd(n) }
+                    if (LocalGbLook.current) {
+                        GroupLabel("Cable")
+                        ChipRow { Cable.entries.forEach { c -> PxChip(l.cable == c, { pick(l.copy(cable = c)) }, { Text(c.label) }) } }
+                        // Where the TV is from only shows with composite.
+                        if (l.cable == Cable.COMPOSITE) ChipRow { listOf(false, true).forEach { eu -> PxChip(l.pal == eu, { pick(l.copy(pal = eu)) }, { Text(if (eu) "PAL" else "NTSC") }) } }
+                        GroupLabel("Glass")
+                        ChipRow { Mask.entries.forEach { m -> PxChip(l.mask == m, { pick(l.copy(mask = m)) }, { Text(m.label) }) } }
+                    } else ChipRow {
+                        MenuChip("Cable: ${l.cable.label}", Icons.Default.Cable, Cable.entries.map { it.label }, l.cable.ordinal) { vm.updateLcd(l.copy(cable = Cable.entries[it])) }
+                        if (l.cable == Cable.COMPOSITE) MenuChip("TV: " + if (l.pal) "PAL" else "NTSC", Icons.Default.Tv, listOf("NTSC", "PAL"), if (l.pal) 1 else 0) { vm.updateLcd(l.copy(pal = it == 1)) }
+                        MenuChip("Glass: ${l.mask.label}", Icons.Default.Grain, Mask.entries.map { it.label }, l.mask.ordinal) { vm.updateLcd(l.copy(mask = Mask.entries[it])) }
+                    }
                 }
                 if (l.enabled && !l.crt) ChipRow {
                     run {
@@ -1129,7 +1168,12 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
             colors = gbBarColors(vm.gbTheme),
         )
     }) { pad ->
+        val days = remember(photos) { photos.groupByDay { vm.libraryItem(it)?.savedAt ?: 0L } }
+        val grid = rememberLazyGridState(); val held = remember { mutableStateOf<String?>(null) }
+        KeepReady(grid, photos, vm.palette)
         LazyVerticalGrid(
+            state = grid,
+            modifier = Modifier.dragPick(grid, held, remember(photos) { photos.map { it.fileStem to it.fileStem } }, picked) { if (it != picked) { vm.sfx(Sfx.CLICK); picked = it } },
             columns = GridCells.Adaptive(104.dp),
             contentPadding = PaddingValues(16.dp, pad.calculateTopPadding() + 8.dp, 16.dp, pad.calculateBottomPadding() + 24.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1170,7 +1214,6 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                 }
             }
             // Grouped by the day they came in: a header per day with Save (that day to the phone) and Select.
-            val days = photos.groupByDay { vm.libraryItem(it)?.savedAt ?: 0L }
             days.forEach { (day, list) ->
                 item(span = { GridItemSpan(maxLineSpan) }, key = "day-$day") {
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1183,8 +1226,8 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                     }
                 }
                 items(list, key = { it.fileStem }) { p ->
-                    GridThumb(vm, p, picked = p.fileStem in picked, shove = shove(p.index), onPlaced = { onPlaced(p.index, it) },
-                        onLongClick = { vm.sfx(Sfx.CLICK); picked = picked + p.fileStem }) {
+                    GridThumb(vm, p, picked = p.fileStem in picked, shove = { shove(p.index) }, onPlaced = { onPlaced(p.index, it) },
+                        onLongClick = { vm.sfx(Sfx.CLICK); held.value = p.fileStem; picked = picked + p.fileStem }) {
                         if (picked.isEmpty()) { vm.sfx(Sfx.OPEN); onOpen(p) }
                         else { vm.sfx(Sfx.CLICK); picked = picked.toggled(p.fileStem) }
                     }
@@ -1260,7 +1303,7 @@ private fun SaveAllDialog(vm: CamViewModel, list: List<CameraSave.Photo>, onChan
  * shockwave, revive; plain: fades). One for both pages, so deleting looks and feels the same everywhere.
  */
 @Composable
-internal fun GridThumb(vm: CamViewModel, p: CameraSave.Photo, picked: Boolean, shove: Offset, onPlaced: (Offset) -> Unit,
+internal fun GridThumb(vm: CamViewModel, p: CameraSave.Photo, picked: Boolean, shove: () -> Offset, onPlaced: (Offset) -> Unit,
                       onLongClick: (() -> Unit)?, onClick: () -> Unit) {
     val boomAt = vm.exploding.sorted().indexOf(p.index)
     // Outside GB mode it's an everyday app: deleting just fades the photo out (or dims it when deleted
@@ -1283,7 +1326,7 @@ internal fun GridThumb(vm: CamViewModel, p: CameraSave.Photo, picked: Boolean, s
     val sent by remember(p.index) { androidx.compose.runtime.derivedStateOf { vm.sending?.gone(p.index) == true } }
     val arriving by remember(p.index) { androidx.compose.runtime.derivedStateOf { p.index in vm.arrivingIdx } }
     val away = sent || arriving
-    Box(Modifier.graphicsLayer { alpha = if (away) 0f else if (!playful) fadeAlpha.value else 1f }.turnsUp(vm, p)) {
+    Box(Modifier.zIndex(if (playful && boomAt >= 0) 1f else 0f).graphicsLayer { alpha = if (away) 0f else if (!playful) fadeAlpha.value else 1f }.turnsUp(vm, p).rubbedOut(vm, p.index, MaterialTheme.colorScheme.background)) {
     // Picked: it hops up a few cells.
     val hop = remember(p.index) { androidx.compose.animation.core.Animatable(0f) }
     var was by remember(p.index) { mutableStateOf(picked) }
@@ -1292,8 +1335,9 @@ internal fun GridThumb(vm: CamViewModel, p: CameraSave.Photo, picked: Boolean, s
     var wasSent by remember(p.index) { mutableStateOf(false) }
     LaunchedEffect(sent) { if (!sent && wasSent) { hop.snapTo(1f); hop.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.35f, stiffness = 900f)) }; wasSent = sent }
     val cellPx = (LocalScreenGrid.current?.cellPx ?: 1).toFloat()
-    val elsewhere = if (p.inLibrary) p.pixels.contentHashCode() in vm.cartHashes else p.pixels.contentHashCode() in vm.libraryHashes
-    Thumb(p, vm.palette, exploding = playful && boomAt >= 0, stamp = vm.stamping, stayInPlace = vm.showDeleted, elsewhere = elsewhere, shove = (if (playful) shove else Offset.Zero) - Offset(0f, hop.value.times(3f).roundToInt() * cellPx),
+    val hash = remember(p.pixels) { p.pixels.contentHashCode() }
+    val elsewhere = hash in if (p.inLibrary) vm.cartHashes else vm.libraryHashes
+    Thumb(p, vm.palette, exploding = playful && boomAt >= 0, out = vm.outLook, back = vm.reviveLook, stayInPlace = vm.showDeleted, elsewhere = elsewhere, shove = { (if (playful) shove() else Offset.Zero) - Offset(0f, hop.value.times(3f).roundToInt() * cellPx) },
         onPlaced = onPlaced, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = playful && p.index in vm.reviving,
         picked = picked, onLongClick = onLongClick, onClick = onClick)
     }

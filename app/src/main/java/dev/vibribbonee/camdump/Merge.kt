@@ -180,8 +180,9 @@ object Merge {
         // Loop forever.
         out.write(byteArrayOf(0x21, 0xFF.toByte(), 11)); out.write("NETSCAPE2.0".toByteArray()); out.write(byteArrayOf(3, 1, 0, 0, 0))
         val delay = (delayMs / 10).coerceAtLeast(2)
+        val px = IntArray(w * h)
         for (k in 0 until count) {
-            val px = frame(k); for (i in px.indices) px[i] = colors.of(px[i])
+            frame(k).let { from -> for (i in px.indices) px[i] = colors.of(from[i]) }
             out.write(byteArrayOf(0x21, 0xF9.toByte(), 4, 0)); u16(delay); out.write(0); out.write(0)
             out.write(0x2C); u16(0); u16(0); u16(w); u16(h); out.write(0)
             val min = bits.coerceAtLeast(2)

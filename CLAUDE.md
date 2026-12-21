@@ -201,6 +201,19 @@ Each effect row in Look & sound previews on `vm.effectPhoto` (the photo opened l
 - The Tracker page is gone (owner's call); it's in the git history up to 0.2.57.
 - **Screen look**: Off / Game Boy / CRT (`LcdSpec.crt`, `CrtRenderer`: beam lines, stripes, glow, in linear light). Prints never use CRT.
 
+### 0.2.62 and 0.2.63
+- **Borders and frames from games:** `MiniGb` runs just enough of a game to catch what it sends a Super Game Boy; `SgbBorder.find` turns that into borders and the game's own palettes; `PhotoFrames` finds Photo!'s frames by their table. `KeptFrames` keeps them (files + a JSON list). `FramesPanel` (FramesUi.kt) is the one place to manage them, shown in the Library's window and in Settings. Checked on real cartridge images, not yet through the reader. Nothing from a game goes into the app or this repo.
+- **Game palettes:** the picked border's game colours (`gamePalettes`) are first in every palette list (`paletteOrder`). They're gone when another border is picked; `paletteBefore` is what it falls back to.
+- **Super colors** (`LocalSuper`, GbLook.kt): bar, menu and selection in their own colours, from the border's game when it has them.
+- **Super intro:** `Penned` writes the name stroke by stroke (`STROKES`, a 5 × 7 grid; unknown letters go dot by dot). The line sticks out as far on both sides.
+- **CRT:** `Cable` (RGB, component, S-Video, composite: the signal is really made and decoded, so composite blends fine patterns into colours), `Mask` (stripes, slots, dots), `pal` (evens colour out over two lines).
+- **Nothing goes through something solid.** Photos pass in front of a container until they're at its opening, then go in. Ones lying where it comes get out from under it first (`Homes.follow` with `solid` and `open`, `clearOf`; in SaveFx `above`); the truck's jump over it and drop back.
+- **The menu peek** has one owner: `askPeek()` opens it and shuts it once nothing is coming any more. Don't close it anywhere else on a timer. `sh tools/frames.sh fuzzCombine fuzz0` taps effects at random moments and writes down whether it got stuck.
+- **Tiles leaving** (`Homes`): a photo is its tile until it leaves, wherever the page has been scrolled to. The wipe is drawn by each tile (`rubbedOut`), so it moves along.
+- `Thumbs` caches tile pictures and draws the next rows ahead (`KeepReady`). Read animation values only while drawing: a tile that reads them in composition makes the whole grid slow.
+- **Hold and slide** selects (`dragPick`), scrolling along at the edges.
+- **Deleting** (`DeleteLook`, `EraseLook`, `ReviveLook`): every way out of the grid goes through `animateOut`.
+
 ### Overwritten photos
 `updateLost` runs when a full read lands: photos of the previous read (active or deleted) whose pictures are nowhere in the new save of the same camera (same Game Face, or some pictures shared) become `lost` (index `LOST_BASE` 500+, slot -1), shown after the album with a "!" for `lostReads` reads (pref; -1 = until closed, 0 = off), dropped once they're on the camera again (`lost` filters by `cartHashes`). Tiles can be held/selected like the rest (Keep, **Put back** with the revive heal first (`vm.putBack`), Remove = `forgetLost`); the viewer has Keep and Put back. Holding photos no longer needs the reader (`canPick`); the cartridge-only actions check `canEditCart`. In memory only.
 

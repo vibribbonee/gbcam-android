@@ -50,11 +50,24 @@ private fun showing(gt: Float) = 1f - ((gt - BundleTime.CLOSE + 150f) / 140f).co
 /** Where a photo is (its middle) on its way from [home] into [mouth] (the opening's middle), [f] 0..1: it hops under it, then straight up until only [out] of it sticks out. */
 internal fun hopIn(home: Offset, mouth: Offset, h: Float, f: Float, out: Float): Offset {
     val under = mouth + Offset(0f, h * 0.62f)
-    if (f >= 0.7f) { val u = ((f - 0.7f) / 0.3f).coerceIn(0f, 1f); return under - Offset(0f, u * u * (h * 1.12f - out)) }
-    val g = (f / 0.7f).let { it * it * (3f - 2f * it) }; val v = 1f - g
+    if (f >= UNDER) { val u = ((f - UNDER) / (1f - UNDER)).coerceIn(0f, 1f); return under - Offset(0f, u * u * (h * 1.12f - out)) }
+    val g = (f / UNDER).let { it * it * (3f - 2f * it) }; val v = 1f - g
     val c = Offset(home.x + (under.x - home.x) * 0.3f, minOf(home.y, under.y) - h * 0.35f)
     return Offset(v * v * home.x + 2 * v * g * c.x + g * g * under.x, v * v * home.y + 2 * v * g * c.y + g * g * under.y)
 }
+
+/** The same with the opening on top: up in an arc, a moment above it, and down in. */
+internal fun jumpIn(home: Offset, mouth: Offset, h: Float, f: Float, out: Float): Offset {
+    val over = mouth - Offset(0f, h * 0.72f)
+    if (f >= OVER) { val u = ((f - OVER) / (1f - OVER)).coerceIn(0f, 1f); return over + Offset(0f, u * u * (h * 1.22f - out)) }
+    val g = (f / OVER).let { 1f - (1f - it) * (1f - it) }; val v = 1f - g
+    val c = Offset(home.x + (over.x - home.x) * 0.45f, minOf(home.y, over.y) - h * 0.45f)
+    return Offset(v * v * home.x + 2 * v * g * c.x + g * g * over.x, v * v * home.y + 2 * v * g * c.y + g * g * over.y)
+}
+/** How far along a jump is over the opening: up to there it's in front of the bundle, then it's in it. */
+private const val OVER = 0.68f
+/** The same for [hopIn]: how far along it's right under the opening. */
+private const val UNDER = 0.7f
 
 /**
  * A bundle at [pos] ([w] × [h]), all in whole cells. [open] 0 = shut .. 1 = mouth wide open; [down] = the mouth is at the
@@ -193,10 +206,11 @@ internal fun DrawScope.drawBundle(kind: Bundle, shades: List<Color>, pos: Offset
 
 /**
  * The bundle filling up, its top left at [hold]: [gt] ms since the last photo set off, [t] since the first. [homes] are
- * the photos' middles. Until [BundleTime.READY]; then it's shut, right way up and fully [full].
+ * the photos' middles. Until [BundleTime.READY]; then it's shut, right way up and fully [full]. [upright]: it stands the right
+ * way up all along, and the photos jump in from above.
  */
 internal fun DrawScope.drawFilling(kind: Bundle, shades: List<Color>, pics: List<ImageBitmap>, homes: List<Offset?>, photo: Size,
-                                   hold: Offset, w: Float, h: Float, cell: Float, t: Float, gt: Float, full: Float) {
+                                   hold: Offset, w: Float, h: Float, cell: Float, t: Float, gt: Float, full: Float, upright: Boolean = false) {
     fun snap(v: Float) = kotlin.math.round(v / cell) * cell
     val n = pics.size
     val eaten = (0 until n).count { t >= BundleTime.swallowed(it) }
@@ -204,18 +218,24 @@ internal fun DrawScope.drawFilling(kind: Bundle, shades: List<Color>, pics: List
     val since = if (eaten == 0) 999f else t - BundleTime.swallowed(eaten - 1)
     val gulp = if (since < 130f) sin(PI.toFloat() * since / 130f) else 0f
     val pop = if (t < 180f) { val u = t / 180f; if (u < 0.7f) 0.3f + 1.1f * u else 1.07f - 0.07f * (u - 0.7f) / 0.3f } else 1f
-    val turn = ((gt - BundleTime.TURN) / (BundleTime.READY - BundleTime.TURN)).coerceIn(0f, 1f)
+    val turn = if (upright) 0f else ((gt - BundleTime.TURN) / (BundleTime.READY - BundleTime.TURN)).coerceIn(0f, 1f)
     val ww = snap(w * pop * (1f + 0.10f * gulp)).coerceAtLeast(6 * cell)
     val hh = snap(h * pop * (1f - 0.12f * gulp) * abs(cos(PI.toFloat() * turn))).coerceAtLeast(3 * cell)
-    val at = Offset(snap(hold.x + (w - ww) / 2f), snap(hold.y + (h - hh) / 2f))
-    val mouth = Offset(at.x + ww / 2f, at.y + hh)
-    drawBundle(kind, shades, at, ww, hh, cell, open = 1f - ((gt - BundleTime.CLOSE) / BundleTime.SHUT).coerceIn(0f, 1f), down = turn < 0.5f, full = full * eaten / n, front = turn >= 0.5f) {
+    val at = Offset(snap(hold.x + (w - ww) / 2f), snap(hold.y + (h - hh) * if (upright) 1f else 0.5f))
+    val mouth = Offset(at.x + ww / 2f, if (upright) at.y else at.y + hh)
+    val way = if (upright) OVER else UNDER
+    fun along(i: Int) = ((t - i * BundleTime.STEP) / BundleTime.IN).coerceIn(0f, 1f)
+    fun spot(i: Int, home: Offset) = mouth.plus(Offset(fan(i, n, photo.width), 0f)).let { m -> val out = peek(i, n, photo.height) * showing(gt)
+        if (upright) jumpIn(home, m, photo.height, along(i), out) else hopIn(home, m, photo.height, along(i), out) }
+    drawBundle(kind, shades, at, ww, hh, cell, open = 1f - ((gt - BundleTime.CLOSE) / BundleTime.SHUT).coerceIn(0f, 1f), down = !upright && turn < 0.5f, full = full * eaten / n, front = turn >= 0.5f) {
         // In an envelope you see them until the flap's over; a box hides them once they're down.
         if (kind != Bundle.PACKAGE || showing(gt) > 0f) for (i in n - 1 downTo 0) {
-            val c = hopIn(homes[i] ?: continue, mouth + Offset(fan(i, n, photo.width), 0f), photo.height, ((t - i * BundleTime.STEP) / BundleTime.IN).coerceIn(0f, 1f), peek(i, n, photo.height) * showing(gt))
-            drawPhoto(pics[i], c, photo, cell, shades[3])
+            if (along(i) < way) continue
+            drawPhoto(pics[i], spot(i, homes[i] ?: continue), photo, cell, shades[3])
         }
     }
+    // On the way to its opening they pass in front of it: only what's gone in is behind the front.
+    for (i in n - 1 downTo 0) if (along(i) < way) drawPhoto(pics[i], spot(i, homes[i] ?: continue), photo, cell, shades[3])
 }
 
 /** A photo with its middle at [c], on whole cells, with a hard shadow. */
@@ -226,7 +246,7 @@ internal fun DrawScope.drawPhoto(pic: ImageBitmap, c: Offset, sz: Size, cell: Fl
 }
 
 /** How several photos get into their bundle (Settings → Effects → Several at once). Stored by ordinal: add at the end. */
-enum class BundleLook(val label: String) { SCOOP("Scoop"), GULP("Gulp") }
+enum class BundleLook(val label: String) { SCOOP("Scoop"), GULP("Gulp"), HOP("Hop in") }
 
 /**
  * The scoop: the bundle swoops up from below the screen with its mouth open upwards, leaning towards the photos it's
@@ -260,6 +280,8 @@ internal class Scoop(val homes: List<Offset>, val photo: Size, val w: Float, val
     val inAt = FloatArray(homes.size) { whenAt(lifted[it] - photo.height / 2 + peek(it, homes.size, photo.height)) }
     // Ones at the bottom are reached sooner than a slide takes: theirs is shorter, so nothing jumps at the start.
     private fun slide(i: Int) = minOf(SLIDE, reached[i]).coerceAtLeast(1f)
+    /** Whether the opening has reached photo [i] by [t]: until then it's in front of the bundle, not in it. */
+    fun entering(i: Int, t: Float) = t >= reached[i]
     /** When photo [i] leaves its spot. */
     fun leaves(i: Int) = reached[i] - slide(i)
     /** In the bundle at [t]: photo [i] of [n], riding along; [show] 1 = sticking out .. 0 = tucked in. */
@@ -302,7 +324,7 @@ internal fun DrawScope.drawScoop(kind: Bundle, scoop: Scoop, shades: List<Color>
         val show = showing(gt)
         if (kind == Bundle.PACKAGE && show <= 0f) return@drawBundle
         riders.forEachIndexed { k, pic -> drawPhoto(pic, scoop.riding(k + 1, 4, t, show) + Offset(0f, dip), scoop.photo, cell, shades[3]) }
-        for (i in pics.indices.reversed()) { val home = from(i) ?: continue
+        for (i in pics.indices.reversed()) { if (!scoop.entering(i, t)) continue; val home = from(i) ?: continue
             drawPhoto(pics[i], scoop.at(i, home, t, cell, show).let { if (t >= scoop.inAt[i]) it + Offset(0f, dip) else it }, scoop.photo, cell, shades[3]) }
         late.forEachIndexed { k, pic ->
             val f = (t - Scoop.late(k)) / Scoop.DROP; if (f < 0f) return@forEachIndexed
@@ -310,4 +332,5 @@ internal fun DrawScope.drawScoop(kind: Bundle, scoop: Scoop, shades: List<Color>
             drawPhoto(pic, Offset(rest.x, -scoop.photo.height + (rest.y + scoop.photo.height) * g), scoop.photo, cell, shades[3])
         }
     }
+    for (i in pics.indices.reversed()) { if (scoop.entering(i, t)) continue; drawPhoto(pics[i], scoop.at(i, from(i) ?: continue, t, cell), scoop.photo, cell, shades[3]) }
 }

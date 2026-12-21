@@ -72,6 +72,13 @@ class MergeTest {
         assertEquals(7, gif[10].toInt() and 7)
     }
 
+    /** Big colour frames are made one at a time and thrown away: more of them than fit in memory still make a GIF. */
+    @Test fun manyBigFramesFit() {
+        val w = 1600; val h = 1440; var made = 0
+        val gif = Merge.gif(40, w, h, 100) { k -> made++; IntArray(w * h) { (0xFF shl 24) or ((it % w / 100 + k) % 8 * 36 shl 16) or (it / w / 100 % 8 * 36 shl 8) } }
+        assertEquals(80, made); assertEquals(0x3B, gif.last().toInt())
+    }
+
     @Test fun panoramaFindsWhereThePhotosOverlap() {
         // One long view, photographed twice: the second 40 pixels over the first and 3 lower.
         val rnd = java.util.Random(5); val vw = 240; val vh = 130

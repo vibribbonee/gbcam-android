@@ -40,8 +40,7 @@ import kotlinx.coroutines.withContext
 fun PaletteStrip(vm: CamViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Palette: ${vm.palette.name}", style = MaterialTheme.typography.titleSmall)
-        // The border's own game comes first: it's there because of what was just picked.
-        val order = vm.palettes.indices.sortedBy { i -> vm.gamePalettes.none { it.name == vm.palettes[i].name } }
+        val order = vm.paletteOrder
         PaletteTiles(order.map { vm.palettes[it].let { p -> p.short to p.colors } }, order.indexOf(vm.paletteIndex)) { vm.sfx(Sfx.CLICK); vm.washPalette(order[it]) }
     }
 }
@@ -76,7 +75,7 @@ private enum class SettingsPage(val title: String, val summary: String, val icon
     LOOK("Look", "GB mode, intro, menu", Icons.Default.VideogameAsset),
     SOUND("Sound & feel", "Sounds and haptics", Icons.Default.MusicNote),
     EFFECTS("Effects", "What every action looks like", Icons.Default.AutoAwesome),
-    PICTURES("Palettes & frames", "Your own colors and frame", Icons.Default.Palette),
+    PICTURES("Palettes & frames", "Your own colors and frames", Icons.Default.Palette),
     /** Not a page: opens printer setup straight away. */
     PRINTERS("Printers", "Set up printers", Icons.Default.Print),
     CARTRIDGE("Cartridge", "Reading and backups", Icons.Default.Usb),
@@ -92,7 +91,6 @@ internal fun SettingsScreen(
     centers: MutableMap<Int, androidx.compose.ui.geometry.Offset>,
     onMenu: () -> Unit,
     onEditColor: (Int) -> Unit,
-    onPickFrame: () -> Unit,
     onEditBorder: () -> Unit,
     onPrinters: () -> Unit,
     onConfirm: (ConfirmAction) -> Unit,
@@ -167,16 +165,15 @@ internal fun SettingsScreen(
                             else AssistChip(onClick = { vm.sfx(Sfx.CLICK); vm.deleteSavedPalette(vm.palette) }, border = chipBorder(),
                                 label = { Text("Remove ${vm.palette.name}") })
                         }
-                        Text("Your own frame image", style = MaterialTheme.typography.titleSmall)
-                        Text("At least 160 × 144, see-through middle.", style = MaterialTheme.typography.bodySmall)
-                        // Picking one switches the frame to it; after that it's one of the frames in the viewer.
-                        AssistChip(onClick = onPickFrame, label = { Text("Add a picture…") }, border = chipBorder())
+                        Text("Frames", style = MaterialTheme.typography.titleSmall)
+                        FramesPanel(vm)
                     }
                     SettingsPage.PRINTERS -> {}
                     SettingsPage.LOOK -> {
                         Group("Look") {
                             SettingRow("GB mode", icon = Icons.Default.VideogameAsset, subtitle = null) { PxSwitch(vm.gbMode, { vm.switchGbMode() }) }
                             if (vm.gbMode) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = null) { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
+                            if (vm.gbMode) SettingRow("Super colors", icon = Icons.Default.Palette, subtitle = "Bar and menu in their own colors") { PxSwitch(vm.superColors, { vm.toggleSuperColors() }) }
                             SettingRow("Menu on the right", icon = Icons.Default.Menu, subtitle = null) { PxSwitch(vm.menuRight, { vm.toggleMenuSide() }) }
                         }
                         Group("Intro") {
@@ -255,16 +252,24 @@ internal fun SettingsScreen(
                                 Text(if (picked.random) "${shown.label}. Tap the photo for another." else "Tap the photo to play it again.", style = MaterialTheme.typography.bodySmall)
                             }
                         }
-                        if (vm.gbMode) Group("Erasing everything") {
+                        if (vm.gbMode) Group("Deleting") {
+                            // Your photo goes (or comes back) the way that was picked last.
                             var plays by remember { mutableIntStateOf(0) }
-                            ChipRow { EraseLook.entries.forEach { l -> PxChip(vm.eraseLook == l, { vm.sfx(Sfx.CLICK); vm.pickEraseLook(l); plays++ }, { Text(l.label) }) } }
-                            // Your photo, erased the way it's set, and back again.
-                            if (plays > 0 && vm.eraseLook != EraseLook.OFF) {
-                                val sample = remember { vm.effectPhoto.let { CameraSave.Photo(CameraSave.ERASE_PREVIEW, -1, it.width, it.height, it.pixels, deleted = false, empty = false, color = it.color) } }
+                            var last by remember { androidx.compose.runtime.mutableStateOf<(() -> Unit)?>(null) }
+                            fun play(off: Boolean, show: () -> Unit) { vm.sfx(Sfx.CLICK); last = if (off) null else show; plays++ }
+                            val at = CameraSave.ERASE_PREVIEW
+                            Text("Deleting photos", style = MaterialTheme.typography.titleSmall)
+                            ChipRow { DeleteLook.entries.forEach { l -> PxChip(vm.deleteLook == l, { vm.pickDeleteLook(l); play(l == DeleteLook.OFF) { vm.previewDelete(at) } }, { Text(l.label) }) } }
+                            Text("Deleting forever", style = MaterialTheme.typography.titleSmall)
+                            ChipRow { EraseLook.shown.forEach { l -> PxChip(vm.eraseLook == l, { vm.pickEraseLook(l); play(l == EraseLook.OFF) { vm.previewErase(at) } }, { Text(l.label) }) } }
+                            Text("Recovering", style = MaterialTheme.typography.titleSmall)
+                            ChipRow { ReviveLook.entries.forEach { l -> PxChip(vm.reviveLook == l, { vm.pickReviveLook(l); play(l == ReviveLook.OFF) { vm.previewRevive(at) } }, { Text(l.label) }) } }
+                            if (last != null) {
+                                val sample = remember { vm.effectPhoto.let { CameraSave.Photo(at, -1, it.width, it.height, it.pixels, deleted = false, empty = false, color = it.color) } }
                                 androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.33f)) {
-                                    GridThumb(vm, sample, false, androidx.compose.ui.geometry.Offset.Zero, { centers.place(CameraSave.ERASE_PREVIEW, it) }, null) { plays++ }
+                                    GridThumb(vm, sample, false, { androidx.compose.ui.geometry.Offset.Zero }, { centers.place(at, it) }, null) { plays++ }
                                 }
-                                LaunchedEffect(plays) { kotlinx.coroutines.delay(500); vm.previewErase(CameraSave.ERASE_PREVIEW) }
+                                LaunchedEffect(plays) { kotlinx.coroutines.delay(500); last?.invoke() }
                             }
                         }
                         var moveAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }

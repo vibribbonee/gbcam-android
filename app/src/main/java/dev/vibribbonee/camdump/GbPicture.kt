@@ -172,17 +172,20 @@ object GbExact {
      * [palettes] when they're from one, else by brightness), or the colours three filter shots make. Null for any other picture.
      */
     fun read(px: IntArray, w: Int, h: Int, palettes: List<List<Int>> = emptyList()): Photo? {
-        for ((bw, bh, ph) in listOf(Triple(128, 112, 112), Triple(128, 123, 123), Triple(160, 144, 112), Triple(256, 224, 112))) {
+        // A border is as wide as two bare photos: that size can be either.
+        sizes@ for ((bw, bh, ph) in listOf(Triple(128, 112, 112), Triple(128, 123, 123), Triple(160, 144, 112), Triple(256, 224, 112))) {
             if (w % bw != 0 || h % bh != 0 || w / bw != h / bh) continue
             val k = w / bw; val x0 = (bw - 128) / 2; val y0 = (bh - ph) / 2
             val out = IntArray(128 * ph)
             for (y in 0 until ph) for (x in 0 until 128) {
                 val at = (y0 + y) * k * w + (x0 + x) * k; val c = px[at]
-                if (c ushr 24 != 255) return null
-                for (j in 0 until k) for (i in 0 until k) if (px[at + j * w + i] != c) return null
+                if (c ushr 24 != 255) continue@sizes
+                for (j in 0 until k) for (i in 0 until k) if (px[at + j * w + i] != c) continue@sizes
                 out[y * 128 + x] = c and 0xFFFFFF
             }
-            return shades(out, palettes)?.let { Photo(128, ph, it) } ?: layers(out, ph)?.let { Photo(128, ph, it.grey(), it) }
+            // Made of 2 × 2 blocks: the middle of a bare photo with something wrong in it, not a border's photo.
+            if (bw == 256 && out.indices.all { out[it] == out[it / 256 * 256 + it % 128 / 2 * 2] }) return null
+            shades(out, palettes)?.let { return Photo(128, ph, it) }; layers(out, ph)?.let { return Photo(128, ph, it.grey(), it) }
         }
         return null
     }

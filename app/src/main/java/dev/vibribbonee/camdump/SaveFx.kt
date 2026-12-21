@@ -122,13 +122,25 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
         }
         // Off the open photo it lifts and shrinks first, then drops from there; else it falls in from above the screen.
         fun from(k: Int) = (s.from?.at ?: homes.getOrNull(k))?.translate(-origin)
-        fun startX(k: Int, w: Float, rest: Float, f: Float) = from(k).let { if (it == null) rest else snap(it.center.x - w / 2f + (rest - it.center.x + w / 2f) * f) }
-        fun startY(k: Int, h: Float) = from(k).let { if (it == null) -h else snap(it.center.y - h / 2f) }
+        // What it will cover once it's up. A folder is open on top only, so whatever isn't above it has to get there first.
+        val mid = size.width / 2f
+        val solid = when (s.style) { SaveStyle.DROP -> null
+            SaveStyle.PHONE -> { val pw = fw * 0.62f; Rect(mid - pw / 2f, size.height - pw * 1.36f, mid + pw / 2f, size.height) }
+            SaveStyle.BOOK -> { val pw = fw * 1.05f; Rect(mid - pw - 2 * cell, size.height - pw * 1.05f - 9 * cell, mid + pw + 2 * cell, size.height) }
+            else -> Rect(0f, size.height - fh - 10 * cell, size.width, size.height) }
+        /** Where photo [k] waits above it, when it lies where that comes up: they slip out from under it before it's there. */
+        fun above(k: Int, h: Float): Offset? { val at = from(k) ?: return null; if (solid == null || !at.overlaps(solid)) return null
+            return Offset(mid + (at.center.x - mid) * 0.6f, solid.top - h * 0.75f - (k % 3) * 3 * cell) }
+        fun begins(k: Int, h: Float) = above(k, h) ?: from(k)?.center
+        fun startX(k: Int, w: Float, rest: Float, f: Float) = begins(k, w * shape).let { if (it == null) rest else snap(it.x - w / 2f + (rest - it.x + w / 2f) * f) }
+        fun startY(k: Int, h: Float) = begins(k, h).let { if (it == null) -h else snap(it.y - h / 2f) }
         /** Photo [k]'s own time, and how far it has fallen; before that it lifts off where it was. */
         fun own(k: Int) = t - next * k
         fun fallen(k: Int, begin: Float) = ((own(k) - begin) / (UP + DROP - begin)).coerceIn(0f, 1f)
-        fun lift(k: Int, w: Float, h: Float, begin: Float) { val at = from(k); val e = own(k)
-            if (at != null && e >= -off && e < begin) lifted(at, w, h, (e + off) / (begin + off), cell).let { item(it.left, it.top, it.width, it.height, pics.getOrNull(k)) } }
+        fun lift(k: Int, w: Float, h: Float, begin: Float) { val at = from(k); val e = own(k); val up = above(k, h)
+            if (at != null && up != null) { if (e < begin) { val f = ((t + off) / off).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+                lifted(at.translate((up - at.center) * f), w, h, f, cell).let { item(it.left, it.top, it.width, it.height, pics.getOrNull(k)) } } }
+            else if (at != null && e >= -off && e < begin) lifted(at, w, h, (e + off) / (begin + off), cell).let { item(it.left, it.top, it.width, it.height, pics.getOrNull(k)) } }
         when (s.style) {
             SaveStyle.PHONE -> {
                 // A pixel phone rises; the item falls in, shrinking onto its screen, which then shows it a beat.
@@ -235,7 +247,9 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
             val rest = y + h - ih - 2 * cell - 2 * k.coerceAtMost(4) * cell + close * ih * 0.35f
             val iy = if (f < 1f) snap(startY(k, ih) + f * f * (rest - startY(k, ih))) else snap(rest - hop)
             val ix = snap(size.width / 2f - iw / 2f) + (if (k == 0) 0 else if (k % 2 == 1) 2 else -2) * cell
-            clipRect(bottom = if (iy + ih > y) front + cell else size.height) { item(startX(k, iw, ix, f), iy, iw, ih, pics.getOrNull(k)) }
+            // Over the opening by the time it gets there: it goes in from the top, not through the side.
+            val gate = kotlin.math.sqrt(((y - ih - startY(k, ih)) / (rest - startY(k, ih)).coerceAtLeast(1f)).coerceIn(0.09f, 1f))
+            clipRect(bottom = if (iy + ih > y) front + cell else size.height) { item(startX(k, iw, ix, (f / gate).coerceAtMost(1f)), iy, iw, ih, pics.getOrNull(k)) }
         }
         drawRect(shades[3], Offset(x, front), Size(w, y + h - front))
         drawRect(shades[1], Offset(x + cell, front + cell), Size(w - 2 * cell, y + h - front - 2 * cell))

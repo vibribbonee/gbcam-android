@@ -173,7 +173,9 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
     // A peek slides the menu in with the page (like a drawer), so the part that shows is its start, "Library" included.
     var peeking by remember { mutableStateOf(false) }
     var peekTarget by remember { mutableStateOf(0.3f) }
-    LaunchedEffect(open, vm.menuPeek) {
+    LaunchedEffect(open, vm.menuPeek, vm.pageSwap == null) {
+        // Being pushed off for another page: where it ends up is decided once that's done.
+        if (vm.pageSwap != null) return@LaunchedEffect
         if (!open && vm.menuPeek) {
             // A peek: a photo is flying to the Library item; open part way, no bounce.
             peeking = true
@@ -188,7 +190,7 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
                 if (!landed && value >= 1f) { landed = true; vm.navHit() }
             }
         } else if (vm.menuShut) { vm.menuShut = false; slide.snapTo(0f)
-        } else if (slide.value > 0f) {
+        } else if (slide.value != 0f) {
             var landed = false
             // Slides home and knocks against the edge of the screen.
             slide.animateTo(0f, spring(dampingRatio = 0.55f, stiffness = 520f)) {
@@ -222,7 +224,8 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
         with(density) { (16.dp + 18.dp + 6.dp + 10.dp).toPx() } + 7 * (cell ?: with(density) { 2.dp.toPx() }) +
             measurer.measure(vm.landPage.label, labelStyle).size.width
     }
-    BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+    val scheme = LocalSuper.current?.menu ?: MaterialTheme.colorScheme
+    BoxWithConstraints(Modifier.fillMaxSize().background(scheme.background)) {
         val panel = maxWidth * 0.7f
         val panelPx = with(LocalDensity.current) { panel.toPx() }
         val right = vm.menuRight
@@ -231,13 +234,13 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
         val inset = with(LocalDensity.current) { val d = androidx.compose.ui.platform.LocalLayoutDirection.current; if (right) edge.getRight(this, d) else edge.getLeft(this, d) }
         val peekTo = ((peekPx + inset) / panelPx).coerceIn(0.15f, 0.6f)
         peekTarget = peekTo
-        val poofColor = MaterialTheme.colorScheme.onBackground
+        val poofColor = scheme.onBackground
         // In a peek the rows slide in over the peek's own travel, so they're in place once it's open.
         val rowSlide = if (peeking) (slide.value / peekTo).coerceIn(0f, 1f) else slide.value
         val below = remember { BelowItems() }
         // The menu behind the page, on the side picked (right by default); its rows slide in one after another as the page moves off.
         // The theme's text colour (this sits outside any Surface, so it would otherwise be black, unreadable in dark mode).
-        if (slide.value > 0.001f) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground) { Column(
+        if (slide.value > 0.001f) InColors(scheme) { Column(
             Modifier.align(if (right) Alignment.CenterEnd else Alignment.CenterStart).width(panel).fillMaxHeight()
                 // On the right a peek brings the menu in with the page, so it's the start of the rows that shows. On the
                 // left the rows start at the screen's edge already: the page just moves off them.

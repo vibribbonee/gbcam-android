@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.VideogameAsset
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -175,44 +176,52 @@ internal fun FrameImageControls(vm: CamViewModel) {
     }
 }
 
+/** Every kept frame and border: rename, save, delete, add. In the Library's Frames window and on Settings' Palettes & frames page. */
+@Composable
+internal fun FramesPanel(vm: CamViewModel, onLeave: () -> Unit = {}) {
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(vm::setCustomFrame) }
+    val file = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let { uri -> onLeave(); vm.openSaveFile(uri) } }
+    var open by remember { mutableStateOf<Long?>(null) }
+    val shown = vm.kept.firstOrNull { it.id == open }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        @Composable fun row(title: String, list: List<KeptFrame>, ratio: Float) {
+            if (list.isEmpty()) return
+            GroupLabel(title)
+            ScrollRow(gap = 8.dp) { list.forEach { f ->
+                val pic by produceState<ImageBitmap?>(null, f, vm.palette) { value = withContext(Dispatchers.Default) { vm.keptPicture(f)?.let { evenPixels(it, 2).asImageBitmap() } } }
+                FrameTile(f.name, f.id == open, pic, ratio, { vm.sfx(Sfx.CLICK); open = if (open == f.id) null else f.id })
+            } }
+        }
+        if (vm.kept.isEmpty()) Text("No frames yet.", style = MaterialTheme.typography.bodyMedium)
+        row("Super Game Boy", vm.borders, SgbBorder.W / SgbBorder.H.toFloat())
+        row("Off a cartridge", vm.myFrames.filter { it.shades }, 160f / 144f)
+        row("My pictures", vm.myFrames.filter { !it.shades }, 160f / 144f)
+        if (shown != null) {
+            var name by remember(shown.id) { mutableStateOf(shown.name) }
+            OutlinedTextField(name, { name = it.take(20); vm.renameKept(shown.id, name) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            ChipRow {
+                OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.saveKept(shown) }) { GbIcon(Icons.Default.Download); Text("Save") }
+                OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { open = null; vm.deleteKept(shown) }) { GbIcon(Icons.Default.Delete); Text("Delete") }
+            }
+        }
+        GroupLabel("Add")
+        ChipRow {
+            OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); pick.launch("image/*") }) { GbIcon(Icons.Default.FolderOpen); Text("Picture…") }
+            OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { onLeave(); vm.readBorder() }) { GbIcon(Icons.Default.Tv); Text("Cartridge") }
+            OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { vm.sfx(Sfx.CLICK); file.launch(arrayOf("*/*")) }) { GbIcon(Icons.Default.VideogameAsset); Text("Game file…") }
+        }
+    }
+}
+
 /** Library → Frames: every picture frame and Super Game Boy border on this phone. Tap one to rename, save or delete it. */
 @Composable
 internal fun FramesDialog(vm: CamViewModel, onDismiss: () -> Unit) {
-    val pick = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(vm::setCustomFrame) }
-    var open by remember { mutableStateOf<Long?>(null) }
-    val shown = vm.kept.firstOrNull { it.id == open }
     AlertDialog(
         modifier = Modifier.popOpen().screenGrid(),
         onDismissRequest = { vm.sfx(Sfx.CLOSE); onDismiss() },
         title = { Text("Frames") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                @Composable fun row(title: String, list: List<KeptFrame>, ratio: Float) {
-                    if (list.isEmpty()) return
-                    GroupLabel(title)
-                    ScrollRow(gap = 8.dp) { list.forEach { f ->
-                        val pic by produceState<ImageBitmap?>(null, f, vm.palette) { value = withContext(Dispatchers.Default) { vm.keptPicture(f)?.let { evenPixels(it, 2).asImageBitmap() } } }
-                        FrameTile(f.name, f.id == open, pic, ratio, { vm.sfx(Sfx.CLICK); open = if (open == f.id) null else f.id })
-                    } }
-                }
-                if (vm.kept.isEmpty()) Text("No frames yet.", style = MaterialTheme.typography.bodyMedium)
-                row("Super Game Boy", vm.borders, SgbBorder.W / SgbBorder.H.toFloat())
-                row("Off a cartridge", vm.myFrames.filter { it.shades }, 160f / 144f)
-                row("My pictures", vm.myFrames.filter { !it.shades }, 160f / 144f)
-                if (shown != null) {
-                    var name by remember(shown.id) { mutableStateOf(shown.name) }
-                    OutlinedTextField(name, { name = it.take(20); vm.renameKept(shown.id, name) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    ChipRow {
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.saveKept(shown) }) { GbIcon(Icons.Default.Download); Text("Save") }
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { open = null; vm.deleteKept(shown) }) { GbIcon(Icons.Default.Delete); Text("Delete") }
-                    }
-                }
-                GroupLabel("Add")
-                ChipRow {
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); pick.launch("image/*") }) { GbIcon(Icons.Default.FolderOpen); Text("Picture…") }
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { onDismiss(); vm.readBorder() }) { GbIcon(Icons.Default.Tv); Text("Cartridge") }
-                }
-            }
+            Column(Modifier.verticalScroll(rememberScrollState())) { FramesPanel(vm, onDismiss) }
         },
         confirmButton = { TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); onDismiss() }) { Text("Done") } },
     )

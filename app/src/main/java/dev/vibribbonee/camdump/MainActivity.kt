@@ -72,7 +72,8 @@ class MainActivity : ComponentActivity() {
                             typography = if (gb) pixelTypography(cell / (dens.density * dens.fontScale)) else Typography(),
                             shapes = if (gb) SquareShapes else Shapes(),
                         ) {
-                            CompositionLocalProvider(LocalScreenGrid provides if (gb) GridSpec(cell.toInt(), dark, show = vm.gbGrid) else null) {
+                            CompositionLocalProvider(LocalScreenGrid provides if (gb) GridSpec(cell.toInt(), dark, show = vm.gbGrid) else null,
+                                LocalSuper provides if (gb && vm.superColors) SuperColors.of(vm.gameInks, dark) else null) {
                                 Box(Modifier.fillMaxSize().screenGrid()) { CamScreen(vm) }
                             }
                             if (!gb) vm.introStartedAt?.let { PlainIntro(APP_NAME, it) { vm.introStartedAt = null } }
@@ -109,7 +110,7 @@ class MainActivity : ComponentActivity() {
 
 /** The app in the four colors of a palette: lightest as background, darkest for text and buttons. */
 /** GB mode: the whole app in the palette's four shades; in dark mode the darkest is the background, the lightest the ink. */
-private fun gameBoyScheme(p: Palette, dark: Boolean): androidx.compose.material3.ColorScheme {
+internal fun gameBoyScheme(p: Palette, dark: Boolean): androidx.compose.material3.ColorScheme {
     val c0 = Color(p.argb(0)); val c1 = Color(p.argb(1)); val c2 = Color(p.argb(2)); val c3 = Color(p.argb(3))
     if (dark) return darkColorScheme(
         primary = c0, onPrimary = c3, primaryContainer = c2, onPrimaryContainer = c0,
