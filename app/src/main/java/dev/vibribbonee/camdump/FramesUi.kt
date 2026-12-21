@@ -151,18 +151,26 @@ internal fun InkStrip(vm: CamViewModel, around: Boolean) {
     if (open) PaletteTiles(inks.items, inks.picked, inks::pick)
 }
 
-/** Zoom and place for your own frame picture; the picture above changes as you go. */
+/**
+ * Zoom and place for a picture of yours, and what it's used as (frame, border, Player border; a border can repeat
+ * the picture all the way round). The picture above changes as you go.
+ */
 @Composable
-internal fun FrameImageControls(vm: CamViewModel) {
-    // A cartridge's frame already fits.
-    val f = vm.myFrames.firstOrNull { it.id == vm.myFrame }?.takeIf { !it.shades } ?: return
+internal fun FrameImageControls(vm: CamViewModel, given: KeptFrame? = null) {
+    // A cartridge's frame already fits; a drawn border is drawn, not placed.
+    val f = (given?.let { g -> vm.kept.firstOrNull { it.id == g.id } } ?: vm.myFrames.firstOrNull { it.id == vm.myFrame })?.takeIf { !it.shades && (!it.around || it.own) } ?: return
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        ChipRow {
+            val kind = if (!f.around) 0 else if (f.player) 2 else 1
+            listOfNotNull("Frame", "Border", "Player border".takeIf { vm.playerOpen || f.player }).forEachIndexed { i, l -> PxChip(kind == i, { if (kind != i) vm.useAs(f, i) }, { Text(l) }) }
+            if (f.around) PxChip(f.tiled, { vm.sfx(Sfx.CLICK); vm.placeMyFrame(f.copy(tiled = !f.tiled, x = 0, y = 0)) }, { Text("Repeat") })
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Zoom ×${"%.1f".format(f.zoom)}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(120.dp))
             Slider(f.zoom, { vm.placeMyFrame(f.copy(zoom = it)) }, valueRange = 1f..4f, modifier = Modifier.weight(1f))
         }
         val far = -KeptFrames.MOVE..KeptFrames.MOVE
-        Nudge("Left / right", f.x, far) { x -> vm.myFrames.firstOrNull { it.id == f.id }?.let { vm.placeMyFrame(it.copy(x = x)) } }
-        Nudge("Up / down", f.y, far) { y -> vm.myFrames.firstOrNull { it.id == f.id }?.let { vm.placeMyFrame(it.copy(y = y)) } }
+        Nudge("Left / right", f.x, far) { x -> vm.kept.firstOrNull { it.id == f.id }?.let { vm.placeMyFrame(it.copy(x = x)) } }
+        Nudge("Up / down", f.y, far) { y -> vm.kept.firstOrNull { it.id == f.id }?.let { vm.placeMyFrame(it.copy(y = y)) } }
     }
 }

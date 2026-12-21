@@ -572,12 +572,21 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     vm.startConvert(Uri.fromFile(f)); step(1500); snap("preview"); r.onAllNodes(hasText("Keep in library")).onFirst().performClick(); sheet("importPic", 20, 50) }
   /** The Draw window: a pen stroke, a fill, a stamp, mirror; then kept. */
   fun drawTool() { start(); hit("Later"); vm.addToLibrary(photos.take(3)); step(3000); toPage("Library"); step(900)
-    r.runOnUiThread { vm.drawing = vm.library[0].photo(0) }; step(700); snap("open")
+    r.runOnUiThread { vm.drawPhoto(vm.library[0].photo(0)) }; step(700); snap("open")
     val pic = r.onAllNodes(hasContentDescription("Drawing")).onFirst()
     pic.performTouchInput { down(androidx.compose.ui.geometry.Offset(width * 0.1f, height * 0.2f)); moveTo(androidx.compose.ui.geometry.Offset(width * 0.5f, height * 0.5f)); moveTo(androidx.compose.ui.geometry.Offset(width * 0.4f, height * 0.8f)); up() }; step(300); snap("pen")
     hit("Stamp"); step(300); hit("×2"); pic.performTouchInput { down(androidx.compose.ui.geometry.Offset(width * 0.7f, height * 0.3f)); moveTo(androidx.compose.ui.geometry.Offset(width * 0.75f, height * 0.35f)); up() }; step(300); snap("stamp")
     hit("Mirror"); step(300); snap("mirror"); hit("Undo"); step(300); snap("undo")
     r.onAllNodes(hasText("Keep in library")).onFirst().performClick(); step(16); sheet("drawKeep", 12, 60, 6); board("drawTool", 3, 2) }
+  /** Your own picture as a border (covering, then repeated), and a drawn border. */
+  fun myBorders() { val app = RuntimeEnvironment.getApplication(); val pic = Bitmap.createScaledBitmap(shotPicture(), 48, 30, false); KeptFrames.write(app, 7L, pic)
+    KeptFrames.store(app, listOf(KeptFrame(7, "Pic", false))); start(); hit("Later"); toPage("Frames"); step(900)
+    r.runOnUiThread { vm.useAs(vm.kept.first { it.id == 7L }, 1) }; step(600); snap("border")
+    r.runOnUiThread { vm.placeMyFrame(vm.kept.first { it.id == 7L }.copy(tiled = true)) }; step(600); snap("repeat")
+    r.runOnUiThread { vm.drawBorder() }; step(900)
+    val c = r.onAllNodes(hasContentDescription("Drawing")).onFirst()
+    c.performTouchInput { down(androidx.compose.ui.geometry.Offset(width * 0.05f, height * 0.05f)); moveTo(androidx.compose.ui.geometry.Offset(width * 0.95f, height * 0.9f)); up() }
+    step(200); snap("draw"); r.onAllNodes(hasText("Keep")).onFirst().performClick(); step(900); snap("drawn"); board("myBorders", 2, 2) }
   fun playerIntro() { start("nosave" to true, "introOn" to true, "intro" to "GBP"); r.runOnUiThread { vm.playIntro() }; sheet("playerIntro", 30, 100, 8) }
   /** A made-up Player border: a blue-green gradient with stripes around the black screen. */
   private fun playerBorder(): Bitmap = Bitmap.createBitmap(IntArray(304 * 224) { i -> val x = i % 304; val y = i / 304

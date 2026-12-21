@@ -44,12 +44,15 @@ import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.dp
 
-/** Draw on a grey photo ([Draw]): pen, fill, stamps, mirror; undo and redo. Kept as a new photo in the library. */
+/**
+ * Draw on a grey photo or a border ([Draw.Job]): pen, fill, stamps, mirror; undo and redo. A border shows a photo
+ * where the screen goes, and nothing is drawn there.
+ */
 @Composable
-fun DrawDialog(vm: CamViewModel, photo: CameraSave.Photo, onDismiss: () -> Unit) {
-    val w = photo.width; val h = photo.height
-    var px by remember(photo) { mutableStateOf(photo.pixels.copyOf()) }
-    val undo = remember(photo) { ArrayList<ByteArray>() }; val redo = remember(photo) { ArrayList<ByteArray>() }
+fun DrawDialog(vm: CamViewModel, job: Draw.Job, onDismiss: () -> Unit) {
+    val w = job.w; val h = job.h; val hole = job.hole
+    var px by remember(job) { mutableStateOf(job.px.copyOf()) }
+    val undo = remember(job) { ArrayList<ByteArray>() }; val redo = remember(job) { ArrayList<ByteArray>() }
     var steps by remember { mutableIntStateOf(0) }
     var tool by remember { mutableStateOf(Draw.Tool.PEN) }
     var shade by remember { mutableIntStateOf(3) }
@@ -60,12 +63,17 @@ fun DrawDialog(vm: CamViewModel, photo: CameraSave.Photo, onDismiss: () -> Unit)
     // Read through [steps], so the buttons follow the lists.
     val canUndo = steps >= 0 && undo.isNotEmpty(); val canRedo = steps >= 0 && redo.isNotEmpty()
     fun push() { undo += px.copyOf(); if (undo.size > 50) undo.removeAt(0); redo.clear(); steps++ }
-    val bmp = remember(px, pal) { evenPixels(PhotoRenderer.render(CameraSave.Photo(97, -1, w, h, px, deleted = false, empty = false), pal)).asImageBitmap() }
+    val sample = remember(hole, pal) { hole?.let { PhotoRenderer.render(vm.effectPhoto, pal) } }
+    val bmp = remember(px, pal) {
+        val b = PhotoRenderer.render(CameraSave.Photo(97, -1, w, h, px, deleted = false, empty = false), pal).copy(android.graphics.Bitmap.Config.ARGB_8888, true)
+        if (hole != null && sample != null) android.graphics.Canvas(b).drawBitmap(sample, hole.exactCenterX() - sample.width / 2f, hole.exactCenterY() - sample.height / 2f, null)
+        evenPixels(b).asImageBitmap()
+    }
     AlertDialog(
         modifier = Modifier.popOpen().screenGrid(),
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
-        title = { Text("Draw") },
+        title = { Text(job.title) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Image(bmp, "Drawing", Modifier.fillMaxWidth().pictureSize(w / h.toFloat()).noGrid()
@@ -81,7 +89,7 @@ fun DrawDialog(vm: CamViewModel, photo: CameraSave.Photo, onDismiss: () -> Unit)
                                     Draw.Tool.PEN -> Draw.line(px.copyOf(), w, h, lx, ly, x, y, pen, shade)
                                     Draw.Tool.FILL -> Draw.fill(base.copyOf(), w, h, x, y, shade)
                                     Draw.Tool.STAMP -> stamps.getOrNull(picked)?.let { Draw.stamp(base.copyOf(), w, h, it, x, y, pen) } ?: px
-                                }
+                                }.let { Draw.clear(it, w, hole) }
                                 lx = x; ly = y
                             }
                             put(lx, ly); vm.sfx(Sfx.CLICK)
@@ -126,16 +134,16 @@ fun DrawDialog(vm: CamViewModel, photo: CameraSave.Photo, onDismiss: () -> Unit)
                         vm.sfx(Sfx.CLICK); redo += px; px = undo.removeAt(undo.size - 1); steps++ }) { GbIcon(Icons.AutoMirrored.Default.Undo); Text("Undo") }
                     OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = canRedo, onClick = {
                         vm.sfx(Sfx.CLICK); undo += px; px = redo.removeAt(redo.size - 1); steps++ }) { GbIcon(Icons.AutoMirrored.Default.Redo); Text("Redo") }
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.SWISH); push(); px = Draw.mirror(px.copyOf(), w, h, true) }) {
+                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.SWISH); push(); px = Draw.clear(Draw.mirror(px.copyOf(), w, h, true), w, hole) }) {
                         GbIcon(Icons.Default.Flip); Text("Mirror")
                     }
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.SWISH); push(); px = Draw.mirror(px.copyOf(), w, h, false) }) {
+                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.SWISH); push(); px = Draw.clear(Draw.mirror(px.copyOf(), w, h, false), w, hole) }) {
                         GbIcon(Icons.Default.Flip); Text("Mirror down")
                     }
                 }
             }
         },
-        confirmButton = { Button(shape = btnShape(), enabled = canUndo, onClick = { vm.keepDrawing(px); onDismiss() }) { Text("Keep in library") } },
+        confirmButton = { Button(shape = btnShape(), enabled = canUndo, onClick = { job.keep(px); onDismiss() }) { Text(job.keepLabel) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

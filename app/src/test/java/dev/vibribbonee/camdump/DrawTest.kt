@@ -50,5 +50,10 @@ class DrawTest {
         assertEquals(l.size, back.size); assertTrue(back[3].px.contentEquals(l[3].px))
     }
 
+    @Test fun nothingIsDrawnWhereTheScreenGoes() {
+        val px = Draw.clear(ByteArray(16) { 3 }, 4, 1, 1, 3, 3)
+        assertEquals(0.toByte(), px[5]); assertEquals(0.toByte(), px[10]); assertEquals(3.toByte(), px[0])
+    }
+
     @Test fun ownStampsAreSquare() { Draw.OWN.forEach { assertEquals(it.w * it.h, it.px.size) } }
 }

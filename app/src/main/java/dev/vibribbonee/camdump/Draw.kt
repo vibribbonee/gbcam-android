@@ -7,6 +7,19 @@ package dev.vibribbonee.camdump
 object Draw {
     enum class Tool(val label: String) { PEN("Pen"), FILL("Fill"), STAMP("Stamp") }
 
+    /**
+     * What's being drawn: a photo's pixels, or a border's with the screen's place ([hole]) kept clear, where a photo
+     * shows. [keep] takes the result.
+     */
+    class Job(val w: Int, val h: Int, val px: ByteArray, val title: String, val keepLabel: String, val hole: android.graphics.Rect? = null, val keep: (ByteArray) -> Unit)
+
+    /** [hole] back to the lightest shade (nothing is drawn where the screen goes). */
+    fun clear(px: ByteArray, w: Int, hole: android.graphics.Rect?): ByteArray = if (hole == null) px else clear(px, w, hole.left, hole.top, hole.right, hole.bottom)
+    fun clear(px: ByteArray, w: Int, left: Int, top: Int, right: Int, bottom: Int): ByteArray {
+        for (y in top until bottom) for (x in left until right) px[y * w + x] = 0
+        return px
+    }
+
     /** A stamp's shades, -1 where the photo shows through. */
     class Stamp(val w: Int, val h: Int, val px: IntArray)
 

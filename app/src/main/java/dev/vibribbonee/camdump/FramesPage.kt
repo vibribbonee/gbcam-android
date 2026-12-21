@@ -21,6 +21,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.CropOriginal
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -114,12 +115,12 @@ internal fun FramesScreen(vm: CamViewModel, onMenu: () -> Unit, onEditBorder: ()
         buildList {
             fun part(title: String, l: List<Spot>) { if (l.isNotEmpty()) { add(Spot("t$title", title)); addAll(l) } }
             val all = frameChoices(vm)
-            val sgb = vm.borders.filter { !it.player }; val gbp = vm.borders.filter { it.player }
-            if (vm.borders.isNotEmpty()) part(if (sgb.isEmpty()) "Game Boy Player borders" else "Super Game Boy borders", listOf(Spot("no border")) + sgb.map { Spot("${it.id}", border = it) })
+            val sgb = vm.borders.filter { !it.player && !it.own }; val gbp = vm.borders.filter { it.player && !it.own }
+            if (vm.borders.isNotEmpty()) part(when { sgb.isNotEmpty() -> "Super Game Boy borders"; gbp.isNotEmpty() -> "Game Boy Player borders"; else -> "Borders" }, listOf(Spot("no border")) + sgb.map { Spot("${it.id}", border = it) })
             if (sgb.isNotEmpty() && gbp.isNotEmpty()) part("Game Boy Player borders", gbp.map { Spot("${it.id}", border = it) }) else if (sgb.isEmpty()) addAll(gbp.map { Spot("${it.id}", border = it) })
             part("Frames", all.filter { it.mine == null }.mapIndexed { i, c -> Spot("f$i", frame = c) })
             part("Off a cartridge", all.filter { it.mine?.shades == true }.map { Spot("${it.mine!!.id}", frame = it) })
-            part("My pictures", all.filter { it.mine?.shades == false }.map { Spot("${it.mine!!.id}", frame = it) })
+            part("My pictures", all.filter { it.mine?.shades == false }.map { Spot("${it.mine!!.id}", frame = it) } + vm.borders.filter { it.own }.map { Spot("${it.id}", border = it) })
         }
     }
     val choices = previewPhotos(vm); val photo = choices[vm.previewPhoto.mod(choices.size)]
@@ -158,6 +159,7 @@ internal fun FramesScreen(vm: CamViewModel, onMenu: () -> Unit, onEditBorder: ()
                         IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }) { SmallIcon(icon) }
                     if (shown != null) {
                         act("Edit ${shown.name}", Icons.Default.Edit) { vm.sfx(Sfx.CLICK); editing = !editing }
+                        if (shown.around) act("Draw on ${shown.name}", Icons.Default.Brush) { vm.drawBorder(shown) }
                         act("Save ${shown.name}", Icons.Default.Download) { vm.saveKept(listOf(shown)) }
                         act("Delete ${shown.name}", Icons.Default.Delete) { editing = false; vm.deleteKept(listOf(shown)) }
                     } else if (vm.frame == FrameMode.MADE) act("Edit border", Icons.Default.Edit) { vm.sfx(Sfx.CLICK); onEditBorder() }
@@ -165,7 +167,7 @@ internal fun FramesScreen(vm: CamViewModel, onMenu: () -> Unit, onEditBorder: ()
                 if (shown != null && editing) {
                     var name by remember(shown.id) { mutableStateOf(shown.name) }
                     OutlinedTextField(name, { name = it.take(20); vm.renameKept(shown.id, name) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                    if (shown.id == vm.myFrame) FrameImageControls(vm)
+                    if (shown.id == vm.myFrame || shown.own) FrameImageControls(vm, shown)
                 }
                 if (shown?.player == true) Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Stretch", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
@@ -182,6 +184,7 @@ internal fun FramesScreen(vm: CamViewModel, onMenu: () -> Unit, onEditBorder: ()
                         add("Cartridge", Icons.Default.SdCard, vm.busy == null) { vm.readBorder() }
                         add("Game files…", Icons.Default.FolderOpen, vm.busy == null) { files.launch(arrayOf("*/*")) }
                         add("Picture…", Icons.Default.Image) { picture.launch("image/*") }
+                        add("Draw a border", Icons.Default.Brush) { vm.drawBorder() }
                         add("My border", Icons.Default.CropOriginal) { last = null; vm.updateFrameSpec(vm.frameSpec); onEditBorder() }
                     }
                 }

@@ -1078,7 +1078,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     }
                     OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onPrint) { GbIcon(Icons.Default.Print); Text("Print") }
                     // Drawing and stamps, on a copy: grey photos only.
-                    if (p.color == null && p.parts == null && !p.empty) OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { onDismiss(); vm.sfx(Sfx.OPEN); vm.drawing = p }) {
+                    if (p.color == null && p.parts == null && !p.empty) OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { onDismiss(); vm.sfx(Sfx.OPEN); vm.drawPhoto(p) }) {
                         GbIcon(Icons.Default.Brush); Text("Draw")
                     }
                     // The library keeps a copy on the phone, safe from erasing the camera.

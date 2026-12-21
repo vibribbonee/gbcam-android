@@ -244,13 +244,35 @@ object PhotoRenderer {
      */
     fun fitFrame(src: Bitmap, zoom: Float = 1f, x: Int = 0, y: Int = 0): Bitmap {
         if (src.width == 160 && src.height == 144 && zoom <= 1f && x == 0 && y == 0) return src
-        val k = maxOf(160.0 / src.width, 144.0 / src.height) * zoom.coerceIn(1f, 4f)
-        val w = kotlin.math.ceil(src.width * k).toInt().coerceAtLeast(160)
-        val h = kotlin.math.ceil(src.height * k).toInt().coerceAtLeast(144)
+        return Bitmap.createBitmap(fit(src, zoom, x, y, 160, 144), 160, 144, Bitmap.Config.ARGB_8888)
+    }
+
+    /** [src] covering [tw] × [th], [zoom] on top of that, moved by [x], [y]. */
+    private fun fit(src: Bitmap, zoom: Float, x: Int, y: Int, tw: Int, th: Int): IntArray {
+        val k = maxOf(tw.toDouble() / src.width, th.toDouble() / src.height) * zoom.coerceIn(1f, 4f)
+        val w = kotlin.math.ceil(src.width * k).toInt().coerceAtLeast(tw)
+        val h = kotlin.math.ceil(src.height * k).toInt().coerceAtLeast(th)
         val scaled = Bitmap.createScaledBitmap(src, w, h, k < 1.0)
         val px = IntArray(w * h).also { scaled.getPixels(it, 0, w, 0, 0, w, h) }
-        val left = (w - 160) / 2 - x; val top = (h - 144) / 2 - y
-        val out = IntArray(160 * 144) { i -> px[(top + i / 160).coerceIn(0, h - 1) * w + (left + i % 160).coerceIn(0, w - 1)] }
-        return Bitmap.createBitmap(out, 160, 144, Bitmap.Config.ARGB_8888)
+        val left = (w - tw) / 2 - x; val top = (h - th) / 2 - y
+        return IntArray(tw * th) { i -> px[(top + i / tw).coerceIn(0, h - 1) * w + (left + i % tw).coerceIn(0, w - 1)] }
+    }
+
+    /**
+     * Your own picture as a border, Super Game Boy size or [player] size: covering it like a frame, or [tiled]
+     * (repeated at its own size × [zoom], so a small pattern goes all the way round). Where the screen goes it's
+     * see-through (the screen is drawn under a Super Game Boy border) or black (a Player shows it on black).
+     */
+    fun fitBorder(src: Bitmap, zoom: Float, x: Int, y: Int, player: Boolean, tiled: Boolean): Bitmap {
+        val tw = if (player) PlayerBorders.W else SgbBorder.W; val th = if (player) PlayerBorders.H else SgbBorder.H
+        val out = if (!tiled) fit(src, zoom, x, y, tw, th) else {
+            val k = zoom.coerceIn(1f, 4f)
+            val sw = (src.width * k).toInt().coerceAtLeast(1); val sh = (src.height * k).toInt().coerceAtLeast(1)
+            val px = IntArray(sw * sh).also { Bitmap.createScaledBitmap(src, sw, sh, false).getPixels(it, 0, sw, 0, 0, sw, sh) }
+            IntArray(tw * th) { i -> px[(i / tw - y).mod(sh) * sw + (i % tw - x).mod(sw)] }
+        }
+        val ww = if (player) PlayerBorders.SCREEN_W else 160; val wh = if (player) PlayerBorders.SCREEN_H else 144
+        for (j in 0 until wh) for (i in 0 until ww) out[((th - wh) / 2 + j) * tw + (tw - ww) / 2 + i] = if (player) 0xFF000000.toInt() else 0
+        return Bitmap.createBitmap(out, tw, th, Bitmap.Config.ARGB_8888)
     }
 }

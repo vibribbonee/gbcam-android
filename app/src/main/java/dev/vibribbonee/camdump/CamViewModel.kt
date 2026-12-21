@@ -122,7 +122,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** [f] as it goes on a photo: your own picture placed in 160 × 144, a cartridge's in [pal], a border as it is. */
     fun keptPicture(f: KeptFrame, pal: Palette = palette): Bitmap? {
         val key = f to pal.colors.takeIf { f.shades }
-        return keptPictures[key] ?: KeptFrames.picture(ctx, f.id)?.let { if (f.around) it else if (f.shades) PhotoRenderer.recolor(it, pal) else PhotoRenderer.fitFrame(it, f.zoom, f.x, f.y) }?.also { b ->
+        return keptPictures[key] ?: KeptFrames.picture(ctx, f.id)?.let { if (f.around) { if (f.own && f.shades) PhotoRenderer.recolor(it, pal) else if (f.own) PhotoRenderer.fitBorder(it, f.zoom, f.x, f.y, f.player, f.tiled) else it } else if (f.shades) PhotoRenderer.recolor(it, pal) else PhotoRenderer.fitFrame(it, f.zoom, f.x, f.y) }?.also { b ->
             // While it's being placed only the latest place is kept.
             if (!f.shades) keptPictures.keys.removeAll { it.first.id == f.id }; keptPictures[key] = b
         }
@@ -169,6 +169,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun togglePlayerStretch() { playerStretch = !playerStretch; prefs.edit().putBoolean("playerStretch", playerStretch).apply(); sfx(Sfx.CLICK) }
     private fun storeKept(all: List<KeptFrame>) { kept = all; viewModelScope.launch(Dispatchers.IO) { synchronized(KeptFrames) { KeptFrames.store(ctx, kept) } } }
     fun placeMyFrame(f: KeptFrame) = storeKept(kept.map { if (it.id == f.id) f else it })
+    /** What a picture of yours is used as: 0 = a frame, 1 = a border, 2 = a Player border. */
+    fun useAs(f: KeptFrame, kind: Int) {
+        sfx(Sfx.CLICK)
+        val g = f.copy(around = kind > 0, own = kind > 0, player = kind == 2, x = 0, y = 0)
+        placeMyFrame(g)
+        if (kind == 0) { if (around == f.id) pickAround(0L); pickMyFrame(f.id) }
+        else { if (myFrame == f.id && frame == FrameMode.CUSTOM) updateFrame(FrameMode.NONE); pickAround(f.id) }
+    }
     fun renameKept(id: Long, name: String) = storeKept(kept.map { if (it.id == id) it.copy(name = name.trim().take(20).ifEmpty { it.name }) else it })
     private var goneFrames: List<KeptFrame>? = null
     /** Off the list, with Undo; their files go at the next start ([KeptFrames.tidy]). */
@@ -182,9 +190,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         goneFrames = l
     }
     /** Keeps [b] under [name]; one that looks exactly the same is found instead. */
-    private suspend fun keepFrame(name: String, b: Bitmap, around: Boolean, shades: Boolean = false, top: Int = 16, palettes: List<List<Int>> = emptyList(), player: Boolean = false): KeptFrame = withContext(Dispatchers.IO) {
+    private suspend fun keepFrame(name: String, b: Bitmap, around: Boolean, shades: Boolean = false, top: Int = 16, palettes: List<List<Int>> = emptyList(), player: Boolean = false, own: Boolean = false): KeptFrame = withContext(Dispatchers.IO) {
         kept.firstOrNull { it.around == around && KeptFrames.picture(ctx, it.id)?.sameAs(b.copy(Bitmap.Config.ARGB_8888, false)) == true } ?: run {
-            val f = KeptFrame(maxOf(System.currentTimeMillis(), (kept.maxOfOrNull { it.id } ?: 0) + 1), KeptFrames.freeName(name, kept.map { it.name }), around, shades = shades, top = top, palettes = palettes, player = player)
+            val f = KeptFrame(maxOf(System.currentTimeMillis(), (kept.maxOfOrNull { it.id } ?: 0) + 1), KeptFrames.freeName(name, kept.map { it.name }), around, shades = shades, top = top, palettes = palettes, player = player, own = own)
             KeptFrames.write(ctx, f.id, b)
             withContext(Dispatchers.Main) { storeKept(kept + f) }; f
         }
@@ -302,9 +310,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Palettes the user saved, by name ("My palette 1", …), kept one per line as name<TAB>colors. */
     var savedPalettes by mutableStateOf(loadSaved()); private set
     /** Everything Super Game Boy (border picker, Super intro and colors) stays out of sight until there's a border. */
-    val superOpen: Boolean get() = borders.any { !it.player }
+    val superOpen: Boolean get() = borders.any { !it.player && !it.own }
     /** The Player intro and theme: once there's a Game Boy Player border. */
-    val playerOpen: Boolean get() = borders.any { it.player }
+    val playerOpen: Boolean get() = borders.any { it.player && !it.own }
     val gameInks: List<List<Int>> get() = borders.firstOrNull { it.id == around }?.palettes.orEmpty()
     /** The colours of the picked border's game, there while the border is. */
     val gamePalettes: List<Palette> get() = pickedBorder.game
@@ -667,8 +675,40 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Counts pictures landing in the MENU button: each one knocks it. */
     var menuHit by androidx.compose.runtime.mutableIntStateOf(0); private set
     fun shotLanded(slot: Int? = null, onto: Long? = null) { if (onto != null) arrivals.remove(onto); if (slot != null || onto != null) { sfx(Sfx.LAND); sendTick(0.6f); return }; menuHit++; sfx(Sfx.LAND); sendTick(0.4f) }
-    /** The photo being drawn on ([DrawDialog]), and where its picture is on the screen. */
-    var drawing by mutableStateOf<CameraSave.Photo?>(null)
+    /** What's being drawn on ([DrawDialog]), and where its picture is on the screen. */
+    var drawing by mutableStateOf<Draw.Job?>(null)
+    fun drawPhoto(p: CameraSave.Photo) { drawing = Draw.Job(p.width, p.height, p.pixels, "Draw", "Keep in library") { keepDrawing(p, it) } }
+    /**
+     * Draw a border in the four shades: a new one, one drawn before (changed in place), or any other border (drawn
+     * on a copy, turned into four shades). Player size when [from] is one.
+     */
+    fun drawBorder(from: KeptFrame? = null) = viewModelScope.launch {
+        sfx(Sfx.OPEN)
+        val player = from?.player == true
+        val w = if (player) PlayerBorders.W else SgbBorder.W; val h = if (player) PlayerBorders.H else SgbBorder.H
+        val sw = if (player) PlayerBorders.SCREEN_W else 160; val sh = if (player) PlayerBorders.SCREEN_H else 144
+        val hole = android.graphics.Rect((w - sw) / 2, (h - sh) / 2, (w + sw) / 2, (h + sh) / 2)
+        val src = from?.let { f -> withContext(Dispatchers.IO) { keptPicture(f, PRINT_FRAME) } }
+        val px = withContext(Dispatchers.Default) {
+            val argb = IntArray(w * h).also { a -> src?.takeIf { it.width == w && it.height == h }?.getPixels(a, 0, w, 0, 0, w, h) }
+            // Each pixel to the nearest of four greys by its brightness; a new one starts light grey.
+            Draw.clear(ByteArray(w * h) { i -> if (src == null) 1 else argb[i].let { c -> if (c ushr 24 < 128) 0 else
+                (3 - (((c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)) / 10 + 42) / 85).coerceIn(0, 3) }.toByte() }, w, hole)
+        }
+        val mine = from?.takeIf { it.own && it.shades }
+        drawing = Draw.Job(w, h, px, if (from == null) "Draw a border" else "Draw on ${from.name}", "Keep", hole) { keepDrawnBorder(it, w, h, hole, player, mine) }
+    }
+    private fun keepDrawnBorder(px: ByteArray, w: Int, h: Int, hole: android.graphics.Rect, player: Boolean, replaces: KeptFrame?) = viewModelScope.launch {
+        // Greys like a cartridge's frames ([PhotoRenderer.recolor] draws them in the palette); the screen's place see-through.
+        val b = Bitmap.createBitmap(IntArray(w * h) { i -> if (hole.contains(i % w, i / w)) (if (player) PRINT_FRAME.argb(3) else 0) else PRINT_FRAME.argb(px[i].toInt()) }, w, h, Bitmap.Config.ARGB_8888)
+        val f = keepFrame(replaces?.name ?: "Drawn border", b, around = true, shades = true, player = player, own = true)
+        if (replaces != null && replaces.id != f.id) {
+            // In the old one's place in the list, with its name.
+            val i = kept.indexOfFirst { it.id == replaces.id }.coerceAtLeast(0); val rest = kept.filter { it.id != replaces.id && it.id != f.id }
+            storeKept(rest.take(i) + f.copy(name = replaces.name) + rest.drop(i))
+        }
+        pickAround(f.id); sfx(Sfx.SAVED); message = "Border kept."
+    }
     var drawAt: androidx.compose.ui.geometry.Rect? = null
     /** The camera's own stamps (once read off a cartridge or ROM file, [CartStamps]), then GBCam's own. */
     private var cameraStamps by mutableStateOf<List<Draw.Stamp>>(emptyList())
@@ -680,8 +720,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (l.isNotEmpty()) { withContext(Dispatchers.IO) { CartStamps.store(ctx, l) }; cameraStamps = l }
     }
     /** A drawing kept as a new photo; it flies from the drawing onto its tile (or the menu). */
-    fun keepDrawing(px: ByteArray) = viewModelScope.launch {
-        val src = drawing ?: return@launch
+    private fun keepDrawing(src: CameraSave.Photo, px: ByteArray) = viewModelScope.launch {
         val p = CameraSave.Photo(98, -1, src.width, src.height, px, deleted = false, empty = false, label = "Drawing")
         try {
             val had = library.mapTo(HashSet()) { it.id }
