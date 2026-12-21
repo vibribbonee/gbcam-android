@@ -978,10 +978,10 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     ChipRow {
                         if (p.color == null) PxChip(fold == 1, { fold(1) }, { Text("Palette") }, icon = Icons.Default.Palette)
                         else if (colors != null) PxChip(false, { vm.sfx(Sfx.CLICK); colors() }, { Text("Colors…") }, icon = Icons.Default.Palette)
-                        PxChip(fold == 2, { fold(2) }, { Text("Frame") }, icon = Icons.Default.CropOriginal)
-                        // Opens its row; tapped again with the row open, the border goes off or the last one comes back.
-                        if (vm.borders.isNotEmpty()) PxChip(fold == 3, { if (fold == 3) vm.toggleBorder() else fold(3) }, { Text("Border") },
-                            icon = if (vm.borders.any { it.id == vm.around }) Icons.Default.Tv else Icons.Default.TvOff)
+                        // A tap opens or closes its row; holding switches it off (or the last one back on).
+                        PxChip(fold == 2, { fold(2) }, { Text("Frame") }, icon = Icons.Default.CropOriginal, modifier = Modifier.onHold { vm.toggleFrame() })
+                        if (vm.borders.isNotEmpty()) PxChip(fold == 3, { fold(3) }, { Text("Border") },
+                            icon = if (vm.borders.any { it.id == vm.around }) Icons.Default.Tv else Icons.Default.TvOff, modifier = Modifier.onHold { vm.toggleBorder() })
                     }
                     if (fold == 1 && p.color == null) PaletteStrip(vm)
                     // This photo in each frame (there can be a lot of saved ones), and what the picked one can do.

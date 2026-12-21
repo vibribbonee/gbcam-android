@@ -603,7 +603,7 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     val after = CameraSave(f2.readBytes())
     File(System.getProperty("frames.out")!!, "copyToBackup.txt").writeText("before $before after ${after.activeCount} same ${after.photos.filter { !it.deleted }.count { p -> vm.save!!.photos.any { it.pixels.contentEquals(p.pixels) } }} msg ${vm.message}\n")
     snap("after"); board("copyToBackup", 2, 1) }
-  fun playerIntro() { start("nosave" to true, "introOn" to true, "intro" to "GBP"); r.runOnUiThread { vm.playIntro() }; sheet("playerIntro", 30, 100, 8) }
+  fun playerIntro() { start("nosave" to true, "introOn" to true, "intro" to "GBP"); r.runOnUiThread { vm.playIntro() }; sheet("playerIntro", 50, 100, 10, k = 2) }
   /** A made-up Player border: a blue-green gradient with stripes around the black screen. */
   private fun playerBorder(): Bitmap = Bitmap.createBitmap(IntArray(304 * 224) { i -> val x = i % 304; val y = i / 304
     if (x in 32..271 && y in 32..191) 0xFF000000.toInt() else if ((x + y) / 6 % 2 == 0) (0xFF000000.toInt() or ((40 + y / 2) shl 8) or (120 + x / 4)) else 0xFF203060.toInt() }, 304, 224, Bitmap.Config.ARGB_8888)

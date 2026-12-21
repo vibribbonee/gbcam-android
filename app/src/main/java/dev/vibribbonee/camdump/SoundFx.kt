@@ -243,9 +243,11 @@ class SoundFx {
     private fun cube(): ShortArray {
         fun thud(ms: Int, hz: Double) = render(listOf(Tone(20, 0.0, noise = true, vol = 0.14), Tone(ms, hz, hz / 2, duty = 0.5, vol = 0.22)))
         val click = render(listOf(Tone(14, 0.0, noise = true, vol = 0.2), Tone(10, 1800.0, duty = 0.125, vol = 0.08)))
-        return mix(listOf(GBP_LAND.toInt() - 60 to thud(70, 130.0), GBP_SNAP.toInt() - 50 to thud(90, 110.0), GBP_SNAP.toInt() + 40 to click, GBP_SNAP.toInt() + 170 to click) +
-            (0 until 7).map { i -> (GBP_LAND + i * GBP_ROLL + GBP_ROLL * 85 / 100).toInt() to
-                render(listOf(Tone(10, 0.0, noise = true, vol = 0.06), Tone(60, 392.0 * Math.pow(2.0, intArrayOf(0, 2, 4, 7, 9, 12, 14)[i] / 12.0), duty = 0.25, vol = 0.12, fade = 1.0))) } +
+        return mix(listOf(GBP_LAND.toInt() - 60 to thud(70, 130.0), GBP_SNAP.toInt() - 50 to thud(90, 110.0), GBP_HOP.toInt() + 200 to click, GBP_SNAP.toInt() + 40 to click, GBP_SNAP.toInt() + 170 to click) +
+            // A soft tap each time it rocks back while it hesitates.
+            GBP_ROCKS.map { it.toInt() to render(listOf(Tone(12, 0.0, noise = true, vol = 0.07), Tone(30, 196.0, duty = 0.5, vol = 0.08, fade = 1.0))) } +
+            (0 until GBP_ROLLS).map { i -> (GBP_LAND + i * GBP_ROLL + GBP_ROLL * 85 / 100).toInt() to
+                render(listOf(Tone(10, 0.0, noise = true, vol = 0.06), Tone(60, 392.0 * Math.pow(2.0, intArrayOf(0, 2, 4, 7, 9, 12, 14, 16, 19, 21, 24, 26, 28, 31)[i] / 12.0), duty = 0.25, vol = 0.12, fade = 1.0))) } +
             listOf(262.0, 392.0, 523.0, 659.0, 988.0).mapIndexed { i, f -> GBP_GLOW.toInt() + i * 40 to render(listOf(Tone(1300, f, duty = if (i < 2) 0.5 else 0.25, vol = 0.09, fade = 1.0))) })
     }
 

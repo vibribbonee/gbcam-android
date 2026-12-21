@@ -135,6 +135,13 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         around = id; prefs.edit().putLong("around", id).apply()
     }
     /** The border picked last, for switching it back on. */
+    /** The frame picked last, for switching it back on. */
+    private var frameBefore: FrameMode? = null
+    /** Frame off, or the last one back on (holding the viewer's Frame chip). */
+    fun toggleFrame() {
+        if (frame != FrameMode.NONE) { frameBefore = frame; sfx(Sfx.CLICK); updateFrame(FrameMode.NONE) }
+        else frameBefore?.let { sfx(Sfx.CLICK); updateFrame(it) }
+    }
     private var aroundBefore = prefs.getLong("around", 0L)
     /** Border off, or the last one back on. */
     fun toggleBorder() {

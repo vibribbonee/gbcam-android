@@ -23,6 +23,10 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -87,6 +91,19 @@ fun pixelTypography(unitSp: Float? = null): Typography {
 
 private val Sq = RoundedCornerShape(0.dp)
 val SquareShapes = Shapes(extraSmall = Sq, small = Sq, medium = Sq, large = Sq, extraLarge = Sq)
+
+/** [action] when held, instead of the tap: watches before the control does and eats the rest of a long press. */
+fun Modifier.onHold(action: () -> Unit): Modifier = pointerInput(action) {
+    awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false, pass = androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+        val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+            waitForUpOrCancellation(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+        }
+        if (up != null) return@awaitEachGesture
+        action()
+        do { val e = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial); e.changes.forEach { it.consume() } } while (e.changes.any { it.pressed })
+    }
+}
 
 /** Rounded normally, square in the Game Boy look. */
 @Composable fun pxShape(radius: Dp): Shape = if (LocalGbLook.current) RectangleShape else RoundedCornerShape(radius)

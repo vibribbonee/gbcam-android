@@ -28,6 +28,7 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 - Super Game Boy borders, the camera's 18 frames and Photo! frames: read them off your own cartridges, or open game files (Super Game Boy files too)
 - Game Boy Player borders from your own start-up disc image (.iso or .ciso), with the picture unstretched or stretched
 - Your own borders: a picture (covering or repeated, Super Game Boy or Player size), or drawn in four shades
+- In the photo viewer, hold Frame or Border to switch it off (or back on)
 - Draw on photos in their four shades: pen, fill, stamps (the camera's own, once read off your cartridge or ROM file), mirror
 - Screen looks: the original Game Boy screen, or an old tube TV (RGB to composite cable, NTSC or PAL)
 
