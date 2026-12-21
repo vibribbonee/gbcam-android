@@ -56,6 +56,7 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 **LSDj songs**
 - Put LSDj in the reader: a **Songs** page lists the songs in its save
 - Save or share songs as `.lsdsng`, add `.lsdsng` songs into free slots, delete songs, back up the whole save
+- **SD card…**: allow a flash cart's microSD card (EZ-Flash Junior, EverDrive) once, and its LSDj saves are found by themselves
 - Also works on an LSDj `.sav` backup. Only the free blocks and the list are written; the songs already there stay as they are
 - Not tried on a real LSDj cartridge yet: back up first
 

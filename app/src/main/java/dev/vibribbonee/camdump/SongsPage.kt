@@ -59,6 +59,9 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
     val scope = rememberCoroutineScope()
     val add = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) vm.addSongs(it) }
     val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::openSaveFile) }
+    val card = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(vm::useCard) }
+    // The card may have been put in or taken out since.
+    androidx.compose.runtime.LaunchedEffect(Unit) { vm.scanCard() }
     var deleting by remember { mutableStateOf<LsdjSave.Song?>(null) }
     val s = vm.lsdj
     val idle = vm.busy == null
@@ -77,7 +80,7 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item(key = "top") {
                 AppCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp, 12.dp)) {
-                    Text(when { s == null -> "Put LSDj in the reader"; vm.songsUri != null -> "From a backup"; else -> "From the cartridge" },
+                    Text(when { s == null -> "Put LSDj in the reader"; vm.songsUri != null && vm.cardSaves.any { it.second == vm.songsUri } -> "From the SD card"; vm.songsUri != null -> "From a backup"; else -> "From the cartridge" },
                         style = MaterialTheme.typography.titleSmall)
                     if (s != null) {
                         Text("${s.freeBlocks} of ${LsdjSave.BLOCKS} blocks free", style = MaterialTheme.typography.bodySmall)
@@ -93,8 +96,22 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
                         if (s != null && s.songs.isNotEmpty()) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.saveAllSongs() }) { GbIcon(Icons.Default.Download); Text("Save all") }
                         if (s != null) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.backUpSongs() }) { GbIcon(Icons.Default.SaveAlt); Text("Back up") }
                         AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = idle, onClick = { vm.sfx(Sfx.CLICK); open.launch(arrayOf("*/*")) }) { GbIcon(Icons.Default.FolderOpen); Text("Open a backup…") }
+                        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); card.launch(vm.cardTree) }) { GbIcon(Icons.Default.SdCard); Text(if (vm.cardTree == null) "SD card…" else "Other SD card…") }
                     }
                 } }
+            }
+            if (vm.cardSaves.isNotEmpty()) {
+                item(key = "cardLabel") { GroupLabel("On the SD card") }
+                items(vm.cardSaves, key = { "card${it.second}" }) { (where, u) ->
+                    val shown = vm.songsUri == u
+                    Column {
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(where, style = MaterialTheme.typography.titleMedium, maxLines = 2, modifier = Modifier.weight(1f))
+                            if (!shown) AppTonalButton(shape = btnShape(), enabled = idle, onClick = { vm.openCardSave(u) }) { Text("Open") }
+                        }
+                        HorizontalDivider()
+                    }
+                }
             }
             if (s != null) {
                 item(key = "workingLabel") { GroupLabel("Working on") }

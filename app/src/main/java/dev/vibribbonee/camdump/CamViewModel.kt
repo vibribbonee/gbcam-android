@@ -501,7 +501,54 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
 
-    private fun noCamera(e: Exception) = e.message?.let { "No cartridge found" in it || "isn't a Game Boy Camera" in it } == true
+    // ----- LSDj saves on an SD card (EZ-Flash Junior, EverDrive): found by themselves once the card's folder is allowed -----
+    /** LSDj saves found on the allowed folder: where (folder/name) and the file. */
+    var cardSaves by mutableStateOf<List<Pair<String, Uri>>>(emptyList()); private set
+    var cardTree by mutableStateOf(prefs.getString("lsdjTree", null)?.let(Uri::parse)); private set
+
+    /** The folder (an SD card) picked once: kept, then searched. */
+    fun useCard(tree: Uri) {
+        runCatching { ctx.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+        cardTree = tree; prefs.edit().putString("lsdjTree", tree.toString()).apply()
+        scanCard(said = true)
+    }
+
+    /** Looks through the allowed folder (4 levels, a few thousand files at most) for 128 KB saves marked as LSDj's. */
+    fun scanCard(said: Boolean = false) = viewModelScope.launch {
+        val tree = cardTree ?: return@launch
+        val found = withContext(Dispatchers.IO) {
+            val r = ctx.contentResolver; val out = ArrayList<Pair<String, Uri>>(); var seen = 0
+            fun walk(doc: String, path: String, depth: Int) {
+                val kids = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, doc)
+                val cols = arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID, android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE, android.provider.DocumentsContract.Document.COLUMN_SIZE)
+                val dirs = ArrayList<Pair<String, String>>()
+                runCatching { r.query(kids, cols, null, null, null) }.getOrNull()?.use { c ->
+                    while (c.moveToNext() && seen < 4000) {
+                        seen++
+                        val id = c.getString(0); val name = c.getString(1) ?: continue
+                        if (c.getString(2) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) { if (!name.startsWith(".")) dirs += id to name; continue }
+                        if (!name.endsWith(".sav", true) || c.getLong(3) != LsdjSave.SIZE.toLong()) continue
+                        val u = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id)
+                        val mark = runCatching { r.openInputStream(u)!!.use { s -> s.skip(LsdjSave.INIT.toLong()); ByteArray(2).also { b -> s.read(b) } } }.getOrNull()
+                        if (mark != null && mark[0] == 'j'.code.toByte() && mark[1] == 'k'.code.toByte()) out += (if (path.isEmpty()) name else "$path/$name") to u
+                    }
+                }
+                if (depth < 4) dirs.forEach { (id, n) -> walk(id, if (path.isEmpty()) n else "$path/$n", depth + 1) }
+            }
+            runCatching { walk(android.provider.DocumentsContract.getTreeDocumentId(tree), "", 0) }
+            out
+        }
+        cardSaves = found
+        if (said) { if (found.isEmpty()) { sfx(Sfx.WARNING); message = "No LSDj saves there." } else sfx(Sfx.POP) }
+    }
+
+    /** One of the card's saves on the Songs page; changes go straight back to it. */
+    fun openCardSave(u: Uri) = viewModelScope.launch {
+        try { openSongsFile(u, withContext(Dispatchers.IO) { bytes(u) }) } catch (e: Exception) { sfx(Sfx.ERROR); message = "Couldn't open it. Is the card still in?" }
+    }
+
+    private fun noCamera(e: Exception) = e.message?.let { "No cartridge found" in it || "Can't read this cartridge" in it || "Flash cart with an SD card" in it || "isn't a Game Boy Camera" in it } == true
 
     // ----- settings -----
     fun selectPalette(i: Int) {
@@ -2161,6 +2208,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 if (noCamera(e)) cartIn = false
                 // LSDj in the reader: its songs instead.
                 if (e is NotACamera && LsdjSave.isLsdj(e.title) && label.startsWith("Reading photos")) { lsdjNext = quiet; return@launch }
+                if (e is SdFlashCart && !MenuPages.songs) { MenuPages.songs = true; prefs.edit().putBoolean("songsOpen", true).apply() }
                 if (!quiet) { if (e is NotACamera && e.sgb) { sfx(Sfx.WARNING); borderOffer = e.title } else { sfx(Sfx.ERROR); message = e.message ?: e.toString() } }
             } finally {
                 watch.cancel()
