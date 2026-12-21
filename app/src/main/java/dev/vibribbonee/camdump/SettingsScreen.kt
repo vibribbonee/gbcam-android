@@ -52,7 +52,7 @@ internal fun PaletteTiles(items: List<Pair<String, List<Int>?>>, picked: Int, on
         items.forEachIndexed { i, (name, colors) ->
             val sel = i == picked
             Column(
-                Modifier
+                Modifier.chosen(sel)
                     .clip(pxShape(10.dp))
                     .border(if (sel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), pxShape(10.dp))
                     .clickable { onPick(i) }
@@ -173,7 +173,7 @@ internal fun SettingsScreen(
                         Group("Look") {
                             SettingRow("GB mode", icon = Icons.Default.VideogameAsset, subtitle = null) { PxSwitch(vm.gbMode, { vm.switchGbMode() }) }
                             if (vm.gbMode) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = null) { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
-                            if (vm.gbMode) SettingRow("Super colors", icon = Icons.Default.Palette, subtitle = "Bar and menu in their own colors") { PxSwitch(vm.superColors, { vm.toggleSuperColors() }) }
+                            if (vm.gbMode && (vm.superOpen || vm.superColors)) SettingRow("Super colors", icon = Icons.Default.Palette, subtitle = "Bar and menu in their own colors") { PxSwitch(vm.superColors, { vm.toggleSuperColors() }) }
                             SettingRow("Menu on the right", icon = Icons.Default.Menu, subtitle = null) { PxSwitch(vm.menuRight, { vm.toggleMenuSide() }) }
                         }
                         Group("Intro") {
@@ -183,7 +183,7 @@ internal fun SettingsScreen(
                                 if (introOn) TextButton(shape = btnShape(), onClick = { vm.playIntro() }) { Text("Play") }
                             }
                             ChipRow {
-                                if (vm.gbMode) IntroStyle.entries.forEach { st -> PxChip(vm.introStyle == st, { vm.pickIntro(st) }, label = { Text(st.label) }) }
+                                if (vm.gbMode) IntroStyle.entries.filter { it != IntroStyle.SGB || vm.superOpen || vm.introStyle == it }.forEach { st -> PxChip(vm.introStyle == st, { vm.pickIntro(st) }, label = { Text(st.label) }) }
                                 else listOf(false, true).forEach { on ->
                                     PxChip(vm.plainIntro == on, { if (vm.plainIntro != on) vm.togglePlainIntro() }, label = { Text(if (on) "On" else "Off") })
                                 }
@@ -402,6 +402,9 @@ internal fun SettingsScreen(
                                 subtitle = "With Game Boy limits") {
                                 PxSwitch(vm.phoneCamera, { vm.togglePhoneCamera() })
                             }
+                            SettingRow("Find color sets", icon = Icons.Default.Palette, subtitle = "Filter shots that go together") {
+                                PxSwitch(vm.findSets, { vm.toggleFindSets() })
+                            }
                         }
                         Group("Reader") {
                             SettingRow("Fast reading", icon = Icons.Default.Speed, subtitle = "Turn off if reads act up") {
@@ -428,9 +431,6 @@ internal fun SettingsScreen(
                         // The camera's own frames, from its ROM: kept on this phone, then picked like any frame.
                         OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.readerPresent && vm.busy == null, onClick = { vm.readCartFrames() }) {
                             GbIcon(Icons.Default.Image); Text(if (vm.cartFramesRom == null) "Get the cartridge's frames" else "Read the frames again")
-                        }
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.readerPresent && vm.busy == null, onClick = { vm.readBorder() }) {
-                            GbIcon(Icons.Default.Tv); Text("Get a Super Game Boy border")
                         }
                         // Kept apart from the switches above, in a box marked as risky, so nobody taps one by accident.
                         val err = MaterialTheme.colorScheme.error

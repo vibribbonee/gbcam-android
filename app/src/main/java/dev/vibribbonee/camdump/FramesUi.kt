@@ -127,7 +127,7 @@ internal fun FrameStrip(vm: CamViewModel, p: CameraSave.Photo) {
     }
 }
 
-/** The Super Game Boy borders in a row, this photo in each; the last tile gets one off a cartridge. */
+/** The Super Game Boy borders in a row, this photo in each. */
 @Composable
 internal fun AroundStrip(vm: CamViewModel, p: CameraSave.Photo) {
     ScrollRow(gap = 8.dp) {
@@ -137,7 +137,6 @@ internal fun AroundStrip(vm: CamViewModel, p: CameraSave.Photo) {
             }
             FrameTile(f?.name ?: "None", (f?.id ?: 0L) == vm.around, thumb, SgbBorder.W / SgbBorder.H.toFloat(), { vm.sfx(Sfx.CLICK); vm.pickAround(f?.id ?: 0L) })
         }
-        FrameTile("From a cartridge…", false, null, SgbBorder.W / SgbBorder.H.toFloat(), { vm.sfx(Sfx.CLICK); vm.readBorder() })
     }
 }
 

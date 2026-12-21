@@ -209,7 +209,10 @@ Each effect row in Look & sound previews on `vm.effectPhoto` (the photo opened l
 - **CRT:** `Cable` (RGB, component, S-Video, composite: the signal is really made and decoded, so composite blends fine patterns into colours), `Mask` (stripes, slots, dots), `pal` (evens colour out over two lines).
 - **Nothing goes through something solid.** Photos pass in front of a container until they're at its opening, then go in. Ones lying where it comes get out from under it first (`Homes.follow` with `solid` and `open`, `clearOf`; in SaveFx `above`); the truck's jump over it and drop back.
 - **The menu peek** has one owner: `askPeek()` opens it and shuts it once nothing is coming any more. Don't close it anywhere else on a timer. `sh tools/frames.sh fuzzCombine fuzz0` taps effects at random moments and writes down whether it got stuck.
-- **Tiles leaving** (`Homes`): a photo is its tile until it leaves, wherever the page has been scrolled to. The wipe is drawn by each tile (`rubbedOut`), so it moves along.
+- **Tiles leaving** (`Homes`): a photo is its tile until it leaves, wherever the page has been scrolled to. The wipe is drawn by each tile (`rubbedOut`) and its bar lies on the page (`slid`), so both move along.
+- **Color sets** (`ColorSets.find`, Settings → Cartridge → Find color sets): three or four in a row that look like filter shots of one thing. Same edges (`ALIKE`) but other light and dark (`SAME`; more alike is a retake). Offered above the grid.
+- **Super things are hidden** until there's a border (`superOpen`): intro, colors, the SGB border chip.
+- **Sideways rows** open where the chosen one is (`Modifier.chosen` in a `ScrollRow`).
 - `Thumbs` caches tile pictures and draws the next rows ahead (`KeepReady`). Read animation values only while drawing: a tile that reads them in composition makes the whole grid slow.
 - **Hold and slide** selects (`dragPick`), scrolling along at the edges.
 - **Deleting** (`DeleteLook`, `EraseLook`, `ReviveLook`): every way out of the grid goes through `animateOut`.

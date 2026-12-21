@@ -327,10 +327,14 @@ fun CamScreen(vm: CamViewModel) {
                     Column {
                         run {
                             val ready = vm.busy == null
+                            val sets by produceState(emptyList<List<CameraSave.Photo>>(), save, vm.findSets, vm.partial, vm.library.size) {
+                                value = if (vm.findSets && !vm.partial) withContext(Dispatchers.Default) { vm.colorSets(save) } else emptyList()
+                            }
                             PhotosHeader(null, if (vm.partial) "${save.activeCount} of 30 photos · reading the rest…" else "${save.activeCount} of 30 photos · ${vm.saveSource}",
                                 onSaveAll = if (ready) ({ vm.askSaveAll() }) else null,
                                 onShareAll = if (ready) ({ sharePhotos(context, scope, vm, vm.bulkPhotos()); Unit }) else null,
-                                showDeleted = vm.showDeletedOn, onShowDeleted = if (vm.partial) null else ({ vm.toggleShowDeleted() }))
+                                showDeleted = vm.showDeletedOn, onShowDeleted = if (vm.partial) null else ({ vm.toggleShowDeleted() }),
+                                sets = sets.map { l -> l.first().title.removePrefix("Photo ") + "–" + l.last().title.removePrefix("Photo ") to { vm.sfx(Sfx.OPEN); combining = Combine(l) } })
                             // An opened backup that was edited: write it back.
                             if (vm.backupChanged) Button(shape = btnShape(), enabled = vm.busy == null, onClick = { vm.saveBackup() }) {
                                 GbIcon(Icons.Default.SaveAlt); Text("Save backup")
@@ -961,7 +965,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                         if (p.color == null) PxChip(fold == 1, { fold(1) }, { Text("Palette") }, icon = Icons.Default.Palette)
                         else if (colors != null) PxChip(false, { vm.sfx(Sfx.CLICK); colors() }, { Text("Colors…") }, icon = Icons.Default.Palette)
                         PxChip(fold == 2, { fold(2) }, { Text("Frame") }, icon = Icons.Default.CropOriginal)
-                        PxChip(fold == 3, { fold(3) }, { Text("SGB border") }, icon = Icons.Default.Tv)
+                        if (vm.superOpen) PxChip(fold == 3, { fold(3) }, { Text("SGB border") }, icon = Icons.Default.Tv)
                     }
                     if (fold == 1 && p.color == null) PaletteStrip(vm)
                     // This photo in each frame (there can be a lot of saved ones), and what the picked one can do.
@@ -996,8 +1000,8 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                             fc.indexOfFirst { it.picked(vm) }) { i -> fc[i].pick(vm) }
                         if (vm.frame != FrameMode.NONE) inks(around = false)
                         val sgb = vm.borders
-                        MenuChip("SGB border: ${aroundName(vm)}", Icons.Default.Tv, listOf("None") + sgb.map { it.name } + "From a cartridge…", sgb.indexOfFirst { it.id == vm.around } + 1) { i ->
-                            if (i > sgb.size) vm.readBorder() else vm.pickAround(if (i == 0) 0L else sgb[i - 1].id)
+                        if (vm.superOpen) MenuChip("SGB border: ${aroundName(vm)}", Icons.Default.Tv, listOf("None") + sgb.map { it.name }, sgb.indexOfFirst { it.id == vm.around } + 1) { i ->
+                            vm.pickAround(if (i == 0) 0L else sgb[i - 1].id)
                         }
                         if (sgb.any { it.id == vm.around }) inks(around = true)
                         val sizes = ((if (l.enabled) LcdSpec.MIN_SCALE else 1)..10).toList()

@@ -98,10 +98,10 @@ val SquareShapes = Shapes(extraSmall = Sq, small = Sq, medium = Sq, large = Sq, 
 @Composable fun PxChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, icon: ImageVector? = null,
                        modifier: Modifier = Modifier) {
     val lead: (@Composable () -> Unit)? = icon?.let { { SmallIcon(it) } }
-    if (!LocalGbLook.current) { androidx.compose.material3.FilterChip(selected, onClick, label, modifier, leadingIcon = lead); return }
+    if (!LocalGbLook.current) { androidx.compose.material3.FilterChip(selected, onClick, label, modifier.chosen(selected), leadingIcon = lead); return }
     val c = MaterialTheme.colorScheme
     androidx.compose.material3.FilterChip(
-        selected, onClick, label, modifier, leadingIcon = lead,
+        selected, onClick, label, modifier.chosen(selected), leadingIcon = lead,
         colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
             selectedContainerColor = c.primary, selectedLabelColor = c.onPrimary, labelColor = c.primary,
             iconColor = c.primary, selectedLeadingIconColor = c.onPrimary,

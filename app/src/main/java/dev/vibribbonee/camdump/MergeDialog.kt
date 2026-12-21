@@ -1,5 +1,9 @@
 package dev.vibribbonee.camdump
 
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -229,6 +233,23 @@ fun ChipRow(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     ScrollRow(modifier.fillMaxWidth(), 6.dp) { content() }
 }
 
+/** A [ScrollRow] opens where the chosen one ([chosen]) can be seen; after that it stays where it's put. */
+class RowStart(val state: androidx.compose.foundation.ScrollState) { var left = 0f; var width = 0; var aim by androidx.compose.runtime.mutableIntStateOf(0); var done = false }
+val LocalRowStart = androidx.compose.runtime.compositionLocalOf<RowStart?> { null }
+
+/** On the chosen one of a row's buttons. */
+@Composable
+fun Modifier.chosen(yes: Boolean): Modifier {
+    val row = LocalRowStart.current ?: return this
+    val room = with(androidx.compose.ui.platform.LocalDensity.current) { 40.dp.roundToPx() }
+    return if (!yes || row.done) this else onGloballyPositioned { c ->
+        if (row.done || row.width == 0) return@onGloballyPositioned
+        val x = (c.positionInRoot().x - row.left).toInt() + row.state.value
+        if (x + c.size.width > row.width - room) row.aim = x - room
+        row.done = true
+    }
+}
+
 /**
  * A row that scrolls sideways when it doesn't fit, and shows it: the side with more fades out (plain), or a pixel
  * arrow block sits on it (GB mode). Both go once that end is reached. Every sideways row of buttons uses this.
@@ -239,8 +260,12 @@ fun ScrollRow(modifier: Modifier = Modifier, gap: androidx.compose.ui.unit.Dp = 
     val gb = LocalGbLook.current
     // Only hint when there's really more (a few px left over isn't worth covering a label for).
     val more = state.maxValue - state.value > 24; val less = state.value > 24
-    androidx.compose.foundation.layout.Box(modifier) {
-        Row(Modifier.fillMaxWidth()
+    val start = remember { RowStart(state) }
+    LaunchedEffect(start.aim) { if (start.aim > 0) state.scrollTo(start.aim) }
+    // Only as it opens: picking something later doesn't move it.
+    LaunchedEffect(Unit) { repeat(3) { withFrameNanos { } }; start.done = true }
+    androidx.compose.runtime.CompositionLocalProvider(LocalRowStart provides start) { androidx.compose.foundation.layout.Box(modifier) {
+        Row(Modifier.fillMaxWidth().onPlaced { start.left = it.positionInRoot().x; start.width = it.size.width }
             .then(if (gb) Modifier else Modifier.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()
@@ -259,5 +284,5 @@ fun ScrollRow(modifier: Modifier = Modifier, gap: androidx.compose.ui.unit.Dp = 
             if (more) arrow(">", androidx.compose.ui.Alignment.CenterEnd)
             if (less) arrow("<", androidx.compose.ui.Alignment.CenterStart)
         }
-    }
+    } }
 }

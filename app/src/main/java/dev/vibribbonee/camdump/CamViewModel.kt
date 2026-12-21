@@ -183,7 +183,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var borderOffer by mutableStateOf<String?>(null)
     /** Gets the border off the game in the reader (its start is run on the phone, see [SgbBorder]). */
     fun readBorder() {
-        if (!readerPresent) { sfx(Sfx.WARNING); message = "Plug in the reader with a Super Game Boy game."; return }
+        if (!readerPresent) { sfx(Sfx.WARNING); message = "Plug in the reader with the game."; return }
         runOp("Getting the border…", onFile = false) { cart -> val (h, bank) = cart.game(); keepFromGame(h, bank) }
     }
     /** Everything a game has to go around photos: its Super Game Boy borders, and a camera's own frames. */
@@ -207,9 +207,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (around.isEmpty() && own.isEmpty() && !(camera && cartFramesRom != null)) throw java.io.IOException("Couldn't find frames in $name.")
         withContext(Dispatchers.Main) {
             around.firstOrNull()?.let { pickAround(it.id) }
+            val first = around.isNotEmpty() && around.size == borders.size && around.none { it.id in had }
             val borders = around.count { it.id !in had }; val frames = own.count { it.id !in had }
             fun n(k: Int, what: String) = if (k == 1) "1 $what" else "$k ${what}s"
-            sfx(Sfx.SAVED); message = listOfNotNull(n(borders, "border").takeIf { borders > 0 }, n(frames, "frame").takeIf { frames > 0 }).joinToString(" and ").ifEmpty { null }?.let { "$it saved: $name." } ?: "You already have these."
+            sfx(Sfx.SAVED); message = listOfNotNull(n(borders, "border").takeIf { borders > 0 }, n(frames, "frame").takeIf { frames > 0 }).joinToString(" and ").ifEmpty { null }?.let { "$it saved: $name." + if (first && gbMode) " Super intro and colors are now in Settings." else "" } ?: "You already have these."
             viewModelScope.launch { playFrames(pics = (around + own).take(18).mapNotNull { keptPicture(it) }) }
         }
     }
@@ -251,6 +252,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Palettes the user saved, by name ("My palette 1", …), kept one per line as name<TAB>colors. */
     var savedPalettes by mutableStateOf(loadSaved()); private set
     /** The colours of the picked border's game, there while the border is. */
+    /** Everything Super Game Boy (border picker, Super intro and colors) stays out of sight until there's a border. */
+    val superOpen: Boolean get() = borders.isNotEmpty()
     val gameInks: List<List<Int>> get() = borders.firstOrNull { it.id == around }?.palettes.orEmpty()
     val gamePalettes: List<Palette> get() = borders.firstOrNull { it.id == around }?.palettes.orEmpty().let { l -> l.mapIndexed { i, c -> Palette(if (l.size == 1) "Game" else "Game ${i + 1}", c) } }
     /** The order they're shown in: the picked border's own game first, it's there because of what was just picked. */
@@ -658,6 +661,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Settings → Cartridge → Find color sets: points out photos that look like the filter shots of one picture ([ColorSets]). */
+    var findSets by mutableStateOf(prefs.getBoolean("findSets", true)); private set
+    fun toggleFindSets() { findSets = !findSets; prefs.edit().putBoolean("findSets", findSets).apply() }
+    /** The ones on the cartridge that aren't a color picture in the library yet. */
+    fun colorSets(save: CameraSave): List<List<CameraSave.Photo>> {
+        val made = library.filter { it.binnedAt == null }.flatMap { it.color?.layers.orEmpty().toList() }.filterNotNull()
+        return ColorSets.find(save.photos.filter { !it.deleted && !it.empty }.sortedBy { it.index }).filter { l -> l.none { p -> made.any { it.contentEquals(p.pixels) } } }
+    }
     /**
      * Overwritten photos (Settings → Cartridge): photos the last read had (deleted ones too) whose pictures are gone
      * from this read of the same camera, because the Game Boy took new photos over them. Shown at the end of the

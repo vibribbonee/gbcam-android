@@ -40,25 +40,27 @@ enum class ReviveLook(val label: String, val ms: Long) { GLOW("Glow", REVIVE_MS)
 class Wiping(val indices: Set<Int>) {
     /** How much of each photo is rubbed out, from the top; its tile draws that part blank ([rubbedOut]). It goes with the photo when the page scrolls. */
     val rubbed = androidx.compose.runtime.mutableStateMapOf<Int, Float>()
+    /** The last photo rubbed out completely: ones before it that scroll into view are blank already. */
+    var upTo by androidx.compose.runtime.mutableIntStateOf(-1)
     val swept = CompletableDeferred<Unit>()
 }
 
 private const val WIPE_MS = 900f
-
-/** The bar's height at [t] ms: from the first photo ([spots] are their middles) down to the last, or off the screen when there are [more]. */
-private fun barAt(spots: List<Offset>, height: Float, more: Boolean, h: Float, cell: Float, roof: Float, t: Float): Float {
-    val top = maxOf(roof, spots.minOf { it.y } - h / 2f); val bottom = if (more) height else minOf(height, spots.maxOf { it.y } + h / 2f)
-    return floor((top + (bottom - top + 4 * cell) * (t / WIPE_MS).coerceIn(0f, 1f)) / cell) * cell
-}
+private const val BITS = 48
+/** When (0..1 of the wipe) bit [k] comes off. */
+private fun born(k: Int) = (k * 37 % BITS) / BITS.toFloat()
 
 /** The part of photo [index] the wipe's bar has passed is blank. */
 internal fun Modifier.rubbedOut(vm: CamViewModel, index: Int, paper: Color): Modifier = drawWithContent {
     drawContent()
-    val k = vm.wiping?.rubbed?.get(index) ?: 0f
+    val k = vm.wiping?.let { it.rubbed[index] ?: if (index < it.upTo && index in it.indices) 1f else 0f } ?: 0f
     if (k > 0f) drawRect(paper, Offset(-1f, -1f), Size(size.width + 2f, (size.height + 2f) * k))
 }
 
-/** A bar comes down over the grid and rubs the photos out as it passes, leaving bits of them falling behind. */
+/**
+ * A bar comes down over the grid and rubs the photos out as it passes, leaving bits of them falling behind. It lies on the
+ * page: when that scrolls, the bar goes along with the photos and carries on from there.
+ */
 @Composable
 fun WipeOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
     val wipe = vm.wiping ?: return
@@ -73,15 +75,27 @@ fun WipeOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
     var full by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     val area = remember(wipe) { wipe.indices.mapNotNull { centers[it] } }
     val more = area.size < wipe.indices.size
+    /** How far the page has scrolled since the start; the bar's place and where each bit came off are on the page itself. */
+    var slid by remember(wipe) { mutableFloatStateOf(0f) }
+    var bar by remember(wipe) { mutableFloatStateOf(0f) }
+    val off = remember(wipe) { FloatArray(BITS) { Float.NaN } }
     LaunchedEffect(wipe) {
         if (area.isEmpty()) { wipe.swept.complete(Unit); return@LaunchedEffect }
         vm.sfx(Sfx.SWISH)
+        val h = TileSize.px * 112f / 128f
+        val last = area.maxOf { it.y - origin.y } + h / 2f
+        bar = maxOf(roof, area.minOf { it.y - origin.y } - h / 2f)
+        var was = wipe.indices.mapNotNull { id -> centers[id]?.let { id to it.y } }.toMap()
         val start = withFrameNanos { it }; var tick = 0f
         while (t < WIPE_MS) {
-            t = (withFrameNanos { it } - start) / 1e6f
-            // It rubs whatever comes under it, also what's scrolled there meanwhile.
-            val h = TileSize.px * 112f / 128f; val y = barAt(area.map { it - origin }, full.height.toFloat(), more, h, cell, roof, t)
-            for (id in wipe.indices) { val top = ((centers[id] ?: continue) - origin).y - h / 2f; val k = ((y - top) / h).coerceIn(0f, 1f); if (k > (wipe.rubbed[id] ?: 0f)) wipe.rubbed[id] = k }
+            val before = t; t = (withFrameNanos { it } - start) / 1e6f
+            val now = wipe.indices.mapNotNull { id -> centers[id]?.let { id to it.y } }.toMap()
+            now.entries.firstOrNull { it.key in was }?.let { slid += it.value - was.getValue(it.key) }; was = now
+            // Down to the last photo, or the bottom of what's on the screen by now; never back up.
+            val end = (if (more) full.height - slid else minOf(full.height - slid, last)) + 4 * cell
+            bar = maxOf(bar, bar + (end - bar) * ((t - before) / (WIPE_MS - before)).coerceIn(0f, 1f))
+            for (k in 0 until BITS) if (off[k].isNaN() && t >= born(k) * WIPE_MS) off[k] = bar
+            for ((id, y) in now) { val top = y - origin.y - h / 2f; val k = ((bar + slid - top) / h).coerceIn(0f, 1f); if (k > (wipe.rubbed[id] ?: 0f)) wipe.rubbed[id] = k; if (k >= 1f && id > wipe.upTo) wipe.upTo = id }
             if (t >= tick) { vm.sendTick(0.8f - 0.6f * (t / WIPE_MS)); tick += 90f }
         }
         vm.sfx(Sfx.LAND); vm.sendTick(0.7f)
@@ -91,25 +105,22 @@ fun WipeOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
     Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot(); full = it.size }.drawBehind {
         if (area.isEmpty()) return@drawBehind
         fun snap(v: Float) = floor(v / cell) * cell
-        val w = TileSize.on(size); val h = w * 112f / 128f
-        val spots = area.map { it - origin }
-        val top = maxOf(roof, spots.minOf { it.y } - h / 2f); val bottom = if (more) size.height else minOf(size.height, spots.maxOf { it.y } + h / 2f)
-        val left = spots.minOf { it.x } - w / 2f - 2 * cell; val right = spots.maxOf { it.x } + w / 2f + 2 * cell
-        val f = (t / WIPE_MS).coerceIn(0f, 1f)
-        val bar = barAt(spots, size.height, more, h, cell, roof, t)
+        val w = TileSize.on(size)
+        val left = area.minOf { it.x } - origin.x - w / 2f - 2 * cell; val right = area.maxOf { it.x } - origin.x + w / 2f + 2 * cell
+        val f = (t / WIPE_MS).coerceIn(0f, 1f); val at = snap(bar + slid)
         // Bits rubbed off: they start at the bar and fall a little slower than it goes.
-        for (k in 0 until 48) {
-            val born = (k * 37 % 48) / 48f
-            val age = (f - born) * WIPE_MS / 260f
-            if (age !in 0f..1f) continue
+        for (k in 0 until BITS) {
+            val age = (f - born(k)) * WIPE_MS / 260f
+            if (age !in 0f..1f || off[k].isNaN()) continue
             val x = left + (right - left) * ((k * 61 % 97) / 97f)
-            val y = top + (bottom - top) * born + (age - age * age * 0.4f) * 10 * cell - 6 * cell * age * (1 - age)
+            val y = off[k] + slid + (age - age * age * 0.4f) * 10 * cell - 6 * cell * age * (1 - age)
+            if (y < roof) continue
             val z = if (k % 3 == 0) 2 * cell else cell
             drawRect(shades[1 + k % 3].copy(alpha = 1f - age), Offset(snap(x), snap(y)), Size(z, z))
         }
-        if (f < 1f) {
-            drawRect(shades[3], Offset(snap(left), bar), Size(snap(right - left) + cell, 3 * cell))
-            drawRect(shades[0], Offset(snap(left) + cell, bar + cell), Size(snap(right - left) - cell, cell))
+        if (f < 1f && at >= roof) {
+            drawRect(shades[3], Offset(snap(left), at), Size(snap(right - left) + cell, 3 * cell))
+            drawRect(shades[0], Offset(snap(left) + cell, at + cell), Size(snap(right - left) - cell, cell))
         }
     })
 }

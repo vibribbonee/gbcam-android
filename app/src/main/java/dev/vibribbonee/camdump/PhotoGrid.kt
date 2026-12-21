@@ -12,6 +12,8 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -82,6 +84,8 @@ fun <K> Set<K>.toggled(k: K): Set<K> = if (k in this) this - k else this + k
 fun PhotosHeader(
     title: String?, line: String, onSaveAll: (() -> Unit)?, onShareAll: (() -> Unit)?, hint: String? = null, showAll: Boolean = true,
     showDeleted: Boolean? = null, onShowDeleted: (() -> Unit)? = null, more: (@Composable () -> Unit)? = null,
+    /** Photos that look like one color picture: which ones, and what opens them. They take the hint's place, so nothing moves. */
+    sets: List<Pair<String, () -> Unit>> = emptyList(),
 ) {
     Column {
         if (title != null) Text(title, style = MaterialTheme.typography.titleLarge)
@@ -102,7 +106,14 @@ fun PhotosHeader(
             }
         }
         more?.invoke()
-        if (hint != "") Text(hint ?: "Hold a photo to select.", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (hint != "") Row(Modifier.height(32.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
+            if (sets.isEmpty()) Text(hint ?: "Hold a photo to select.", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            sets.forEach { (which, open) ->
+                Row(Modifier.fillMaxHeight().clickable(onClick = open).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    GbIcon(Icons.Default.Palette); Text("Color set $which", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
+                }
+            }
+        }
     }
 }
 

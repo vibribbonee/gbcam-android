@@ -201,6 +201,14 @@ abstract class AnimBase {
     kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSave(SaveFx.Kind.PHOTO, p) }; sheet(name, 24, 80, 8) }
   fun underBook() = underSave(4, "underBook")
   fun underFolder() = underSave(0, "underFolder")
+  /** Three filter shots of one picture among others: pointed out over the grid; tapping opens Combine. */
+  fun colorSet() { start(); hit("Later"); val b = save(6)
+    // Three filter shots of one scene, then three quite different ones.
+    for (n in 3 until 6) GbPicture.slotPicture(ByteArray(128 * 112) { i -> val x = i % 128; val y = i / 128; (((x * (n - 1) + y * (n % 3 + 1)) / 24 + (hypot(x - 30f * (n - 2), y - 50f) / (6 * n)).toInt()) % 4).toByte() }).copyInto(b, 0x2000 + n * 0x1000)
+    val f = File(RuntimeEnvironment.getApplication().cacheDir, "set.sav"); f.writeBytes(b); vm.openSaveFile(Uri.fromFile(f)); step(2500); snap("found"); hit("Color set 01–03", last = false); step(1500); snap("open"); board("colorSet", 1, 2) }
+  /** Nothing says Super Game Boy until there's a border. */
+  fun superHidden() { start(); hit("Later"); hit(photos[0].title, last = false); step(900); snap("viewer"); back(); toPage("Settings"); hit("Look"); step(600); snap("look"); board("superHidden", 1, 2) }
+  fun superShown() { withBorders(); hit(photos[0].title, last = false); step(900); hit("Palette"); step(500); snap("viewer"); back(); toPage("Settings"); hit("Look"); step(600); snap("look"); board("superShown", 1, 2) }
   /** Only the Combining colors styles, one tapped while another is at any point. */
   fun fuzzCombine() { start(); hit("Later"); vm.openSettings("EFFECTS"); step(300); val log = StringBuilder()
     for (look in CombineLook.entries) for (wait in listOf(1200L, 1700L, 2100L, 2400L, 2700L, 3000L, 3300L)) { r.runOnUiThread { vm.pickCombineLook(CombineLook.entries[0]); vm.previewCombine() }; step(wait)
@@ -214,7 +222,9 @@ abstract class AnimBase {
   fun delShred() = goes(1, "delShred")
   fun delFall() = goes(2, "delFall")
   fun develop() { start("reviveLook" to 1); hit("Later"); vm.previewRevive(photos[4].index); step(16); sheet("develop", 12, 80, 6, 5) }
-  fun wipeScroll() { many(30, "eraseLook" to 1); val all = (0 until 30).toSet(); vm.previewErase(*all.toIntArray()); step(250); drag(500f); sheet("wipeScroll", 16, 60, 8, 5) }
+  fun wipeScroll() { many(30, "eraseLook" to 1); val all = (0 until 30).toSet(); vm.previewErase(*all.toIntArray()); step(250); drag(500f); sheet("wipeScroll", 24, 40, 8, 5) }
+  /** Scrolled back up halfway: what had been rubbed out stays so, and the bar goes along. */
+  fun wipeBack() { many(30, "eraseLook" to 1); step(3000); drag(500f); step(900); vm.previewErase(*(0 until 30).toList().toIntArray()); step(380); drag(-300f); sheet("wipeBack", 24, 40, 8, 5) }
   fun setFrames() { withBorders(); toPage("Settings"); hit("Palettes & frames"); step(500); snap("page"); hit("MADE UP GAME 2"); step(400); snap("picked"); board("setFrames", 2, 2) }
   fun tvChips() { start("lcd" to "true,1,false,true,true,true,3,0,false"); hit("Later"); hit(photos[0].title, last = false); step(900); snap("viewer"); hit("Glass: Stripes"); step(300); snap("glass"); board("tvChips", 2, 2) }
   fun crt() { start(); val c = shots()
@@ -513,10 +523,10 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
   fun swView1() = sweep("Cartridge", true, "view", part = 1, of = 4) { hit("01"); step(700) }
   fun swView2() = sweep("Cartridge", true, "view", part = 2, of = 4) { hit("01"); step(700) }
   fun swView3() = sweep("Cartridge", true, "view", part = 3, of = 4) { hit("01"); step(700) }
-  fun swViewLib0() = sweep("Library", true, "viewLib", part = 0, of = 4) { r.onAllNodes(hasText("Made up", substring = true) and hasClickAction()).onFirst().performClick(); step(1400) }
-  fun swViewLib1() = sweep("Library", true, "viewLib", part = 1, of = 4) { r.onAllNodes(hasText("Made up", substring = true) and hasClickAction()).onFirst().performClick(); step(1400) }
-  fun swViewLib2() = sweep("Library", true, "viewLib", part = 2, of = 4) { r.onAllNodes(hasText("Made up", substring = true) and hasClickAction()).onFirst().performClick(); step(1400) }
-  fun swViewLib3() = sweep("Library", true, "viewLib", part = 3, of = 4) { r.onAllNodes(hasText("Made up", substring = true) and hasClickAction()).onFirst().performClick(); step(1400) }
+  fun swViewLib0() = sweep("Library", true, "viewLib", part = 0, of = 4) { r.onAllNodes(hasContentDescription("Made up", substring = true) and hasClickAction()).onFirst().performClick(); step(1400) }
+  fun swViewLib1() = sweep("Library", true, "viewLib", part = 1, of = 4) { r.onAllNodes(hasContentDescription("Made up", substring = true) and hasClickAction()).onFirst().performClick(); step(1400) }
+  fun swViewLib2() = sweep("Library", true, "viewLib", part = 2, of = 4) { r.onAllNodes(hasContentDescription("Made up", substring = true) and hasClickAction()).onFirst().performClick(); step(1400) }
+  fun swViewLib3() = sweep("Library", true, "viewLib", part = 3, of = 4) { r.onAllNodes(hasContentDescription("Made up", substring = true) and hasClickAction()).onFirst().performClick(); step(1400) }
   fun swSel0() = sweep("Cartridge", true, "sel", part = 0, of = 2) { hit("01", long = true); hit("02"); step(400) }
   fun swSel1() = sweep("Cartridge", true, "sel", part = 1, of = 2) { hit("01", long = true); hit("02"); step(400) }
   fun swViewPlain0() = sweep("Cartridge", false, "viewPlain", part = 0, of = 3) { hit("01"); step(700) }
@@ -543,6 +553,7 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
   /** Deleting from an opened backup: the places stay; then Undo. */
   fun places() { many(12); drag(300f); step(700); snap("before"); vm.deletePhotos(listOf(photos[3], photos[7])); step(3500); snap("deleted"); vm.undoDelete(); step(3500); snap("undone"); vm.toggleShowDeleted(); step(900); vm.deletePhotos(listOf(photos[4])); step(3500); snap("shown"); toPage("LIBRARY"); step(900); toPage("CARTRIDGE"); step(900); snap("back again"); board("places", 2, 5) }
   /** The package while the page is scrolled: no second one. */
+  fun sizeMenu() { start("gbMode" to false); hit("Later"); hit(photos[0].title, last = false); step(900); hit("Size: ×4"); step(500); snap("menu"); hit("×6"); step(500); snap("picked"); board("sizeMenu", 1, 2) }
   fun parcelScroll() { start(); hit("Later"); vm.pickLoadEffect(LoadEffect.PARCEL); val f = File(RuntimeEnvironment.getApplication().cacheDir, "many.sav"); f.writeBytes(save(30)); val e = RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0); vm.pickBackupEffect(-1); vm.openSaveFile(Uri.fromFile(f)); step(1900); drag(700f); sheet("parcelScroll", 32, 130) }
   fun superIntro() { start("nosave" to true, "introOn" to true, "intro" to "SGB"); r.runOnUiThread { vm.playIntro() }; sheet("superIntro", 24, 120) }
   fun intTruck() = interrupted("truck", listOf(500, 1500, 2700)) { kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend(photos.take(4), move = false, truck = true) } }
@@ -550,7 +561,7 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
   private fun border(k: Int): Bitmap = Bitmap.createBitmap(IntArray(256 * 224) { i -> val x = i % 256; val y = i / 256
     if (x in 48..207 && y in 40..183) 0 else if (x in 44..211 && y in 36..187) 0xFFF8E8B0.toInt() else if (hypot((x % 32) - 16f, (y % 32) - 16f) < 7) listOf(0xFFF8D030, 0xFFF870A0)[k % 2].toInt() else if (y / 8 % 2 == 0) listOf(0xFF3048A0, 0xFF902858)[k % 2].toInt() else listOf(0xFF283C88, 0xFF782048)[k % 2].toInt() }, 256, 224, Bitmap.Config.ARGB_8888)
   private fun withBorders(vararg p: Pair<String, Any>) { val app = RuntimeEnvironment.getApplication(); for (k in 0..1) KeptFrames.write(app, 5L + k, border(k)); KeptFrames.write(app, 7L, shotPicture())
-    KeptFrames.store(app, listOf(KeptFrame(5, "MADE UP GAME", true), KeptFrame(6, "MADE UP GAME 2", true), KeptFrame(7, "My frame", false))); app.getSharedPreferences("settings", 0).edit().putLong("around", 5L).commit(); start(*p); hit("Later") }
+    KeptFrames.store(app, listOf(KeptFrame(5, "MADE UP GAME", true, palettes = listOf(listOf(0xFFF8E0, 0xF8D030, 0x3048A0, 0x182040), listOf(0xF8F8F8, 0xF870A0, 0x803060, 0x201028))), KeptFrame(6, "MADE UP GAME 2", true), KeptFrame(7, "My frame", false))); app.getSharedPreferences("settings", 0).edit().putLong("around", 5L).commit(); start(*p); hit("Later") }
   private fun shotPicture() = Bitmap.createBitmap(IntArray(320 * 200) { i -> val c = scene(2, i % 320 * 128 / 320, i / 320 * 112 / 200); 0xFF000000.toInt() or c }, 320, 200, Bitmap.Config.ARGB_8888)
   fun borders() { withBorders(); hit(photos[0].title, last = false); step(600); snap("viewer"); hit("SGB border"); step(400); snap("around"); hit("Frame"); step(300); hit("My frame"); step(300); snap("mine"); back(); toPage("Library"); hit("Frames"); step(300); snap("dialog"); hit("MADE UP GAME 2"); step(300); snap("picked"); back(); vm.borderOffer = "MADE UP GAME"; step(300); snap("offer"); board("borders", 3, 6) }
   fun bordersPlain() { withBorders("gbMode" to false); hit(photos[0].title, last = false); step(600); snap("viewer"); hit("SGB border: MADE UP GAME"); step(400); snap("around"); board("bordersPlain", 3, 2) }
