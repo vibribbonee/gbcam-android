@@ -75,6 +75,8 @@ class MainActivity : ComponentActivity() {
                             colorScheme = when {
                                 player -> PlayerLook.scheme()
                                 gb && console == IntroStyle.SGB -> SuperLook.scheme(dark)
+                                gb && (console == IntroStyle.GBC || console == IntroStyle.GBA) ->
+                                    consoleWindows(gameBoyScheme(vm.palette, dark), SuperColors.of(console, vm.gameInks, dark)?.bar?.primary ?: Color.Gray)
                                 gb -> gameBoyScheme(vm.palette, dark)
                                 else -> paletteAccentScheme(SuperColors.accent(vm.theme, vm.gameInks) ?: vm.palette, dark)
                             },

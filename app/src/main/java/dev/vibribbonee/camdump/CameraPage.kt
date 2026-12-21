@@ -103,12 +103,12 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
             Viewfinder(vm)
             val canStart = !vm.liveStarting && (vm.phoneSource || (vm.readerPresent && vm.busy == null))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (vm.liveRunning || vm.liveStarting) FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = { vm.stopLive() }) {
+                if (vm.liveRunning || vm.liveStarting) AppTonalButton(shape = btnShape(), border = pxBorder(), onClick = { vm.stopLive() }) {
                     GbIcon(Icons.Default.Stop); Text("Stop")
-                } else FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = canStart, onClick = { start() }) {
+                } else AppTonalButton(shape = btnShape(), border = pxBorder(), enabled = canStart, onClick = { start() }) {
                     GbIcon(Icons.Default.PlayArrow); Text("Start")
                 }
-                Button(shape = btnShape(), enabled = vm.liveRunning, onClick = { vm.snapLive() }) {
+                AppButton(shape = btnShape(), enabled = vm.liveRunning, onClick = { vm.snapLive() }) {
                     GbIcon(Icons.Default.PhotoCamera); Text("Take picture")
                 }
             }

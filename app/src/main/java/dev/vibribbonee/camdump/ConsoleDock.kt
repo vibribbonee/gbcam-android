@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Menu
@@ -27,7 +28,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -54,8 +57,8 @@ import androidx.compose.ui.unit.dp
 fun dockFor(kind: IntroStyle?, gbMode: Boolean): Boolean = gbMode && (kind == IntroStyle.SGB || kind == IntroStyle.GBP)
 
 @Composable
-fun ConsoleDock(kind: IntroStyle, page: Page, onGo: (Page) -> Unit, onMenu: () -> Unit) {
-    if (kind == IntroStyle.GBP) PlayerDock(page, onGo, onMenu) else SuperDock(page, onGo, onMenu)
+fun ConsoleDock(kind: IntroStyle, page: Page, onGo: (Page) -> Unit, placed: (Page, androidx.compose.ui.layout.LayoutCoordinates) -> Unit = { _, _ -> }, onMenu: () -> Unit) {
+    if (kind == IntroStyle.GBP) PlayerDock(page, onGo, placed, onMenu) else SuperDock(page, onGo, placed, onMenu)
 }
 
 private fun Modifier.tap(label: String, picked: Boolean, onClick: () -> Unit) = this
@@ -79,7 +82,7 @@ private fun superTint(p: Page) = when (p) {
 }
 
 @Composable
-private fun SuperDock(page: Page, onGo: (Page) -> Unit, onMenu: () -> Unit) {
+private fun SuperDock(page: Page, onGo: (Page) -> Unit, placed: (Page, androidx.compose.ui.layout.LayoutCoordinates) -> Unit, onMenu: () -> Unit) {
     val cellPx = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
     val cell = with(LocalDensity.current) { cellPx.toDp() }
     Row(
@@ -106,7 +109,7 @@ private fun SuperDock(page: Page, onGo: (Page) -> Unit, onMenu: () -> Unit) {
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
     ) {
         SuperTile("Menu", "Menu", null, false, cell, cellPx) { onMenu() }
-        Page.entries.forEach { p -> SuperTile(p.name, p.label, superTint(p), p == page, cell, cellPx) { onGo(p) } }
+        Page.entries.forEach { p -> Box(Modifier.onGloballyPositioned { placed(p, it) }) { SuperTile(p.name, p.label, superTint(p), p == page, cell, cellPx) { onGo(p) } } }
     }
 }
 
@@ -145,42 +148,53 @@ private fun SuperTile(icon: String, label: String, tint: Color?, picked: Boolean
 }
 
 @Composable
-private fun PlayerDock(page: Page, onGo: (Page) -> Unit, onMenu: () -> Unit) {
+private fun PlayerDock(page: Page, onGo: (Page) -> Unit, placed: (Page, androidx.compose.ui.layout.LayoutCoordinates) -> Unit, onMenu: () -> Unit) {
     val cyan = Color(0xFF34D8F4)
     Box(Modifier.fillMaxWidth().drawBehind {
-        // Black under a curved silver edge that dips at the middle, like the Player's screen frame.
-        val top = 18.dp.toPx(); val dip = 10.dp.toPx()
+        // Fine lines, pink on the left to lavender on the right, under a silver edge that dips in the middle.
+        val top = 30.dp.toPx(); val dip = 12.dp.toPx()
         val edge = Path().apply { moveTo(0f, top - dip); quadraticTo(size.width / 2, top + dip, size.width, top - dip); lineTo(size.width, size.height); lineTo(0f, size.height); close() }
         drawPath(edge, Color.Black)
+        clipPath(edge) {
+            val step = 3.dp.toPx(); val l = 1.dp.toPx(); var y = top - dip
+            val lines = Brush.horizontalGradient(listOf(Color(0xFFE090B0), Color(0xFF8C8C9C).copy(alpha = 0.5f), Color(0xFF9CA8F0)))
+            while (y < size.height) { drawRect(lines, Offset(0f, y), Size(size.width, l), alpha = 0.55f); y += step }
+        }
         val line = Path().apply { moveTo(0f, top - dip); quadraticTo(size.width / 2, top + dip, size.width, top - dip) }
-        drawPath(line, Brush.horizontalGradient(listOf(Color(0xFFF0A0C8), Color(0xFFE8ECF4), Color(0xFF9CB0F8))), style = Stroke(1.5.dp.toPx()))
-    }.windowInsetsPadding(WindowInsets.navigationBars).padding(top = 16.dp, bottom = 8.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Bottom) {
+        drawPath(line, Brush.horizontalGradient(listOf(Color(0xFFF0A0C8), Color(0xFFF4F6FA), Color(0xFF9CB0F8))), style = Stroke(2.dp.toPx()))
+    }.windowInsetsPadding(WindowInsets.navigationBars).padding(top = 4.dp, bottom = 8.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Bottom) {
             PlayerButton(Icons.Default.Menu, "Menu", false, cyan, onMenu)
-            Page.entries.forEach { p -> PlayerButton(p.icon, p.label, p == page, cyan) { onGo(p) } }
+            Page.entries.forEach { p -> Box(Modifier.onGloballyPositioned { placed(p, it) }) { PlayerButton(p.icon, p.label, p == page, cyan) { onGo(p) } } }
         }
     }
 }
 
+/** A round button: a dark glassy ball in a thick cyan rim with layered glow. The picked one is a big ball with its name in it. */
 @Composable
 private fun PlayerButton(icon: ImageVector, label: String, picked: Boolean, cyan: Color, onClick: () -> Unit) {
-    val grow by animateFloatAsState(if (picked) 1f else 0f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "button")
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.tap(label, picked, onClick)) {
-        // The picked one's name, with the gold arrows above and below it on the console.
-        Box(Modifier.height(22.dp), contentAlignment = Alignment.BottomCenter) {
-            if (picked) Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White, modifier = Modifier.graphicsLayer { alpha = grow })
+    val grow by animateFloatAsState(if (picked) 1f else 0f, spring(dampingRatio = 0.55f, stiffness = 420f), label = "button")
+    val side = 42.dp + 30.dp * grow
+    // The picked one's name sits above its ball, as on the console.
+    androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.tap(label, picked, onClick)) {
+    if (grow > 0.05f) Text(label, color = Color.White, maxLines = 1, softWrap = false,
+        style = MaterialTheme.typography.labelMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, letterSpacing = androidx.compose.ui.unit.TextUnit.Unspecified),
+        modifier = Modifier.graphicsLayer { alpha = grow }.wrapContentWidth(unbounded = true))
+    Box(Modifier.size(side), contentAlignment = Alignment.Center) {
+        Canvas(Modifier.size(side)) {
+            val r = size.minDimension / 2; val ring = (3.dp + 1.5.dp * grow).toPx()
+            // Glow spreading out, then a second fainter ring just outside the rim.
+            drawCircle(Brush.radialGradient(listOf(cyan.copy(alpha = 0.55f), cyan.copy(alpha = 0.18f), Color.Transparent), center, r * 1.15f), r * 1.15f)
+            drawCircle(cyan.copy(alpha = 0.35f), r - ring * 0.2f, style = Stroke(ring * 0.6f))
+            // The ball: dark navy glass, lit at the top.
+            drawCircle(Brush.verticalGradient(listOf(Color(0xFF1C2C3C), Color(0xFF060A10)), center.y - r, center.y + r), r - ring)
+            drawCircle(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.Transparent), center.y - r, center.y), r * 0.62f, Offset(center.x, center.y - r * 0.3f))
+            // The rim: bright cyan with a white core.
+            drawCircle(cyan, r - ring * 1.2f, style = Stroke(ring))
+            drawCircle(Color.White.copy(alpha = 0.55f), r - ring * 1.2f, style = Stroke(ring * 0.3f))
+            drawCircle(Color(0xFF0C6A80), r - ring * 2f, style = Stroke(1.dp.toPx()))
         }
-        val side = 40.dp + 14.dp * grow
-        Box(Modifier.size(side), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.size(side)) {
-                val r = size.minDimension / 2; val ring = 2.5.dp.toPx()
-                // Glow: a few faint rings outside, then the bright ring, a dark glassy middle with a lit top.
-                for (k in 3 downTo 1) drawCircle(cyan.copy(alpha = 0.10f), r - ring + k * 1.5.dp.toPx())
-                drawCircle(Brush.verticalGradient(listOf(Color(0xFF34404C), Color(0xFF0A0E12))), r - ring)
-                drawCircle(cyan, r - ring / 2, style = Stroke(ring))
-                drawCircle(Color.White.copy(alpha = 0.10f), r * 0.55f, Offset(center.x, center.y - r * 0.35f))
-            }
             PlayerLook.Icon(icon, 20.dp + 6.dp * grow, Color.White)
-        }
+    }
     }
 }

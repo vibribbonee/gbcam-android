@@ -97,11 +97,11 @@ fun PhotosHeader(
                 color = if (onShowDeleted != null) Color.Unspecified else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
         }
         if (showAll) Row(verticalAlignment = Alignment.CenterVertically) {
-            FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = { onSaveAll?.invoke() }, enabled = onSaveAll != null) {
+            AppTonalButton(shape = btnShape(), border = pxBorder(), onClick = { onSaveAll?.invoke() }, enabled = onSaveAll != null) {
                 GbIcon(Icons.Default.Collections); Text("Save all")
             }
             Spacer(Modifier.width(6.dp))
-            FilledTonalButton(shape = btnShape(), border = pxBorder(), onClick = { onShareAll?.invoke() }, enabled = onShareAll != null) {
+            AppTonalButton(shape = btnShape(), border = pxBorder(), onClick = { onShareAll?.invoke() }, enabled = onShareAll != null) {
                 GbIcon(Icons.Default.Share); Text("Share all")
             }
         }
@@ -151,15 +151,15 @@ fun SelectionBar(
         ScrollRow(Modifier.fillMaxWidth(), 6.dp) {
             val ready = vm.busy == null
             lead()
-            FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready,
+            AppTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready,
                 onClick = { vm.askSaveAll(photos) }) { GbIcon(Icons.Default.Download); Text("Save") }
-            FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = { onShare(); onCancel() }) { GbIcon(Icons.Default.Share); Text("Share") }
-            FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = { onPrint() }) { GbIcon(Icons.Default.Print); Text("Print") }
+            AppTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = { onShare(); onCancel() }) { GbIcon(Icons.Default.Share); Text("Share") }
+            AppTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = { onPrint() }) { GbIcon(Icons.Default.Print); Text("Print") }
             // Three photos through red, green and blue filters (and maybe one without) make one colour picture.
             if (onCombine != null && photos.size in 3..4 && photos.all { it.width == photos[0].width && it.height == photos[0].height })
-                FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = { onCombine() }) { GbIcon(Icons.Default.Palette); Text("Combine colors") }
+                AppTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = { onCombine() }) { GbIcon(Icons.Default.Palette); Text("Combine colors") }
             // Double exposure, HDR, panorama or an animation from two or more.
-            if (photos.size >= 2) FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready,
+            if (photos.size >= 2) AppTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready,
                 onClick = { vm.merging = photos }) { GbIcon(Icons.Default.Layers); Text("Merge…") }
             extra()
         }

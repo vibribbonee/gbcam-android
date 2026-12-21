@@ -102,7 +102,7 @@ fun NavShell(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Unit, p
     if (kind != null && dockFor(kind, vm.gbMode)) Column(Modifier.fillMaxSize()) {
         // Clipped: the Game Boy menu's page slides past its own box and would cover the dock.
         Box(Modifier.weight(1f).clipToBounds().consumeWindowInsets(WindowInsets.navigationBars)) { shell() }
-        ConsoleDock(kind, page, onGo) { onOpenChange(true) }
+        ConsoleDock(kind, page, onGo, placed = { p, c -> vm.dockIcons[p] = c }) { onOpenChange(true) }
     } else shell()
 }
 

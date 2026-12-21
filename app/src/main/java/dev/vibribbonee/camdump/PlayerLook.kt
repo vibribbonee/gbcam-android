@@ -7,10 +7,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -56,7 +60,8 @@ object PlayerLook {
         background = Color.Transparent, onBackground = Color.White,
         surface = Color(0xFF0C1620), onSurface = Color.White, surfaceVariant = Color(0xFF1A2A3A), onSurfaceVariant = Color(0xFFC4CCDA),
         surfaceContainerLowest = Color(0xFF060A10), surfaceContainerLow = Color(0xFF0E1C28), surfaceContainer = Color(0xFF122232),
-        surfaceContainerHigh = Color(0xFF182C40), surfaceContainerHighest = Color(0xFF1E344C),
+        // Windows and cards are glass panels drawn behind them ([window]), so their own fill stays clear.
+        surfaceContainerHigh = Color.Transparent, surfaceContainerHighest = Color.Transparent,
         outline = silver, outlineVariant = Color(0xFF465064), inverseSurface = violet, inverseOnSurface = Color.White, inversePrimary = gold,
     )
 
@@ -131,11 +136,20 @@ object PlayerLook {
     /** The top bar, like the Player's own frame: black with fine grey lines, a silver edge glowing pink and blue at its ends. */
     internal fun DrawScope.bar() {
         drawRect(Color.Black)
-        val w = 1.dp.toPx().coerceAtLeast(1f); val step = 3.dp.toPx()
-        var y = step
-        while (y < size.height - step * 2) { drawRect(Color(0xFF5A5E68).copy(alpha = 0.55f), Offset(0f, y), Size(size.width, w)); y += step }
-        drawRect(Brush.horizontalGradient(listOf(Color(0xFFF0A0C8), Color(0xFFE8ECF4), Color(0xFFE8ECF4), Color(0xFF9CB0F8))), Offset(0f, size.height - w * 2), Size(size.width, w * 2))
-        drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color(0x5586CFF2))), Offset(0f, size.height - step * 3), Size(size.width, step * 3 - w * 2))
+        val w = size.width; val h = size.height; val l = 1.dp.toPx(); val step = 3.dp.toPx(); val bend = 26.dp.toPx(); val lift = 9.dp.toPx()
+        // The bezel: a silver line along the bottom that bends down at both sides; fine lines above it, pink on the
+        // left to lavender on the right, fainter in the middle behind the title.
+        val bezel = androidx.compose.ui.graphics.Path().apply {
+            moveTo(0f, h); quadraticTo(0f, h - lift, bend, h - lift); lineTo(w - bend, h - lift); quadraticTo(w, h - lift, w, h)
+        }
+        val above = androidx.compose.ui.graphics.Path().apply { addPath(bezel); lineTo(w, 0f); lineTo(0f, 0f); close() }
+        clipPath(above) {
+            val lines = Brush.horizontalGradient(0f to Color(0xFFE48CB0), 0.3f to Color(0xFFB090A8).copy(alpha = 0.45f), 0.7f to Color(0xFF98A0C8).copy(alpha = 0.45f), 1f to Color(0xFF9CA8F4))
+            var y = step
+            while (y < h) { drawRect(lines, Offset(0f, y), Size(w, l), alpha = 0.7f); y += step }
+        }
+        drawPath(bezel, Brush.horizontalGradient(listOf(Color(0xFFF0A0C8), Color(0xFFF4F6FA), Color(0xFFF4F6FA), Color(0xFF9CB0F8))), style = Stroke(2.dp.toPx()))
+        drawPath(bezel, Color(0xFF86CFF2).copy(alpha = 0.25f), style = Stroke(6.dp.toPx()))
     }
 
     /**
@@ -146,30 +160,45 @@ object PlayerLook {
     @androidx.compose.runtime.Composable
     fun CubeSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
         val p by androidx.compose.animation.core.animateFloatAsState(if (checked) 2f else 0f,
-            androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 220f), label = "roll")
-        androidx.compose.foundation.Canvas(Modifier.size(62.dp, 24.dp)
+            androidx.compose.animation.core.tween(520, easing = androidx.compose.animation.core.LinearEasing), label = "roll")
+        androidx.compose.foundation.Canvas(Modifier.size(58.dp, 24.dp)
             .toggleable(checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange)) {
-            val gap = 1.dp.toPx(); val c = (size.height - 4.dp.toPx() - 2 * gap) / 3; val s = 3 * c + 2 * gap
-            val left = (size.width - 9 * c - 8 * gap) / 2; val bottom = size.height
+            // Flat at rest, like the console's lit blocks: a 9 × 3 field of small squares and one big square at an end.
+            // Only while it rolls over to the other side does it show its depth, tumbling face by face over its edge.
+            val gap = 1.dp.toPx(); val c = (size.height - 2 * gap) / 3; val s = 3 * c + 2 * gap
+            val left = (size.width - 9 * c - 8 * gap) / 2; val base = size.height
             val lime = Color(0xFFB4F034); val dim = Color(0xFF1C4414)
             val lit = kotlin.math.round(p * 3f).toInt()
             for (r in 0 until 3) for (k in 0 until 9) {
-                val o = Offset(left + k * (c + gap), bottom - s + r * (c + gap))
+                val o = Offset(left + k * (c + gap), base - s + r * (c + gap))
                 drawRect(if (k < lit) lerpColor(dim, lime, 0.6f) else dim, o, Size(c, c))
                 drawRect(Color.White.copy(alpha = 0.16f), o, Size(c, c * 0.3f))
             }
-            // The big cube: rolled k faces, f of the way over the next edge (eased so it rests on each face).
-            val q = p.coerceIn(-0.25f, 2.25f); val k = kotlin.math.floor(q).coerceIn(0f, 1f); val raw = q - k
+            val k = kotlin.math.floor(p).coerceIn(0f, 1f); val raw = (p - k).coerceIn(0f, 1f)
             val f = raw - kotlin.math.sin(2 * Math.PI.toFloat() * raw) / (2 * Math.PI.toFloat())
-            val x = left + k * (s + gap) + f * gap
-            val face = if (p > 1f) lime else Color(0xFFA8B4C4)
-            withTransform({ rotate(90f * f, Offset(x + s, bottom)) }) {
-                drawRect(Color.Black.copy(alpha = 0.5f), Offset(x + 1.dp.toPx(), bottom - s + 1.dp.toPx()), Size(s, s))
-                drawRect(Brush.verticalGradient(listOf(lerpColor(face, Color.White, 0.45f), face, lerpColor(face, Color.Black, 0.35f)), startY = bottom - s, endY = bottom), Offset(x, bottom - s), Size(s, s))
-                val l = 1.5.dp.toPx()
-                drawRect(Color.White.copy(alpha = 0.7f), Offset(x, bottom - s), Size(s, l))
-                drawRect(Color.Black.copy(alpha = 0.35f), Offset(x, bottom - l), Size(s, l))
-                drawRect(Color.Black.copy(alpha = 0.25f), Offset(x + s - l, bottom - s), Size(l, s))
+            val depth = kotlin.math.sin(Math.PI.toFloat() * raw)   // 0 at rest: seen straight on
+            val th = Math.PI.toFloat() / 2 * f; val cs = kotlin.math.cos(th); val sn = kotlin.math.sin(th)
+            val x0 = left + k * (s + gap) + f * gap; val pivot = x0 + s
+            fun at(x: Float, y: Float, z: Float) = Offset(x + 0.35f * depth * z, base - y - 0.45f * depth * z)
+            fun corner(i: Int): Offset {
+                val x = x0 + if (i and 1 != 0) s else 0f; val y = if (i and 2 != 0) s else 0f; val z = if (i and 4 != 0) s else 0f
+                val dx = x - pivot
+                return at(pivot + dx * cs + y * sn, -dx * sn + y * cs, z)
+            }
+            val faces = listOf(intArrayOf(0, 1, 3, 2) to floatArrayOf(0f, 0f, -1f), intArrayOf(5, 4, 6, 7) to floatArrayOf(0f, 0f, 1f),
+                intArrayOf(2, 3, 7, 6) to floatArrayOf(0f, 1f, 0f), intArrayOf(4, 5, 1, 0) to floatArrayOf(0f, -1f, 0f),
+                intArrayOf(1, 5, 7, 3) to floatArrayOf(1f, 0f, 0f), intArrayOf(4, 0, 2, 6) to floatArrayOf(-1f, 0f, 0f))
+            val face = if (p > 1f) lime else Color(0xFFB0BCCC)
+            for ((idx, n) in faces) {
+                val pts = idx.map { corner(it) }
+                val area = (0 until 4).sumOf { val a = pts[it]; val b = pts[(it + 1) % 4]; (a.x * b.y - b.x * a.y).toDouble() }
+                if (area >= -0.5) continue   // facing away, or edge-on
+                val ny = -n[0] * sn + n[1] * cs; val nx = n[0] * cs + n[1] * sn
+                val light = (0.8f + 0.3f * ny - 0.15f * nx - 0.1f * n[2]).coerceIn(0.3f, 1.1f)
+                val col = if (light > 1f) lerpColor(face, Color.White, light - 1f) else lerpColor(Color.Black, face, light)
+                val path = androidx.compose.ui.graphics.Path().apply { moveTo(pts[0].x, pts[0].y); pts.drop(1).forEach { lineTo(it.x, it.y) }; close() }
+                drawPath(path, col)
+                drawPath(path, Color.White.copy(alpha = 0.3f), style = Stroke(1.dp.toPx()))
             }
         }
     }
@@ -219,8 +248,11 @@ object PlayerLook {
         }.drawWithContent {
             val w = size.width; val h = size.height
             val vp = Offset(w / 2, h / 2) + toCentre.value / k
-            val depth = 0.22f
-            fun back(p: Offset, d: Float = depth) = p + (vp - p) * d
+            // The back is the front shrunk a little and shifted toward the vanishing point, the shift capped so blocks far
+            // from it stay as deep as the console's (about a sixth of their width).
+            val c0 = Offset(w / 2, h / 2); val pull = (vp - c0) * 0.2f
+            val shift = if (pull.getDistance() > w * 0.17f) pull * (w * 0.17f / pull.getDistance()) else pull
+            fun back(p: Offset, d: Float = 1f) = p + ((c0 + (p - c0) * 0.9f + shift) - p) * d
             val tl = Offset(0f, 0f); val tr = Offset(w, 0f); val br = Offset(w, h); val bl = Offset(0f, h)
             fun quad(a: Offset, b: Offset, c: Offset, d: Offset) = androidx.compose.ui.graphics.Path().apply { moveTo(a.x, a.y); lineTo(b.x, b.y); lineTo(c.x, c.y); lineTo(d.x, d.y); close() }
             val line = 1.dp.toPx()
@@ -239,15 +271,15 @@ object PlayerLook {
             )
             for ((path, brush) in walls) drawPath(path, brush)
             // The photo, just behind the front glass, filling most of it.
-            withTransform({ scale(1f - depth * 0.2f, 1f - depth * 0.2f, vp); scale(0.88f, 0.88f, Offset(w / 2, h / 2)) }) {
+            withTransform({ translate(shift.x * 0.2f, shift.y * 0.2f); scale(0.86f, 0.86f, c0) }) {
                 this@drawWithContent.drawContent()
             }
             // The edges where the walls meet, catching the light.
             for ((path, _) in walls) drawPath(path, Color(0xFF8CA8FF).copy(alpha = 0.55f), style = Stroke(line))
             // The front glass: a faint blue, a reflection across its top left, a bright rim.
-            drawRect(Color(0xFF2848FF).copy(alpha = 0.10f))
+            drawRect(Color(0xFF2848FF).copy(alpha = 0.04f))
             drawPath(androidx.compose.ui.graphics.Path().apply { moveTo(0f, 0f); lineTo(w * 0.62f, 0f); lineTo(0f, h * 0.62f); close() },
-                Brush.linearGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.05f)), Offset.Zero, Offset(w * 0.31f, h * 0.31f)))
+                Brush.linearGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.02f)), Offset.Zero, Offset(w * 0.31f, h * 0.31f)))
             // A soft band of light sweeping across the whole block.
             drawRect(Brush.linearGradient(0f to Color.Transparent, 0.42f to Color.Transparent, 0.5f to Color.White.copy(alpha = 0.10f), 0.58f to Color.Transparent,
                 start = Offset(0f, 0f), end = Offset(w, h)))
@@ -255,4 +287,44 @@ object PlayerLook {
                 cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(line * 2.5f))
         }
     }
+
+    /** A free slot: an empty, dimmer glass block, as on the console's card screen. */
+    @androidx.compose.runtime.Composable
+    fun EmptyCube(seed: Int) = androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().aspectRatio(128f / 112f), contentAlignment = androidx.compose.ui.Alignment.Center) {
+        // About two thirds of a full one, dark navy.
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.66f).aspectRatio(128f / 112f).graphicsLayer { alpha = 0.5f }.cube(true, seed))
+    }
+
+    /** A window (dialog, message): a glass panel that tips up into place from lying back. */
+    @androidx.compose.runtime.Composable
+    fun Modifier.window(animate: Boolean): Modifier {
+        val f = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(if (animate) 0f else 1f) }
+        androidx.compose.runtime.LaunchedEffect(Unit) { f.animateTo(1f, androidx.compose.animation.core.tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+        return graphicsLayer {
+            val g = f.value
+            rotationX = 70f * (1f - g); alpha = g; scaleX = 0.9f + 0.1f * g; scaleY = scaleX; cameraDistance = 10f * density
+        }.panel(6.dp)
+    }
+
+    /** A checkbox as a small glass box; ticked, a lime cube sits in it. */
+    @androidx.compose.runtime.Composable
+    fun CubeCheck(checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
+        val on by androidx.compose.animation.core.animateFloatAsState(if (checked) 1f else 0f,
+            androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 500f), label = "tick")
+        androidx.compose.foundation.Canvas(Modifier.padding(12.dp).size(22.dp).graphicsLayer { alpha = if (enabled) 1f else 0.4f }
+            .toggleable(checked, enabled = enabled, role = androidx.compose.ui.semantics.Role.Checkbox, onValueChange = onChange)) {
+            val r = CornerRadius(3.dp.toPx()); val l = 1.dp.toPx()
+            drawRoundRect(Brush.linearGradient(listOf(Color(0xFF2A4A9C).copy(alpha = 0.7f), Color(0xFF0A1440).copy(alpha = 0.8f)), Offset.Zero, Offset(size.width, size.height)), cornerRadius = r)
+            drawRoundRect(Brush.linearGradient(listOf(Color(0xFFE8F0FF), Color(0xFF8C98B0))), cornerRadius = r, style = Stroke(l * 1.5f))
+            if (on > 0.01f) {
+                val side = size.width * 0.56f * on; val o = Offset((size.width - side) / 2, (size.height - side) / 2)
+                val lime = Color(0xFFB4F034)
+                drawRect(Brush.verticalGradient(listOf(lerpColor(lime, Color.White, 0.45f), lime, lerpColor(lime, Color.Black, 0.3f)), o.y, o.y + side), o, Size(side, side))
+                drawRect(Color.White.copy(alpha = 0.6f), o, Size(side, l))
+            }
+        }
+    }
+
+    /** A silver edge for outlined buttons, like the console's metal ones. */
+    val silverEdge = androidx.compose.foundation.BorderStroke(1.dp, Brush.verticalGradient(listOf(Color(0xFFF0F4FF), Color(0xFF8C98B0), Color(0xFF5A6478))))
 }

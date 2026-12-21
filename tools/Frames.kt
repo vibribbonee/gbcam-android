@@ -656,6 +656,12 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     start("gbGrid" to true); hit("Later"); toPage("Settings"); step(900); hit("Look"); step(700)
     listOf(IntroStyle.DMG, IntroStyle.GBC, IntroStyle.GBA, IntroStyle.SGB).forEach { t -> r.runOnUiThread { vm.pickTheme(t) }; step(500); snap(t.label) }; board("consoleGrids", 1, 4) }
   /** Super and Player: their menus at the bottom, the Player look on two pages. */
+  /** Each console theme's page and an open photo's window. */
+  fun consoleWindows() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    start(); hit("Later")
+    listOf(IntroStyle.GBC, IntroStyle.GBA, IntroStyle.SGB, IntroStyle.GBP).forEach { t -> r.runOnUiThread { vm.pickTheme(t) }; step(600); snap(t.label)
+      hit(photos[0].title, last = false); step(1000); snap(t.label + " photo"); back(); step(700) }
+    board("consoleWindows", 2, 4) }
   fun consoleDocks() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     start(); hit("Later"); r.runOnUiThread { vm.pickTheme(IntroStyle.SGB) }; step(500); snap("Super")
     r.runOnUiThread { vm.pickTheme(IntroStyle.GBP) }; step(500); snap("Player"); hit("Settings"); step(900); snap("Player settings"); hit("Look"); step(700); snap("Player look"); board("consoleDocks", 2, 4) }

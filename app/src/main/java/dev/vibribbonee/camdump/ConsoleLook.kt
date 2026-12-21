@@ -125,8 +125,17 @@ internal fun DrawScope.consoleBox(kind: IntroStyle, cell: Float, line: Color, ac
             frame(line, c / 2)
         }
         IntroStyle.SGB -> {
-            drawRect(SuperLook.slate.copy(alpha = 0.85f), Offset(2 * c, 2 * c), Size(w, h))
-            drawRect(fill); frame(Color(0xFF101010), c / 2); frame(Color.White, c * 1.5f)
+            // Like the era's paint program panels: corners stepped off a cell, a hard shadow, black outline, lit top and
+            // left, shaded bottom and right.
+            val k = Color(0xFF101010)
+            fun stepped(o: Offset, col: Color) {
+                drawRect(col, Offset(o.x + c, o.y), Size(w - 2 * c, h)); drawRect(col, Offset(o.x, o.y + c), Size(w, h - 2 * c))
+            }
+            stepped(Offset(2 * c, 2 * c), SuperLook.slate.copy(alpha = 0.85f))
+            stepped(Offset.Zero, k)
+            drawRect(fill, Offset(c, c), Size(w - 2 * c, h - 2 * c))
+            drawRect(Color.White, Offset(2 * c, c), Size(w - 4 * c, c)); drawRect(Color.White, Offset(c, 2 * c), Size(c, h - 4 * c))
+            drawRect(lerp(fill, k, 0.3f), Offset(2 * c, h - 2 * c), Size(w - 4 * c, c)); drawRect(lerp(fill, k, 0.3f), Offset(w - 2 * c, 2 * c), Size(c, h - 4 * c))
         }
         else -> return false
     }
@@ -142,4 +151,15 @@ fun Modifier.consoleFrame(plain: Modifier): Modifier {
     val line = m.outline; val accent = s.menu.secondary; val light = m.surfaceContainerHighest; val fill = m.surface
     val kind = s.kind
     return this.drawBehind { if (!consoleBox(kind, cell, line, accent, if (fill.luminance() > 0.5f) Color.White else light, fill)) drawRect(line, style = androidx.compose.ui.graphics.drawscope.Stroke(cell / 2)) }
+}
+
+/**
+ * Color and Advance pages keep the photo palette, but their windows and raised parts take a light tint of the console's
+ * own colour ([accent]) instead of the palette's second shade.
+ */
+internal fun consoleWindows(base: androidx.compose.material3.ColorScheme, accent: Color): androidx.compose.material3.ColorScheme {
+    val bg = base.background
+    val high = lerp(bg, accent, if (bg.luminance() > 0.5f) 0.10f else 0.22f); val higher = lerp(bg, accent, if (bg.luminance() > 0.5f) 0.18f else 0.32f)
+    return base.copy(surfaceContainerHigh = high, surfaceContainerHighest = higher, surfaceVariant = high,
+        secondaryContainer = lerp(bg, accent, if (bg.luminance() > 0.5f) 0.32f else 0.45f))
 }

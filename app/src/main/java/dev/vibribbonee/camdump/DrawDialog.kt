@@ -130,20 +130,20 @@ fun DrawDialog(vm: CamViewModel, job: Draw.Job, onDismiss: () -> Unit) {
                     }
                 }
                 ChipRow {
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = canUndo, onClick = {
+                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = canUndo, onClick = {
                         vm.sfx(Sfx.CLICK); redo += px; px = undo.removeAt(undo.size - 1); steps++ }) { GbIcon(Icons.AutoMirrored.Default.Undo); Text("Undo") }
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = canRedo, onClick = {
+                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = canRedo, onClick = {
                         vm.sfx(Sfx.CLICK); undo += px; px = redo.removeAt(redo.size - 1); steps++ }) { GbIcon(Icons.AutoMirrored.Default.Redo); Text("Redo") }
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.SWISH); push(); px = Draw.clear(Draw.mirror(px.copyOf(), w, h, true), w, hole) }) {
+                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.SWISH); push(); px = Draw.clear(Draw.mirror(px.copyOf(), w, h, true), w, hole) }) {
                         GbIcon(Icons.Default.Flip); Text("Mirror")
                     }
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.SWISH); push(); px = Draw.clear(Draw.mirror(px.copyOf(), w, h, false), w, hole) }) {
+                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.SWISH); push(); px = Draw.clear(Draw.mirror(px.copyOf(), w, h, false), w, hole) }) {
                         GbIcon(Icons.Default.Flip); Text("Mirror down")
                     }
                 }
             }
         },
-        confirmButton = { Button(shape = btnShape(), enabled = canUndo, onClick = { job.keep(px); onDismiss() }) { Text(job.keepLabel) } },
+        confirmButton = { AppButton(shape = btnShape(), enabled = canUndo, onClick = { job.keep(px); onDismiss() }) { Text(job.keepLabel) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }

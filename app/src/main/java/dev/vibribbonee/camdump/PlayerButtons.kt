@@ -1,0 +1,93 @@
+package dev.vibribbonee.camdump
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonElevation
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.dp
+
+/**
+ * Every button in the app goes through these two, so each look can draw its own. In the Player look they are the
+ * console's metal buttons: a dark outline, a light frame, a fill that glows brightest in the middle with a faint grid
+ * across it, white text. Filled buttons (the main action) are gold, outlined ones grey. Elsewhere they are the usual
+ * Material buttons, unchanged.
+ */
+@Composable
+fun AppButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, shape: Shape = btnShape(),
+              colors: ButtonColors = ButtonDefaults.buttonColors(), elevation: ButtonElevation? = ButtonDefaults.buttonElevation(),
+              border: BorderStroke? = null, contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
+              interactionSource: MutableInteractionSource? = null, content: @Composable RowScope.() -> Unit) {
+    if (LocalPlayerLook.current) Button(onClick, modifier.metal(true, enabled), enabled, metalShape, metalColors(), null, null, contentPadding, interactionSource, metalLabel(content))
+    else Button(onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
+}
+
+@Composable
+fun AppOutlinedButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, shape: Shape = btnShape(),
+                      colors: ButtonColors = ButtonDefaults.outlinedButtonColors(), elevation: ButtonElevation? = null,
+                      border: BorderStroke? = ButtonDefaults.outlinedButtonBorder(enabled), contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
+                      interactionSource: MutableInteractionSource? = null, content: @Composable RowScope.() -> Unit) {
+    if (LocalPlayerLook.current) OutlinedButton(onClick, modifier.metal(false, enabled), enabled, metalShape, metalColors(), null, null, contentPadding, interactionSource, metalLabel(content))
+    else OutlinedButton(onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
+}
+
+@Composable
+fun AppTonalButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, shape: Shape = btnShape(),
+                   colors: ButtonColors = ButtonDefaults.filledTonalButtonColors(), elevation: ButtonElevation? = ButtonDefaults.filledTonalButtonElevation(),
+                   border: BorderStroke? = null, contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
+                   interactionSource: MutableInteractionSource? = null, content: @Composable RowScope.() -> Unit) {
+    if (LocalPlayerLook.current) androidx.compose.material3.FilledTonalButton(onClick, modifier.metal(false, enabled), enabled, metalShape, metalColors(), null, null, contentPadding, interactionSource, metalLabel(content))
+    else androidx.compose.material3.FilledTonalButton(onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
+}
+
+private val metalShape = RoundedCornerShape(5.dp)
+
+/** The console's button labels: a tall, narrow sans, white with a dark edge. */
+private val condensed = androidx.compose.ui.text.font.FontFamily(android.graphics.Typeface.create("sans-serif-condensed", android.graphics.Typeface.NORMAL))
+
+private fun metalLabel(content: @Composable RowScope.() -> Unit): @Composable RowScope.() -> Unit = {
+    val row = this
+    val style = androidx.compose.material3.MaterialTheme.typography.labelLarge.copy(fontFamily = condensed, letterSpacing = androidx.compose.ui.unit.TextUnit.Unspecified,
+        fontSize = androidx.compose.ui.unit.TextUnit(16f, androidx.compose.ui.unit.TextUnitType.Sp),
+        shadow = androidx.compose.ui.graphics.Shadow(Color.Black, Offset(0f, 1.5f), 4f))
+    androidx.compose.material3.ProvideTextStyle(style) { row.content() }
+}
+
+@Composable
+private fun metalColors() = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Color.White,
+    disabledContainerColor = Color.Transparent, disabledContentColor = Color.White.copy(alpha = 0.45f))
+
+/** The console's metal button face: [gold] for the main action, grey for the rest. */
+private fun Modifier.metal(gold: Boolean, enabled: Boolean): Modifier = drawBehind {
+    val a = if (enabled) 1f else 0.45f
+    val r = 5.dp.toPx(); val l = 1.5.dp.toPx(); val w = size.width; val h = size.height
+    drawRoundRect(Color.Black.copy(alpha = 0.85f * a), cornerRadius = CornerRadius(r))
+    drawRoundRect(Color(0xFFA8ACB4).copy(alpha = a), Offset(l, l), Size(w - 2 * l, h - 2 * l), CornerRadius(r - l), style = Stroke(l))
+    // The face: darker at both ends, glowing in the middle.
+    val face = if (gold) listOf(0xFF5E5010, 0xFFA89430, 0xFFE0D470, 0xFFA89430, 0xFF5E5010)
+        else listOf(0xFF3E4044, 0xFF7C7E84, 0xFFB0B2B8, 0xFF7C7E84, 0xFF3E4044)
+    val i = 2.6f * l; val inner = Size(w - 2 * i, h - 2 * i); val ri = CornerRadius(maxOf(0f, r - i))
+    drawRoundRect(Brush.horizontalGradient(face.map { Color(it).copy(alpha = a) }, i, w - i), Offset(i, i), inner, ri)
+    drawRoundRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f * a), Color.Transparent, Color.Black.copy(alpha = 0.25f * a)), i, h - i), Offset(i, i), inner, ri)
+    // A faint grid across the face, stronger toward the right.
+    val step = 4.dp.toPx(); val line = 1.dp.toPx()
+    var x = i + step
+    while (x < w - i) { drawRect(Color.White.copy(alpha = 0.10f * a * (x / w)), Offset(x, i), Size(line, inner.height)); x += step }
+    var y = i + step
+    while (y < h - i) { drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.08f * a)), i, w - i), Offset(i, y), Size(inner.width, line)); y += step }
+}

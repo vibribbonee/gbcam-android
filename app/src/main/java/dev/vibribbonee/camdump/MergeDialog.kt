@@ -127,12 +127,12 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     fun move(d: Int) { vm.sfx(Sfx.CLICK); fun <T> List<T>.moved() = toMutableList().also { l -> val x = l.removeAt(chosen); l.add(chosen + d, x) }
                         line.shifts = line.shifts.moved(); photos = photos.moved(); chosen += d }
-                    @Composable fun small(text: String, what: String, on: Boolean, act: () -> Unit) = OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = on, onClick = act,
+                    @Composable fun small(text: String, what: String, on: Boolean, act: () -> Unit) = AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = on, onClick = act,
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp), modifier = Modifier.width(48.dp).semantics { contentDescription = what }) { Text(text) }
                     small("<", "Move left", chosen > 0) { move(-1) }
                     small(">", "Move right", chosen < photos.size - 1) { move(1) }
                     small("✕", "Take out", photos.size > 2) { vm.sfx(Sfx.CLOSE); photos = photos.filterIndexed { k, _ -> k != chosen }; chosen = chosen.coerceAtMost(photos.size - 1) }
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); adding = !adding }) { Text(if (adding) "Done" else "Add…") }
+                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); adding = !adding }) { Text(if (adding) "Done" else "Add…") }
                 }
                 // Tap one to put it at the end.
                 if (adding) {
@@ -185,17 +185,17 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
             // Keep in library like the other kinds; Share and Save GIF on a row under it (three didn't fit in one).
             if (mode == Merge.Mode.ANIMATION) androidx.compose.foundation.layout.Column(horizontalAlignment = androidx.compose.ui.Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(shape = btnShape(), onClick = { onDismiss(); vm.keepAnimation(lined, delays[speed]) }) { Text("Keep in library") }
+                AppButton(shape = btnShape(), onClick = { onDismiss(); vm.keepAnimation(lined, delays[speed]) }) { Text("Keep in library") }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = {
+                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = {
                         scope.launch { vm.gifUri(lined, delays[speed])?.let { shareUris(context, arrayListOf(it), "image/gif") } }
                     }) { GbIcon(androidx.compose.material.icons.Icons.Default.Share); Text("Share") }
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.saveGif(lined, delays[speed]); onDismiss() }) { Text("Save GIF") }
+                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.saveGif(lined, delays[speed]); onDismiss() }) { Text("Save GIF") }
                 }
                 // Cancel here too: as the dialog's own dismiss button it landed on top of this column.
                 TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") }
-            } else Button(shape = btnShape(), enabled = result != null, onClick = {
-                val (px, rw, rh) = result ?: return@Button
+            } else AppButton(shape = btnShape(), enabled = result != null, onClick = {
+                val (px, rw, rh) = result ?: return@AppButton
                 onDismiss(); vm.keepMerged(resultColor?.grey() ?: px, rw, rh, mode.label, photos, resultColor, when (mode) {
                     Merge.Mode.PANORAMA -> if (vertical) CombineMix.STACKED else CombineMix.BESIDE
                     Merge.Mode.DOUBLE -> when (blend) { Merge.Blend.DARKEN -> CombineMix.DARKEN; Merge.Blend.LIGHTEN -> CombineMix.LIGHTEN; else -> CombineMix.AVERAGE }
@@ -217,7 +217,7 @@ internal fun Nudge(label: String, value: Int, range: IntRange, onChange: (Int) -
             val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
             val down by source.collectIsPressedAsState()
             LaunchedEffect(down) { if (down) { delay(400); while (at + d in range) { latest(at + d); delay(60) } } }
-            OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = value + d in range, interactionSource = source,
+            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = value + d in range, interactionSource = source,
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp), modifier = Modifier.width(48.dp),
                 onClick = { if (at + d in range) latest(at + d) }) { Text(text) }
         }

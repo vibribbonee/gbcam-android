@@ -128,7 +128,7 @@ fun Modifier.onHold(action: () -> Unit): Modifier = pointerInput(action) {
 }
 
 /** Outlined-button border that stays visible on palette-coloured dialogs. */
-@Composable fun outlineBorder(): BorderStroke = pxBorder() ?: ButtonDefaults.outlinedButtonBorder(enabled = true)
+@Composable fun outlineBorder(): BorderStroke = pxBorder() ?: if (LocalPlayerLook.current) PlayerLook.silverEdge else ButtonDefaults.outlinedButtonBorder(enabled = true)
 
 /** Thick outline for buttons in the Game Boy look. */
 @Composable fun pxBorder(): BorderStroke? =
@@ -136,7 +136,11 @@ fun Modifier.onHold(action: () -> Unit): Modifier = pointerInput(action) {
 
 @Composable fun AppCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     if (LocalPlayerLook.current) Column(with(PlayerLook) { modifier.panel() }, content = content)
-    else if (LocalGbLook.current) OutlinedCard(modifier, border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary), content = content)
+    else if (LocalGbLook.current) {
+        // Color, Advance and Super draw their own box (consoleFrame); Game Boy keeps the plain outline.
+        if ((LocalSuper.current?.kind ?: IntroStyle.DMG) != IntroStyle.DMG) Column(modifier.consoleFrame(Modifier), content = content)
+        else OutlinedCard(modifier, border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary), content = content)
+    }
     else ElevatedCard(modifier, content = content)
 }
 
@@ -166,6 +170,7 @@ fun Modifier.stepsSemantics(value: Int, max: Int, onChange: (Int) -> Unit): Modi
 @Composable fun PxCheckbox(checked: Boolean, onChanged: (Boolean) -> Unit, enabled: Boolean = true) {
     val click = LocalClick.current
     val onChange: (Boolean) -> Unit = { click(); onChanged(it) }
+    if (LocalPlayerLook.current) { PlayerLook.CubeCheck(checked, enabled, onChange); return }
     if (!LocalGbLook.current) { Checkbox(checked, onChange, enabled = enabled); return }
     val c = MaterialTheme.colorScheme
     val ink = if (enabled) c.primary else c.primary.copy(alpha = 0.38f)

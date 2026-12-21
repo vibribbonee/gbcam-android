@@ -236,6 +236,7 @@ val LocalExtras = androidx.compose.runtime.compositionLocalOf { false }
 /** A window opening from a line across its middle, like a Game Boy text box: whole cells, nothing is squeezed. */
 @Composable
 fun Modifier.popOpen(): Modifier {
+    if (LocalPlayerLook.current) return with(PlayerLook) { window(LocalExtras.current) }
     if (!LocalExtras.current) return this
     val f = remember { Animatable(0f) }
     LaunchedEffect(Unit) { f.animateTo(1f, tween(170)) }

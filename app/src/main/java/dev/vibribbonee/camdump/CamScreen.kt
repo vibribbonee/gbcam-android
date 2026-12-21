@@ -195,7 +195,7 @@ fun CamScreen(vm: CamViewModel) {
     vm.borderOffer?.let { game ->
         AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { vm.borderOffer = null }, title = { Text(game) },
             text = { Text("Not a camera, but it has a Super Game Boy border.") },
-            confirmButton = { Button(shape = btnShape(), onClick = { vm.borderOffer = null; vm.readBorder() }) { Text("Get the border") } },
+            confirmButton = { AppButton(shape = btnShape(), onClick = { vm.borderOffer = null; vm.readBorder() }) { Text("Get the border") } },
             dismissButton = { TextButton(shape = btnShape(), onClick = { vm.borderOffer = null }) { Text("Cancel") } })
     }
 
@@ -247,7 +247,7 @@ fun CamScreen(vm: CamViewModel) {
                                 lead = {
                                     // Keep (to the library) first: deleted ones too, they're still on the cartridge until written over.
                                     val toKeep = pickedPhotos.filter { !it.empty }
-                                    if (toKeep.isNotEmpty()) Button(shape = btnShape(), enabled = vm.busy == null,
+                                    if (toKeep.isNotEmpty()) AppButton(shape = btnShape(), enabled = vm.busy == null,
                                         onClick = { picked = emptySet(); vm.addToLibrary(toKeep) }) { GbIcon(Icons.Default.LibraryAdd); Text("Keep") }
                                 }) {
                                 val onCart = pickedPhotos.filter { !vm.isLost(it) }
@@ -255,28 +255,28 @@ fun CamScreen(vm: CamViewModel) {
                                 val toDelete = onCart.filter { !it.deleted }
                                 // Into another save: a backup file, or from an open backup onto the cartridge.
                                 val toCopy = pickedPhotos.filter { !it.empty }
-                                if (toCopy.isNotEmpty()) OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null,
+                                if (toCopy.isNotEmpty()) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null,
                                     onClick = { copying = toCopy; picked = emptySet(); copyInto.launch(arrayOf("*/*")) }) { GbIcon(Icons.Default.SaveAlt); Text("Copy to backup…") }
-                                if (toCopy.isNotEmpty() && vm.canCopyToCart) OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null,
+                                if (toCopy.isNotEmpty() && vm.canCopyToCart) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null,
                                     onClick = { picked = emptySet(); vm.copyTo(toCopy, null) }) { GbIcon(Icons.Default.VideogameAsset); Text("Copy to cartridge") }
                                 // Overwritten ones ("!"): back onto the cartridge, or off the list.
-                                if (pickedLost.isNotEmpty()) FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.canEditCart,
+                                if (pickedLost.isNotEmpty()) AppTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.canEditCart,
                                     onClick = { picked = emptySet(); vm.putBack(pickedLost) }) { GbIcon(Icons.Default.Restore); Text("Put back") }
-                                if (pickedLost.isNotEmpty()) OutlinedButton(shape = btnShape(), border = outlineBorder(),
+                                if (pickedLost.isNotEmpty()) AppOutlinedButton(shape = btnShape(), border = outlineBorder(),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                                     onClick = { picked = emptySet(); vm.forgetLost(pickedLost) }) { GbIcon(Icons.Default.Delete); Text("Remove") }
-                                if (toRecover.isNotEmpty()) FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.canEditCart,
+                                if (toRecover.isNotEmpty()) AppTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.canEditCart,
                                     onClick = { picked = emptySet(); vm.recoverPhotos(toRecover) }) {
                                     GbIcon(Icons.Default.Restore); Text(if (toDelete.isEmpty()) "Recover" else "Recover ${toRecover.size}")
                                 }
                                 // Deleted ones can also be wiped for good, all at once.
-                                if (toRecover.isNotEmpty()) OutlinedButton(shape = btnShape(), enabled = vm.canEditCart,
+                                if (toRecover.isNotEmpty()) AppOutlinedButton(shape = btnShape(), enabled = vm.canEditCart,
                                     border = androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.error),
                                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                                     onClick = { confirm = ConfirmAction.Forget(toRecover) }) {
                                     GbIcon(Icons.Default.DeleteForever); Text(if (toDelete.isEmpty()) "Delete forever" else "Delete ${toRecover.size} forever")
                                 }
-                                if (toDelete.isNotEmpty()) Button(shape = btnShape(), enabled = vm.canEditCart,
+                                if (toDelete.isNotEmpty()) AppButton(shape = btnShape(), enabled = vm.canEditCart,
                                     colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                                     onClick = { confirm = ConfirmAction.DeleteMany(toDelete) }) {
                                     GbIcon(Icons.Default.Delete); Text(if (toRecover.isEmpty()) "Delete" else "Delete ${toDelete.size}")
@@ -347,7 +347,7 @@ fun CamScreen(vm: CamViewModel) {
                                 showDeleted = vm.showDeletedOn, onShowDeleted = if (vm.partial) null else ({ vm.toggleShowDeleted() }),
                                 sets = sets.map { l -> l.first().title.removePrefix("Photo ") + "–" + l.last().title.removePrefix("Photo ") to { vm.sfx(Sfx.OPEN); combining = Combine(l) } })
                             // An opened backup that was edited: write it back.
-                            if (vm.backupChanged) Button(shape = btnShape(), enabled = vm.busy == null, onClick = { vm.saveBackup() }) {
+                            if (vm.backupChanged) AppButton(shape = btnShape(), enabled = vm.busy == null, onClick = { vm.saveBackup() }) {
                                 GbIcon(Icons.Default.SaveAlt); Text("Save backup")
                             }
                         }
@@ -370,6 +370,8 @@ fun CamScreen(vm: CamViewModel) {
                         }
                     }
                 }
+                // Player look: the free slots as empty glass blocks, so the page always shows the cartridge's 30.
+                if (vm.playerLook && !vm.partial && places.isNotEmpty()) items(maxOf(0, 30 - places.size), key = { "free$it" }) { i -> with(PlayerLook) { EmptyCube(100 + i) } }
                 // Written over since the last read: still here (with a "!") until they're kept, put back or time out.
                 if (!vm.partial) items(vm.lost, key = { "lost${it.index}" }) { p ->
                     GridThumb(vm, p, picked = p.index in picked, shove = { shove(centers[p.index]) }, onPlaced = { centers.place(p.index, it) },
@@ -379,8 +381,8 @@ fun CamScreen(vm: CamViewModel) {
                 }
                 item(span = { GridItemSpan(maxLineSpan) }) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.OPEN); viewing = save.gameFace }) { Text("Game Face") }
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.OPEN); viewing = save.lastSeen }) { Text("Last Seen Image") }
+                        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.OPEN); viewing = save.gameFace }) { Text("Game Face") }
+                        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.OPEN); viewing = save.lastSeen }) { Text("Last Seen Image") }
                     }
                 }
             }
@@ -478,7 +480,7 @@ fun CamScreen(vm: CamViewModel) {
                 }
             },
             confirmButton = {
-                Button(shape = btnShape(), onClick = {
+                AppButton(shape = btnShape(), onClick = {
                     confirm = null
                     when (action) {
                         is ConfirmAction.DeleteOne -> { viewing = null; vm.deletePhoto(action.photo) }
@@ -610,16 +612,16 @@ internal fun ReaderCard(vm: CamViewModel, onOpenBackup: () -> Unit, onLibrary: (
                 } else if (!present) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Nothing to read yet: what else there is to do.
                     var at by remember { mutableStateOf(Offset.Zero) }
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.openFrom = at; onOpenBackup() },
+                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.openFrom = at; onOpenBackup() },
                         modifier = Modifier.weight(1.65f).height(52.dp).onGloballyPositioned { at = it.boundsInRoot().center },
                         contentPadding = PaddingValues(horizontal = 8.dp)) {
                         GbIcon(Icons.Default.FolderOpen); Text("Open a backup…", maxLines = 1)
                     }
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onLibrary, modifier = Modifier.weight(1f).height(52.dp),
+                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onLibrary, modifier = Modifier.weight(1f).height(52.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp)) {
                         GbIcon(Icons.Default.PhotoLibrary); Text("Library", maxLines = 1)
                     }
-                } else Button(shape = btnShape(), onClick = { vm.readCamera() }, modifier = Modifier.fillMaxWidth().height(52.dp),
+                } else AppButton(shape = btnShape(), onClick = { vm.readCamera() }, modifier = Modifier.fillMaxWidth().height(52.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = lit, contentColor = litText)) {
                     GbIcon(Icons.Default.Download); Text("Read cartridge")
                 }
@@ -770,7 +772,8 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
         .graphicsLayer { if (out == DeleteLook.EXPLODE) alpha = if (t < 0.3f) 1f else (1f - (t - 0.3f) / 0.2f).coerceIn(0f, 1f) }
         // Picked photos shrink a little, except in GB mode, where the ring and tick say it (shrinking mixes pixel sizes).
         .graphicsLayer { if (picked && !gb) { scaleX = 0.86f; scaleY = 0.86f } }
-        .clip(pxShape(6.dp)).border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp))
+        // Player look: the photo sits in its glass block, no outline of its own.
+        .then(if (LocalPlayerLook.current) Modifier.clip(RoundedCornerShape(2.dp)) else Modifier.clip(pxShape(6.dp)).border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp)))
         .combinedClickable(onLongClickLabel = onLongClick?.let { "Select" }, onLongClick = onLongClick, onClick = onClick)) {
         Image(
             bmp, p.title,
@@ -888,7 +891,8 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 shape = androidx.compose.foundation.shape.GenericShape { full, _ ->
                     addRect(androidx.compose.ui.geometry.Rect(p.left * (1f - g), p.top * (1f - g), p.right + (full.width - p.right) * g, p.bottom + (full.height - p.bottom) * g))
                 }
-            }.pointerInput(Unit) { detectTapGestures { } }.screenGrid()) { Box(Modifier.onGloballyPositioned { inner = it }) {
+            }.then(if (vm.playerLook) with(PlayerLook) { Modifier.panel(6.dp) } else Modifier)
+            .pointerInput(Unit) { detectTapGestures { } }.screenGrid()) { Box(Modifier.onGloballyPositioned { inner = it }) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val framedShape = if (vm.borders.any { it.id == vm.around }) SgbBorder.W / SgbBorder.H.toFloat() else if (vm.frame == FrameMode.NONE) 128f / 112f else 160f / 144f
                 if (photo == null) {
@@ -1075,8 +1079,8 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     Text(if (p.inLibrary) p.binnedAt?.let { Library.hoursLeft(it) }?.let { "In the bin: gone in $it h." } ?: "In the bin."
                         else "Deleted, but still there until new pictures are taken.", style = MaterialTheme.typography.bodySmall)
                     if (p.slot >= 0 || p.inLibrary) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(shape = btnShape(), enabled = can, onClick = onRecover) { GbIcon(Icons.Default.Restore); Text("Recover") }
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = can, onClick = onForget,
+                        AppButton(shape = btnShape(), enabled = can, onClick = onRecover) { GbIcon(Icons.Default.Restore); Text("Recover") }
+                        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = can, onClick = onForget,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete forever…") }
                     }
                 }
@@ -1085,39 +1089,39 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     val onCartOnly = !p.inLibrary
                     if (onCartOnly) {
                         val kept = vm.inLibrary(p)
-                        Button(shape = btnShape(), enabled = !kept, onClick = {
+                        AppButton(shape = btnShape(), enabled = !kept, onClick = {
                             vm.addToLibrary(listOf(p))
                         }) {
                             GbIcon(if (kept) Icons.Default.LibraryAddCheck else Icons.Default.LibraryAdd); Text(if (kept) "Kept" else "Keep")
                         }
                     }
-                    if (onCartOnly) OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.savePhoto(p) }) { GbIcon(Icons.Default.Download); Text("Save") }
-                    else Button(shape = btnShape(), onClick = { vm.savePhoto(p) }) { GbIcon(Icons.Default.Download); Text("Save") }
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { sharePhotos(context, scope, vm, listOf(p), posted = false) }) {
+                    if (onCartOnly) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.savePhoto(p) }) { GbIcon(Icons.Default.Download); Text("Save") }
+                    else AppButton(shape = btnShape(), onClick = { vm.savePhoto(p) }) { GbIcon(Icons.Default.Download); Text("Save") }
+                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { sharePhotos(context, scope, vm, listOf(p), posted = false) }) {
                         GbIcon(Icons.Default.Share); Text("Share")
                     }
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onPrint) { GbIcon(Icons.Default.Print); Text("Print") }
+                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onPrint) { GbIcon(Icons.Default.Print); Text("Print") }
                     // Drawing and stamps, on a copy: grey photos only.
-                    if (p.color == null && p.parts == null && !p.empty) OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { onDismiss(); vm.sfx(Sfx.OPEN); vm.drawPhoto(p) }) {
+                    if (p.color == null && p.parts == null && !p.empty) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { onDismiss(); vm.sfx(Sfx.OPEN); vm.drawPhoto(p) }) {
                         GbIcon(Icons.Default.Brush); Text("Draw")
                     }
                     // The library keeps a copy on the phone, safe from erasing the camera.
                     if (p.inLibrary && !p.deleted) {
                         // An animation or merge: back into the photos it's made of.
-                        if (p.parts != null) OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = {
+                        if (p.parts != null) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = {
                             onDismiss(); vm.editMerge(p)
                         }) { GbIcon(Icons.Default.Edit); Text("Edit") }
-                        if (p.parts != null) OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = {
+                        if (p.parts != null) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = {
                             vm.libraryItem(p)?.let { vm.splitParts(it.id) }; onDismiss()
                         }) { GbIcon(Icons.Default.Layers); Text("Split into photos") }
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.canEditCart && vm.save != null && p.width == GbPicture.W && p.height == GbPicture.H,
+                        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.canEditCart && vm.save != null && p.width == GbPicture.W && p.height == GbPicture.H,
                             onClick = onPut) { GbIcon(Icons.Default.VideogameAsset); Text("Put on cartridge") }
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onUnkeep,
+                        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onUnkeep,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { GbIcon(Icons.Default.Delete); Text("Remove") }
                     } else if (!p.inLibrary) {
-                        if (vm.isLost(p)) FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.canEditCart && vm.save != null,
+                        if (vm.isLost(p)) AppTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.canEditCart && vm.save != null,
                             onClick = { onDismiss(); vm.putBack(listOf(p)) }) { GbIcon(Icons.Default.Restore); Text("Put back") }
-                        if (p.slot >= 0) OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.canEditCart, onClick = onDelete,
+                        if (p.slot >= 0) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.canEditCart, onClick = onDelete,
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { GbIcon(Icons.Default.Delete); Text("Delete") }
                     }
                 }
@@ -1131,7 +1135,8 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 }
             }
             // Pinned: stays at the top right however far the viewer is scrolled.
-            Box(Modifier.align(Alignment.TopEnd).padding(6.dp).clip(pxShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.9f))) {
+            Box(Modifier.align(Alignment.TopEnd).padding(6.dp).then(if (LocalPlayerLook.current) with(PlayerLook) { Modifier.panel(4.dp) }
+                else Modifier.clip(pxShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.9f)))) {
                 CloseButton(::onDismiss)
             }
             androidx.compose.runtime.DisposableEffect(Unit) { vm.photoOpen = true; onDispose { vm.photoOpen = false; vm.shown = null } }
@@ -1184,14 +1189,14 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                     onCancel = { picked = emptySet() }, onShare = { sharePhotos(context, scope, vm, pickedPhotos) }, onPrint = { onPrint(pickedPhotos) }, onCombine = { onCombine(pickedPhotos) }) {
                     val binned = pickedPhotos.filter { it.deleted }; val kept = pickedPhotos.filter { !it.deleted }
                     if (binned.isNotEmpty()) {
-                        Button(shape = btnShape(), onClick = { onRecover(binned); picked = emptySet() }) { GbIcon(Icons.Default.Restore); Text("Recover") }
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { onForget(binned); picked = emptySet() },
+                        AppButton(shape = btnShape(), onClick = { onRecover(binned); picked = emptySet() }) { GbIcon(Icons.Default.Restore); Text("Recover") }
+                        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { onForget(binned); picked = emptySet() },
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete forever…") }
                     }
                     if (kept.isNotEmpty()) {
-                        Button(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        AppButton(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                             onClick = { onRemove(kept); picked = emptySet() }) { GbIcon(Icons.Default.Delete); Text("Remove") }
-                        FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.canEditCart && vm.save != null,
+                        AppTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.canEditCart && vm.save != null,
                             onClick = { onPut(kept) }) { GbIcon(Icons.Default.VideogameAsset); Text("Put on cartridge") }
                     }
                 }
@@ -1228,10 +1233,10 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                         showDeleted = if (vm.libraryHasBin) vm.showDeletedOn else null, onShowDeleted = { vm.toggleShowDeleted() },
                         more = {
                             ChipRow {
-                                if (vm.phoneCamera) OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { pickPicture.launch("image/*") }) {
+                                if (vm.phoneCamera) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { pickPicture.launch("image/*") }) {
                                     GbIcon(Icons.Default.FolderOpen); Text("Add a picture…")
                                 }
-                                OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { fromPrinter = true }) {
+                                AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { fromPrinter = true }) {
                                     GbIcon(Icons.Default.Print); Text("From printer…")
                                 }
                             }
@@ -1327,7 +1332,7 @@ private fun SaveAllDialog(vm: CamViewModel, list: List<CameraSave.Photo>, onChan
                     (vm.lcd.label?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = { Button(shape = btnShape(), onClick = { val l = list; vm.saveAsk = null; vm.pickDone++; if (l.size == 1) vm.savePhoto(l[0]) else vm.saveAll(l) }) { Text("Save") } },
+        confirmButton = { AppButton(shape = btnShape(), onClick = { val l = list; vm.saveAsk = null; vm.pickDone++; if (l.size == 1) vm.savePhoto(l[0]) else vm.saveAll(l) }) { Text("Save") } },
         dismissButton = { TextButton(shape = btnShape(), onClick = { onChangeLook(p) }) { Text("Change look") } },
     )
 }
@@ -1449,7 +1454,7 @@ private fun ColorDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Un
                 Text("Saved as your Custom palette.", style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = { Button(shape = btnShape(), onClick = { onPick(rgb) }) { Text("Use") } },
+        confirmButton = { AppButton(shape = btnShape(), onClick = { onPick(rgb) }) { Text("Use") } },
         dismissButton = { TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") } },
     )
 }
@@ -1548,7 +1553,7 @@ private fun BorderEditor(vm: CamViewModel, photo: CameraSave.Photo? = null, onDi
                     TextButton(shape = btnShape(), onClick = { spec = FrameSpec() }) { Text("Reset") }
                     Spacer(Modifier.weight(1f))
                     TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") }
-                    Button(shape = btnShape(), onClick = { vm.updateFrameSpec(spec); onDismiss() }) { Text("Use border") }
+                    AppButton(shape = btnShape(), onClick = { vm.updateFrameSpec(spec); onDismiss() }) { Text("Use border") }
                 }
             }
         }
@@ -1873,7 +1878,7 @@ internal fun UpdateCard(vm: CamViewModel, r: Release, progress: Float?, onUpdate
                 FillingCart(vm, progress); Text("${(progress * 100).toInt()}%", style = MaterialTheme.typography.titleMedium)
             } else if (progress != null) PxProgress(progress)
             else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(shape = btnShape(), onClick = onUpdate) { GbIcon(Icons.Default.SystemUpdate); Text("Update") }
+                AppButton(shape = btnShape(), onClick = onUpdate) { GbIcon(Icons.Default.SystemUpdate); Text("Update") }
                 if (onLater != null) TextButton(shape = btnShape(), onClick = onLater) { Text("Later") }
             }
         }
@@ -2260,7 +2265,7 @@ private fun ConvertDialog(vm: CamViewModel, src: android.graphics.Bitmap) {
                     style = MaterialTheme.typography.bodySmall)
             }
         },
-        confirmButton = { Button(shape = btnShape(), onClick = { vm.keepConverted() }) { Text("Keep in library") } },
+        confirmButton = { AppButton(shape = btnShape(), onClick = { vm.keepConverted() }) { Text("Keep in library") } },
         dismissButton = { TextButton(shape = btnShape(), onClick = { vm.cancelConvert() }) { Text("Cancel") } },
     )
 }
@@ -2356,7 +2361,7 @@ private fun CombineDialog(vm: CamViewModel, job: Combine, onDismiss: () -> Unit)
             }
         },
         confirmButton = {
-            Button(shape = btnShape(), enabled = color != null, onClick = { onDismiss(); vm.keepColor(layers, job.editing, photos, picks) }) {
+            AppButton(shape = btnShape(), enabled = color != null, onClick = { onDismiss(); vm.keepColor(layers, job.editing, photos, picks) }) {
                 GbIcon(Icons.Default.LibraryAdd); Text(if (job.editing != null) "Done" else "Keep in library")
             }
         },
@@ -2402,14 +2407,14 @@ private fun PrinterAdapterDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                     style = MaterialTheme.typography.bodyMedium)
                 vm.printerLast?.let { PaperFeed(vm, it, vm.printerReceived) }
                 if (vm.printerListening) PxProgress(null)
-                OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { openLog.launch("text/*") }) {
+                AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { openLog.launch("text/*") }) {
                     GbIcon(Icons.Default.FolderOpen); Text("Open a log…")
                 }
             }
         },
         confirmButton = {
-            if (vm.printerListening) Button(shape = btnShape(), onClick = { vm.stopPrinter() }) { GbIcon(Icons.Default.Stop); Text("Stop") }
-            else Button(shape = btnShape(), onClick = { vm.listenPrinter() }) { GbIcon(Icons.Default.Usb); Text("Listen") }
+            if (vm.printerListening) AppButton(shape = btnShape(), onClick = { vm.stopPrinter() }) { GbIcon(Icons.Default.Stop); Text("Stop") }
+            else AppButton(shape = btnShape(), onClick = { vm.listenPrinter() }) { GbIcon(Icons.Default.Usb); Text("Listen") }
         },
         dismissButton = { TextButton(shape = btnShape(), onClick = onDismiss) { Text("Close") } },
     )

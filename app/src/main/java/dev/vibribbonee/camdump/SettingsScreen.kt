@@ -376,7 +376,7 @@ internal fun SettingsScreen(
                         Group("Updates") {
                             SettingRow("Look for updates", icon = Icons.Default.SystemUpdate, subtitle = "When GBCam opens") { PxSwitch(auto, { updater.setAutomatic(it) }) }
                             SettingRow("Version ${updater.installed}", icon = Icons.Default.Info, subtitle = null) {
-                                OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = !update.checking, onClick = { updater.check() }) {
+                                AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = !update.checking, onClick = { updater.check() }) {
                                     Text(if (update.checking) "Checking…" else "Check now")
                                 }
                             }
@@ -388,7 +388,7 @@ internal fun SettingsScreen(
                             style = MaterialTheme.typography.bodySmall)
                         Text("Not affiliated with Nintendo, insideGadgets or Lesserkuma.", style = MaterialTheme.typography.bodySmall)
                         val links = androidx.compose.ui.platform.LocalUriHandler.current
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { links.openUri("https://github.com/vibribbonee/gbcam-android") }) {
+                        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { links.openUri("https://github.com/vibribbonee/gbcam-android") }) {
                             Text("Source code and license")
                         }
                     }
@@ -428,7 +428,7 @@ internal fun SettingsScreen(
                             if (vm.binHours == 0) Text("Removed photos are gone at once, no Undo.", color = MaterialTheme.colorScheme.error,
                                 style = MaterialTheme.typography.bodySmall)
                         }
-                        OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.readerPresent && vm.busy == null, onClick = { vm.readRolls() }) {
+                        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.readerPresent && vm.busy == null, onClick = { vm.readRolls() }) {
                             GbIcon(Icons.Default.PhotoLibrary); Text("Photo! rolls to the library")
                         }
                         // Kept apart from the switches above, in a box marked as risky, so nobody taps one by accident.
@@ -444,10 +444,10 @@ internal fun SettingsScreen(
                                     style = MaterialTheme.typography.bodySmall)
                                 val danger = ButtonDefaults.outlinedButtonColors(contentColor = err)
                                 val dangerBorder = BorderStroke(2.dp, err)
-                                OutlinedButton(shape = btnShape(), border = dangerBorder, colors = danger, enabled = vm.busy == null,
+                                AppOutlinedButton(shape = btnShape(), border = dangerBorder, colors = danger, enabled = vm.busy == null,
                                     onClick = onWriteSav, modifier = Modifier.fillMaxWidth()) { GbIcon(Icons.Default.Download); Text("Restore a backup…") }
                                 // The one that can't be undone gets the strongest look.
-                                Button(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = err, contentColor = MaterialTheme.colorScheme.onError),
+                                AppButton(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = err, contentColor = MaterialTheme.colorScheme.onError),
                                     enabled = vm.busy == null, onClick = { onConfirm(ConfirmAction.EraseAll) }, modifier = Modifier.fillMaxWidth()) { GbIcon(Icons.Default.Warning); Text("Erase all save data…") }
                             }
                         }
@@ -472,7 +472,10 @@ private fun Group(title: String, content: @Composable androidx.compose.foundatio
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // GB mode: the header is a dark bar across the box, like a Game Boy menu title, so it can't pass for a setting.
-        if (gb) androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary).padding(horizontal = 8.dp, vertical = 4.dp)) {
+        // Super: a white label box with a black outline, like the era's paint program.
+        if (gb && LocalSuper.current?.kind == IntroStyle.SGB) androidx.compose.foundation.layout.Box(Modifier.background(Color.White).border(2.dp, Color(0xFF101010)).padding(horizontal = 8.dp, vertical = 3.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall, color = Color(0xFF101010))
+        } else if (gb) androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary).padding(horizontal = 8.dp, vertical = 4.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onPrimary)
         } else if (LocalPlayerLook.current) Text(title, style = MaterialTheme.typography.titleMedium, color = PlayerLook.sky,
             modifier = with(PlayerLook) { Modifier.fillMaxWidth().heading().padding(bottom = 4.dp) })

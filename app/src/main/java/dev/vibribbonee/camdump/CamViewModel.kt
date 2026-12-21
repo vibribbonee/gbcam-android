@@ -717,8 +717,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun turnPage(forward: Boolean, menu: Boolean, change: () -> Unit) {
         pageTurn?.swap(); pageSwap?.swap()
         if (!gbMode || pageLook == PageLook.OFF) { change(); return }
-        // The Player look has no Game Boy menu to slide: every turn is its glass cube.
-        if (playerLook) { menuShut = menu; pageTurn = PageTurn(pageLook, forward, cube = true, change = change); return }
+        // The Player look moves between pages with its bottom buttons only, as on the console: no turn.
+        if (playerLook) { change(); return }
         val turn = PageTurn(pageLook, forward, change = change)
         if (menu && pageLook == PageLook.SLIDE) pageSwap = turn else { menuShut = menu; pageTurn = turn }
     }
@@ -1152,7 +1152,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     private val coming get() = sending?.toCart == false || combining != null || framesOut?.home == false
     /** Opens the menu for a landing, if that's on. */
     fun askPeek() {
-        if (!peekMenu) return
+        // Super and Player: things land on the menu along the bottom, which is always there.
+        if (!peekMenu || docked) return
         menuPeek = true
         // The one place that closes it again, whatever was tapped meanwhile: once nothing is coming any more.
         peekUntil = android.os.SystemClock.uptimeMillis() + 700
@@ -1169,8 +1170,12 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     val menuIcons = HashMap<Page, androidx.compose.ui.layout.LayoutCoordinates>()
     val libraryIcon get() = menuIcons[landPage]
     /** Where that icon is right now (its middle, root coordinates) while the menu is open to catch something, for photos flying into it. */
-    fun libraryAt(): androidx.compose.ui.geometry.Offset? = libraryIcon?.takeIf { menuPeek && it.isAttached }
+    fun libraryAt(): androidx.compose.ui.geometry.Offset? = (if (docked) dockIcons[landPage] else libraryIcon?.takeIf { menuPeek })?.takeIf { it.isAttached }
         ?.let { it.localToRoot(androidx.compose.ui.geometry.Offset(it.size.width / 2f, it.size.height / 2f)) }
+    /** The bottom menu's buttons (Super and Player themes), for things landing on them. */
+    val dockIcons = HashMap<Page, androidx.compose.ui.layout.LayoutCoordinates>()
+    /** Whether this theme has its menu along the bottom ([dockFor]). */
+    val docked get() = dockFor(introOnce ?: theme, gbMode)
     fun sendTick(level: Float) { if (sounds) fx.charge(level); if (haptics) buzz.charge(level) }
     fun sendSwell(ms: Long) { if (haptics) buzz.swell(ms) }
     fun sendLaunch() { if (sounds) fx.play(Sfx.SWISH); if (haptics) buzz.hit() }

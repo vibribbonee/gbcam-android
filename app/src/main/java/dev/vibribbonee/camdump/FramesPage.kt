@@ -142,8 +142,8 @@ internal fun FramesScreen(vm: CamViewModel, onMenu: () -> Unit, onEditBorder: ()
                     }
                     ChipRow {
                         val l = vm.kept.filter { it.id in held }
-                        Button(shape = btnShape(), onClick = { held = emptySet(); vm.saveKept(l) }) { GbIcon(Icons.Default.Download); Text("Save") }
-                        Button(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error), onClick = { held = emptySet(); vm.deleteKept(l) }) { GbIcon(Icons.Default.Delete); Text("Delete") }
+                        AppButton(shape = btnShape(), onClick = { held = emptySet(); vm.saveKept(l) }) { GbIcon(Icons.Default.Download); Text("Save") }
+                        AppButton(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error), onClick = { held = emptySet(); vm.deleteKept(l) }) { GbIcon(Icons.Default.Delete); Text("Delete") }
                     }
                 }
             }
@@ -180,7 +180,7 @@ internal fun FramesScreen(vm: CamViewModel, onMenu: () -> Unit, onEditBorder: ()
                 item(span = { GridItemSpan(maxLineSpan) }, key = "add") {
                     ChipRow {
                         @Composable fun add(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, on: Boolean = true, onClick: () -> Unit) =
-                            OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = on, onClick = { vm.sfx(Sfx.CLICK); onClick() }) { GbIcon(icon); Text(label) }
+                            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = on, onClick = { vm.sfx(Sfx.CLICK); onClick() }) { GbIcon(icon); Text(label) }
                         add("Cartridge", Icons.Default.SdCard, vm.busy == null) { vm.readBorder() }
                         add("Game files…", Icons.Default.FolderOpen, vm.busy == null) { files.launch(arrayOf("*/*")) }
                         add("Picture…", Icons.Default.Image) { picture.launch("image/*") }
