@@ -197,7 +197,7 @@ fun CamScreen(vm: CamViewModel) {
     }
 
     val navActions = listOf(
-        NavAction("Open a backup…", Icons.Default.FolderOpen) { openSav.launch(arrayOf("*/*")) },
+        NavAction("Open a backup…", Icons.Default.FolderOpen) { vm.openFrom = vm.menuButton; openSav.launch(arrayOf("*/*")) },
         NavAction("Back up cartridge", Icons.Default.SaveAlt, enabled = vm.save != null) { vm.exportSav() },
         NavAction("Print all photos…", Icons.Default.Print, enabled = vm.save != null) { printing = vm.bulkPhotos() },
         NavAction("Keep all in the library", Icons.Default.LibraryAdd, enabled = vm.save != null && !vm.partial) { vm.addToLibrary(vm.bulkPhotos()) },
@@ -599,7 +599,9 @@ internal fun ReaderCard(vm: CamViewModel, onOpenBackup: () -> Unit, onLibrary: (
                     PxProgress(vm.progress)
                 } else if (!present) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     // Nothing to read yet: what else there is to do.
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onOpenBackup, modifier = Modifier.weight(1.65f).height(52.dp),
+                    var at by remember { mutableStateOf(Offset.Zero) }
+                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.openFrom = at; onOpenBackup() },
+                        modifier = Modifier.weight(1.65f).height(52.dp).onGloballyPositioned { at = it.boundsInRoot().center },
                         contentPadding = PaddingValues(horizontal = 8.dp)) {
                         GbIcon(Icons.Default.FolderOpen); Text("Open a backup…", maxLines = 1)
                     }
@@ -967,7 +969,9 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                         if (p.color == null) PxChip(fold == 1, { fold(1) }, { Text("Palette") }, icon = Icons.Default.Palette)
                         else if (colors != null) PxChip(false, { vm.sfx(Sfx.CLICK); colors() }, { Text("Colors…") }, icon = Icons.Default.Palette)
                         PxChip(fold == 2, { fold(2) }, { Text("Frame") }, icon = Icons.Default.CropOriginal)
-                        if (vm.superOpen) PxChip(fold == 3, { fold(3) }, { Text("SGB border") }, icon = Icons.Default.Tv)
+                        // Opens its row; tapped again with the row open, the border goes off or the last one comes back.
+                        if (vm.borders.isNotEmpty()) PxChip(fold == 3, { if (fold == 3) vm.toggleBorder() else fold(3) }, { Text("Border") },
+                            icon = if (vm.borders.any { it.id == vm.around }) Icons.Default.Tv else Icons.Default.TvOff)
                     }
                     if (fold == 1 && p.color == null) PaletteStrip(vm)
                     // This photo in each frame (there can be a lot of saved ones), and what the picked one can do.
@@ -981,6 +985,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     if (fold == 3) {
                         AroundStrip(vm, p)
                         if (vm.borders.any { it.id == vm.around }) InkStrip(vm, around = true)
+                        if (vm.borders.any { it.id == vm.around && it.player }) PxChip(vm.playerStretch, { vm.togglePlayerStretch() }, { Text("Stretch") }, icon = Icons.Default.Fullscreen)
                     }
                     // Save size: one sideways row, like the palettes (the screen look needs ×6 or more for its dots).
                     GroupLabel("Size")
@@ -1002,10 +1007,11 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                             fc.indexOfFirst { it.picked(vm) }) { i -> fc[i].pick(vm) }
                         if (vm.frame != FrameMode.NONE) inks(around = false)
                         val sgb = vm.borders
-                        if (vm.superOpen) MenuChip("SGB border: ${aroundName(vm)}", Icons.Default.Tv, listOf("None") + sgb.map { it.name }, sgb.indexOfFirst { it.id == vm.around } + 1) { i ->
+                        if (vm.borders.isNotEmpty()) MenuChip("Border: ${aroundName(vm)}", Icons.Default.Tv, listOf("None") + sgb.map { it.name }, sgb.indexOfFirst { it.id == vm.around } + 1) { i ->
                             vm.pickAround(if (i == 0) 0L else sgb[i - 1].id)
                         }
                         if (sgb.any { it.id == vm.around }) inks(around = true)
+                        if (sgb.any { it.id == vm.around && it.player }) PxChip(vm.playerStretch, { vm.togglePlayerStretch() }, { Text("Stretch") }, icon = Icons.Default.Fullscreen)
                         val sizes = ((if (l.enabled) LcdSpec.MIN_SCALE else 1)..10).toList()
                         MenuChip("Size: ×$sc", Icons.Default.PhotoSizeSelectLarge, sizes.map { "×$it" }, sizes.indexOf(sc)) { vm.updateScale(sizes[it]) }
                         if (vm.frame == FrameMode.MADE) PxChip(false, { onEditBorder() }, { Text("Edit border") }, icon = Icons.Default.Edit)
@@ -1197,7 +1203,7 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                         showDeleted = if (vm.libraryHasBin) vm.showDeletedOn else null, onShowDeleted = { vm.toggleShowDeleted() },
                         more = {
                             ChipRow {
-                                OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { pickPicture.launch("image/*") }) {
+                                if (vm.phoneCamera) OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { pickPicture.launch("image/*") }) {
                                     GbIcon(Icons.Default.FolderOpen); Text("Add a picture…")
                                 }
                                 OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { fromPrinter = true }) {

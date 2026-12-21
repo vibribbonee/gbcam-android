@@ -114,7 +114,9 @@ internal fun FramesScreen(vm: CamViewModel, onMenu: () -> Unit, onEditBorder: ()
         buildList {
             fun part(title: String, l: List<Spot>) { if (l.isNotEmpty()) { add(Spot("t$title", title)); addAll(l) } }
             val all = frameChoices(vm)
-            if (vm.borders.isNotEmpty()) part("Super Game Boy borders", listOf(Spot("no border")) + vm.borders.map { Spot("${it.id}", border = it) })
+            val sgb = vm.borders.filter { !it.player }; val gbp = vm.borders.filter { it.player }
+            if (vm.borders.isNotEmpty()) part(if (sgb.isEmpty()) "Game Boy Player borders" else "Super Game Boy borders", listOf(Spot("no border")) + sgb.map { Spot("${it.id}", border = it) })
+            if (sgb.isNotEmpty() && gbp.isNotEmpty()) part("Game Boy Player borders", gbp.map { Spot("${it.id}", border = it) }) else if (sgb.isEmpty()) addAll(gbp.map { Spot("${it.id}", border = it) })
             part("Frames", all.filter { it.mine == null }.mapIndexed { i, c -> Spot("f$i", frame = c) })
             part("Off a cartridge", all.filter { it.mine?.shades == true }.map { Spot("${it.mine!!.id}", frame = it) })
             part("My pictures", all.filter { it.mine?.shades == false }.map { Spot("${it.mine!!.id}", frame = it) })
@@ -165,6 +167,10 @@ internal fun FramesScreen(vm: CamViewModel, onMenu: () -> Unit, onEditBorder: ()
                     OutlinedTextField(name, { name = it.take(20); vm.renameKept(shown.id, name) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     if (shown.id == vm.myFrame) FrameImageControls(vm)
                 }
+                if (shown?.player == true) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Stretch", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
+                    PxSwitch(vm.playerStretch, { vm.togglePlayerStretch() })
+                }
             }
             HorizontalDivider()
             LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.weight(1f), grid, PaddingValues(16.dp, 8.dp, 16.dp, pad.calculateBottomPadding() + 24.dp),
@@ -190,7 +196,7 @@ internal fun FramesScreen(vm: CamViewModel, onMenu: () -> Unit, onEditBorder: ()
                             }
                         }
                         val on = if (held.isNotEmpty()) id in held else if (c != null) c.picked(vm) else (s.border?.id ?: 0L) == vm.around
-                        FrameTile(c?.label ?: s.border?.name ?: "None", on, pic, if (c == null) SgbBorder.W / SgbBorder.H.toFloat() else 160f / 144f, {
+                        FrameTile(c?.label ?: s.border?.name ?: "None", on, pic, if (c == null) borderRatio(s.border) else 160f / 144f, {
                             vm.sfx(Sfx.CLICK)
                             if (held.isNotEmpty()) { if (id != null) held = if (id in held) held - id else held + id }
                             else { editing = editing && id == last; last = id; if (c != null) c.pick(vm) else vm.pickAround(s.border?.id ?: 0L) }

@@ -561,6 +561,22 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
   /** The package while the page is scrolled: no second one. */
   fun sizeMenu() { start("gbMode" to false); hit("Later"); hit(photos[0].title, last = false); step(900); hit("Size: ×4"); step(500); snap("menu"); hit("×6"); step(500); snap("picked"); board("sizeMenu", 1, 2) }
   fun parcelScroll() { start(); hit("Later"); vm.pickLoadEffect(LoadEffect.PARCEL); val f = File(RuntimeEnvironment.getApplication().cacheDir, "many.sav"); f.writeBytes(save(30)); val e = RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0); vm.pickBackupEffect(-1); vm.openSaveFile(Uri.fromFile(f)); step(1900); drag(700f); sheet("parcelScroll", 32, 130) }
+  /** Opening a backup with the button: the package comes out of the button, quicker than a read. */
+  fun backupButton() { start(); hit("Later"); vm.pickLoadEffect(LoadEffect.PARCEL); vm.pickBackupEffect(-1)
+    val f = File(RuntimeEnvironment.getApplication().cacheDir, "many.sav"); f.writeBytes(save(9))
+    vm.openFrom = r.onAllNodes(hasText("Open a backup…")).onFirst().fetchSemanticsNode().boundsInRoot.center
+    vm.openSaveFile(Uri.fromFile(f)); step(16); sheet("backupButton", 32, 90) }
+  /** A phone picture kept: from the preview onto its own tile. */
+  fun importPic() { start("phoneCamera" to true); hit("Later"); vm.addToLibrary(photos.take(4)); step(3000); toPage("Library"); step(1200)
+    val f = File(RuntimeEnvironment.getApplication().cacheDir, "pic.png"); f.outputStream().use { shotPicture().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    vm.startConvert(Uri.fromFile(f)); step(1500); snap("preview"); r.onAllNodes(hasText("Keep in library")).onFirst().performClick(); sheet("importPic", 20, 50) }
+  fun playerIntro() { start("nosave" to true, "introOn" to true, "intro" to "GBP"); r.runOnUiThread { vm.playIntro() }; sheet("playerIntro", 30, 100, 8) }
+  /** A made-up Player border: a blue-green gradient with stripes around the black screen. */
+  private fun playerBorder(): Bitmap = Bitmap.createBitmap(IntArray(304 * 224) { i -> val x = i % 304; val y = i / 304
+    if (x in 32..271 && y in 32..191) 0xFF000000.toInt() else if ((x + y) / 6 % 2 == 0) (0xFF000000.toInt() or ((40 + y / 2) shl 8) or (120 + x / 4)) else 0xFF203060.toInt() }, 304, 224, Bitmap.Config.ARGB_8888)
+  fun playerBorders() { val app = RuntimeEnvironment.getApplication(); KeptFrames.write(app, 9L, playerBorder())
+    KeptFrames.store(app, listOf(KeptFrame(9, "Player Stripes", true, player = true))); app.getSharedPreferences("settings", 0).edit().putLong("around", 9L).commit(); start(); hit("Later")
+    hit(photos[0].title, last = false); step(700); hit("Border"); step(500); snap("viewer"); hit("Stretch"); step(600); snap("stretched"); back(); step(500); toPage("Frames"); step(900); snap("page"); board("playerBorders", 2, 2) }
   fun superIntro() { start("nosave" to true, "introOn" to true, "intro" to "SGB"); r.runOnUiThread { vm.playIntro() }; sheet("superIntro", 24, 120) }
   fun intTruck() = interrupted("truck", listOf(500, 1500, 2700)) { kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend(photos.take(4), move = false, truck = true) } }
   /** A made-up Super Game Boy border: stripes and dots around a see-through hole. */

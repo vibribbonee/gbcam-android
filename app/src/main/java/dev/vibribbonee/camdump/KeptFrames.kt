@@ -14,7 +14,9 @@ import java.io.File
  * [palettes]: the colours a border's game gives its own screen.
  */
 data class KeptFrame(val id: Long, val name: String, val around: Boolean, val zoom: Float = 1f, val x: Int = 0, val y: Int = 0,
-                     val shades: Boolean = false, val top: Int = 16, val palettes: List<List<Int>> = emptyList())
+                     val shades: Boolean = false, val top: Int = 16, val palettes: List<List<Int>> = emptyList(),
+                     /** A Game Boy Player border ([PlayerBorders]), [PlayerBorders.W] × [PlayerBorders.H]. */
+                     val player: Boolean = false)
 
 /** The frames folder: a PNG each and one list. */
 object KeptFrames {
@@ -35,12 +37,12 @@ object KeptFrames {
     fun store(c: Context, all: List<KeptFrame>) { val tmp = File(dir(c), "index.tmp"); tmp.writeText(encode(all)); tmp.renameTo(list(c)) }
 
     fun encode(all: List<KeptFrame>): String = JSONArray(all.map {
-        JSONObject().put("id", it.id).put("name", it.name).put("around", it.around).put("zoom", it.zoom.toDouble()).put("x", it.x).put("y", it.y).put("shades", it.shades).put("top", it.top)
+        JSONObject().put("id", it.id).put("name", it.name).put("around", it.around).put("zoom", it.zoom.toDouble()).put("x", it.x).put("y", it.y).put("shades", it.shades).put("top", it.top).put("player", it.player)
             .put("palettes", JSONArray(it.palettes.map { p -> JSONArray(p) }))
     }).toString()
     fun decode(s: String): List<KeptFrame> = JSONArray(s).let { a -> List(a.length()) { i -> a.getJSONObject(i).let {
         KeptFrame(it.getLong("id"), it.getString("name"), it.getBoolean("around"), it.optDouble("zoom", 1.0).toFloat(), it.optInt("x"), it.optInt("y"), it.optBoolean("shades"), it.optInt("top", 16),
-            it.optJSONArray("palettes")?.let { l -> List(l.length()) { k -> l.getJSONArray(k).let { p -> List(p.length()) { n -> p.getInt(n) } } } }?.filter { p -> p.size == 4 }.orEmpty())
+            it.optJSONArray("palettes")?.let { l -> List(l.length()) { k -> l.getJSONArray(k).let { p -> List(p.length()) { n -> p.getInt(n) } } } }?.filter { p -> p.size == 4 }.orEmpty(), it.optBoolean("player"))
     } } }
 
     /** Pictures of deleted ones. */

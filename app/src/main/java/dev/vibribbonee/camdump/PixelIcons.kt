@@ -36,6 +36,10 @@ object PixelIcons {
         "Check" to "....... ......# .....## #...##. ##.##.. .###... ..#....",
         "Palette" to ".####.. #....#. #.#.#.# #.....# #.#..#. #...#.. .###...",
         "Tv" to "####### #.....# #.....# #.....# ####### ..#.#.. .#####.",
+        // The TV with a line through it: no border.
+        "TvOff" to "####### #....## #...#.# #..#..# ##.#### .##.#.. ######.",
+        // Four corners pushed out: stretched to fill.
+        "Fullscreen" to "###.### #.....# #.....# ....... #.....# #.....# ###.###",
         // A square split corner to corner: two exposures in one.
         "HdrOn" to "####### #####.# ####..# ###...# ##....# #.....# #######",
         // A wide strip with a hill: a panorama.

@@ -178,7 +178,7 @@ internal fun SettingsScreen(
                                 if (introOn) TextButton(shape = btnShape(), onClick = { vm.playIntro() }) { Text("Play") }
                             }
                             ChipRow {
-                                if (vm.gbMode) IntroStyle.entries.filter { it != IntroStyle.SGB || vm.superOpen || vm.introStyle == it }.forEach { st -> PxChip(vm.introStyle == st, { vm.pickIntro(st) }, label = { Text(st.label) }) }
+                                if (vm.gbMode) IntroStyle.entries.filter { (it != IntroStyle.SGB || vm.superOpen) && (it != IntroStyle.GBP || vm.playerOpen) || vm.introStyle == it }.forEach { st -> PxChip(vm.introStyle == st, { vm.pickIntro(st) }, label = { Text(st.label) }) }
                                 else listOf(false, true).forEach { on ->
                                     PxChip(vm.plainIntro == on, { if (vm.plainIntro != on) vm.togglePlainIntro() }, label = { Text(if (on) "On" else "Off") })
                                 }
@@ -395,8 +395,8 @@ internal fun SettingsScreen(
                             }
                         }
                         Group("Camera") {
-                            SettingRow("Phone camera", icon = androidx.compose.material.icons.Icons.Default.PhotoCamera,
-                                subtitle = "With Game Boy limits") {
+                            SettingRow("Phone features", icon = androidx.compose.material.icons.Icons.Default.PhotoCamera,
+                                subtitle = "Phone camera and pictures") {
                                 PxSwitch(vm.phoneCamera, { vm.togglePhoneCamera() })
                             }
                             SettingRow("Find color sets", icon = Icons.Default.Palette, subtitle = "Filter shots that go together") {

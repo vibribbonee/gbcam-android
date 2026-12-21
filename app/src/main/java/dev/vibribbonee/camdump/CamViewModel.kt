@@ -130,7 +130,15 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     private val myPick get() = myFrames.firstOrNull { it.id == myFrame }
     fun pickMyFrame(id: Long) { myFrame = id; prefs.edit().putLong("myFrame", id).apply(); updateFrame(FrameMode.CUSTOM) }
     fun pickAround(id: Long) {
+        if (id != 0L) aroundBefore = id
         around = id; prefs.edit().putLong("around", id).apply()
+    }
+    /** The border picked last, for switching it back on. */
+    private var aroundBefore = prefs.getLong("around", 0L)
+    /** Border off, or the last one back on. */
+    fun toggleBorder() {
+        val back = aroundBefore.takeIf { id -> borders.any { it.id == id } } ?: borders.firstOrNull()?.id ?: return
+        sfx(Sfx.CLICK); pickAround(if (around != 0L && borders.any { it.id == around }) 0L else back)
     }
     private val pickedBorder get() = borders.firstOrNull { it.id == around }
     /**
@@ -154,8 +162,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val ink = ink(frameInk, own ?: pal)
         return PhotoRenderer.export(photo, pal, scale, mode, mine?.let { keptPicture(it, ink ?: own ?: pal) }, flashgbxFrame, spec, lcd,
             (ink ?: own.takeIf { mode == FrameMode.MADE }).takeUnless { mode == FrameMode.CUSTOM && mine?.shades == true }, border?.let { keptPicture(it) },
-            if (pal === PRINT_GRAYS) pal else ink(aroundInk, own ?: pal), mine?.takeIf { it.shades }?.top)
+            if (pal === PRINT_GRAYS) pal else ink(aroundInk, own ?: pal), mine?.takeIf { it.shades }?.top, stretch = border?.player == true && playerStretch)
     }
+    /** Game Boy Player borders: the picture stretched over the whole screen (off: unstretched, black around it). */
+    var playerStretch by mutableStateOf(prefs.getBoolean("playerStretch", false)); private set
+    fun togglePlayerStretch() { playerStretch = !playerStretch; prefs.edit().putBoolean("playerStretch", playerStretch).apply(); sfx(Sfx.CLICK) }
     private fun storeKept(all: List<KeptFrame>) { kept = all; viewModelScope.launch(Dispatchers.IO) { synchronized(KeptFrames) { KeptFrames.store(ctx, kept) } } }
     fun placeMyFrame(f: KeptFrame) = storeKept(kept.map { if (it.id == f.id) f else it })
     fun renameKept(id: Long, name: String) = storeKept(kept.map { if (it.id == id) it.copy(name = name.trim().take(20).ifEmpty { it.name }) else it })
@@ -171,9 +182,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         goneFrames = l
     }
     /** Keeps [b] under [name]; one that looks exactly the same is found instead. */
-    private suspend fun keepFrame(name: String, b: Bitmap, around: Boolean, shades: Boolean = false, top: Int = 16, palettes: List<List<Int>> = emptyList()): KeptFrame = withContext(Dispatchers.IO) {
+    private suspend fun keepFrame(name: String, b: Bitmap, around: Boolean, shades: Boolean = false, top: Int = 16, palettes: List<List<Int>> = emptyList(), player: Boolean = false): KeptFrame = withContext(Dispatchers.IO) {
         kept.firstOrNull { it.around == around && KeptFrames.picture(ctx, it.id)?.sameAs(b.copy(Bitmap.Config.ARGB_8888, false)) == true } ?: run {
-            val f = KeptFrame(maxOf(System.currentTimeMillis(), (kept.maxOfOrNull { it.id } ?: 0) + 1), KeptFrames.freeName(name, kept.map { it.name }), around, shades = shades, top = top, palettes = palettes)
+            val f = KeptFrame(maxOf(System.currentTimeMillis(), (kept.maxOfOrNull { it.id } ?: 0) + 1), KeptFrames.freeName(name, kept.map { it.name }), around, shades = shades, top = top, palettes = palettes, player = player)
             KeptFrames.write(ctx, f.id, b)
             withContext(Dispatchers.Main) { storeKept(kept + f) }; f
         }
@@ -223,24 +234,38 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun framesKept(got: Kept, name: String?, bare: Int = 0) = withContext(Dispatchers.Main) {
         val borders = got.new.count { it.around }; val frames = got.new.size - borders
         if (borders > 0 || name != null) got.all.firstOrNull { it.around }?.let { pickAround(it.id) }
-        val first = borders > 0 && borders == this@CamViewModel.borders.size
+        // The first of a kind unlocks its intro: it plays once, right after they've landed.
+        val all = this@CamViewModel.borders
+        val unlock = when {
+            got.new.any { it.player } && all.count { it.player } == got.new.count { it.player } -> IntroStyle.GBP
+            got.new.any { it.around && !it.player } && all.count { !it.player } == got.new.count { it.around && !it.player } -> IntroStyle.SGB
+            else -> null
+        }.takeIf { gbMode }
         fun n(k: Int, what: String) = if (k == 1) "1 $what" else "$k ${what}s"
         val what = listOfNotNull(n(borders, "border").takeIf { borders > 0 }, n(frames, "frame").takeIf { frames > 0 }).joinToString(" and ")
         sfx(Sfx.SAVED)
-        message = (if (what.isEmpty()) "You already have these." else "$what saved" + (name?.let { ": $it." } ?: ".")) +
-            (if (bare > 0) " ${n(bare, "file")} had none." else "") + if (first && gbMode) " Super intro is now in Settings." else ""
+        val said = (if (what.isEmpty()) "You already have these." else "$what saved" + (name?.let { ": $it." } ?: ".")) +
+            (if (bare > 0) " ${n(bare, "file")} had none." else "")
+        if (unlock == null) message = said
         val l = got.new.ifEmpty { got.all }
         if (extrasOn) framesDue = l.take(FRAMES_FLY).map { it.id }.toSet()
         if (!onFramesPage) wantPage = Page.FRAMES
         viewModelScope.launch {
             for (n in 0 until 24) { if (onFramesPage && wantPage == null && pageTurn == null && pageSwap == null) break; kotlinx.coroutines.delay(50) }
             playFrames(l)
+            if (unlock != null) {
+                kotlinx.coroutines.delay(300)
+                introOnce = unlock; playIntro()
+                while (introStartedAt != null) kotlinx.coroutines.delay(100)
+                introOnce = null
+                message = "$said New intro: ${unlock.label}."
+            }
         }
     }
     private suspend fun keepFromGame(h: SgbBorder.Header, bank: (Int) -> ByteArray) = framesKept(framesOf(h, bank = bank), h.title.ifEmpty { "Game" })
 
     /** Everything that decides how a saved picture looks, for screens that redraw it when any of it changes. */
-    val lookKey: List<Any?> get() = listOf(palette, scale, frame, myFrames.firstOrNull { it.id == myFrame }, frameSpec, lcd, frameInk, aroundInk, pickedBorder, palettes)
+    val lookKey: List<Any?> get() = listOf(playerStretch, palette, scale, frame, myFrames.firstOrNull { it.id == myFrame }, frameSpec, lcd, frameInk, aroundInk, pickedBorder, palettes)
 
     var lcd by mutableStateOf(LcdSpec.decode(prefs.getString("lcd", null))); private set
     fun updateLcd(spec: LcdSpec) { sfx(Sfx.CLICK); lcd = spec; prefs.edit().putString("lcd", spec.encode()).apply() }
@@ -277,7 +302,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Palettes the user saved, by name ("My palette 1", …), kept one per line as name<TAB>colors. */
     var savedPalettes by mutableStateOf(loadSaved()); private set
     /** Everything Super Game Boy (border picker, Super intro and colors) stays out of sight until there's a border. */
-    val superOpen: Boolean get() = borders.isNotEmpty()
+    val superOpen: Boolean get() = borders.any { !it.player }
+    /** The Player intro and theme: once there's a Game Boy Player border. */
+    val playerOpen: Boolean get() = borders.any { it.player }
     val gameInks: List<List<Int>> get() = borders.firstOrNull { it.id == around }?.palettes.orEmpty()
     /** The colours of the picked border's game, there while the border is. */
     val gamePalettes: List<Palette> get() = pickedBorder.game
@@ -456,6 +483,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var introPalette by mutableStateOf(prefs.getBoolean("introPalette", false)); private set
     fun toggleIntroPalette() { introPalette = !introPalette; prefs.edit().putBoolean("introPalette", introPalette).apply() }
     fun playIntro() { introStartedAt = android.os.SystemClock.uptimeMillis() }
+    /** Plays instead of the picked intro, once (a new one unlocked). */
+    var introOnce by mutableStateOf<IntroStyle?>(null)
     /** The short plain splash when GB mode is off (on by default). */
     var plainIntro by mutableStateOf(prefs.getBoolean("plainIntro", true)); private set
     fun togglePlainIntro() { plainIntro = !plainIntro; prefs.edit().putBoolean("plainIntro", plainIntro).apply() }
@@ -488,6 +517,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** The effect of what's loading now: a backup being opened can have its own ([backupEffect]). */
     private var loadingBackup: LoadEffect? = null
+    /** Where an opened backup's photos come out of (the button that opened it, in root pixels); null = the port. */
+    var openFrom: androidx.compose.ui.geometry.Offset? = null
+    /** Where they come out of now: the button while a backup plays in. */
+    val loadFrom get() = openFrom?.takeIf { loadingBackup != null }
     private val playing get() = loadingBackup ?: loadEffect
     /** This read comes in a package. */
     val parcelRead get() = gbMode && playing != LoadEffect.RANDOM_PHOTO && effectFor(0) == LoadEffect.PARCEL
@@ -633,10 +666,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var menuButton: androidx.compose.ui.geometry.Offset? = null
     /** Counts pictures landing in the MENU button: each one knocks it. */
     var menuHit by androidx.compose.runtime.mutableIntStateOf(0); private set
-    fun shotLanded(slot: Int? = null) { if (slot != null) { sfx(Sfx.LAND); sendTick(0.6f); return }; menuHit++; sfx(Sfx.LAND); sendTick(0.4f) }
+    fun shotLanded(slot: Int? = null, onto: Long? = null) { if (onto != null) arrivals.remove(onto); if (slot != null || onto != null) { sfx(Sfx.LAND); sendTick(0.6f); return }; menuHit++; sfx(Sfx.LAND); sendTick(0.4f) }
     /** Where the picture being added is on the screen, while its window is open. */
     var convertAt: androidx.compose.ui.geometry.Rect? = null
-    private fun flyShot(p: CameraSave.Photo, from: androidx.compose.ui.geometry.Rect? = finder, slot: Int? = null) { from?.takeIf { gbMode && shotLook }?.let { if (shots.size < MANY) shots += Shot(p, it, slot) } }
+    private fun flyShot(p: CameraSave.Photo, from: androidx.compose.ui.geometry.Rect? = finder, slot: Int? = null, onto: Long? = null) {
+        val f = from?.takeIf { gbMode && shotLook && shots.size < MANY }
+        if (f == null) { onto?.let { arrivals.remove(it) }; return }
+        shots += Shot(p, f, slot, onto)
+    }
     /** Where the colour shots' slots are on the viewfinder (root coordinates). */
     val slotSpots = HashMap<Int, androidx.compose.ui.geometry.Rect>()
     fun previewShot(from: androidx.compose.ui.geometry.Rect) { if (shots.size < MANY) shots += Shot(effectPhoto, from) }
@@ -1087,6 +1124,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      * The phone camera is offered at all (Settings, off by default: the point is the Game Boy Camera). Off, the
      * Camera page only shows the camera cart.
      */
+    /** Phone features: the phone's camera on the Camera page and pictures from the phone into the library. */
     var phoneCamera by mutableStateOf(prefs.getBoolean("phoneCamera", false)); private set
     fun togglePhoneCamera() {
         if (phoneCamera) pickSource(false)
@@ -1298,8 +1336,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val px = GbPicture.fromLuma(cameraLuma(src, convertZoom, convertX, convertY), convertBrightness, convertContrast)
         val p = CameraSave.Photo(98, -1, GbPicture.W, GbPicture.H, px, deleted = false, empty = false, label = "Your picture")
         try {
+            val had = library.mapTo(HashSet()) { it.id }
             library = withContext(Dispatchers.IO) { Library.add(ctx, p); Library.load(ctx) }
-            converting = null; sfx(Sfx.SAVED); flyShot(p, convertAt); message = "It's in the library."
+            // From the preview straight onto its own tile.
+            converting = null; sfx(Sfx.SAVED); flyShot(p, convertAt, onto = library.firstOrNull { it.id !in had }?.id); message = "It's in the library."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
 
@@ -2210,6 +2250,19 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val h = data.takeIf { it.size >= 0x8000 && it.size % 0x4000 == 0 }?.let { SgbBorder.Header(it) }?.takeIf { it.game } ?: return null
         return framesOf(h) { n -> data.copyOfRange((n * 0x4000).mod(data.size), (n * 0x4000).mod(data.size) + 0x4000) }
     }
+    /** A Game Boy Player disc image's borders; null when [uri] isn't a disc image. Read in place: they can be 1.4 GB. */
+    private suspend fun playerIn(uri: Uri): Kept? = withContext(Dispatchers.IO) {
+        ctx.contentResolver.openFileDescriptor(uri, "r")?.use { fd ->
+            java.io.FileInputStream(fd.fileDescriptor).channel.use { ch ->
+                val read = PlayerBorders.Reader { at, n -> val b = java.nio.ByteBuffer.allocate(n); var p = at; while (b.hasRemaining()) { val k = ch.read(b, p); if (k <= 0) break; p += k }; b.array() }
+                if (!PlayerBorders.isDisc(read.read(0, 0x40))) return@withContext null
+                val had = kept.map { it.id }.toSet()
+                val l = PlayerBorders.find(read).map { keepFrame("Player ${it.name}", Bitmap.createBitmap(it.picture, PlayerBorders.W, PlayerBorders.H, Bitmap.Config.ARGB_8888), around = true, player = true) }
+                if (l.isEmpty()) throw java.io.IOException("Couldn't find Game Boy Player borders on that disc.")
+                Kept(l, l.filter { it.id !in had })
+            }
+        }
+    }
     private suspend fun bytes(uri: Uri) = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }
     /** Borders and frames out of several files at once. */
     fun openGames(uris: List<Uri>) {
@@ -2220,7 +2273,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 uris.forEachIndexed { i, u ->
                     busy = "Getting borders… ${i + 1} of ${uris.size}"
-                    val k = try { framesIn(bytes(u)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+                    val k = try { playerIn(u) ?: framesIn(bytes(u)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
                     if (k == null) bare++ else { all += k.all; new += k.new }
                 }
             } finally { busy = null }
@@ -2230,6 +2283,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openSaveFile(uri: Uri) = viewModelScope.launch {
         try {
+            if (busy == null) {
+                busy = "Getting the borders…"
+                val disc = try { playerIn(uri) } finally { busy = null }
+                if (disc != null) { framesKept(disc, "Game Boy Player"); return@launch }
+            }
             val data = bytes(uri)
             // A game's file: its Super Game Boy borders and frames.
             val game = SuperBorders.model(data) != 0 || data.size >= 0x8000 && data.size % 0x4000 == 0 && SgbBorder.Header(data).game
@@ -2256,7 +2314,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 try {
                     for (p in inOrder) { r.photos[p.index] = p; kotlinx.coroutines.delay(90) }
                     settleIn()
-                } finally { if (live === r) live = null; loadingBackup = null }
+                } finally { if (live === r) live = null; loadingBackup = null; openFrom = null }
             }
             letGo(); save = s
             saveSource = "Opened from file"

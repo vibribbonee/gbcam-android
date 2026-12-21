@@ -68,6 +68,7 @@ fun ParcelOverlay(vm: CamViewModel) {
     var kind by remember { mutableStateOf(Bundle.PACKAGE) }
     var fat by remember { mutableFloatStateOf(0f) }
     var reading by remember { mutableStateOf<CamViewModel.LiveRead?>(null) }
+    var from by remember { mutableStateOf<Offset?>(null) }
     LaunchedEffect(vm.live == null) { if (vm.live == null) { Parcel.over = false; Parcel.landed.clear() } }
     LaunchedEffect(Unit) {
         while (true) {
@@ -76,11 +77,13 @@ fun ParcelOverlay(vm: CamViewModel) {
             val live = vm.live?.takeIf { vm.parcelRead }; reading = live
             val count = live?.count ?: Parcel.drops.values.count { !it.down }
             kind = Bundle.of(count); fat = Bundle.stuffed(count); gone = null; last = OPEN - GAP
+            // An opened backup: out of the button that opened it, and quicker (it's all there at once).
+            from = vm.loadFrom; val speed = if (from != null) 1.6f else 1f
             var cue = 0; val start = withFrameNanos { it }
             vm.loadSound(Sfx.SWISH)
             try {
                 while (true) {
-                    t = (withFrameNanos { it } - start) / 1e6f
+                    t = (withFrameNanos { it } - start) / 1e6f * speed
                     if (cue == 0 && t >= IN) { cue = 1; vm.loadSound(Sfx.LAND) }
                     if (cue == 1 && t >= TURNED) { cue = 2; vm.loadSound(Sfx.POP) }
                     val away = gone
@@ -101,11 +104,12 @@ fun ParcelOverlay(vm: CamViewModel) {
     Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
         if (t < 0f) return@drawBehind
         val left = reading?.let { 1f - it.photos.size / it.count.toFloat() } ?: 0.3f
-        drawParcel(kind, shades, cell, origin, t, last, gone, fat * left)
+        drawParcel(kind, shades, cell, origin, t, last, gone, fat * left, from?.minus(origin))
     })
 }
 
-private fun DrawScope.drawParcel(kind: Bundle, shades: List<Color>, cell: Float, origin: Offset, t: Float, last: Float, gone: Float?, full: Float) {
+/** [out]: where it comes out of (the port, bottom middle, when null). */
+private fun DrawScope.drawParcel(kind: Bundle, shades: List<Color>, cell: Float, origin: Offset, t: Float, last: Float, gone: Float?, full: Float, out: Offset? = null) {
     fun snap(v: Float) = round(v / cell) * cell
     val side = TileSize.on(size)
     val w = snap(side * kind.wide); val h = snap(side * 112f / 128f * kind.high)
@@ -123,13 +127,14 @@ private fun DrawScope.drawParcel(kind: Bundle, shades: List<Color>, cell: Float,
     val sx = sin(t / 22f) * 3f * cell * hard; val sy = abs(sin(t / 45f)) * 3f * cell * hard
     val ww = snap(w * (1f - 0.55f * thin) * (1f + 0.12f * stop) * (1f - 0.8f * away)).coerceAtLeast(6 * cell)
     val hh = snap(h * (1f + 0.15f * thin) * (1f - 0.14f * stop) * abs(cos(PI.toFloat() * turn)) * (1f - 0.8f * away)).coerceAtLeast(3 * cell)
-    val y = size.height + (hold.y - size.height) * f
-    val at = Offset(snap(hold.x + (w - ww) / 2f + sx), snap(y + (if (t < IN) 0f else (h - hh) / 2f) + sy - away * h * 1.3f))
+    val port = out ?: Offset(size.width / 2f, size.height)
+    val y = port.y + (hold.y - port.y) * f; val x = port.x - w / 2f + (hold.x - port.x + w / 2f) * f
+    val at = Offset(snap(x + (w - ww) / 2f + sx), snap(y + (if (t < IN) 0f else (h - hh) / 2f) + sy - away * h * 1.3f))
     // Dust where it came out.
     val e = t / 380f
     if (e < 1f) for (k in 0 until 12) {
         val a = PI * (k + 0.5) / 12; val d = (3f + 22f * (1f - (1f - e) * (1f - e))) * cell
-        drawRect(shades[if (k % 2 == 0) 3 else 2].copy(alpha = 1f - e), Offset(snap(size.width / 2f + (cos(a) * d * 1.5).toFloat()), snap(size.height - (sin(a) * d).toFloat())), Size(2 * cell, 2 * cell))
+        drawRect(shades[if (k % 2 == 0) 3 else 2].copy(alpha = 1f - e), Offset(snap(port.x + (cos(a) * d * 1.5).toFloat()), snap(port.y - (sin(a) * d).toFloat())), Size(2 * cell, 2 * cell))
     }
     val mouth = Offset(size.width / 2f, hold.y + h)
     val stick = ((t - TURNED - 120f) / 160f).coerceIn(0f, 1f)

@@ -443,7 +443,7 @@ fun ArrivalOverlay(vm: CamViewModel, centers: Map<Int, Offset>, onLibrary: Boole
     var bundle by remember { mutableStateOf<Bundle?>(null) }
     var fat by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
-        fun ready() = size != IntSize.Zero && vm.arrivals.isNotEmpty() && vm.sending == null && vm.combining == null && vm.splitting == null && !vm.menuPeek
+        fun ready() = size != IntSize.Zero && vm.arrivals.isNotEmpty() && vm.sending == null && vm.combining == null && vm.splitting == null && !vm.menuPeek && vm.shots.none { it.onto != null }
         while (true) {
             snapshotFlow { ready() }.first { it }
             // The page has slid in and nothing else is flying.

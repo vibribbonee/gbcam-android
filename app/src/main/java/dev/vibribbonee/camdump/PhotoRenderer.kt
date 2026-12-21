@@ -148,7 +148,11 @@ object PhotoRenderer {
         aroundInk: Palette? = null,
         /** The row the photo starts at in your own frame picture (null = in the middle). */
         frameTop: Int? = null,
+        /** A Game Boy Player border: the picture stretched over its whole screen, like L or R on the real one. */
+        stretch: Boolean = false,
     ): Bitmap {
+        // Around a photo that doesn't fill the screen: the palette's lightest, or plain white for a colour picture.
+        val paper = if (photo.color != null) 0xFFFFFFFF.toInt() else palette.argb(0)
         var pic = render(photo, palette)
         if (photo.index != CameraSave.LAST_SEEN) {
             val base: Bitmap? = when (frame) {
@@ -164,7 +168,7 @@ object PhotoRenderer {
                 pic = if (frame == FrameMode.CUSTOM && hasWindow(base, left, top)) {
                     // A see-through window: the photo goes underneath, so the frame's own art can overlap its edges.
                     Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888).also { out ->
-                        Canvas(out).apply { drawColor(0xFF000000.toInt() or palette.colors[0]); drawBitmap(pic, left.toFloat(), top.toFloat(), null); drawBitmap(base, 0f, 0f, null) }
+                        Canvas(out).apply { drawColor(paper); drawBitmap(pic, left.toFloat(), top.toFloat(), null); drawBitmap(base, 0f, 0f, null) }
                     }
                 } else {
                     // Opaque where the photo goes (or a built-in frame): the photo sits on top, as if a hole was cut.
@@ -172,7 +176,7 @@ object PhotoRenderer {
                 }
             }
         }
-        if (around != null && pic.width <= 160 && pic.height <= 144) pic = wrap(pic, aroundInk?.let { toPalette(around, it) } ?: around, palette)
+        if (around != null && pic.width <= 160 && pic.height <= 144) pic = wrap(pic, aroundInk?.let { toPalette(around, it) } ?: around, paper, stretch)
         if (lcd.enabled && lcd.crt) return CrtRenderer.render(pic, maxOf(scale, LcdSpec.MIN_SCALE), lcd)
         if (lcd.enabled) return LcdRenderer.render(pic, palette.colors[0], lcd, maxOf(scale, LcdSpec.MIN_SCALE))
         val s = scale.coerceIn(1, 10)
@@ -186,12 +190,21 @@ object PhotoRenderer {
         return Bitmap.createBitmap(px, greys.width, greys.height, Bitmap.Config.ARGB_8888)
     }
 
-    /** [pic] in the middle of the Game Boy's screen (the palette's lightest around it), inside [border]. */
-    private fun wrap(pic: Bitmap, border: Bitmap, palette: Palette): Bitmap = Bitmap.createBitmap(SgbBorder.W, SgbBorder.H, Bitmap.Config.ARGB_8888).also { out ->
+    /**
+     * [pic] in the middle of the Game Boy's screen ([paper] around it), inside [border]. A Game Boy
+     * Player border has the Advance's screen in black in its middle: the Game Boy's sits in it, or is stretched over it.
+     */
+    private fun wrap(pic: Bitmap, border: Bitmap, paper: Int, stretch: Boolean = false): Bitmap = Bitmap.createBitmap(border.width, border.height, Bitmap.Config.ARGB_8888).also { out ->
+        val screen = Bitmap.createBitmap(160, 144, Bitmap.Config.ARGB_8888).also { s -> Canvas(s).apply { drawColor(paper); drawBitmap(pic, (160 - pic.width) / 2f, (144 - pic.height) / 2f, null) } }
         Canvas(out).apply {
-            drawColor(palette.argb(0))
-            drawBitmap(pic, SgbBorder.HOLE_X + (160 - pic.width) / 2f, SgbBorder.HOLE_Y + (144 - pic.height) / 2f, null)
-            drawBitmap(border, 0f, 0f, null)
+            if (border.width == PlayerBorders.W) {
+                drawBitmap(border, 0f, 0f, null)
+                val shown = if (stretch) Bitmap.createScaledBitmap(screen, PlayerBorders.SCREEN_W, PlayerBorders.SCREEN_H, false) else screen
+                drawBitmap(shown, (border.width - shown.width) / 2f, (border.height - shown.height) / 2f, null)
+            } else {
+                drawBitmap(screen, (border.width - 160) / 2f, (border.height - 144) / 2f, null)
+                drawBitmap(border, 0f, 0f, null)
+            }
         }
     }
 

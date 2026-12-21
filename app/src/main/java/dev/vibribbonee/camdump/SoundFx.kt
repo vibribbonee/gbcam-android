@@ -8,7 +8,7 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /** GBCam's own little chiptune sounds, made from square waves and noise the way the Game Boy's sound chip does. */
-enum class Sfx { POP, LAND, SWISH, CLICK, OPEN, CLOSE, SHUTTER, SAVED, DELETED, STAMP, EXPLODE, HEAVENLY, DETECTED, PRINT, WARNING, ERROR, BOOT_DMG, BOOT_GBC, BOOT_GBA, BOOT_SGB }
+enum class Sfx { POP, LAND, SWISH, CLICK, OPEN, CLOSE, SHUTTER, SAVED, DELETED, STAMP, EXPLODE, HEAVENLY, DETECTED, PRINT, WARNING, ERROR, BOOT_DMG, BOOT_GBC, BOOT_GBA, BOOT_SGB, BOOT_GBP }
 
 private const val CHARGE_STEPS = 24
 
@@ -112,7 +112,7 @@ class SoundFx {
     /** One sound part: a square wave (duty 0.125–0.5) or noise, with a frequency sweep and a volume fade. */
     private class Tone(val ms: Int, val hz: Double, val toHz: Double = hz, val duty: Double = 0.5, val vol: Double = 0.5, val fade: Double = 1.0, val noise: Boolean = false)
 
-    internal fun synth(s: Sfx): ShortArray = when (s) { Sfx.BOOT_GBA -> bling(); Sfx.BOOT_SGB -> twinkle(); else -> render(parts(s)) }
+    internal fun synth(s: Sfx): ShortArray = when (s) { Sfx.BOOT_GBA -> bling(); Sfx.BOOT_SGB -> twinkle(); Sfx.BOOT_GBP -> cube(); else -> render(parts(s)) }
     private fun parts(s: Sfx): List<Tone> = when (s) {
         Sfx.CLICK -> listOf(Tone(28, 1760.0, 1320.0, duty = 0.25, vol = 0.35))
         // A photo has landed: a quick upward chirp.
@@ -206,7 +206,7 @@ class SoundFx {
             Tone(85, 784.0, duty = 0.5, vol = 0.30, fade = 0.3),
             Tone(850, 1568.0, duty = 0.5, vol = 0.30, fade = 1.0),
         )
-        Sfx.BOOT_GBA, Sfx.BOOT_SGB -> emptyList()
+        Sfx.BOOT_GBA, Sfx.BOOT_SGB, Sfx.BOOT_GBP -> emptyList()
         Sfx.ERROR -> listOf(
             Tone(110, 330.0, duty = 0.5, vol = 0.32, fade = 0.5),
             Tone(220, 233.0, 196.0, duty = 0.5, vol = 0.32, fade = 1.0),
@@ -234,6 +234,20 @@ class SoundFx {
     private fun twinkle() = mix((0 until 14).map { i ->
         i * 85 to render(listOf(Tone(18, 0.0, noise = true, vol = 0.05), Tone(110, 1175.0 * Math.pow(2.0, intArrayOf(0, 7, 3, 10, 5, 12, 8)[i % 7] / 12.0), duty = 0.125, vol = 0.09, fade = 1.0)))
     } + listOf(392.0, 587.0, 988.0).mapIndexed { i, f -> 1300 + i * 70 to render(listOf(Tone(1100, f, duty = 0.5, vol = 0.12, fade = 1.0))) })
+
+    /** Player: a soft thud as the cube lands, a wooden tock per roll climbing up a scale, then a wide warm chord as it lights up. GBCam's own notes. */
+    /**
+     * Player: a soft thud as the cube lands, a wooden tock per roll climbing a scale, a bigger thud in the middle,
+     * the shutter's two clicks, then a wide warm chord under the name. GBCam's own notes.
+     */
+    private fun cube(): ShortArray {
+        fun thud(ms: Int, hz: Double) = render(listOf(Tone(20, 0.0, noise = true, vol = 0.14), Tone(ms, hz, hz / 2, duty = 0.5, vol = 0.22)))
+        val click = render(listOf(Tone(14, 0.0, noise = true, vol = 0.2), Tone(10, 1800.0, duty = 0.125, vol = 0.08)))
+        return mix(listOf(GBP_LAND.toInt() - 60 to thud(70, 130.0), GBP_SNAP.toInt() - 50 to thud(90, 110.0), GBP_SNAP.toInt() + 40 to click, GBP_SNAP.toInt() + 170 to click) +
+            (0 until 7).map { i -> (GBP_LAND + i * GBP_ROLL + GBP_ROLL * 85 / 100).toInt() to
+                render(listOf(Tone(10, 0.0, noise = true, vol = 0.06), Tone(60, 392.0 * Math.pow(2.0, intArrayOf(0, 2, 4, 7, 9, 12, 14)[i] / 12.0), duty = 0.25, vol = 0.12, fade = 1.0))) } +
+            listOf(262.0, 392.0, 523.0, 659.0, 988.0).mapIndexed { i, f -> GBP_GLOW.toInt() + i * 40 to render(listOf(Tone(1300, f, duty = if (i < 2) 0.5 else 0.25, vol = 0.09, fade = 1.0))) })
+    }
 
     private fun render(parts: List<Tone>): ShortArray {
         val os = 4
@@ -275,7 +289,7 @@ class SoundFx {
     }
 
     companion object {
-        private val BOOTS = setOf(Sfx.BOOT_DMG, Sfx.BOOT_GBC, Sfx.BOOT_GBA, Sfx.BOOT_SGB)
+        private val BOOTS = setOf(Sfx.BOOT_DMG, Sfx.BOOT_GBC, Sfx.BOOT_GBA, Sfx.BOOT_SGB, Sfx.BOOT_GBP)
         /** The DMG's output capacitor: charge factor per 4.194304 MHz cycle (about a 28 Hz high-pass). */
         private const val DMG_CHARGE = 0.999958
         private const val CPU_HZ = 4194304.0

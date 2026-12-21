@@ -73,11 +73,11 @@ class MainActivity : ComponentActivity() {
                             shapes = if (gb) SquareShapes else Shapes(),
                         ) {
                             CompositionLocalProvider(LocalScreenGrid provides if (gb) GridSpec(cell.toInt(), dark, show = vm.gbGrid) else null,
-                                LocalSuper provides if (gb && vm.themeMatch) SuperColors.of(vm.introStyle, vm.gameInks, dark) else null) {
+                                LocalSuper provides if (gb && vm.themeMatch) SuperColors.of(vm.introOnce ?: vm.introStyle, vm.gameInks, dark) else null) {
                                 Box(Modifier.fillMaxSize().screenGrid()) { CamScreen(vm) }
                             }
                             if (!gb) vm.introStartedAt?.let { PlainIntro(APP_NAME, it) { vm.introStartedAt = null } }
-                            else vm.introStartedAt?.let { IntroScreen(vm.introStyle, vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }, ladder = vm::introLadder, place = vm.introPlace,
+                            else vm.introStartedAt?.let { IntroScreen(vm.introOnce ?: vm.introStyle, vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }, ladder = vm::introLadder, place = vm.introPlace,
                                 palette = if (vm.introPalette) List(4) { i -> androidx.compose.ui.graphics.Color(vm.palette.argb(i)) } else null) { vm.introStartedAt = null } }
                         }
                     }

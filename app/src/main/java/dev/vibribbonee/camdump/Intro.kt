@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.lerp
 import kotlin.math.abs
+import kotlin.math.PI
 import kotlin.math.floor
 import kotlin.math.min
 import kotlin.math.round
@@ -65,6 +66,8 @@ enum class IntroStyle(val label: String, val w: Int, val h: Int, val ms: Long, v
     GBA("Advance", 240, 160, 3700, 0, Sfx.BOOT_GBA),
     /** On a TV: black; the name is written in red with sparks at the pen's tip, the second line comes up blue under it; fade to black. */
     SGB("Super", 256, 224, 3900, SGB_WRITE, Sfx.BOOT_SGB),
+    /** On a TV: a little cube drops in and rolls round a square, leaving its tiles; the name rises under it; fade. */
+    GBP("Player", 256, 224, 4200, 0, Sfx.BOOT_GBP),
 }
 
 /** Lit pixels of each letter of [text] in font units, with the letter's left edge. */
@@ -86,6 +89,9 @@ private class Screen(val ds: DrawScope, val ox: Float, val oy: Float, val cell: 
      * Fills cells [x0, x1) × [y0, y1) (snapped to the grid) as one rectangle; the grid drawn over everything after
      * splits it into pixels. Far cheaper than a rectangle per pixel when letters are drawn large.
      */
+    /** The whole phone screen in [c] (a flash). */
+    fun fill(c: Color) { if (c.alpha > 0.004f) ds.drawRect(c) }
+
     fun block(x0: Float, y0: Float, x1: Float, y1: Float, c: Color) {
         val a = round(x0); val b = round(y0); val e = round(x1); val f = round(y1)
         if (e <= a || f <= b || c.alpha <= 0.004f) return
@@ -137,6 +143,8 @@ private fun look(style: IntroStyle, dark: Boolean, palette: List<Color>?): Look 
 }
 
 private fun look(style: IntroStyle, dark: Boolean): Look = when (style) {
+    // A TV, deep indigo.
+    IntroStyle.GBP -> Look(Color.Black, Color(0xFF1A1040), Color(0xFF150D36), Color(0xFFECE6FF), Color(0xFFA898E8))
     // A TV in a dark room, light or dark mode.
     IntroStyle.SGB -> Look(Color.Black, Color(0xFF000000), Color(0xFF080808), Color(0xFFF02838), Color(0xFF4878F8))
     // Reflective green LCD: the gaps between pixels are lighter than the pixels; dark mode lights it the other way.
@@ -211,6 +219,7 @@ fun IntroScreen(
                     IntroStyle.GBC -> s.gbc(name, sub, shown, colors)
                     IntroStyle.GBA -> s.gba(name, sub, shown, colors)
                     IntroStyle.SGB -> s.sgb(name, sub, shown, colors)
+                    IntroStyle.GBP -> s.gbp(name, sub, shown, colors)
                     IntroStyle.OFF -> {}
                 }
                 s.grid()
@@ -388,6 +397,77 @@ private fun Screen.sgb(name: Letters, sub: Letters, t: Long, c: Look) {
         val a = ramp((t - SGB_BLUE) / 700f); val ks = scaleFor(sub, 216, 3); val x = floor((w - (sub.width - (PixelFont.ADVANCE - PixelFont.W)) * ks - 1f) / 2f)
         // Twice, a pixel apart: bold.
         for (d in 0..1) text(sub, x + d, 102f, ks) { _, _, _ -> lit(c.dim, a) }
+    }
+}
+
+/** The Player intro's beats (ms): the cube lands, each roll, the hop into the middle, the snapshot, the name. */
+internal const val GBP_LAND = 520L
+internal const val GBP_ROLL = 190L
+internal const val GBP_HOP = GBP_LAND + 7 * GBP_ROLL
+internal const val GBP_SNAP = GBP_HOP + 300
+internal const val GBP_GLOW = GBP_SNAP + 380
+
+/**
+ * Player: on a TV, a little cube drops onto the top-left of a 3 × 3 square, squashes, then rolls round it, a hop per
+ * side, leaving a tile wherever it was. With the ring done it hops into the middle and turns white, like a flash
+ * going off; a shutter closes and opens on the lit square, and the name rises under it, the small line after.
+ * Our own take, not anyone's logo.
+ */
+private fun Screen.gbp(name: Letters, sub: Letters, t: Long, c: Look) {
+    val dark = 1f - ramp((t - 3750) / 400f)
+    fun lit(col: Color) = lerp(c.lcd, col, dark)
+    val q = 24f; val cs = 28f; val x0 = floor(w / 2f - cs * 1.5f + (cs - q) / 2f); val y0 = 34f
+    val ring = listOf(0 to 0, 1 to 0, 2 to 0, 2 to 1, 2 to 2, 1 to 2, 0 to 2, 0 to 1)
+    // After the snapshot it's a lit picture, fading back a little.
+    val shot = if (t < GBP_SNAP + 180) 0f else 1f - 0.5f * ramp((t - GBP_SNAP - 180) / 700f)
+    val face = Color(0xFF8068F0); val top = Color(0xFFC8B8FF); val side = Color(0xFF5038B8); val tile = Color(0xFF5840B8); val tileTop = Color(0xFF7860D8)
+    fun cube(x: Float, y: Float, squash: Float, bright: Float) {
+        val hgt = round(q * (1f - squash)); val wid = round(q * (1f + squash * 0.5f)); val l = round(x + (q - wid) / 2f); val b = round(y + q)
+        fun b(col: Color) = lit(lerp(col, Color.White, bright))
+        block(l + 4, b - hgt - 4, l + wid + 4, b - hgt, b(top))
+        block(l + wid, b - hgt, l + wid + 4, b - 4, b(side))
+        block(l, b - hgt, l + wid, b, b(face))
+    }
+    fun at(gx: Int, gy: Int) = x0 + gx * cs to y0 + gy * cs
+    fun at(k: Int) = ring[k].let { (gx, gy) -> at(gx, gy) }
+    // Tiles left behind: flat, a lighter top edge.
+    val rolled = ((t - GBP_LAND) / GBP_ROLL).toInt().coerceIn(0, 7)
+    // The last spot gets its tile as the cube hops off it into the middle.
+    if (t >= GBP_LAND) for (k in 0 until if (t >= GBP_HOP) 8 else rolled) { val (x, y) = at(k)
+        block(x, y + 4, x + q, y + q + 4, lit(lerp(tile, face, shot))); block(x, y + 4, x + q, y + 7, lit(lerp(tileTop, Color.White, shot * 0.6f))) }
+    when {
+        t < GBP_LAND -> {
+            // Falling from above the screen, then a squash as it lands.
+            val (x, y1) = at(0); val f = ramp(t / (GBP_LAND - 140f)); val y = -q + (y1 + q) * f * f
+            cube(x, y, if (t > GBP_LAND - 140) 0.3f * kotlin.math.sin(PI.toFloat() * ramp((t - GBP_LAND + 140) / 140f)) else 0f, 0f)
+        }
+        t < GBP_HOP -> {
+            val f = ((t - GBP_LAND) % GBP_ROLL) / GBP_ROLL.toFloat()
+            val (ax, ay) = at(rolled); val (bx, by) = at((rolled + 1) % 8)
+            cube(ax + (bx - ax) * f, ay + (by - ay) * f - kotlin.math.sin(PI.toFloat() * f) * 9f, if (f > 0.85f) 0.18f else 0f, 0f)
+        }
+        else -> {
+            // A higher hop into the middle, a squash, then white as the flash goes off.
+            val (ax, ay) = at(7); val (bx, by) = at(1, 1); val f = ramp((t - GBP_HOP) / (GBP_SNAP - GBP_HOP - 60f))
+            val squash = if (t in GBP_SNAP - 60 until GBP_SNAP + 40) 0.3f * kotlin.math.sin(PI.toFloat() * ramp((t - GBP_SNAP + 60) / 100f)) else 0f
+            val white = if (t < GBP_SNAP) 0f else 1f - 0.6f * ramp((t - GBP_SNAP - 180) / 700f)
+            cube(ax + (bx - ax) * f, ay + (by - ay) * f - kotlin.math.sin(PI.toFloat() * f) * 22f, squash, white)
+        }
+    }
+    // The flash: the whole screen white for a moment.
+    if (t >= GBP_SNAP) { val a = 1f - ramp((t - GBP_SNAP) / 260f); fill(Color.White.copy(alpha = a * a)) }
+    // The shutter: two blades shut over the square and part again, in whole cells.
+    val sh = when { t < GBP_SNAP + 40 -> 0f; t < GBP_SNAP + 120 -> ramp((t - GBP_SNAP - 40) / 80f); t < GBP_SNAP + 160 -> 1f; else -> 1f - ramp((t - GBP_SNAP - 160) / 140f) }
+    if (sh > 0f) {
+        val l = x0 - 8; val r = x0 + 2 * cs + q + 8; val tp = y0 - 4; val bt = y0 + 2 * cs + q + 12; val mid = (tp + bt) / 2f; val k = round((mid - tp) * sh)
+        block(l, tp, r, tp + k, lit(c.bezel)); block(l, bt - k, r, bt, lit(c.bezel))
+    }
+    // The name rises into place under it, then the small line.
+    if (t > GBP_GLOW) {
+        val k = scaleFor(name, 224, 2); val f = easeOut((t - GBP_GLOW) / 420f)
+        text(name, floor((w - name.width * k) / 2f), y0 + 3 * cs + 18f + round((1f - f) * 8f), k) { _, _, _ -> lit(lerp(c.lcd, c.ink, f)) }
+        if (!sub.isEmpty) { val g = ramp((t - GBP_GLOW - 450) / 400f)
+            text(sub, floor((w - sub.width) / 2f), y0 + 3 * cs + 18f + 7 * k + 8f, 1) { _, _, _ -> lit(lerp(c.lcd, c.dim, g)) } }
     }
 }
 

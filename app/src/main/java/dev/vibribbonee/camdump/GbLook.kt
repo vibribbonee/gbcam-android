@@ -319,6 +319,8 @@ class SuperColors(val bar: androidx.compose.material3.ColorScheme, val menu: and
         // The Color's teal, grape and dandelion shells; the Advance's indigo, glacier and fuchsia. The darkest is the bar.
         private val color = listOf(listOf(0xE4FCF4, 0x78D8C8, 0x189890, 0x086060), listOf(0xF4ECFC, 0xC0A0E8, 0x7848B8, 0x401878), listOf(0xFFF6D0, 0xF8C838, 0xD04870, 0x901840))
         private val advance = listOf(listOf(0xECECFC, 0xA8A4E8, 0x5850C0, 0x282490), listOf(0xF0F8FC, 0xB4D0E8, 0x5878A8, 0x203868), listOf(0xFCF0F6, 0xF0A8C8, 0xC04888, 0x802058))
+        // The Player: indigo, spice orange, jet and silver.
+        private val player = listOf(listOf(0xECE8FC, 0xA898E8, 0x5840B8, 0x2C1870), listOf(0xFFF2E0, 0xF8B868, 0xD86818, 0x7A3008), listOf(0xF4F4F8, 0xB8BCC8, 0x585C70, 0x18181F))
         private val own = listOf(listOf(0xF8E8C8, 0xE0A050, 0xA83020, 0x301848), listOf(0xE8F0F8, 0x90B8E8, 0x3860A8, 0x101838), listOf(0xF0F8D8, 0xA8D060, 0x387840, 0x102818))
         private fun light(c: Int) = 299 * (c shr 16 and 255) + 587 * (c shr 8 and 255) + 114 * (c and 255)
 
@@ -329,7 +331,7 @@ class SuperColors(val bar: androidx.compose.material3.ColorScheme, val menu: and
         }
         /** Null: everything in the palette, like a Game Boy. */
         fun of(intro: IntroStyle, game: List<List<Int>>, dark: Boolean): SuperColors? = when (intro) {
-            IntroStyle.GBC -> color; IntroStyle.GBA -> advance; IntroStyle.SGB -> sets(game); else -> null
+            IntroStyle.GBC -> color; IntroStyle.GBA -> advance; IntroStyle.GBP -> player; IntroStyle.SGB -> sets(game); else -> null
         }?.map { gameBoyScheme(Palette("Theme", it), dark) }?.let { (a, b, c) -> SuperColors(a, b, c) }
     }
 }

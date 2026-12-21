@@ -55,7 +55,8 @@ fun FlyInOverlay(vm: CamViewModel) {
     var origin by remember { mutableStateOf(Offset.Zero) }
     Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
         fun snap(v: Float) = kotlin.math.round(v / cell) * cell
-        val port = Offset(size.width / 2f, size.height)
+        // The port, or the button an opened backup came out of.
+        val port = vm.loadFrom?.minus(origin) ?: Offset(size.width / 2f, size.height)
         for ((_, f) in FlyIn.flights) {
             val v = f.progress(); val r = f.bounds()
             if (r.width <= 0f || v >= 1f) continue

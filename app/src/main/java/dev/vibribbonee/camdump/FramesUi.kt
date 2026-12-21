@@ -124,10 +124,13 @@ internal fun AroundStrip(vm: CamViewModel, p: CameraSave.Photo) {
             val thumb by produceState<ImageBitmap?>(null, p, vm.lookKey, f) {
                 value = withContext(Dispatchers.Default) { evenPixels(vm.framed(p, vm.paletteWith(f), border = f), 2).asImageBitmap() }
             }
-            FrameTile(f?.name ?: "None", (f?.id ?: 0L) == vm.around, thumb, SgbBorder.W / SgbBorder.H.toFloat(), { vm.sfx(Sfx.CLICK); vm.pickAround(f?.id ?: 0L) })
+            FrameTile(f?.name ?: "None", (f?.id ?: 0L) == vm.around, thumb, borderRatio(f), { vm.sfx(Sfx.CLICK); vm.pickAround(f?.id ?: 0L) })
         }
     }
 }
+
+/** How wide a border's tile is for its height. */
+internal fun borderRatio(f: KeptFrame?) = if (f?.player == true) PlayerBorders.W / PlayerBorders.H.toFloat() else SgbBorder.W / SgbBorder.H.toFloat()
 
 /** What the picked frame, or the border [around] it, can be coloured with: the usual way first, then every palette. */
 internal class Inks(private val vm: CamViewModel, private val around: Boolean) {

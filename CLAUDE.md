@@ -223,6 +223,14 @@ Each effect row in Look & sound previews on `vm.effectPhoto` (the photo opened l
 - **Hold and slide** selects (`dragPick`), scrolling along at the edges.
 - **Deleting** (`DeleteLook`, `EraseLook`, `ReviveLook`): every way out of the grid goes through `animateOut`.
 
+### 0.2.66
+- **Game Boy Player borders** (`PlayerBorders`): read in place from the user's own start-up disc image (`playerIn`, a FileChannel: the files are ~1.4 GB, never `bytes(uri)`), plain or CISO → file table → `binary_*.arc` (Yaz0, RARC) → `back_*_1..4.bti` (CMPR) put together at 608 × 448 (some designs keep sides or top/bottom swapped: the arrangement whose edges line up best wins) and halved to 304 × 224, the Advance's 240 × 160 screen black in the middle; the small repeating ones tiled. `KeptFrame.player`. `PhotoRenderer.wrap` uses the border's own size: a Player border goes under the 160 × 144 screen, unstretched or **Stretch** (`playerStretch`, nearest neighbour to 240 × 160). Their own section on the Frames page.
+- **Player intro** (`IntroStyle.GBP`, `Sfx.BOOT_GBP` = `SoundFx.cube`): a cube drops onto a TV, rolls round a 3 × 3 ring leaving tiles, hops into the middle, a white flash and a shutter, then the name. **Player theme** sets in `SuperColors`. Hidden until there's a Player border (`playerOpen`; `superOpen` now counts only Super Game Boy ones).
+- **Unlocking**: the first Super / Player border kept plays its intro once (`introOnce`) after the frames land, then the message.
+- **Border chip** (viewer): its icon shows whether a border is on (Tv / TvOff); tapped again with its row open it switches the border off or the last one back on (`toggleBorder`, `aroundBefore`).
+- **Phone features** (pref `phoneCamera`): the phone camera and Library → Add a picture….
+- **Opening a backup**: the load-in comes out of the button that opened it (`openFrom` → `loadFrom`; Package and Fly in), 1.6× quicker. **Add a picture…** flies from the preview onto its own tile (`Shot.onto`, the tile hidden through `arrivals` till it lands).
+
 ### Overwritten photos
 `updateLost` runs when a full read lands: photos of the previous read (active or deleted) whose pictures are nowhere in the new save of the same camera (same Game Face, or some pictures shared) become `lost` (index `LOST_BASE` 500+, slot -1), shown after the album with a "!" for `lostReads` reads (pref; -1 = until closed, 0 = off), dropped once they're on the camera again (`lost` filters by `cartHashes`). Tiles can be held/selected like the rest (Keep, **Put back** with the revive heal first (`vm.putBack`), Remove = `forgetLost`); the viewer has Keep and Put back. Holding photos no longer needs the reader (`canPick`); the cartridge-only actions check `canEditCart`. In memory only.
 
