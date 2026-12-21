@@ -1,5 +1,7 @@
 package dev.vibribbonee.camdump
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -45,7 +47,7 @@ fun PaletteStrip(vm: CamViewModel) {
                     Modifier
                         .clip(pxShape(10.dp))
                         .border(if (sel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), pxShape(10.dp))
-                        .clickable { vm.sfx(Sfx.CLICK); vm.selectPalette(i) }
+                        .clickable { vm.sfx(Sfx.CLICK); vm.washPalette(i) }
                         .padding(6.dp)
                         .width(76.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -90,7 +92,7 @@ internal fun SettingsScreen(
 ) {
     val askNotify = rememberAskNotify()
     val page = vm.settingsPage?.let { n -> SettingsPage.entries.firstOrNull { it.name == n } }
-    androidx.activity.compose.BackHandler(page != null) { vm.settingsPage = null }
+    androidx.activity.compose.BackHandler(page != null) { vm.openSettings(null) }
     val context = LocalContext.current
     val updater = remember { Updater.get(context) }
     val auto by updater.automatic.collectAsState()
@@ -101,7 +103,7 @@ internal fun SettingsScreen(
                 title = { BarTitle(vm, page?.title ?: Page.SETTINGS.label, mirror = page == null) },
                 // The main page has the menu like every other page; a back arrow only inside a settings page.
                 navigationIcon = {
-                    if (page != null) IconButton(onClick = { vm.settingsPage = null }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                    if (page != null) IconButton(onClick = { vm.openSettings(null) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                     else if (!vm.menuRight) NavButton(vm, onMenu)
                 },
                 actions = { if (page == null && vm.menuRight) NavButton(vm, onMenu) },
@@ -116,7 +118,7 @@ internal fun SettingsScreen(
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     SettingsPage.entries.forEach { pg ->
                         Row(
-                            Modifier.fillMaxWidth().clickable { vm.sfx(Sfx.CLICK); if (pg == SettingsPage.PRINTERS) onPrinters() else vm.settingsPage = pg.name }.padding(horizontal = 16.dp, vertical = 18.dp),
+                            Modifier.fillMaxWidth().clickable { vm.sfx(Sfx.CLICK); if (pg == SettingsPage.PRINTERS) onPrinters() else vm.openSettings(pg.name) }.padding(horizontal = 16.dp, vertical = 18.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             RowIcon(pg.icon)
@@ -147,7 +149,7 @@ internal fun SettingsScreen(
                                     Modifier.padding(end = 6.dp).size(32.dp).clip(pxShape(6.dp))
                                         .background(Color(0xFF000000 or c.toLong()))
                                         .border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp))
-                                        .clickable { onEditColor(slot) },
+                                        .clickable(onClickLabel = "Change color ${slot + 1}") { onEditColor(slot) }.semantics { contentDescription = "Color ${slot + 1}" },
                                 )
                             }
                         }
@@ -211,32 +213,36 @@ internal fun SettingsScreen(
                     }
                     SettingsPage.EFFECTS -> {
                         Group("Cartridge") {
+                            var plugs by remember { mutableIntStateOf(0) }
                             Text("Plugging in", style = MaterialTheme.typography.titleSmall)
                             ChipRow {
                                 PlugLook.shown.filter { vm.gbMode || !it.overlay }.forEach { l ->
-                                    PxChip(vm.plugLook == l || (!vm.gbMode && l == PlugLook.BUMP && vm.plugLook.overlay), { vm.pickPlugLook(l) }, { Text(l.label) })
+                                    PxChip(vm.plugLook == l || (!vm.gbMode && l == PlugLook.BUMP && vm.plugLook.overlay), { vm.pickPlugLook(l); plugs++ }, { Text(l.label) })
                                 }
                             }
+                            if (plugs > 0 && vm.plugLook != PlugLook.OFF) androidx.compose.runtime.key(plugs) { PlugPreview(vm) }
                             if (vm.gbMode) Text("Photos appear while reading", style = MaterialTheme.typography.titleSmall)
                             var replay by remember { mutableIntStateOf(0) }
+                            var trying by remember { androidx.compose.runtime.mutableStateOf<LoadEffect?>(null) }
                             if (vm.gbMode) ChipRow {
-                                LoadEffect.choices.forEach { e -> PxChip(vm.loadEffect == e, { vm.pickLoadEffect(e); replay++ }, { Text(e.label) }) }
+                                LoadEffect.choices.forEach { e -> PxChip(vm.loadEffect == e, { vm.pickLoadEffect(e); trying = e; replay++ }, { Text(e.label) }) }
                             }
                             if (vm.gbMode) Text("Opening a backup", style = MaterialTheme.typography.titleSmall)
                             if (vm.gbMode) ChipRow {
                                 (listOf(-1 to "Same", -2 to "Off") + LoadEffect.choices.map { it.ordinal to it.label }).forEach { (n, l) ->
-                                    PxChip(vm.backupEffect == n, { vm.pickBackupEffect(n) }, { Text(l) })
+                                    PxChip(vm.backupEffect == n, { vm.pickBackupEffect(n); trying = when (n) { -1 -> vm.loadEffect; -2 -> null; else -> LoadEffect.entries.getOrNull(n) }; replay++ }, { Text(l) })
                                 }
                             }
-                            // A preview of the picked effect on your photo (see [CamViewModel.effectPhoto]).
+                            // A preview of what was picked last, on your photo (see [CamViewModel.effectPhoto]).
                             val sample = remember(replay) { vm.effectPhoto }
-                            if (vm.gbMode && replay > 0) {
+                            val picked = trying
+                            if (vm.gbMode && picked != null) {
                                 // Random modes show a different effect each time, and say which one it was.
-                                val shown = remember(replay, vm.loadEffect) { if (vm.loadEffect.random) LoadEffect.playable.random() else vm.loadEffect }
-                                androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.5f).clickable { replay++ }) {
-                                    androidx.compose.runtime.key(replay, vm.loadEffect) { LiveThumb(sample.index, sample, vm.palette, shown, vm::loadSound) }
+                                val shown = remember(replay) { if (picked.random) LoadEffect.playable.random() else picked }
+                                androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.33f).clickable { replay++ }) {
+                                    androidx.compose.runtime.key(replay) { LiveThumb(sample.index, sample, vm.palette, shown, vm::loadSound) }
                                 }
-                                Text(if (vm.loadEffect.random) "${shown.label}. Tap the photo for another." else "Tap the photo to play it again.", style = MaterialTheme.typography.bodySmall)
+                                Text(if (picked.random) "${shown.label}. Tap the photo for another." else "Tap the photo to play it again.", style = MaterialTheme.typography.bodySmall)
                             }
                         }
                         if (vm.gbMode) Group("Erasing everything") {
@@ -251,6 +257,7 @@ internal fun SettingsScreen(
                                 LaunchedEffect(plays) { kotlinx.coroutines.delay(500); vm.previewErase(CameraSave.ERASE_PREVIEW) }
                             }
                         }
+                        var moveAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
                         var sendAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
                         if (vm.gbMode) Group("Library") {
                             if (vm.gbMode) Text("Sending photos", style = MaterialTheme.typography.titleSmall)
@@ -269,16 +276,24 @@ internal fun SettingsScreen(
                                 }
                             }
                             if (vm.gbMode && (vm.sendLook == SendLook.FULL || vm.sendLook == SendLook.SHORT)) SettingRow("Hops into the cartridge", icon = Icons.Default.Mail, subtitle = null) {
-                                PxSwitch(vm.sendHop, { vm.toggleSendHop() })
+                                PxSwitch(vm.sendHop, { vm.toggleSendHop(); centers[CameraSave.PREVIEW] = sendAt; vm.previewCart() })
+                            }
+                            Text("Move all", style = MaterialTheme.typography.titleSmall)
+                            ChipRow(Modifier.onGloballyPositioned { moveAt = it.boundsInRoot() }) {
+                                listOf(true to "Truck", false to "Same as sending").forEach { (on, l) -> PxChip(vm.moveTruck == on, {
+                                    vm.sfx(Sfx.CLICK); vm.pickMoveTruck(on)
+                                    for (k in 0 until 4) centers[CameraSave.PREVIEW - k] = androidx.compose.ui.geometry.Offset(moveAt.left + moveAt.width * (k * 2 + 1) / 8f, moveAt.top)
+                                    vm.previewMove()
+                                }, { Text(l) }) }
                             }
                             // Sending, combining and merging to the library all open the menu and land on Library (or fly out the side).
                             if (vm.gbMode) SettingRow("Land on Library", icon = Icons.Default.Menu, subtitle = null) {
-                                PxSwitch(vm.peekMenu, { vm.togglePeekMenu(); if (vm.peekMenu) { centers[CameraSave.PREVIEW] = sendAt; vm.previewSend() } })
+                                PxSwitch(vm.peekMenu, { vm.togglePeekMenu(); if (vm.peekMenu) { centers[CameraSave.PREVIEW] = sendAt; vm.previewLanding() } })
                             }
                             if (vm.gbMode && vm.peekMenu) Text("Landing", style = MaterialTheme.typography.titleSmall)
                             if (vm.gbMode && vm.peekMenu) ChipRow {
                                 LibraryHit.entries.forEach { l -> PxChip(vm.hitLook == l, {
-                                    vm.pickHitLook(l); centers[CameraSave.PREVIEW] = sendAt; vm.previewSend()
+                                    vm.pickHitLook(l); centers[CameraSave.PREVIEW] = sendAt; vm.previewLanding()
                                 }, { Text(l.label) }) }
                             }
                             if (vm.gbMode) Text("Combining colors", style = MaterialTheme.typography.titleSmall)
@@ -302,14 +317,15 @@ internal fun SettingsScreen(
                                 PxChip(vm.shotLook, { vm.pickShotLook(true); vm.previewShot(shotAt) }, { Text("Print") })
                                 PxChip(!vm.shotLook, { vm.sfx(Sfx.CLICK); vm.pickShotLook(false) }, { Text("Off") })
                             }
+                            var growAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
                             Text("Opening a photo", style = MaterialTheme.typography.titleSmall)
-                            ChipRow {
-                                PxChip(vm.growPhotos, { vm.sfx(Sfx.CLICK); vm.pickGrowPhotos(true) }, { Text("Grow") })
+                            ChipRow(Modifier.onGloballyPositioned { growAt = it.boundsInRoot().center }) {
+                                PxChip(vm.growPhotos, { vm.sfx(Sfx.OPEN); vm.pickGrowPhotos(true); vm.previewGrow(growAt) }, { Text("Grow") })
                                 PxChip(!vm.growPhotos, { vm.sfx(Sfx.CLICK); vm.pickGrowPhotos(false) }, { Text("Off") })
                             }
                             if (vm.gbMode) Text("Saving", style = MaterialTheme.typography.titleSmall)
                             if (vm.gbMode) ChipRow {
-                                SaveStyle.entries.forEach { l -> PxChip(vm.saveStyle == l, { vm.pickSaveStyle(l); if (vm.saveLook) vm.previewSave() }, { Text(l.label) }) }
+                                SaveStyle.shown.forEach { l -> PxChip(vm.saveStyle == l, { vm.pickSaveStyle(l); if (vm.saveLook) vm.previewSave() }, { Text(l.label) }) }
                             }
                             Text("Printing", style = MaterialTheme.typography.titleSmall)
                             ChipRow {
@@ -318,7 +334,7 @@ internal fun SettingsScreen(
                             }
                         }
                         if (vm.gbMode) Group("The rest") {
-                            Text("Sharing, film rolls, deleted photos, palettes", style = MaterialTheme.typography.titleSmall)
+                            Text("Sharing, film rolls, windows, switches, palettes", style = MaterialTheme.typography.titleSmall)
                             ChipRow {
                                 PxChip(vm.extraFx, { vm.pickExtraFx(true) }, { Text("On") })
                                 PxChip(!vm.extraFx, { vm.sfx(Sfx.CLICK); vm.pickExtraFx(false) }, { Text("Off") })
@@ -496,3 +512,15 @@ private fun RowIcon(icon: ImageVector?) {
 
 @Composable
 private fun chipBorder() = if (LocalGbLook.current) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else AssistChipDefaults.assistChipBorder(true)
+
+/** The reader being plugged in, its cartridge going in, and out again: what [CamViewModel.plugLook] does to the card on the Cartridge page. */
+@Composable
+private fun PlugPreview(vm: CamViewModel) {
+    var step by remember { mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { for (ms in listOf(250L, 700L, 1200L, 350L)) { kotlinx.coroutines.delay(ms); step++ } }
+    androidx.compose.foundation.layout.Box {
+        ReaderCard(vm, {}, {}, present = step in 1..3, cartIn = step == 2)
+        // Only to look at.
+        androidx.compose.foundation.layout.Box(Modifier.matchParentSize().clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { })
+    }
+}

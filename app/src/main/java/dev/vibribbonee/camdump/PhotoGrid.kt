@@ -1,5 +1,8 @@
 package dev.vibribbonee.camdump
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.only
@@ -85,7 +88,7 @@ fun PhotosHeader(
         // Two lines reserved, so the big pixel font fits and nothing below moves when the text changes.
         Text(line, style = MaterialTheme.typography.bodySmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
         if (showDeleted != null) Row(verticalAlignment = Alignment.CenterVertically) {
-            PxCheckbox(showDeleted, { onShowDeleted?.invoke() }, enabled = onShowDeleted != null)
+            Box(Modifier.semantics(mergeDescendants = true) { contentDescription = "Show deleted photos" }) { PxCheckbox(showDeleted, { onShowDeleted?.invoke() }, enabled = onShowDeleted != null) }
             Text("Show deleted photos", Modifier.clickable(enabled = onShowDeleted != null) { onShowDeleted?.invoke() },
                 color = if (onShowDeleted != null) Color.Unspecified else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
         }

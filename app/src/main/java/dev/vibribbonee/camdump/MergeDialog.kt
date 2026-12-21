@@ -98,7 +98,7 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
     val shown = result?.let { (px, rw, rh) -> CameraSave.Photo(96, -1, rw, rh, px, deleted = false, empty = false, color = resultColor) } ?: photos[frame % photos.size]
     val bmp = remember(shown, vm.palette) { evenPixels(PhotoRenderer.render(shown, vm.palette)).asImageBitmap() }
     AlertDialog(
-        modifier = Modifier.screenGrid(),
+        modifier = Modifier.popOpen().screenGrid(),
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
         title = { Text(if (vm.mergeEditing != null) "Edit merge" else "Merge ${photos.size} photos") },

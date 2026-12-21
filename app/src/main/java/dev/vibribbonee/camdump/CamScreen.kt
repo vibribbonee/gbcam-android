@@ -38,6 +38,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import kotlin.math.abs
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import kotlin.math.roundToInt
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.IntSize
@@ -355,10 +356,12 @@ fun CamScreen(vm: CamViewModel) {
     PrintOverlay(vm)
     ShotOverlay(vm)
     ExtraOverlay(vm)
+    FramesOutOverlay(vm, inside = false)
     WipeOverlay(vm, centers)
     SplitOverlay(vm, centers)
     androidx.compose.runtime.SideEffect { vm.tileAt = { centers[it] } }
-    FlyInOverlay()
+    FlyInOverlay(vm)
+    ParcelOverlay(vm)
     PlugLight(vm)
     // Plain look: no send animations, so a thin bar under the top bar shows a cartridge or print job is running
     // (the Cartridge page's card has its own).
@@ -369,7 +372,7 @@ fun CamScreen(vm: CamViewModel) {
         }
     }
     // One place for messages, whichever page is showing.
-    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { AppSnackbar(it) }
+    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { androidx.compose.runtime.key(it) { Box(Modifier.popOpen()) { AppSnackbar(it) } } }
     }
     }
 
@@ -419,7 +422,7 @@ fun CamScreen(vm: CamViewModel) {
         // Its own warning tone, so a confirmation that changes the camera never sounds like an ordinary tap.
         LaunchedEffect(action) { vm.sfx(Sfx.WARNING) }
         AlertDialog(
-            modifier = Modifier.screenGrid(),
+            modifier = Modifier.popOpen().screenGrid(),
             onDismissRequest = { confirm = null },
             icon = if (LocalGbLook.current) null else ({ Icon(Icons.Default.Warning, null) }),
             title = { Text(action.title) },
@@ -492,8 +495,7 @@ internal sealed class ConfirmAction(val title: String, val text: String, val but
 private val CART = listOf("#######.", "#.....##", "#.oooo.#", "#.oooo.#", "#.oooo.#", "#......#", "#......#", "########")
 
 @Composable
-private fun ReaderCard(vm: CamViewModel, onOpenBackup: () -> Unit, onLibrary: () -> Unit) {
-    val present = vm.readerPresent
+internal fun ReaderCard(vm: CamViewModel, onOpenBackup: () -> Unit, onLibrary: () -> Unit, present: Boolean = vm.readerPresent, cartIn: Boolean? = vm.cartIn) {
     val gb = LocalGbLook.current
     val density = androidx.compose.ui.platform.LocalDensity.current
     val cell = LocalScreenGrid.current?.cellPx?.toFloat() ?: with(density) { 3.dp.toPx() }
@@ -501,7 +503,7 @@ private fun ReaderCard(vm: CamViewModel, onOpenBackup: () -> Unit, onLibrary: ()
     // it, the cartridge drops in from the top of the card and the card bumps down as it lands. Pulled out: a bump
     // down and the cartridge flies back out the top. Plug-in effect Off: no bumps, the cartridge just shows.
     val moves = vm.plugLook != PlugLook.OFF
-    val cartShown = present && vm.cartIn == true
+    val cartShown = present && cartIn == true
     val slide = remember { androidx.compose.animation.core.Animatable(if (cartShown) 1f else 0f) }
     val bump = remember { androidx.compose.animation.core.Animatable(0f) }
     var seenReader by remember { mutableStateOf(present) }
@@ -538,9 +540,9 @@ private fun ReaderCard(vm: CamViewModel, onOpenBackup: () -> Unit, onLibrary: ()
     // GB mode moves in whole grid cells.
     fun snap(px: Float) = if (gb) kotlin.math.round(px / cell) * cell else px
     val lit by androidx.compose.animation.animateColorAsState(
-        if (present && vm.cartIn != false) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant, label = "lit")
+        if (present && cartIn != false) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant, label = "lit")
     val litText by androidx.compose.animation.animateColorAsState(
-        if (present && vm.cartIn != false) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, label = "litText")
+        if (present && cartIn != false) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant, label = "litText")
     AppCard(Modifier.fillMaxWidth().graphicsLayer { translationY = snap(bump.value) }) {
         Box(Modifier.fillMaxWidth().clipToBounds()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -549,7 +551,7 @@ private fun ReaderCard(vm: CamViewModel, onOpenBackup: () -> Unit, onLibrary: ()
                 Spacer(Modifier.width(8.dp))
                 Text(
                     when {
-                        present && vm.cartIn == false -> "Put the camera cartridge in"
+                        present && cartIn == false -> "Put the camera cartridge in"
                         present -> vm.readerLabel ?: "GBxCart RW connected"
                         else -> "Plug in a GBxCart RW with the cartridge"
                     },
@@ -1029,6 +1031,8 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
             Box(Modifier.align(Alignment.TopEnd).padding(6.dp).clip(pxShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.9f))) {
                 CloseButton(::onDismiss)
             }
+            androidx.compose.runtime.DisposableEffect(Unit) { vm.photoOpen = true; onDispose { vm.photoOpen = false } }
+            Box(Modifier.matchParentSize()) { FramesOutOverlay(vm, inside = true) }
         } }
         }
     }
@@ -1127,7 +1131,10 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
             }
             if (photos.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
                 Box(Modifier.fillMaxWidth().padding(vertical = 64.dp), contentAlignment = Alignment.Center) {
-                    Text("Nothing here yet.", style = MaterialTheme.typography.bodyLarge)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (vm.extrasOn) EmptyEnvelope(vm)
+                        Text("Nothing here yet.", style = MaterialTheme.typography.bodyLarge)
+                    }
                 }
             }
             // Grouped by the day they came in: a header per day with Save (that day to the phone) and Select.
@@ -1187,7 +1194,7 @@ private fun SaveAllDialog(vm: CamViewModel, list: List<CameraSave.Photo>, onChan
     val pager = androidx.compose.foundation.pager.rememberPagerState { list.size }
     val p = list[pager.currentPage.coerceIn(0, list.size - 1)]
     AlertDialog(
-        modifier = Modifier.screenGrid(),
+        modifier = Modifier.popOpen().screenGrid(),
         onDismissRequest = { vm.saveAsk = null },
         title = { Text(if (list.size == 1) "Save 1 photo?" else "Save ${list.size} photos?") },
         text = {
@@ -1243,8 +1250,13 @@ internal fun GridThumb(vm: CamViewModel, p: CameraSave.Photo, picked: Boolean, s
     // Waiting to arrive (just sent to the library): it shows once its envelope opens on the Library page.
     val away = vm.sending?.let { it.move && p.index in it.indices } == true || p.index in vm.arrivingIdx
     Box(Modifier.graphicsLayer { alpha = if (away) 0f else if (!playful) fadeAlpha.value else 1f }.turnsUp(vm, p)) {
+    // Picked: it hops up a few cells.
+    val hop = remember(p.index) { androidx.compose.animation.core.Animatable(0f) }
+    var was by remember(p.index) { mutableStateOf(picked) }
+    LaunchedEffect(picked) { if (picked != was) { was = picked; if (picked && vm.extrasOn) { hop.snapTo(1f); hop.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.35f, stiffness = 900f)) } } }
+    val cellPx = (LocalScreenGrid.current?.cellPx ?: 1).toFloat()
     val elsewhere = if (p.inLibrary) p.pixels.contentHashCode() in vm.cartHashes else p.pixels.contentHashCode() in vm.libraryHashes
-    Thumb(p, vm.palette, exploding = playful && boomAt >= 0, stamp = vm.stamping, stayInPlace = vm.showDeleted, elsewhere = elsewhere, shove = if (playful) shove else Offset.Zero,
+    Thumb(p, vm.palette, exploding = playful && boomAt >= 0, stamp = vm.stamping, stayInPlace = vm.showDeleted, elsewhere = elsewhere, shove = (if (playful) shove else Offset.Zero) - Offset(0f, hop.value.times(3f).roundToInt() * cellPx),
         onPlaced = onPlaced, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = playful && p.index in vm.reviving,
         picked = picked, onLongClick = onLongClick, onClick = onClick)
     }
@@ -1334,7 +1346,14 @@ private fun FrameStrip(vm: CamViewModel, p: CameraSave.Photo) {
                     .padding(6.dp).width(88.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Box(Modifier.fillMaxWidth().aspectRatio(160f / 144f), contentAlignment = Alignment.Center) {
+                // A cartridge frame just read lands here ([FramesOutOverlay]).
+                val number = c.cart?.takeIf { it >= 0 }; val k = number?.let { vm.cartFrameNumbers.indexOf(it) } ?: -1
+                if (number != null) androidx.compose.runtime.DisposableEffect(number) { onDispose { vm.frameSpots.remove(number) } }
+                val show = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+                if (k == 0 && vm.framesDue) LaunchedEffect(Unit) { show.bringIntoView() }
+                Box(Modifier.fillMaxWidth().aspectRatio(160f / 144f).then(if (k == 0) Modifier.bringIntoViewRequester(show) else Modifier)
+                    .then(if (number != null) Modifier.onGloballyPositioned { vm.frameSpots[number] = it } else Modifier)
+                    .graphicsLayer { alpha = if (k >= 0 && (vm.framesDue || vm.framesOut?.let { it.spots != null && !it.landed(k) } == true)) 0f else 1f }, contentAlignment = Alignment.Center) {
                     thumb?.let { Image(it, null, Modifier.fillMaxWidth().aspectRatio(it.width.toFloat() / it.height).noGrid(), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.Low) }
                 }
                 Text(c.label, style = MaterialTheme.typography.labelSmall, maxLines = 2, minLines = 2, softWrap = ' ' in c.label, overflow = androidx.compose.ui.text.style.TextOverflow.Visible,
@@ -1364,7 +1383,7 @@ private fun ColorDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Un
     var b by remember { mutableFloatStateOf((initial and 0xFF).toFloat()) }
     val rgb = (r.toInt() shl 16) or (g.toInt() shl 8) or b.toInt()
     AlertDialog(
-        modifier = Modifier.screenGrid(),
+        modifier = Modifier.popOpen().screenGrid(),
         onDismissRequest = onDismiss,
         title = { Text("Custom color") },
         text = {
@@ -1406,7 +1425,7 @@ private fun BorderEditor(vm: CamViewModel, photo: CameraSave.Photo? = null, onDi
     }
 
     Dialog(onDismiss, DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
-        Card(Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.92f).screenGrid()) {
+        Card(Modifier.fillMaxWidth(0.96f).fillMaxHeight(0.92f).popOpen().screenGrid()) {
             Column(Modifier.padding(16.dp)) {
                 Text("My border", style = MaterialTheme.typography.titleLarge)
                 // On its side there's little height: a smaller picture, so the settings under it stay in reach.
@@ -1560,7 +1579,7 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
         value = if (first == null || printer == null) null else withContext(Dispatchers.Default) { dotsBitmap(vm.printPreview(first, printer.media, vm.printScale(printer)), ThermalProfile.of(printer.model)) }
     }
     AlertDialog(
-        modifier = Modifier.screenGrid(),
+        modifier = Modifier.popOpen().screenGrid(),
         onDismissRequest = { vm.sfx(Sfx.CLOSE); onDismiss() },
         title = { Text(if (photos.size == 1) "Print ${photos[0].title}" else "Print ${photos.size} photos") },
         text = {
@@ -1670,7 +1689,7 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
     var manualModel by remember { mutableStateOf(PrinterModel.QL) }
     val focus = LocalFocusManager.current
     AlertDialog(
-        modifier = Modifier.screenGrid(),
+        modifier = Modifier.popOpen().screenGrid(),
         onDismissRequest = { vm.sfx(Sfx.CLOSE); onDismiss() },
         title = { Text("Printers") },
         text = {
@@ -1885,10 +1904,12 @@ private const val WAVE_SPEED_DP = 2200f
 @Composable
 internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effect: LoadEffect, sound: (Sfx?, Float) -> Unit,
                       picked: Boolean = false, bare: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: (() -> Unit)? = null) {
+    // Opened big it's in a window over everything: nothing can fall into that.
+    @Suppress("NAME_SHADOWING") val effect = if (bare && effect == LoadEffect.PARCEL) LoadEffect.PIXELS else effect
     val gb = LocalGbLook.current
     var bounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     Box(Modifier.fillMaxWidth().aspectRatio(128f / 112f).noGrid()
-        .then(if (effect == LoadEffect.FLY) Modifier.onGloballyPositioned { bounds = it.boundsInRoot() } else Modifier)
+        .then(if (effect.flies || effect == LoadEffect.PARCEL) Modifier.onGloballyPositioned { bounds = androidx.compose.ui.geometry.Rect(it.localToRoot(Offset.Zero), Size(it.size.width.toFloat(), it.size.height.toFloat())) } else Modifier)
         .graphicsLayer { if (picked && !gb) { scaleX = 0.86f; scaleY = 0.86f } }
         // The same outline as the finished album's photos, so nothing changes when the album takes over.
         .then(if (bare) Modifier else Modifier.clip(pxShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
@@ -1924,25 +1945,32 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
                 val r = java.util.Random(index * 104729L)
                 FloatArray(224 * 3) { if (it % 3 == 2) r.nextFloat() * 0.4f else r.nextFloat() }
             }
-            if (effect == LoadEffect.FLY) androidx.compose.runtime.DisposableEffect(index) {
-                FlyIn.flights[index] = FlyIn.Flight(even, { bounds }, { a.value }, FlyIn.order(index))
+            if (effect.flies) androidx.compose.runtime.DisposableEffect(index) {
+                FlyIn.flights[index] = FlyIn.Flight(even, { bounds }, { a.value }, FlyIn.order(index, effect == LoadEffect.BITS), bits = effect == LoadEffect.BITS)
                 onDispose { FlyIn.flights.remove(index) }
             }
+            // In the package until it has fallen onto this spot ([ParcelOverlay]).
+            val drop = remember(index, even) { if (effect == LoadEffect.PARCEL) Parcel.Drop(even) { bounds } else null }
+            if (drop != null) androidx.compose.runtime.DisposableEffect(drop) { Parcel.drops[index] = drop; onDispose { if (Parcel.drops[index] === drop) Parcel.drops.remove(index) } }
             LaunchedEffect(index) {
+                if (drop != null) {
+                    kotlinx.coroutines.withTimeoutOrNull(9000) { androidx.compose.runtime.snapshotFlow { drop.down }.first { it } }
+                    drop.down = true; a.snapTo(1f); return@LaunchedEffect
+                }
                 var step = -1
-                a.animateTo(1f, androidx.compose.animation.core.tween((if (effect == LoadEffect.FLY) FlyIn.MS else LOAD_FX_MS).toInt(), easing = androidx.compose.animation.core.LinearEasing)) {
+                a.animateTo(1f, androidx.compose.animation.core.tween((if (effect.flies) FlyIn.MS else LOAD_FX_MS).toInt(), easing = androidx.compose.animation.core.LinearEasing)) {
                     when (effect) {
                         // A tick per tile row, climbing as the photo fills in.
                         LoadEffect.PIXELS -> { val row = (value * 14).toInt(); if (row != step && row < 14) { step = row; sound(null, row / 13f) } }
                         // A thunk each time a row lands.
                         LoadEffect.TETRIS -> { val landed = (0 until 14).count { k -> tetrisFall(value, k) >= 1f }; if (landed != step && landed > 0) { step = landed; sound(Sfx.LAND, 0f) } }
                         LoadEffect.SHUFFLE -> if (step < 0) { step = 0; sound(Sfx.SWISH, 0f) }
-                        LoadEffect.SMOOTH, LoadEffect.RANDOM_PHOTO, LoadEffect.RANDOM_READ -> {}
+                        LoadEffect.SMOOTH, LoadEffect.RANDOM_PHOTO, LoadEffect.RANDOM_READ, LoadEffect.PARCEL -> {}
                         LoadEffect.OFF -> { val k = popStep(value); if (k != step && k == 1) { step = k; sound(null, 1f) } }
                         LoadEffect.SPIRAL -> { val k = (value * 14).toInt(); if (k != step && k < 14) { step = k; sound(null, k / 13f) } }
                         LoadEffect.BLINDS -> { val k = (value * 8).toInt(); if (k != step && k < 8) { step = k; sound(null, k / 7f) } }
                         // A tick each few pieces landing, rising as the photo fills.
-                        LoadEffect.FLY -> { val k = (0 until FlyIn.N).count { value >= FlyIn.land(it) } / 7; if (k != step && k > 0) { step = k; sound(null, k / 8f) } }
+                        LoadEffect.FLY, LoadEffect.BITS -> { val k = (0 until FlyIn.N).count { value >= FlyIn.land(it) } / 7; if (k != step && k > 0) { step = k; sound(null, k / 8f) } }
                         // A tick per printed band, like the printer's head stepping the paper.
                         LoadEffect.PRINTER -> { val band = printerBand(value); if (band != step && band < 7) { step = band; sound(null, band / 6f) } }
                         LoadEffect.MOSAIC -> { val k = (value * 5).toInt().coerceAtMost(4); if (k != step) { step = k; sound(null, k / 4f) } }
@@ -2060,9 +2088,11 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
                         for (k in 0 until shown) { val i = SPIRAL_ORDER[k]; tile(i % 16, i / 16, i % 16 * cw, i / 16 * ch) }
                         if (shown in 1 until 224) { val i = SPIRAL_ORDER[shown - 1]; drawRect(Color.White.copy(alpha = 0.6f), Offset(i % 16 * cw, i / 16 * ch), Size(cw, ch)) }
                     }
-                    LoadEffect.FLY -> {
+                    // Still in the package, or falling: the tile stays empty.
+                    LoadEffect.PARCEL -> {}
+                    LoadEffect.FLY, LoadEffect.BITS -> {
                         // Only the pieces that have landed; the ones on their way are drawn by [FlyInOverlay].
-                        val ord = FlyIn.order(index)
+                        val ord = FlyIn.order(index, effect == LoadEffect.BITS)
                         val bw = size.width / FlyIn.COLS; val bh = size.height / FlyIn.ROWS
                         for (k in 0 until FlyIn.N) if (v >= FlyIn.land(k)) {
                             val b = ord[k]; val tx = b % FlyIn.COLS; val ty = b / FlyIn.COLS
@@ -2160,7 +2190,7 @@ private fun ConvertDialog(vm: CamViewModel, src: android.graphics.Bitmap) {
         evenPixels(PhotoRenderer.render(p, vm.palette)).asImageBitmap()
     }
     AlertDialog(
-        modifier = Modifier.screenGrid(),
+        modifier = Modifier.popOpen().screenGrid(),
         onDismissRequest = { vm.cancelConvert() },
         title = { Text("Your picture") },
         text = {
@@ -2237,7 +2267,7 @@ private fun CombineDialog(vm: CamViewModel, job: Combine, onDismiss: () -> Unit)
         if (!layers.complete) null else android.graphics.Bitmap.createBitmap(layers.argb(), w, h, android.graphics.Bitmap.Config.ARGB_8888)
     }
     AlertDialog(
-        modifier = Modifier.screenGrid(),
+        modifier = Modifier.popOpen().screenGrid(),
         onDismissRequest = onDismiss,
         // A stray tap next to it doesn't lose the lining up.
         properties = DialogProperties(dismissOnClickOutside = false),
@@ -2349,7 +2379,7 @@ private fun IntSize.x3() = IntSize(width * 3, height * 3)
 private fun PrinterAdapterDialog(vm: CamViewModel, onDismiss: () -> Unit) {
     val openLog = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri -> uri?.let { vm.importPrinterLog(it) } }
     AlertDialog(
-        modifier = Modifier.screenGrid(),
+        modifier = Modifier.popOpen().screenGrid(),
         onDismissRequest = onDismiss,
         title = { Text("From printer") },
         text = {

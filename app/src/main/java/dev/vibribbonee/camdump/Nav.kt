@@ -1,5 +1,7 @@
 package dev.vibribbonee.camdump
 
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -149,7 +151,7 @@ private fun PlainNav(right: Boolean, open: Boolean, onOpenChange: (Boolean) -> U
                             label = { Text(a.label, color = if (a.enabled) androidx.compose.ui.graphics.Color.Unspecified else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)) },
                             selected = false, onClick = { if (a.enabled) { onOpenChange(false); a.onClick() } },
                             icon = { Icon(a.icon, null, tint = if (a.enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)) },
-                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).then(if (a.enabled) Modifier else Modifier.semantics { disabled() }),
                         )
                     }
                     below.Marker()

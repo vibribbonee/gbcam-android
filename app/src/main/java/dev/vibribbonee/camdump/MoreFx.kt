@@ -4,6 +4,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,6 +29,8 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -36,8 +39,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlin.math.round
 
 /** The smaller effects of GB mode, all under one switch (Settings → Effects → The rest: [CamViewModel.extraFx]). */
-class Extra(val kind: Kind, val photos: List<CameraSave.Photo>) {
-    enum class Kind(val ms: Float) { /** Sharing: into an envelope, off the top. */ POST(1150f), /** Photo! rolls: a strip of film runs past. */ FILM(1700f) }
+class Extra(val kind: Kind, val photos: List<CameraSave.Photo>, val at: Offset? = null) {
+    enum class Kind(val ms: Float) { /** Sharing: into an envelope, off the top. */ POST(1150f), /** Photo! rolls: a strip of film runs past. */ FILM(1700f), /** Opening a photo, for its preview in Settings. */ GROW(1250f) }
     val done = CompletableDeferred<Unit>()
 }
 
@@ -60,18 +63,36 @@ fun ExtraOverlay(vm: CamViewModel) {
             t = (withFrameNanos { it } - start) / 1e6f
             if (s.kind == Extra.Kind.POST) {
                 if (cue == 0 && t >= POST_IN) { cue = 1; vm.sendHit() }
-                if (cue == 1 && t >= POST_GO) { cue = 2; vm.sfx(Sfx.SWISH) }
+                else if (cue == 1 && t >= POST_GO) { cue = 2; vm.sfx(Sfx.SWISH) }
             // The film ticks through, a hole at a time.
-            } else while (cue < t / 90f) { cue++; vm.sendTick(if (cue % 2 == 0) 0.35f else 0.2f) }
+            } else if (s.kind == Extra.Kind.FILM) while (cue < t / 90f) { cue++; vm.sendTick(if (cue % 2 == 0) 0.35f else 0.2f) }
         }
         s.done.complete(Unit)
     }
-    Box(Modifier.fillMaxSize().drawBehind { if (s.kind == Extra.Kind.POST) post(pics, s.photos.size, shades, cell, t) else film(pics, shades, cell, t / s.kind.ms) })
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.drawBehind { when (s.kind) {
+        Extra.Kind.POST -> post(pics, s.photos.size, shades, cell, t)
+        Extra.Kind.FILM -> film(pics, shades, cell, t / s.kind.ms)
+        Extra.Kind.GROW -> grow(pics.first(), (s.at ?: Offset.Zero) - origin, shades, cell, t)
+    } })
 }
 
 /** Several shared: up to this many drop in, one after another. */
 private const val POSTED = 3
 private const val POST_NEXT = 110f
+/** A photo's card opening out of [from] in eight steps, and back into it. */
+private fun DrawScope.grow(pic: ImageBitmap, from: Offset, shades: List<Color>, cell: Float, t: Float) {
+    fun snap(v: Float) = round(v / cell) * cell
+    val g = round((if (t < 220f) t / 220f else if (t > 1050f) 1f - (t - 1050f) / 180f else 1f).coerceIn(0f, 1f) * 8f) / 8f
+    val side = TileSize.on(size); val pw = snap(side + (minOf(size.width, size.height) * 0.8f - side) * g); val ph = snap(pw * pic.height / pic.width)
+    val c = from + (Offset(size.width / 2f, size.height * 0.4f) - from) * g
+    val x = snap(c.x - pw / 2f); val y = snap(c.y - ph / 2f); val b = snap(5 * cell * g); val low = snap(26 * cell * g)
+    if (g > 0f) { drawRect(shades[3], Offset(x - b - cell, y - b - cell), Size(pw + 2 * b + 2 * cell, ph + 2 * b + low + 2 * cell)); drawRect(shades[0], Offset(x - b, y - b), Size(pw + 2 * b, ph + 2 * b + low)) }
+    drawImage(pic, IntOffset.Zero, IntSize(pic.width, pic.height), IntOffset(x.toInt(), y.toInt()), IntSize(pw.toInt(), ph.toInt()), filterQuality = FilterQuality.Low)
+    // The controls under it.
+    if (g >= 1f) for (k in 0 until 3) drawRect(shades[2], Offset(x + k * snap(pw * 0.32f), y + ph + 8 * cell), Size(snap(pw * 0.27f), 9 * cell))
+}
+
 private const val POST_UP = 220f
 private const val POST_IN = 520f
 private const val POST_GO = 800f
@@ -206,5 +227,46 @@ internal fun FillingCart(vm: CamViewModel, f: Float) {
         drawRect(shades[3], Offset(4 * cell, 5 * cell), Size(w - 8 * cell, 11 * cell)); drawRect(shades[1], Offset(5 * cell, 6 * cell), Size(w - 10 * cell, 9 * cell))
         drawRect(shades[3], Offset(w - 3 * cell, 0f), Size(3 * cell, 3 * cell))
         for (k in 0 until 3) drawRect(shades[3], Offset((7 + 4 * k) * cell, 20 * cell), Size(2 * cell, 4 * cell))
+    }
+}
+
+/** The smaller effects are on ([CamViewModel.extrasOn]), for what has no view model at hand. */
+val LocalExtras = androidx.compose.runtime.compositionLocalOf { false }
+
+/** A window opening from a line across its middle, like a Game Boy text box: whole cells, nothing is squeezed. */
+@Composable
+fun Modifier.popOpen(): Modifier {
+    if (!LocalExtras.current) return this
+    val f = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { f.animateTo(1f, tween(170)) }
+    val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat(); val ink = androidx.compose.material3.MaterialTheme.colorScheme.onBackground
+    return drawWithContent {
+        if (f.value >= 1f) { drawContent(); return@drawWithContent }
+        val mid = size.height / 2f; val half = maxOf(cell, round(mid * f.value / cell) * cell)
+        clipRect(top = mid - half, bottom = mid + half) { this@drawWithContent.drawContent() }
+        drawRect(ink, Offset(0f, mid - half), Size(size.width, cell)); drawRect(ink, Offset(0f, mid + half - cell), Size(size.width, cell))
+    }
+}
+
+/** Nothing in the library: an open, empty envelope, and a moth flies out. Tap it for another. */
+@Composable
+internal fun EmptyEnvelope(vm: CamViewModel) {
+    val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat(); val shades = List(4) { Color(vm.palette.argb(it)) }
+    var n by remember { mutableStateOf(0) }; val t = remember { Animatable(0f) }
+    LaunchedEffect(n) { t.snapTo(0f); kotlinx.coroutines.delay(500); if (n > 0) vm.sfx(Sfx.SWISH); t.animateTo(1f, tween(3200, easing = LinearEasing)) }
+    val wide = with(LocalDensity.current) { (70 * cell).toDp() }; val high = with(LocalDensity.current) { (56 * cell).toDp() }
+    Canvas(Modifier.size(wide, high).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClickLabel = "Again") { n++ }) {
+        fun snap(v: Float) = round(v / cell) * cell
+        val w = 32 * cell; val h = 22 * cell; val at = Offset(snap((size.width - w) / 2f), snap(size.height) - h - cell)
+        val f = t.value
+        fun moth() {
+            if (f <= 0f || f >= 1f) return
+            val c = Offset(snap(size.width / 2f + kotlin.math.sin(f * 15f) * 22f * cell * f), snap(at.y + 8 * cell - f * (at.y + 14 * cell) + kotlin.math.sin(f * 40f) * 2f * cell))
+            val up = (f * 48f).toInt() % 2 == 0
+            drawRect(shades[3], c, Size(cell, 3 * cell))
+            for (side in intArrayOf(-1, 1)) for (k in 1..3) drawRect(shades[if (k == 3) 3 else 2], c + Offset(side * k * cell, if (up) -k * cell else (k - 1) * cell), Size(cell, 2 * cell))
+        }
+        drawBundle(Bundle.ENVELOPE, shades, at, w, h, cell, open = 1f, down = false, full = 0f) { if (f < 0.16f) moth() }
+        if (f >= 0.16f) moth()
     }
 }

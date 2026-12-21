@@ -25,6 +25,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -133,11 +134,13 @@ fun Modifier.stepsSemantics(value: Int, max: Int, onChange: (Int) -> Unit): Modi
     val onChange: (Boolean) -> Unit = { click(); onChanged(it) }
     if (!LocalGbLook.current) { Switch(checked, onChange); return }
     val c = MaterialTheme.colorScheme
+    // It fills up from the left, in eight steps.
+    val on by androidx.compose.animation.core.animateFloatAsState(if (checked) 1f else 0f, tween(if (LocalExtras.current) 130 else 0), label = "on")
     Box(
-        Modifier.border(2.dp, c.primary).background(if (checked) c.primary else c.surface)
+        Modifier.border(2.dp, c.primary).background(c.surface).drawBehind { drawRect(c.primary, size = androidx.compose.ui.geometry.Size(size.width * kotlin.math.round(on * 8f) / 8f, size.height)) }
             .toggleable(checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange)
             .padding(horizontal = 10.dp, vertical = 6.dp),
-    ) { Text(if (checked) "ON " else "OFF", color = if (checked) c.onPrimary else c.primary) }
+    ) { Text(if (checked) "ON " else "OFF", color = if (on >= 0.5f) c.onPrimary else c.primary) }
 }
 
 /** A checkbox; in the Game Boy look a square box with a pixel X. */

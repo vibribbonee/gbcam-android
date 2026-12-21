@@ -29,7 +29,10 @@ import kotlin.math.sqrt
 enum class PageLook(val label: String, val ms: Float) { SLIDE("Slide", 260f), WIPE("Wipe", 340f), IRIS("Iris", 460f), OFF("Off", 0f) }
 
 /** Going to another page: [swap] changes it, once, under a picture of the old one. [forward] = further down the menu. */
-class PageTurn(val look: PageLook, val forward: Boolean, val preview: Boolean = false, private var change: (() -> Unit)?) {
+class PageTurn(val look: PageLook, val forward: Boolean,
+               val preview: Boolean = false,
+               /** New colours: they run down the screen. */
+               val down: Boolean = false, private var change: (() -> Unit)?) {
     fun swap() { val f = change; change = null; f?.invoke() }
 }
 
@@ -87,6 +90,7 @@ private fun DrawScope.drawTurn(turn: PageTurn, pic: ImageBitmap?, fill: Color, i
         if (s.width > 0 && s.height > 0) drawImage(pic, a, s, IntOffset((x0 + dx).toInt(), y.toInt()), s, filterQuality = FilterQuality.None)
     }
     val w = size.width; val h = size.height
+    if (turn.down) { val y = snap(h * t); old(0f, y, w, h - y); drawRect(ink, Offset(0f, y), Size(w, 2 * cell)); return }
     when (turn.look) {
         PageLook.WIPE -> {
             // Blocks of ink eat their way across; the page is gone behind them.

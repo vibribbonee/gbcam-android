@@ -15,6 +15,7 @@ import kotlin.math.*
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.activity.compose.setContent
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.unit.dp
@@ -49,6 +50,7 @@ abstract class AnimBase {
     (listOf<Pair<String, Any>>("gbMode" to true, "gbSounds" to false, "gbGrid" to false, "introOn" to false, "intro" to "OFF", "plainIntro" to false, "backupEffect" to -2) + p).forEach { (k, v) -> when (v) { is Boolean -> e.putBoolean(k, v); is Int -> e.putInt(k, v); is String -> e.putString(k, v) } }; e.commit()
     scen = ActivityScenario.launch(MainActivity::class.java); scen.onActivity { act = it }
     vm = ViewModelProvider(act)[CamViewModel::class.java]; vm.introStartedAt = null;
+    if (p.any { it.first == "nosave" }) { step(900); return }
     val f = File(app.cacheDir, "demo.sav"); f.writeBytes(save(9)); step(300); vm.openSaveFile(Uri.fromFile(f)); step(1500)
   }
   fun frame(): Bitmap { val v = act.window.decorView; val b = Bitmap.createBitmap(v.width, v.height, Bitmap.Config.ARGB_8888); v.draw(android.graphics.Canvas(b)); return b }
@@ -165,7 +167,8 @@ abstract class AnimBase {
     r.onAllNodes(hasText("Effects", ignoreCase = true) and hasClickAction()).onFirst().performClick(); step(700)
     r.onAllNodes(hasText("Wipe", ignoreCase = true) and hasClickAction()).onFirst().performClick(); sheet("effects", 16, 110) }
   /** The photo viewer, scrolled down to its controls, and the border editor. */
-  fun viewer() { libPage(1); r.onAllNodes(hasClickAction() and hasContentDescription(vm.libraryPhotos[0].title)).onFirst().performClick(); Thread.sleep(400); step(900)
+  fun viewer() { libPage(1);
+    r.onAllNodes(hasClickAction() and hasContentDescription(vm.libraryPhotos[0].title)).onFirst().performClick(); Thread.sleep(400); step(900)
     r.onAllNodes(hasText("CRT", ignoreCase = true)).onFirst().performScrollTo().performClick(); repeat(8) { Thread.sleep(300); step(200) }; val t0 = System.nanoTime(); repeat(3) { CrtRenderer.renderPixels(IntArray(160 * 144) { it * 7919 }, 160, 144, 10) }; File(out, "time.txt").writeText("${(System.nanoTime() - t0) / 3000000} ms"); pop("viewer") }
   // ----- every page and pop-up, one picture each -----
   val got = mutableListOf<Pair<String, Bitmap>>(); val missed = mutableListOf<String>()
@@ -180,7 +183,9 @@ abstract class AnimBase {
     val o = Bitmap.createBitmap(cols * (w + 10), hs.sum(), Bitmap.Config.ARGB_8888); val c = android.graphics.Canvas(o); c.drawColor(0xFF606060.toInt()); val t = Paint().apply { color = -1; textSize = 20f }; var y = 0f
     got.chunked(cols).forEachIndexed { ri, row -> row.forEachIndexed { i, (n, b) -> c.drawText(n, i * (w + 10f) + 4, y + 21, t); c.drawBitmap(Bitmap.createScaledBitmap(b, b.width / k, b.height / k, true), i * (w + 10f), y + 28, null) }; y += hs[ri] }
     File(out, "$name$tag.png").outputStream().use { o.compress(Bitmap.CompressFormat.PNG, 100, it) }; if (missed.isNotEmpty()) File(out, "$name$tag-missed.txt").writeText(missed.joinToString()) }
-  fun toPage(p: String) { hit("MENU", last = false); hit(p) }
+  fun toPage(p: String) { hit("MENU", last = false); step(500); pick(p) }
+  /** The menu's own item [p], not a button on the page with the same name: the menu is at the right edge. */
+  fun pick(p: String) { try { val all = r.onAllNodes(hasText(p, ignoreCase = true) and hasClickAction()); val n = all.fetchSemanticsNodes(); val k = n.indices.maxByOrNull { n[it].boundsInRoot.left } ?: error("none"); all[k].performClick(); step(700) } catch (e: Throwable) { missed += p } }
   fun epson() = vm.addPrinter(SavedPrinter(PrinterModel.EPSON, "Receipt printer", "192.0.2.10", 9100, PrinterModel.EPSON.media.first().id))
   fun settings() { start("phoneCamera" to true); hit("Later"); toPage("SETTINGS"); for (n in listOf("Look", "Sound & feel", "Effects", "Palettes & frames", "Cartridge", "Updates & about")) { hit(n); snap(n); back() }; board("settings", 3, 6) }
   fun popups() { start(); hit("Later"); epson(); step(200); hit(photos[0].title, last = false); snap("viewer"); hit("Frame: No frame"); snap("frames"); hit("My border"); hit("Edit border"); snap("border"); back(); hit("Palette: GBC JP"); snap("palettes")
@@ -307,7 +312,7 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     for ((w, f) in ways) for (at in moments) { missed.clear()
       try { if (!vm.gbMode) vm.toggleGbMode(false); home(); toPage(if (library) "Library" else "Cartridge"); missed.clear(); prepare(); step(200); vm.message = null; vm.undoOffer = null
         val had = vm.library.size; what(); step(at); f(); var t = 0; val left = { listOfNotNull("sending".takeIf { vm.sending != null }, "combining".takeIf { vm.combining != null }, "splitting".takeIf { vm.splitting != null }, "printing".takeIf { vm.printing != null }, "saving".takeIf { vm.saving != null }, "wiping".takeIf { vm.wiping != null },
-          "exploding".takeIf { vm.exploding.isNotEmpty() }, "reviving".takeIf { vm.reviving.isNotEmpty() }, "menu".takeIf { vm.menuPeek }, "extra".takeIf { vm.extra != null }, "shots".takeIf { vm.shots.isNotEmpty() }, "page".takeIf { vm.pageTurn != null || vm.pageSwap != null }, "deleted".takeIf { vm.deletedTurn != 0 }, "arrivals ${vm.arrivals.size}".takeIf { vm.arrivals.isNotEmpty() }, "arriving ${vm.arrivalPlaying.size}".takeIf { vm.arrivalPlaying.isNotEmpty() }) }
+          "exploding".takeIf { vm.exploding.isNotEmpty() }, "reviving".takeIf { vm.reviving.isNotEmpty() }, "menu".takeIf { vm.menuPeek }, "extra".takeIf { vm.extra != null }, "frames".takeIf { vm.framesOut != null || vm.framesDue }, "parcel".takeIf { Parcel.busy }, "shots".takeIf { vm.shots.isNotEmpty() }, "page".takeIf { vm.pageTurn != null || vm.pageSwap != null }, "deleted".takeIf { vm.deletedTurn != 0 }, "arrivals ${vm.arrivals.size}".takeIf { vm.arrivals.isNotEmpty() }, "arriving ${vm.arrivalPlaying.size}".takeIf { vm.arrivalPlaying.isNotEmpty() }) }
         while (left().isNotEmpty() && t < 14000) { step(96); t += 96 }
         val bad = left(); log.append((if (bad.isEmpty()) "ok   " else "HANGS") + " $w @$at".padEnd(20) + " settled $t, library +" + (vm.library.size - had) + ", " + (vm.message ?: vm.undoOffer) + " " + bad.joinToString() + (if (missed.isEmpty()) "" else " missed " + missed) + "\n")
       } catch (e: Throwable) { log.append("CRASH $w @$at " + e + "\n" + e.stackTrace.take(6).joinToString("\n") + "\n") }
@@ -347,4 +352,119 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
   fun turnMix() = interrupted("turn", listOf(60, 200)) { val all = r.onAllNodes(hasText("LIBRARY", ignoreCase = true) and hasClickAction()); if (all.fetchSemanticsNodes().isNotEmpty()) all.onFirst().performClick() }
   fun intPost() = interrupted("post", listOf(200, 700)) { kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playExtra(Extra.Kind.POST, photos.take(2)) } }
   fun intShot() = interrupted("shot", listOf(150, 450), prepare = { home(); toPage("CAMERA"); step(900) }) { vm.finder?.let { vm.previewShot(it) } }
+  /** Scrolls [node] onto the screen (performScrollTo never ends in a row inside a page with the clock held) and taps it. */
+  fun press(node: SemanticsNodeInteraction) { fun mid() = node.fetchSemanticsNode().boundsInRoot
+    val up = r.onAllNodes(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange) and hasAnyDescendant(SemanticsMatcher("it") { it.id == node.fetchSemanticsNode().id }))
+    if (up.fetchSemanticsNodes().isNotEmpty()) { val dy = node.fetchSemanticsNode().positionInRoot.y - 900f; up.onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, dy) }; step(500) }
+    val b = mid(); if (b.width > 8 && b.height > 8 && b.left >= 0 && b.right <= act.window.decorView.width) node.performClick() else node.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) }
+  /** Everything that can be going on, for telling whether a tap did anything. */
+  fun going() = listOfNotNull("sending".takeIf { vm.sending != null }, "combining".takeIf { vm.combining != null }, "printing".takeIf { vm.printing != null }, "saving".takeIf { vm.saving != null }, "wiping".takeIf { vm.wiping != null }, "exploding".takeIf { vm.exploding.isNotEmpty() },
+    "menu".takeIf { vm.menuPeek }, "extra".takeIf { vm.extra != null }, "frames".takeIf { vm.framesOut != null }, "shots".takeIf { vm.shots.isNotEmpty() }, "page".takeIf { vm.pageTurn != null || vm.pageSwap != null }, "parcel".takeIf { Parcel.busy })
+  fun rows(b: Bitmap) = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+  fun moved(a: Bitmap, b: Bitmap): Int { if (a.width != b.width || a.height != b.height) return 99999; val x = rows(a); val y = rows(b); var n = 0; for (i in x.indices) if (x[i] != y[i]) n++; return n }
+  /** Every chip and switch on the Effects page, tapped: how much of the screen moves, and which effect played. [loaded] false = no photos anywhere. */
+  fun previews(loaded: Boolean, name: String, part: Int, of: Int, vararg p: Pair<String, Any>) { start(*p, *(if (loaded) arrayOf() else arrayOf<Pair<String, Any>>("nosave" to true))); hit("Later"); toPage("SETTINGS"); hit("Effects"); step(900)
+    val log = StringBuilder("save ${vm.save != null}\n"); val sel = isSelectable() or isToggleable(); val n = r.onAllNodes(sel).fetchSemanticsNodes().size
+    for (i in n * part / of until n * (part + 1) / of) { val node = r.onAllNodes(sel)[i]; val label = runCatching { node.fetchSemanticsNode().config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text)?.joinToString() }.getOrNull() ?: "switch"
+      try { press(node); var most = 0; val seen = LinkedHashSet<String>(); var was = front(); var t = 0; while (t < 2400) { step(100); t += 100; seen += going(); if (t % 400 == 0) { val f = front(); if (t > 100) most = maxOf(most, moved(was, f)); was = f } }
+        log.append((if (most < 600 && seen.isEmpty()) "DEAD " else "ok   ") + "$i $label".padEnd(28) + " moved $most " + seen + "\n"); File(out, "$name$part.txt").writeText(log.toString()); var z = 0; while (going().isNotEmpty() && z++ < 40) step(100); step(200) } catch (e: Throwable) { log.append("CRASH $i $label ${e.toString().take(200)}\n") } }
+    File(out, "$name$part.txt").writeText(log.toString() + "END\n") }
+  fun prevLoaded0() = previews(true, "prevLoaded", 0, 4)
+  fun prevEmpty0() = previews(false, "prevEmpty", 0, 4)
+  fun prevLoaded1() = previews(true, "prevLoaded", 1, 4)
+  fun prevEmpty1() = previews(false, "prevEmpty", 1, 4)
+  fun prevLoaded2() = previews(true, "prevLoaded", 2, 4)
+  fun prevEmpty2() = previews(false, "prevEmpty", 2, 4)
+  fun prevLoaded3() = previews(true, "prevLoaded", 3, 4)
+  fun prevEmpty3() = previews(false, "prevEmpty", 3, 4)
+  /** Every button on a page ([where]), each tapped from a fresh page: what changed, or that nothing did. */
+  fun sweep(where: String, gb: Boolean, name: String, loaded: Boolean = true, part: Int = 0, of: Int = 1, open: (() -> Unit)? = null) { start("gbMode" to gb, "phoneCamera" to true, *(if (loaded) arrayOf() else arrayOf<Pair<String, Any>>("nosave" to true))); hit("Later"); if (loaded) { vm.addToLibrary(fresh(3)); step(5000) }
+    val log = StringBuilder(); var i = part; val file = "sw_$name$part.txt"
+    fun fresh() { var k = 0; while (k++ < 6 && org.robolectric.shadows.ShadowDialog.getShownDialogs().any { it.isShowing }) back(); k = 0
+      fun menu() = if (gb) hasText("MENU") and hasClickAction() else hasContentDescription("Menu")
+      while (k++ < 5 && r.onAllNodes(menu()).fetchSemanticsNodes().isEmpty()) back()
+      val (p, sub) = where.split("/").let { it[0] to it.getOrNull(1) }; r.onAllNodes(menu()).onFirst().performClick(); step(900); pick(p); step(300); if (sub != null) { val all = r.onAllNodes(hasText(sub, ignoreCase = true, substring = true) and hasClickAction()); val n = all.fetchSemanticsNodes(); all[n.indices.minByOrNull { n[it].boundsInRoot.left }!!].performClick(); step(800) }; step(500); open?.invoke(); vm.message = null; vm.undoOffer = null; step(400) }
+    while (i < 90) { try { fresh() } catch (e: Throwable) { log.append("LOST $i ${e.toString().take(160)}\n"); break }
+      val all = r.onAllNodes(hasClickAction()); val nodes = all.fetchSemanticsNodes(); if (i >= nodes.size) break
+      val c = nodes[i].config; fun <T> g(k: androidx.compose.ui.semantics.SemanticsPropertyKey<T>) = c.getOrNull(k)
+      val label = (g(androidx.compose.ui.semantics.SemanticsProperties.Text)?.joinToString { it.text } ?: g(androidx.compose.ui.semantics.SemanticsProperties.ContentDescription)?.joinToString() ?: "(no name)").take(40)
+      val off = c.contains(androidx.compose.ui.semantics.SemanticsProperties.Disabled)
+      try { val before = front(); val gone = act.isFinishing; press(all[i]); var most = 0; val seen = LinkedHashSet<String>(); repeat(9) { step(130); seen += going(); if (it % 4 == 3) most = maxOf(most, moved(before, front())) }
+        val out = org.robolectric.Shadows.shadowOf(act).nextStartedActivityForResult?.intent?.action ?: org.robolectric.Shadows.shadowOf(act).nextStartedActivity?.action
+        log.append((if (off) "off  " else if (most < 60 && seen.isEmpty() && out == null && vm.message == null) "DEAD " else "ok   ") + "$i $label".padEnd(46) + " moved $most " + seen + " " + (out ?: "") + " " + (vm.message ?: "") + "\n"); var z = 0; while (going().isNotEmpty() && z++ < 40) step(100); step(200)
+      } catch (e: Throwable) { log.append("CRASH $i $label ${e.toString().take(300)}\n" + e.stackTrace.take(5).joinToString("\n") + "\n") }
+      File(out, file).writeText(log.toString()); i += of }
+    File(out, file).writeText(log.toString() + "END\n") }
+  fun swCart0() = sweep("Cartridge", true, "cart", part = 0, of = 3)
+  fun swCart1() = sweep("Cartridge", true, "cart", part = 1, of = 3)
+  fun swCart2() = sweep("Cartridge", true, "cart", part = 2, of = 3)
+  fun swNone0() = sweep("Cartridge", true, "none", false, part = 0, of = 1)
+  fun swLib0() = sweep("Library", true, "lib", part = 0, of = 3)
+  fun swLib1() = sweep("Library", true, "lib", part = 1, of = 3)
+  fun swLib2() = sweep("Library", true, "lib", part = 2, of = 3)
+  fun swCam0() = sweep("Camera", true, "cam", part = 0, of = 2)
+  fun swCam1() = sweep("Camera", true, "cam", part = 1, of = 2)
+  fun swSet0() = sweep("Settings", true, "set", part = 0, of = 1)
+  fun swLook0() = sweep("Settings/Look", true, "look", part = 0, of = 2)
+  fun swLook1() = sweep("Settings/Look", true, "look", part = 1, of = 2)
+  fun swFeel0() = sweep("Settings/Sound & feel", true, "feel", part = 0, of = 1)
+  fun swPals0() = sweep("Settings/Palettes & frames", true, "pals", part = 0, of = 2)
+  fun swPals1() = sweep("Settings/Palettes & frames", true, "pals", part = 1, of = 2)
+  fun swSetCart0() = sweep("Settings/Cartridge", true, "setCart", part = 0, of = 1)
+  fun swAbout0() = sweep("Settings/Updates & about", true, "about", part = 0, of = 1)
+  fun swCartPlain0() = sweep("Cartridge", false, "cartPlain", part = 0, of = 2)
+  fun swCartPlain1() = sweep("Cartridge", false, "cartPlain", part = 1, of = 2)
+  fun swLibPlain0() = sweep("Library", false, "libPlain", part = 0, of = 2)
+  fun swLibPlain1() = sweep("Library", false, "libPlain", part = 1, of = 2)
+  fun swSetPlain0() = sweep("Settings", false, "setPlain", part = 0, of = 1)
+  /** A read from the cartridge: [n] photos coming off it, [gap] ms apart. */
+  fun parcel(n: Int, gap: Long, name: String) { start(); hit("Later"); val p = List(n) { photos[it % photos.size].let { q -> CameraSave.Photo(it, -1, q.width, q.height, q.pixels, deleted = false, empty = false) } }
+    val l = CamViewModel.LiveRead(n); vm.live = l; kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { for (q in p) { kotlinx.coroutines.delay(gap); l.photos[q.index] = q } }; sheet(name, 32, 110, 8) }
+  fun parcel9() = parcel(9, 60, "parcel9")
+  fun parcel15() = parcel(15, 90, "parcel15")
+  fun parcelSlow() = parcel(3, 900, "parcelSlow")
+  fun book() { start("saveStyle" to 4); vm.previewSave(); step(16); sheet("book", 24, 60) }
+  fun growPrev() { start(); hit("Later"); vm.previewGrow(androidx.compose.ui.geometry.Offset(300f, 1500f)); step(16); sheet("growPrev", 16, 80, 8) }
+  fun oneSend() { start(); hit("Later"); vm.addToLibrary(photos.take(1)); step(16); sheet("oneSend", 24, 110, 8) }
+  fun oneLand() { start(); hit("Later"); vm.addToLibrary(photos.take(1)); step(3300); toPage("LIBRARY"); sheet("oneLand", 24, 90, 8) }
+  fun moth() { start("nosave" to true); hit("Later"); toPage("LIBRARY"); sheet("moth", 16, 230, 8) }
+  fun opens() { start(); hit("Later"); hit("MENU", last = false); step(900); r.onAllNodes(hasText("PRINT ALL PHOTOS…", ignoreCase = true) and hasClickAction()).onFirst().performClick(); got.clear(); for (k in 0 until 10) { step(32); got += "o$k" to both() }; board("opens", 5, 5) }
+  fun vac(cart: Boolean, ok: Boolean, n: Int, name: String) { start("sendLook" to 4); hit("Later"); val res = kotlinx.coroutines.CompletableDeferred<Boolean>(); val m = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main)
+    m.launch { vm.playSend(photos.take(n), move = false, toCart = cart, result = if (cart) res else null) }; m.launch { kotlinx.coroutines.delay(1900); res.complete(ok) }; step(16); sheet(name, 32, 90, 8) }
+  fun vacCart() = vac(true, true, 4, "vacCart")
+  fun vacFail() = vac(true, false, 3, "vacFail")
+  fun vacLib() = vac(false, true, 2, "vacLib")
+  fun bitsIn() { start(); hit("Later"); vm.pickLoadEffect(LoadEffect.BITS); val l = CamViewModel.LiveRead(9); val p = photos; vm.live = l; kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { for (q in p) { kotlinx.coroutines.delay(150); l.photos[q.index] = q } }; sheet("bitsIn", 24, 90, 8) }
+  fun fakeRom() = ByteArray(2 * 0x4000).also { b -> for (n in 0 until 18) { val at = if (n < 9) n * 0x688 else 0x4000 + (n - 9) * 0x688
+    for (j in 0 until 96) for (y in 0 until 16) b[at + j * 16 + y] = (when (n % 4) { 0 -> 0x55 shl (y / 2 % 2); 1 -> if (y / 2 % 4 < 2) 0xCC else 0x33; 2 -> if (y % 2 == 0) 0xFF else 0x18; else -> 0x81 or (n * 7) }).toByte()
+    for (j in 0 until 136) b[at + 96 * 16 + j] = (j % 96).toByte() } }
+  fun framesPage() { start(); hit("Later"); vm.framesCame(fakeRom()); step(100); sheet("framesPage", 32, 110, 8) }
+  fun framesOpen() { start(); hit("Later"); r.onAllNodes(hasContentDescription("Photo 1", substring = true) or hasText("01")).onFirst().performClick(); step(900); r.onAllNodes(hasText("Frame:", substring = true, ignoreCase = true) and hasClickAction()).onFirst().performClick(); step(700); vm.framesCame(fakeRom()); got.clear(); for (k in 0 until 20) { step(110); got += "f$k" to both() }; board("framesOpen", 10, 4) }
+  /** With sending off: landing on Library still previews. And with it on: hopping into the cartridge. */
+  fun prevOff() = previews(false, "prevOff", 11, 20, "sendLook" to 2)
+  fun prevOff2() = previews(false, "prevOff", 12, 20, "sendLook" to 2)
+  fun prevHop() = previews(false, "prevHop", 11, 20)
+  fun prevHop2() = previews(false, "prevHop", 12, 20)
+  fun readIn(e: LoadEffect, n: Int) { vm.pickLoadEffect(e); val p = photos.take(n); val had = vm.save; val l = CamViewModel.LiveRead(n); vm.live = l; kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { for ((i, q) in p.withIndex()) { kotlinx.coroutines.delay(120); l.photos[i] = q }; var k = 0; while (Parcel.busy && k++ < 180) kotlinx.coroutines.delay(50); if (vm.live === l) vm.live = null } }
+  fun intParcel() = interrupted("parcel", listOf(300, 1100, 1700)) { readIn(LoadEffect.PARCEL, 6) }
+  fun intBits() = interrupted("bits", listOf(400, 900)) { readIn(LoadEffect.BITS, 4) }
+  fun intVac() = interrupted("vac", listOf(300, 900)) { vm.pickSendLook(SendLook.VACUUM); kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend(photos.take(3), move = false) } }
+  fun intFrames() = interrupted("frames", listOf(300, 1300)) { vm.framesCame(fakeRom()) }
+  fun swView0() = sweep("Cartridge", true, "view", part = 0, of = 4) { hit("01"); step(700) }
+  fun swView1() = sweep("Cartridge", true, "view", part = 1, of = 4) { hit("01"); step(700) }
+  fun swView2() = sweep("Cartridge", true, "view", part = 2, of = 4) { hit("01"); step(700) }
+  fun swView3() = sweep("Cartridge", true, "view", part = 3, of = 4) { hit("01"); step(700) }
+  fun swViewLib0() = sweep("Library", true, "viewLib", part = 0, of = 4) { r.onAllNodes(hasText("Made up", substring = true) and hasClickAction()).onFirst().performClick(); step(1400) }
+  fun swViewLib1() = sweep("Library", true, "viewLib", part = 1, of = 4) { r.onAllNodes(hasText("Made up", substring = true) and hasClickAction()).onFirst().performClick(); step(1400) }
+  fun swViewLib2() = sweep("Library", true, "viewLib", part = 2, of = 4) { r.onAllNodes(hasText("Made up", substring = true) and hasClickAction()).onFirst().performClick(); step(1400) }
+  fun swViewLib3() = sweep("Library", true, "viewLib", part = 3, of = 4) { r.onAllNodes(hasText("Made up", substring = true) and hasClickAction()).onFirst().performClick(); step(1400) }
+  fun swSel0() = sweep("Cartridge", true, "sel", part = 0, of = 2) { hit("01", long = true); hit("02"); step(400) }
+  fun swSel1() = sweep("Cartridge", true, "sel", part = 1, of = 2) { hit("01", long = true); hit("02"); step(400) }
+  fun swViewPlain0() = sweep("Cartridge", false, "viewPlain", part = 0, of = 3) { hit("01"); step(700) }
+  fun swViewPlain1() = sweep("Cartridge", false, "viewPlain", part = 1, of = 3) { hit("01"); step(700) }
+  fun swViewPlain2() = sweep("Cartridge", false, "viewPlain", part = 2, of = 3) { hit("01"); step(700) }
+  fun truck(right: Boolean, n: Int, name: String) { start("menuRight" to right); hit("Later"); kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend(photos.take(n), move = true, truck = true) }; step(16); sheet(name, 40, 100, 8) }
+  fun truckRight() = truck(true, 9, "truckRight")
+  fun truckLeft() = truck(false, 2, "truckLeft")
+  fun intTruck() = interrupted("truck", listOf(500, 1500, 2700)) { kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend(photos.take(4), move = false, truck = true) } }
 }

@@ -34,7 +34,10 @@ object SaveFx {
 }
 
 /** Look & sound → Saving. Stored by ordinal: add at the end. */
-enum class SaveStyle(val label: String) { FOLDER("Folder"), PHONE("Phone"), DROP("Drop"), OFF("Off") }
+enum class SaveStyle(val label: String) {
+    FOLDER("Folder"), PHONE("Phone"), DROP("Drop"), OFF("Off"), BOOK("Photo book");
+    companion object { val shown = listOf(FOLDER, BOOK, PHONE, DROP, OFF) }
+}
 
 class Saving(val kind: SaveFx.Kind, val photos: List<CameraSave.Photo>, val style: SaveStyle = SaveStyle.FOLDER) {
     val done = CompletableDeferred<Unit>()
@@ -120,6 +123,37 @@ fun SaveOverlay(vm: CamViewModel) {
                     // The screen blinks once as it lands.
                     if (bt in 0f..120f) drawRect(shades[0].copy(alpha = 0.7f), Offset(sx, sy), Size(sw, sh))
                 }
+                return@drawBehind
+            }
+            SaveStyle.BOOK -> {
+                // A photo book comes up shut, its cover turns over, the picture lands on the page, and it shuts again.
+                val pw = snap(fw * 1.05f); val ph = snap(pw * 1.05f)
+                val open = ease((t - UP * 0.7f) / 240f) * (1f - ease((t - UP - drop - 160f) / 240f))
+                val turn = kotlin.math.cos(Math.PI.toFloat() * open)
+                // Shut it's in the middle; open its spine is.
+                val spine = snap(size.width / 2f - pw / 2f * (1f - open)); val py = snap(size.height - rise * (ph + 8 * cell)) + snap(squash * 2 * cell)
+                fun page(x: Float, w: Float) { if (w < cell) return
+                    drawRect(shades[3], Offset(x, py), Size(w, ph)); if (w > 2 * cell) drawRect(shades[0], Offset(x + cell, py + cell), Size(w - 2 * cell, ph - 2 * cell)) }
+                // The back cover shows around the pages.
+                drawRect(shades[3], Offset(spine, py - cell), Size(pw + 2 * cell, ph + 2 * cell)); drawRect(shades[2], Offset(spine, py), Size(pw + cell, ph))
+                page(spine, pw)
+                val side = snap(pw * 0.76f); val bw = if (shape > 1f) snap(side / shape) else side; val bh = snap(bw * shape)
+                val f = ((t - UP * 0.6f) / (DROP + UP * 0.4f)).coerceIn(0f, 1f)
+                val rx = snap(spine + (pw - bw) / 2f); val ry = snap(py + (ph - bh) / 2f)
+                fun print() { if (f > 0f) {
+                    val iy = snap(-bh + (ry + bh) * f * f); item(rx, iy, bw, bh)
+                    // Stuck in: a corner at each corner.
+                    if (f >= 1f && s.kind != SaveFx.Kind.BACKUP) for (cx in 0..1) for (cy in 0..1) for (k in 0 until 4) drawRect(shades[3],
+                        Offset(if (cx == 0) rx - cell else rx + bw + cell - (4 - k) * cell, if (cy == 0) iy - cell + k * cell else iy + bh - k * cell), Size((4 - k) * cell, cell))
+                } }
+                if (f >= 1f) print()
+                val cw = snap(pw * kotlin.math.abs(turn))
+                if (turn > 0f && cw >= cell) {
+                    // The cover, from outside, with a little picture on it.
+                    drawRect(shades[3], Offset(spine, py - cell), Size(cw + cell, ph + 2 * cell)); drawRect(shades[2], Offset(spine + cell, py), Size((cw - cell).coerceAtLeast(cell), ph))
+                    val lw = snap(cw * 0.5f); if (lw > 2 * cell) { drawRect(shades[3], Offset(snap(spine + (cw - lw) / 2f), py + snap(ph * 0.3f)), Size(lw, snap(ph * 0.3f))); drawRect(shades[0], Offset(snap(spine + (cw - lw) / 2f) + cell, py + snap(ph * 0.3f) + cell), Size(lw - 2 * cell, snap(ph * 0.3f) - 2 * cell)) }
+                } else { drawRect(shades[3], Offset(spine - cw - cell, py - cell), Size(cw + cell, ph + 2 * cell)); page(spine - cw, cw) }
+                if (f < 1f) print()
                 return@drawBehind
             }
             SaveStyle.DROP -> {

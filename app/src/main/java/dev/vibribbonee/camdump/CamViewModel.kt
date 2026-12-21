@@ -14,6 +14,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.withContext
 
 const val EXPLODE_MS = 650L
@@ -23,7 +24,7 @@ const val ARRIVAL_WAIT_MS = 8000L
 /** How long one photo's load-in effect takes. */
 const val LOAD_FX_MS = 650L
 /** How long a load-in effect plays: Fly in takes longer than the rest. */
-fun loadFxMs(e: LoadEffect) = if (e == LoadEffect.FLY) FlyIn.MS else LOAD_FX_MS
+fun loadFxMs(e: LoadEffect) = if (e.flies) FlyIn.MS else LOAD_FX_MS
 /** The app's full name (top bar, docs). On the home screen it's just "GBCam". */
 const val APP_NAME = "GBCam Manager"
 
@@ -38,12 +39,18 @@ enum class LoadEffect(val label: String) {
     /** Not effects themselves: a different effect for each photo, or one picked at random for each read. */
     RANDOM_PHOTO("Random per photo"), RANDOM_READ("Random per read"),
     /** The photo's pieces fly up out of the port at the bottom edge and arc into place. */
-    FLY("Fly in");
+    FLY("Fly in"),
+    /** They come through the cable in a package that's shaken out over their spots ([ParcelOverlay]). */
+    PARCEL("Package"),
+    /** Ones and zeros run up out of the port like along a circuit board and turn into the picture ([FlyIn]). */
+    BITS("Data bits");
+    /** In pieces out of the port, drawn by [FlyInOverlay] until they land. */
+    val flies get() = this == FLY || this == BITS
     val random get() = this == RANDOM_PHOTO || this == RANDOM_READ
     companion object {
 
         /** What Settings offers. */
-        val choices get() = entries.filter { it != SMOOTH }
+        val choices get() = listOf(PARCEL, BITS) + entries.filter { it != SMOOTH && it != PARCEL && it != BITS }
         /** The effects random modes pick from. */
         val playable get() = entries.filter { it != SMOOTH && !it.random }
     }
@@ -205,6 +212,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     // ----- settings -----
     fun selectPalette(i: Int) { paletteName = palettes[i].name; prefs.edit().putString("paletteName", paletteName).apply() }
+    /** Picked on a page: the new colours run down the screen. */
+    fun washPalette(i: Int) {
+        if (palettes[i].name == paletteName) return
+        pageTurn?.swap(); pageSwap?.swap()
+        if (extrasOn) pageTurn = PageTurn(PageLook.WIPE, forward = true, down = true) { selectPalette(i) } else selectPalette(i)
+    }
+    /** In and out of the settings' own pages. */
+    fun openSettings(name: String?) { if (name != settingsPage) turnPage(forward = name != null, menu = false) { settingsPage = name } }
     fun setCustomColor(slot: Int, rgb: Int) {
         // Editing starts from the colours on screen, so changing one colour of a built-in palette keeps the other three.
         val base = if (palette.name == customPalette.name) customPalette.colors else palette.colors
@@ -279,10 +294,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun updateIntroText(t: String) { introText = t.take(16); prefs.edit().putString("introText", introText).apply() }
     var haptics by mutableStateOf(prefs.getBoolean("haptics", false)); private set
     private val buzz by lazy { Haptics(ctx) }
-    /** The effect picked in Settings, or null: then Pixels in GB mode and plain Pop without it. */
+    /** The effect picked in Settings, or null: then Package in GB mode. */
     private var pickedLoadEffect by mutableStateOf(if (prefs.contains("loadEffect")) LoadEffect.entries.getOrNull(prefs.getInt("loadEffect", 0)) else null)
     /** The playful effects are part of GB mode; outside it photos simply fade in. */
-    val loadEffect: LoadEffect get() = if (!gbMode) LoadEffect.SMOOTH else pickedLoadEffect ?: LoadEffect.PIXELS
+    val loadEffect: LoadEffect get() = if (!gbMode) LoadEffect.SMOOTH else pickedLoadEffect ?: LoadEffect.PARCEL
     /** Changes with every read, so "Random per read" picks a new effect each time and "per photo" a new mix. */
     var readSeed by mutableStateOf(System.nanoTime()); private set
     /** The effect photo [index] plays in with. */
@@ -291,15 +306,22 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val e = playing
         return when (e) {
             LoadEffect.RANDOM_READ -> all[java.util.Random(readSeed).nextInt(all.size)]
-            LoadEffect.RANDOM_PHOTO -> all[java.util.Random(readSeed * 31 + index * 7919L).nextInt(all.size)]
+            LoadEffect.RANDOM_PHOTO -> (all - LoadEffect.PARCEL).let { it[java.util.Random(readSeed * 31 + index * 7919L).nextInt(it.size)] }
             else -> e
         }
     }
     /** The effect of what's loading now: a backup being opened can have its own ([backupEffect]). */
     private var loadingBackup: LoadEffect? = null
     private val playing get() = loadingBackup ?: loadEffect
+    /** This read comes in a package. */
+    val parcelRead get() = gbMode && playing != LoadEffect.RANDOM_PHOTO && effectFor(0) == LoadEffect.PARCEL
+    /** The last photos finish their entrance before the album takes over. */
+    private suspend fun settleIn() {
+        kotlinx.coroutines.delay(if (parcelRead) 200 else loadFxWait + 150)
+        if (parcelRead) kotlinx.coroutines.withTimeoutOrNull(9000) { while (Parcel.busy) kotlinx.coroutines.delay(50) }
+    }
     /** How long the album waits for the photos' entrances before it takes over (the longest effect that can play). */
-    private val loadFxWait get() = if (gbMode && (playing == LoadEffect.FLY || playing.random)) FlyIn.MS else LOAD_FX_MS
+    private val loadFxWait get() = if (gbMode && (playing.flies || playing.random)) FlyIn.MS else LOAD_FX_MS
 
     /** Opening a backup (GB mode): -1 the same effect as reads, -2 none (all at once), else a [LoadEffect] ordinal. */
     var backupEffect by mutableIntStateOf(prefs.getInt("backupEffect", -1)); private set
@@ -334,6 +356,13 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** A photo grows out of its tile when it's opened, and goes back into it (GB mode). */
     var growPhotos by mutableStateOf(prefs.getBoolean("growPhotos", true)); private set
     fun pickGrowPhotos(on: Boolean) { growPhotos = on; prefs.edit().putBoolean("growPhotos", on).apply() }
+    /** Move all to the library goes by truck ([TruckOverlay]); off, like any other send. */
+    var moveTruck by mutableStateOf(prefs.getBoolean("moveTruck", true)); private set
+    fun pickMoveTruck(on: Boolean) { moveTruck = on; prefs.edit().putBoolean("moveTruck", on).apply() }
+    fun previewMove() = viewModelScope.launch {
+        val p = effectPhoto
+        playSend(List(4) { CameraSave.Photo(CameraSave.PREVIEW - it, -1, p.width, p.height, p.pixels, deleted = false, empty = false) }, move = false, truck = moveTruck)
+    }
     fun pickSendLook(l: SendLook) { sendLook = l; prefs.edit().putInt("sendLook", l.ordinal).apply() }
     var combineLook by mutableStateOf(CombineLook.entries.getOrNull(prefs.getInt("combineLook", 0)) ?: CombineLook.COLLIDE); private set
     fun pickCombineLook(l: CombineLook) { combineLook = l; prefs.edit().putInt("combineLook", l.ordinal).apply() }
@@ -433,10 +462,35 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var extraFx by mutableStateOf(prefs.getBoolean("extraFx", true)); private set
     val extrasOn get() = gbMode && extraFx
     var extra by mutableStateOf<Extra?>(null); private set
-    fun pickExtraFx(on: Boolean) { extraFx = on; prefs.edit().putBoolean("extraFx", on).apply(); if (on) viewModelScope.launch { playExtra(Extra.Kind.POST, listOf(effectPhoto)) } }
-    suspend fun playExtra(kind: Extra.Kind, photos: List<CameraSave.Photo>) {
-        if (!extrasOn || photos.isEmpty()) return
-        val e = Extra(kind, photos)
+    fun pickExtraFx(on: Boolean) { extraFx = on; prefs.edit().putBoolean("extraFx", on).apply(); if (on) viewModelScope.launch { val p = effectPhoto; when (extrasShown++ % 3) { 0 -> playExtra(Extra.Kind.POST, listOf(p)); 1 -> playExtra(Extra.Kind.FILM, List(4) { p }); else -> playFrames(p) } } }
+    private var extrasShown = 0
+    /** The cartridge's frames on their way out of the port ([FramesOutOverlay]). */
+    var framesOut by mutableStateOf<FramesOut?>(null); private set
+    /** Their tiles in an open photo's row of frames, by frame number. */
+    val frameSpots = HashMap<Int, androidx.compose.ui.layout.LayoutCoordinates>()
+    /** A photo's window is over the page: they come out there. */
+    var photoOpen = false
+    /** They're about to come: their tiles stay empty. */
+    var framesDue by mutableStateOf(false); private set
+    /** Every frame just read; [sample] stands in for them in the preview. */
+    private suspend fun playFrames(sample: CameraSave.Photo? = null) {
+        if (!extrasOn) { framesDue = false; return }
+        try {
+            // The row of frames needs a moment to show their tiles.
+            if (sample == null) kotlinx.coroutines.delay(120)
+            val numbers = cartFrameNumbers
+            val pics = withContext(Dispatchers.Default) { if (numbers.isNotEmpty()) numbers.mapNotNull { n -> cartFrameBitmap(palette, n)?.let { evenPixels(it).asImageBitmap() } }
+                else sample?.let { p -> val b = evenPixels(PhotoRenderer.render(p, palette)).asImageBitmap(); List(9) { b } }.orEmpty() }
+            if (pics.isEmpty()) return
+            val spots = if (sample == null) numbers.mapNotNull { n -> frameSpots[n]?.takeIf { it.isAttached } }.takeIf { it.size == pics.size } else null
+            val f = FramesOut(pics, spots, inside = photoOpen); framesOut?.done?.complete(Unit); framesOut = f; framesDue = false
+            kotlinx.coroutines.withTimeoutOrNull(f.ms.toLong() * 2 + 3000) { f.done.await() }
+            if (framesOut === f) framesOut = null
+        } finally { framesDue = false }
+    }
+    suspend fun playExtra(kind: Extra.Kind, photos: List<CameraSave.Photo>, at: androidx.compose.ui.geometry.Offset? = null) {
+        if (!gbMode || (!extraFx && kind != Extra.Kind.GROW) || photos.isEmpty()) return
+        val e = Extra(kind, photos, at)
         extra?.done?.complete(Unit); extra = e
         kotlinx.coroutines.withTimeoutOrNull(kind.ms.toLong() + 1500) { e.done.await() }
         if (extra === e) extra = null
@@ -513,6 +567,19 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         }, deleted = false, empty = false, label = "Sample")
     }
     fun previewSend() = viewModelScope.launch { playSend(listOf(effectPhoto), move = false) }
+    /** Only the landing: the menu opens and is hit (with sending off there's nothing else to show). */
+    fun previewLanding() = viewModelScope.launch {
+        if (sendLook != SendLook.OFF) { playSend(listOf(effectPhoto), move = false); return@launch }
+        landPage = Page.LIBRARY; askPeek(); kotlinx.coroutines.delay(400); sfx(Sfx.LAND); landOnLibrary()
+    }
+    /** Into the cable and through, after a hop or two (or shoves). */
+    fun previewCart() = viewModelScope.launch {
+        val through = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        launch { kotlinx.coroutines.delay(3600); through.complete(true) }
+        playSend(listOf(effectPhoto), move = false, toCart = true, result = through)
+    }
+    /** A photo growing out of [from] and going back. */
+    fun previewGrow(from: androidx.compose.ui.geometry.Offset) = viewModelScope.launch { playExtra(Extra.Kind.GROW, listOf(effectPhoto), from) }
     private var previewed = 0
     /** Several at once: an envelope, a package and a mailer in turn. */
     fun previewBundle() = viewModelScope.launch { val p = effectPhoto; playSend(List(4) { p }, move = false, count = listOf(4, 14, 24)[previewed++ % 3]) }
@@ -655,17 +722,17 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var sending by mutableStateOf<Sending?>(null); private set
     /** Plays the send over the grid and waits for it (at most a few seconds). Only in GB mode, with the send on. */
     suspend fun playSend(photos: List<CameraSave.Photo>, move: Boolean, toCart: Boolean = false,
-                         result: kotlinx.coroutines.Deferred<Boolean>? = null, count: Int = photos.size, toFile: Boolean = false) {
-        if (!gbMode || sendLook == SendLook.OFF || photos.isEmpty()) return
+                         result: kotlinx.coroutines.Deferred<Boolean>? = null, count: Int = photos.size, toFile: Boolean = false, truck: Boolean = false) {
+        if (!gbMode || (sendLook == SendLook.OFF && !truck) || photos.isEmpty()) return
         // On the Library page they arrive right there ([ArrivalOverlay]).
         if (!toCart && !toFile && onLibraryPage) return
-        val s = Sending(photos, move, sendLook == SendLook.FULL, toCart, menuRight, sendHop, result, bits = sendLook == SendLook.BITS, count = count, scoop = bundleLook == BundleLook.SCOOP, toFile = toFile)
+        val s = Sending(photos, move, sendLook == SendLook.FULL, toCart, menuRight, sendHop, result, truck = truck, bits = sendLook == SendLook.BITS, vacuum = sendLook == SendLook.VACUUM, count = count, scoop = bundleLook == BundleLook.SCOOP, toFile = toFile)
         withContext(Dispatchers.Main) {
             sending?.done?.complete(Unit)
             if (toCart) menuPeek = false
             landPage = if (toFile) Page.ALBUM else Page.LIBRARY
             sending = s
-            kotlinx.coroutines.withTimeoutOrNull(if (result != null) 300_000 else 6000) { s.done.await() }
+            kotlinx.coroutines.withTimeoutOrNull(if (result != null) 300_000 else if (truck) 12_000 else 6000) { s.done.await() }
             // To the library: the menu peeked open to catch it; it hits the Library item, then the menu slides shut.
             // Another one started meanwhile (the previews in Settings): that one lands.
             if (sending === s) { sending = null; if (!toCart) landOnLibrary() }
@@ -1175,6 +1242,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (!readerPresent) { sfx(Sfx.WARNING); message = "Plug in the reader with the cartridge to get its frames."; return }
         runOp("Reading the cartridge's frames…", onFile = false) { cam -> fetchCartFrames(cam, quiet = false) }
     }
+    /** The frames are in: they shoot out of the port. */
+    internal fun framesCame(rom: ByteArray) {
+        framesDue = extrasOn; cartFrameCache.clear(); cartFramesRom = rom
+        viewModelScope.launch { playFrames() }
+    }
     /** Reads the frames off [cam] and keeps them; [quiet] (alongside a read) says nothing unless it worked. */
     private suspend fun fetchCartFrames(cam: CartIo, quiet: Boolean): Int {
         val title = cam.checkCamera()
@@ -1185,7 +1257,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             if (n == 0) { if (!quiet) { sfx(Sfx.WARNING); message = "Couldn't find frames on this cartridge." } }
             else {
                 withContext(Dispatchers.IO) { cartFramesFile.writeBytes(rom) }
-                cartFrameCache.clear(); cartFramesRom = rom
+                framesCame(rom)
                 if (!quiet) { sfx(Sfx.SAVED); message = "Saved the cartridge's $n frames. Pick them in the viewer." }
             }
         }
@@ -1597,7 +1669,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                             busy = "Photos are in. Reading the rest…"
                             // Once their entrance is done, the real album takes over: photos can be opened, saved
                             // and shared while the rest loads. Cart actions wait for the whole save.
-                            kotlinx.coroutines.delay(loadFxWait + 150)
+                            settleIn()
                             if (live === r) { save = snapshot; partial = true; live = null }
                         }
                     }
@@ -1608,7 +1680,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         }
         val s = CameraSave(data)
         // Let the last photos finish their entrance before the real album takes over.
-        if (lr != null && !partial) kotlinx.coroutines.delay(loadFxWait + 150)
+        if (lr != null && !partial) settleIn()
         // An opened backup's photos were never on this read's cartridge: not "overwritten".
         val prev = save.takeIf { fileCart == null }
         withContext(Dispatchers.Main) { updateLost(prev, s); save = s; live = null; partial = false }
@@ -1630,7 +1702,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val album = s.albumWithout(keep.map { it.slot }.toSet())
         cam.writeAlbum(album)
         // The photos themselves fly off to the library (their spots empty); without the send, the stamp.
-        if (gbMode && sendLook != SendLook.OFF) { playSend(keep, move = true); withContext(Dispatchers.Main) { save = s.withAlbum(album) } }
+        if (gbMode && (moveTruck || sendLook != SendLook.OFF)) { playSend(keep, move = true, truck = moveTruck); withContext(Dispatchers.Main) { save = s.withAlbum(album) } }
         else explodeThen(keep.map { it.index }.toSet(), s.withAlbum(album), soft = true)
         undoAlbum = s.albumState; undoSlots = keep.map { it.slot }.toSet()
         sfx(Sfx.SAVED)
@@ -1892,7 +1964,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 val r = LiveRead(inOrder.size); live = r
                 try {
                     for (p in inOrder) { r.photos[p.index] = p; kotlinx.coroutines.delay(90) }
-                    kotlinx.coroutines.delay(loadFxWait + 150)
+                    settleIn()
                 } finally { if (live === r) live = null; loadingBackup = null }
             }
             save = s
