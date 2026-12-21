@@ -233,6 +233,10 @@ fun CamScreen(vm: CamViewModel) {
         BackHandler { vm.sfx(Sfx.CLOSE); back() }
         CameraScreen(vm, onMenu = { navOpen = true })
     }
+    Page.SONGS -> {
+        BackHandler { vm.sfx(Sfx.CLOSE); back() }
+        SongsScreen(vm, onMenu = { navOpen = true })
+    }
     Page.ALBUM -> Scaffold(
         bottomBar = {
             val save = vm.save

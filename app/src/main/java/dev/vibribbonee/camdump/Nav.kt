@@ -41,6 +41,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.LibraryMusic
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.SdCard
@@ -78,6 +79,7 @@ enum class Page(val label: String, val icon: ImageVector, val hint: String) {
     ALBUM("Cartridge", Icons.Default.SdCard, "Photos on the cartridge"),
     LIBRARY("Library", Icons.Default.PhotoLibrary, "Photos kept on this phone"),
     FRAMES("Frames", Icons.Default.CropOriginal, "What goes around your photos"),
+    SONGS("Songs", Icons.Default.LibraryMusic, "LSDj songs"),
     CAMERA("Camera", Icons.Default.PhotoCamera, "See what the camera sees"),
     SETTINGS("Settings", Icons.Default.Settings, "Pictures, printing, app, cartridge"),
 }
@@ -153,7 +155,7 @@ private fun PlainNav(right: Boolean, open: Boolean, onOpenChange: (Boolean) -> U
                 val below = remember { BelowItems() }
                 Column(Modifier.fillMaxHeight().closeBelow(below) { onOpenChange(false) }.verticalScroll(rememberScrollState())) {
                     Text(APP_NAME, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(28.dp, 20.dp, 16.dp, 12.dp))
-                    Page.entries.forEach { p ->
+                    MenuPages.shown.forEach { p ->
                         NavigationDrawerItem(
                             label = { Text(p.label) }, selected = p == page, onClick = { onGo(p) },
                             icon = { Icon(p.icon, null) }, modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
@@ -268,7 +270,7 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
             Spacer(Modifier.height(44.dp))
             var row = 0
             var libraryRow by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
-            Page.entries.forEach { p ->
+            MenuPages.shown.forEach { p ->
                 // The Library item (or Cartridge, for an opened backup) is where photos fly to: its icon.
                 Box(if (p == vm.landPage) Modifier.onGloballyPositioned { libraryRow = it }
                     .graphicsLayer {

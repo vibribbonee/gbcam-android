@@ -1,0 +1,137 @@
+package dev.vibribbonee.camdump
+
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.SaveAlt
+import androidx.compose.material.icons.filled.SdCard
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+
+/** The pages in the menu and docks: Songs only once LSDj has been seen (set by [CamViewModel]). */
+object MenuPages {
+    var songs by mutableStateOf(false)
+    val shown get() = Page.entries.filter { it != Page.SONGS || songs }
+}
+
+/** LSDj's songs: on the cartridge in the reader, or in an opened backup. Save, share, add, delete. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val add = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) vm.addSongs(it) }
+    val open = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::openSaveFile) }
+    var deleting by remember { mutableStateOf<LsdjSave.Song?>(null) }
+    val s = vm.lsdj
+    val idle = vm.busy == null
+    fun share(f: LsdjSave.SongFile) = scope.launch {
+        vm.songUri(f)?.let { u ->
+            vm.sfx(Sfx.CLICK)
+            context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/octet-stream")
+                .putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+        }
+    }
+    Scaffold(topBar = {
+        TopAppBar(title = { BarTitle(vm, Page.SONGS.label) }, navigationIcon = { if (!vm.menuRight) NavButton(vm, onMenu) },
+            actions = { if (vm.menuRight) NavButton(vm, onMenu) }, modifier = Modifier.gridCover().barEdge(), colors = gbBarColors(vm.gbTheme))
+    }) { pad ->
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, pad.calculateTopPadding() + 8.dp, 16.dp, pad.calculateBottomPadding() + 24.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(key = "top") {
+                AppCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp, 12.dp)) {
+                    Text(when { s == null -> "Put LSDj in the reader"; vm.songsUri != null -> "From a backup"; else -> "From the cartridge" },
+                        style = MaterialTheme.typography.titleSmall)
+                    if (s != null) {
+                        Text("${s.freeBlocks} of ${LsdjSave.BLOCKS} blocks free", style = MaterialTheme.typography.bodySmall)
+                        Column(Modifier.padding(vertical = 4.dp)) { PxProgress(1f - s.freeBlocks / LsdjSave.BLOCKS.toFloat()) }
+                    }
+                    vm.busy?.let { b ->
+                        Text(b, style = MaterialTheme.typography.bodySmall)
+                        Column(Modifier.padding(vertical = 4.dp)) { PxProgress(vm.progress) }
+                    }
+                    ChipRow(Modifier.padding(top = 4.dp)) {
+                        AppButton(shape = btnShape(), enabled = vm.readerPresent && idle, onClick = { vm.readSongs() }) { GbIcon(Icons.Default.SdCard); Text(if (s == null) "Read cartridge" else "Read again") }
+                        if (s != null) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = idle, onClick = { vm.sfx(Sfx.CLICK); add.launch(arrayOf("*/*")) }) { GbIcon(Icons.Default.Add); Text("Add songs…") }
+                        if (s != null && s.songs.isNotEmpty()) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.saveAllSongs() }) { GbIcon(Icons.Default.Download); Text("Save all") }
+                        if (s != null) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.backUpSongs() }) { GbIcon(Icons.Default.SaveAlt); Text("Back up") }
+                        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = idle, onClick = { vm.sfx(Sfx.CLICK); open.launch(arrayOf("*/*")) }) { GbIcon(Icons.Default.FolderOpen); Text("Open a backup…") }
+                    }
+                } }
+            }
+            if (s != null) {
+                item(key = "workingLabel") { GroupLabel("Working on") }
+                item(key = "working") { SongRow(s.workingName ?: "Not saved yet", null, { vm.saveSong(s.working()) }, { share(s.working()) }, null) }
+                item(key = "savedLabel") { GroupLabel("Saved songs") }
+                if (s.songs.isEmpty()) item(key = "none") { Text("None yet.", style = MaterialTheme.typography.bodyMedium) }
+                items(s.songs, key = { "song${it.slot}" }) { song ->
+                    SongRow("%02d  %s".format(song.slot + 1, song.name.ifEmpty { "(no name)" }), "v.%02X · %d blocks".format(song.version, song.blocks.size),
+                        { vm.saveSong(s.file(song.slot)) }, { share(s.file(song.slot)) }, if (idle) ({ vm.sfx(Sfx.CLICK); deleting = song }) else null)
+                }
+            }
+        }
+    }
+    deleting?.let { song ->
+        AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { deleting = null },
+            title = { Text("Delete ${song.name}?") },
+            text = { Text(if (vm.songsUri != null) "From the backup." else "From the cartridge.") },
+            confirmButton = { AppButton(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                onClick = { deleting = null; vm.deleteSong(song.slot) }) { Text("Delete") } },
+            dismissButton = { TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); deleting = null }) { Text("Cancel") } })
+    }
+}
+
+@Composable
+private fun SongRow(name: String, sub: String?, onSave: () -> Unit, onShare: () -> Unit, onDelete: (() -> Unit)?) {
+    Column {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall)
+            }
+            @Composable fun act(label: String, icon: ImageVector, onClick: () -> Unit) =
+                IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = "$label $name" }) { SmallIcon(icon) }
+            act("Save", Icons.Default.Download, onSave)
+            act("Share", Icons.Default.Share, onShare)
+            if (onDelete != null) act("Delete", Icons.Default.Delete, onDelete)
+        }
+        HorizontalDivider()
+    }
+}

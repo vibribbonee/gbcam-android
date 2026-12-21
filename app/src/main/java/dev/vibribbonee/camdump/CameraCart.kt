@@ -19,6 +19,8 @@ interface CartIo {
     fun readRomBanks(first: Int, count: Int): ByteArray = ByteArray(0)
     /** Any game's header and a way to read its 16 KB ROM banks, one at a time. */
     fun game(): Pair<SgbBorder.Header, (Int) -> ByteArray> = throw IOException("No cartridge found. Reseat it.")
+    /** Checks it's LSDj with its 128 KB save; returns the title. */
+    fun checkLsdj(): String = "Backup"
 }
 
 /** The cartridge in the reader is some other game; [sgb]: it has a Super Game Boy border. */
@@ -235,6 +237,12 @@ class CameraCart(private val cart: GbxCart) : CartIo {
             for (k in 0 until count) { selectRom(first + k); cart.readRom(ROM_WINDOW, ROM_BANK_SIZE).copyInto(out, k * ROM_BANK_SIZE) }
             return out
         } finally { selectRom(1) }
+    }
+
+    override fun checkLsdj(): String {
+        val h = game().first
+        if (!LsdjSave.isLsdj(h.title)) throw IOException("\"${h.title}\" isn't LSDj.")
+        return h.title
     }
 
     override fun game(): Pair<SgbBorder.Header, (Int) -> ByteArray> {

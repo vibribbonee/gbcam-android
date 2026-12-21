@@ -71,6 +71,7 @@ private val superIcons = mapOf(
     Page.ALBUM.name to "#########.. #.......##. #.#####..#. #.#...#..#. #.#...#..#. #.#####..#. #........#. #........#. #.#.#.#..#. #.#.#.#..#. ##########.",
     Page.LIBRARY.name to "....####### ....#.....# ..#######.# ..#.....#.# #######.#.# #.....#.#.# #.###.#.### #.###.#.#.. #.###.###.. #.....#.... #######....",
     Page.FRAMES.name to "########### #.........# #.#######.# #.#.....#.# #.#.....#.# #.#.....#.# #.#..#..#.# #.#.###.#.# #.#######.# #.........# ###########",
+    Page.SONGS.name to "...######## ...######## ...#......# ...#......# ...#......# ...#......# .###....### ####...#### ####...#### .##.....##. ...........",
     Page.CAMERA.name to "..###...... ########### #.........# #...###...# #..#...#..# #..#.#.#..# #..#...#..# #...###...# #.........# ########### ...........",
     Page.SETTINGS.name to "....###.... .##.###.##. .#########. ..#######.. ####...#### ####...#### ####...#### ..#######.. .#########. .##.###.##. ....###....",
 ).mapValues { (_, v) -> v.split(' ').joinToString("").map { it == '#' } }
@@ -78,7 +79,7 @@ private val superIcons = mapOf(
 /** Each page's own bright tile colour on the Super dock. */
 private fun superTint(p: Page) = when (p) {
     Page.ALBUM -> Color(0xFFF8F070); Page.LIBRARY -> Color(0xFFB0B0F8); Page.FRAMES -> Color(0xFFF0A098)
-    Page.CAMERA -> Color(0xFF98E890); Page.SETTINGS -> Color(0xFFA8E0F0)
+    Page.CAMERA -> Color(0xFF98E890); Page.SETTINGS -> Color(0xFFA8E0F0); Page.SONGS -> Color(0xFFF0B8E8)
 }
 
 @Composable
@@ -109,7 +110,7 @@ private fun SuperDock(page: Page, onGo: (Page) -> Unit, placed: (Page, androidx.
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
     ) {
         SuperTile("Menu", "Menu", null, false, cell, cellPx) { onMenu() }
-        Page.entries.forEach { p -> Box(Modifier.onGloballyPositioned { placed(p, it) }) { SuperTile(p.name, p.label, superTint(p), p == page, cell, cellPx) { onGo(p) } } }
+        MenuPages.shown.forEach { p -> Box(Modifier.onGloballyPositioned { placed(p, it) }) { SuperTile(p.name, p.label, superTint(p), p == page, cell, cellPx) { onGo(p) } } }
     }
 }
 
@@ -165,7 +166,7 @@ private fun PlayerDock(page: Page, onGo: (Page) -> Unit, placed: (Page, androidx
     }.windowInsetsPadding(WindowInsets.navigationBars).padding(top = 4.dp, bottom = 8.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Bottom) {
             PlayerButton(Icons.Default.Menu, "Menu", false, cyan, onMenu)
-            Page.entries.forEach { p -> Box(Modifier.onGloballyPositioned { placed(p, it) }) { PlayerButton(p.icon, p.label, p == page, cyan) { onGo(p) } } }
+            MenuPages.shown.forEach { p -> Box(Modifier.onGloballyPositioned { placed(p, it) }) { PlayerButton(p.icon, p.label, p == page, cyan) { onGo(p) } } }
         }
     }
 }

@@ -410,6 +410,96 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             } finally { cartBusy = false }
         }
     }
+    // ----- LSDj songs (SongsPage.kt) -----
+    /** The LSDj save shown on the Songs page: from the cartridge, or an opened backup ([songsUri]). */
+    var lsdj by mutableStateOf<LsdjSave?>(null); private set
+    var songsUri by mutableStateOf<Uri?>(null); private set
+    private var lsdjNext: Boolean? = null
+    /** The Songs page shows up in the menu once LSDj has been seen. */
+    init { MenuPages.songs = prefs.getBoolean("songsOpen", false) }
+    private fun showSongs(s: LsdjSave, uri: Uri?, go: Boolean) {
+        lsdj = s; songsUri = uri
+        if (!MenuPages.songs) { MenuPages.songs = true; prefs.edit().putBoolean("songsOpen", true).apply() }
+        if (go) wantPage = Page.SONGS
+    }
+
+    fun readSongs(auto: Boolean = false) = runOp("Reading songs…", quiet = auto, onFile = false) { cam ->
+        val title = cam.checkLsdj()
+        val data = cam.readSave(CameraCart.Progress { d, t -> progress = d.toFloat() / t })
+        val s = LsdjSave(data)
+        if (!s.valid) throw java.io.IOException("No songs on \"$title\" yet. Save one on the Game Boy first.")
+        withContext(Dispatchers.Main) { showSongs(s, null, go = !auto || CartService.onScreen); sfx(Sfx.SAVED) }
+    }
+
+    /** An LSDj backup (.sav): shown on the Songs page; changes are written back to it. */
+    fun openSongsFile(uri: Uri, data: ByteArray) {
+        val s = LsdjSave(data)
+        if (!s.valid) { sfx(Sfx.ERROR); message = "That isn't an LSDj save."; return }
+        showSongs(s, uri, go = true); sfx(Sfx.OPEN)
+    }
+
+    /** Makes the change on the cartridge (only the blocks and header it touches, checked first) or the open backup. */
+    private fun changeSongs(label: String, done: String, make: (LsdjSave) -> Pair<LsdjSave, List<IntRange>>) {
+        val old = lsdj ?: return
+        val (new, ranges) = try { make(old) } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; return }
+        val uri = songsUri
+        if (uri != null) { viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) { ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(new.bytes) } }
+                lsdj = new; sfx(Sfx.SAVED); message = done
+            } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message ?: "Couldn't write the backup." }
+        }; return }
+        runOp(label, onFile = false) { cam ->
+            cam.checkLsdj()
+            // A song saved on the Game Boy since the read changes the header: then nothing is written.
+            if (!cam.readRange(LsdjSave.HEADER, LsdjSave.BLOCK).contentEquals(old.bytes.copyOfRange(LsdjSave.HEADER, LsdjSave.FIRST)))
+                throw java.io.IOException("The songs on the cartridge changed. Read them again.")
+            ranges.forEach { r -> cam.writeRange(r.first, new.bytes.copyOfRange(r.first, r.last + 1)) }
+            withContext(Dispatchers.Main) { lsdj = new; sfx(Sfx.SAVED); message = done }
+        }
+    }
+
+    /** Song files (.lsdsng) into free slots. */
+    fun addSongs(uris: List<Uri>) = viewModelScope.launch {
+        val files = try { withContext(Dispatchers.IO) { uris.map { LsdjSave.readFile(bytes(it)) } } } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; return@launch }
+        changeSongs("Adding songs…", if (files.size == 1) "Added ${files[0].name}." else "Added ${files.size} songs.") { s ->
+            var cur = s; val ranges = LinkedHashSet<IntRange>()
+            files.forEach { f -> val (n, r) = cur.with(f) ?: throw java.io.IOException("No room for ${f.name}."); cur = n; ranges += r }
+            cur to (ranges.filter { it.first != LsdjSave.HEADER } + listOf(LsdjSave.HEADER until LsdjSave.FIRST))
+        }
+    }
+
+    fun deleteSong(slot: Int) { val n = lsdj?.name(slot) ?: return
+        changeSongs("Deleting $n…", "Deleted $n.") { it.without(slot) to listOf(LsdjSave.HEADER until LsdjSave.FIRST) } }
+
+    fun saveSong(f: LsdjSave.SongFile) = viewModelScope.launch {
+        try {
+            withContext(Dispatchers.IO) { Storage.saveDownload(ctx, f.bytes(), f.fileName, "LSDj") }
+            sfx(Sfx.SAVED); message = "Saved ${f.name} to Download/GBCam/LSDj."
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
+    }
+
+    fun saveAllSongs() = viewModelScope.launch {
+        val s = lsdj ?: return@launch
+        try {
+            withContext(Dispatchers.IO) { s.songs.forEach { Storage.saveDownload(ctx, s.file(it.slot).bytes(), s.file(it.slot).fileName, "LSDj") } }
+            sfx(Sfx.SAVED); message = "Saved ${s.songs.size} songs to Download/GBCam/LSDj."
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
+    }
+
+    suspend fun songUri(f: LsdjSave.SongFile): Uri? = try {
+        withContext(Dispatchers.IO) { androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", Storage.shareBytes(ctx, f.fileName, f.bytes())) }
+    } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; null }
+
+    fun backUpSongs() = viewModelScope.launch {
+        val s = lsdj ?: return@launch
+        try {
+            withContext(Dispatchers.IO) { Storage.saveDownload(ctx, s.bytes, "LSDj-${Storage.stamp()}.sav", "LSDj") }
+            playSave(SaveFx.Kind.BACKUP)
+            sfx(Sfx.SAVED); message = "Backup saved to Download/GBCam/LSDj."
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
+    }
+
     private fun noCamera(e: Exception) = e.message?.let { "No cartridge found" in it || "isn't a Game Boy Camera" in it } == true
 
     // ----- settings -----
@@ -2057,6 +2147,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (e: Exception) {
                 if (noCamera(e)) cartIn = false
+                // LSDj in the reader: its songs instead.
+                if (e is NotACamera && LsdjSave.isLsdj(e.title) && label.startsWith("Reading photos")) { lsdjNext = quiet; return@launch }
                 if (!quiet) { if (e is NotACamera && e.sgb) { sfx(Sfx.WARNING); borderOffer = e.title } else { sfx(Sfx.ERROR); message = e.message ?: e.toString() } }
             } finally {
                 watch.cancel()
@@ -2068,6 +2160,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 busy = null; progress = null; cartBusy = false; partial = false; quietLoad = false
                 refreshReader()
                 onDone?.invoke(worked)
+                lsdjNext?.let { q -> lsdjNext = null; readSongs(auto = q) }
             }
         }
         return true
@@ -2486,6 +2579,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 if (disc != null) { framesKept(disc, "Game Boy Player"); return@launch }
             }
             val data = bytes(uri)
+            if (LsdjSave.looksLike(data)) { openSongsFile(uri, data); return@launch }
             // An Advance game: only what it unlocks.
             if (Consoles.advance(data)) { if (IntroStyle.GBA in unlocked) message = "No borders or frames in that game."; unlock(IntroStyle.GBA); return@launch }
             // A game's file: its Super Game Boy borders and frames.
