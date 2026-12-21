@@ -41,7 +41,9 @@ fun DockMenu(kind: IntroStyle, open: Boolean, actions: List<NavAction>, onClose:
     // Kept in composition while it closes, so it can go back down.
     var shown by remember { mutableStateOf(open) }
     val rise = remember { Animatable(if (open) 1f else 0f) }
+    var was by remember { mutableStateOf(open) }
     LaunchedEffect(open) {
+        if (open != was) { UiSfx.play(if (open) Sfx.OPEN else Sfx.CLOSE); was = open }
         if (open) { shown = true; rise.animateTo(1f, if (kind == IntroStyle.GBP) tween(260) else spring(dampingRatio = 0.55f, stiffness = 500f)) }
         else { rise.animateTo(0f, tween(160)); shown = false }
     }

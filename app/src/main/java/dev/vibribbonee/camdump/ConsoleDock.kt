@@ -151,8 +151,11 @@ private fun SuperTile(icon: String, label: String, tint: Color?, picked: Boolean
 }
 
 @Composable
-private fun PlayerDock(page: Page, onGo: (Page) -> Unit, placed: (Page, androidx.compose.ui.layout.LayoutCoordinates) -> Unit, onMenu: () -> Unit) {
+private fun PlayerDock(page: Page, go: (Page) -> Unit, placed: (Page, androidx.compose.ui.layout.LayoutCoordinates) -> Unit, onMenu: () -> Unit) {
     val cyan = Color(0xFF34D8F4)
+    // Page changes have no turn (and so no sound) in the Player: the ball clicks.
+    val click = LocalClick.current
+    val onGo: (Page) -> Unit = { click(); go(it) }
     Box(Modifier.fillMaxWidth().drawBehind {
         // Fine lines, pink on the left to lavender on the right, under a silver edge that dips in the middle.
         val top = 30.dp.toPx(); val dip = 12.dp.toPx()

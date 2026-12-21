@@ -562,7 +562,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (extrasOn) pageTurn = PageTurn(PageLook.WIPE, forward = true, down = true) { selectPalette(i) } else selectPalette(i)
     }
     /** In and out of the settings' own pages. */
-    fun openSettings(name: String?) { if (name != settingsPage) turnPage(forward = name != null, menu = false) { settingsPage = name } }
+    fun openSettings(name: String?) {
+        // The Player has no page turn to hear: leaving a Settings page sounds like closing it.
+        if (name == null && settingsPage != null && playerLook) sfx(Sfx.CLOSE)
+        if (name != settingsPage) turnPage(forward = name != null, menu = false) { settingsPage = name } }
     fun setCustomColor(slot: Int, rgb: Int) {
         // Editing starts from the colours on screen, so changing one colour of a built-in palette keeps the other three.
         val base = if (palette.name == customPalette.name) customPalette.colors else palette.colors
@@ -759,7 +762,18 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun toggleFastReads() { fastReads = !fastReads; GbxCart.fastReads = fastReads; GbxCart.fastReadsFailed = false; prefs.edit().putBoolean("fastReads", fastReads).apply() }
     fun toggleHaptics() { haptics = !haptics; prefs.edit().putBoolean("haptics", haptics).apply(); if (haptics) buzz.play(Sfx.SAVED) }
     /** Plays the sound and the matching buzz, each if switched on. */
-    fun sfx(s: Sfx) { if (sounds) fx.play(s); if (haptics) buzz.play(s) }
+    private var lastSfx: Sfx? = null; private var lastSfxAt = 0L
+    /** One sound per window: OPEN / CLOSE asked twice within a moment (a Cancel and its window closing) play once. */
+    fun sfx(s: Sfx) {
+        val now = android.os.SystemClock.uptimeMillis()
+        if ((s == Sfx.OPEN || s == Sfx.CLOSE) && s == lastSfx && now - lastSfxAt < 90) return
+        lastSfx = s; lastSfxAt = now
+        heard?.invoke(s)
+        if (sounds) fx.play(s); if (haptics) buzz.play(s)
+    }
+    init { UiSfx.play = { sfx(it) } }
+    /** Every sound asked for, sounds on or not (tools/Frames.kt listens). */
+    @androidx.annotation.VisibleForTesting var heard: ((Sfx) -> Unit)? = null
     // ----- sending photos between the cartridge and the library -----
 
     var sendLook by mutableStateOf(SendLook.entries.getOrNull(prefs.getInt("sendLook", 0)) ?: SendLook.FULL); private set

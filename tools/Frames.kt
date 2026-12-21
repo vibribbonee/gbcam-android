@@ -267,6 +267,21 @@ abstract class AnimBase {
       val b = java.nio.ByteBuffer.allocate(44 + pcm.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
       b.put("RIFF".toByteArray()).putInt(36 + pcm.size * 2).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(22050).putInt(44100).putShort(2).putShort(16).put("data".toByteArray()).putInt(pcm.size * 2)
       pcm.forEach { b.putShort(it) }; File(out, "sounds_${e.label}.wav").writeBytes(b.array()) } }
+  /** The Player look: which sound each tap and close asks for (dock balls, dock menu, buttons, windows, switches). */
+  fun playerTaps() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    start("theme" to "GBP"); val got = mutableListOf<Sfx>(); vm.heard = { got += it }
+    fun did(what: String, act: () -> Unit) { got.clear(); act(); step(900); println("TAPS $what: ${got.joinToString()}") }
+    did("dock Library") { hit("Library", last = false) }
+    did("dock Cartridge") { hit("Cartridge", last = false) }
+    did("Menu open") { hit("Menu", last = false) }
+    did("Menu shut") { hit("Menu", last = false) }
+    did("photo open") { hit(photos[0].title, last = false) }
+    did("photo back") { back() }
+    did("dock Settings") { hit("Settings", last = false) }
+    did("Look") { hit("Look", last = false) }
+    did("switch") { try { r.onAllNodes(androidx.compose.ui.test.isToggleable())[0].performClick() } catch (e: Throwable) { println("TAPS no switch $e") } }
+    did("back") { back() }
+  }
   /** The Player intro's sound as a WAV, to listen to without a phone. */
   fun playerSound() { val pcm = SoundFx().synth(Sfx.BOOT_GBP); val b = java.nio.ByteBuffer.allocate(44 + pcm.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
     b.put("RIFF".toByteArray()).putInt(36 + pcm.size * 2).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(22050).putInt(44100).putShort(2).putShort(16).put("data".toByteArray()).putInt(pcm.size * 2)

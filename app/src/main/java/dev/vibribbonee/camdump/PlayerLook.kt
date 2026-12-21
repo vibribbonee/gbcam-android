@@ -232,19 +232,24 @@ object PlayerLook {
         val dragging = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
         val roll by androidx.compose.animation.core.animateFloatAsState(if (dragging.value) 1f else 0f, label = "settle")
         val span = (range.endInclusive - range.start).takeIf { it > 0f } ?: 1f
+        val click = LocalClick.current
+        val last = androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(value) }
         fun pick(x: Float, w: Float, s: Float) {
             var t = ((x - s / 2) / (w - s)).coerceIn(0f, 1f)
             if (steps > 0) t = kotlin.math.round(t * (steps + 1)) / (steps + 1)
-            onChange(range.start + t * span)
+            val v = range.start + t * span
+            if (steps > 0 && v != last.floatValue) click()
+            last.floatValue = v
+            onChange(v)
         }
         androidx.compose.foundation.Canvas(modifier.fillMaxWidth().height(32.dp)
             .progressSemantics(value, range, steps)
             .pointerInput(range, steps) {
-                detectTapGestures { pick(it.x, size.width.toFloat(), size.height * 0.75f) }
+                detectTapGestures { if (steps == 0) click(); pick(it.x, size.width.toFloat(), size.height * 0.75f) }
             }
             .pointerInput(range, steps) {
-                detectHorizontalDragGestures(onDragStart = { dragging.value = true; pick(it.x, size.width.toFloat(), size.height * 0.75f) },
-                    onDragEnd = { dragging.value = false }, onDragCancel = { dragging.value = false }) { ch, _ -> pick(ch.position.x, size.width.toFloat(), size.height * 0.75f) }
+                detectHorizontalDragGestures(onDragStart = { dragging.value = true; if (steps == 0) click(); pick(it.x, size.width.toFloat(), size.height * 0.75f) },
+                    onDragEnd = { dragging.value = false; if (steps == 0) click() }, onDragCancel = { dragging.value = false }) { ch, _ -> pick(ch.position.x, size.width.toFloat(), size.height * 0.75f) }
             }) {
             val gap = 1.dp.toPx(); val s = size.height * 0.75f; val c = (s - 2 * gap) / 3
             val cols = ((size.width + gap) / (c + gap)).toInt(); val left = (size.width - cols * c - (cols - 1) * gap) / 2
@@ -351,7 +356,8 @@ object PlayerLook {
 
     /** A window (dialog, message): a glass panel that tips up into place from lying back. */
     @androidx.compose.runtime.Composable
-    fun Modifier.window(animate: Boolean): Modifier {
+    fun Modifier.window(animate: Boolean, quiet: Boolean = false): Modifier {
+        if (!quiet) androidx.compose.runtime.DisposableEffect(Unit) { onDispose { UiSfx.play(Sfx.CLOSE) } }
         val f = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(if (animate) 0f else 1f) }
         androidx.compose.runtime.LaunchedEffect(Unit) { f.animateTo(1f, androidx.compose.animation.core.tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
         return graphicsLayer {

@@ -188,7 +188,9 @@ fun Modifier.stepsSemantics(value: Int, max: Int, onChange: (Int) -> Unit): Modi
 /** A 1..[max] picker; in the Game Boy look a row of numbered squares instead of a smooth slider. */
 @Composable fun PxSteps(value: Int, max: Int, onChanged: (Int) -> Unit) {
     val click = LocalClick.current
-    val onChange: (Int) -> Unit = { if (it != value) { click(); onChanged(it) } }
+    // The Player's slider clicks for itself on every step.
+    val own = LocalPlayerLook.current
+    val onChange: (Int) -> Unit = { if (it != value) { if (!own) click(); onChanged(it) } }
     if (!LocalGbLook.current) {
         AppSlider(value.toFloat(), { onChange(it.toInt()) }, valueRange = 1f..max.toFloat(), steps = max - 2)
         return

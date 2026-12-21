@@ -419,7 +419,7 @@ fun CamScreen(vm: CamViewModel) {
         }
     }
     // One place for messages, whichever page is showing.
-    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { androidx.compose.runtime.key(it) { Box(Modifier.popOpen()) { AppSnackbar(it) } } }
+    SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding()) { androidx.compose.runtime.key(it) { Box(Modifier.popOpen(quiet = true)) { AppSnackbar(it) } } }
     }
     }
 
