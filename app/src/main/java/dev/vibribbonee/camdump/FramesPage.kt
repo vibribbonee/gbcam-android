@@ -129,7 +129,7 @@ internal fun FramesScreen(vm: CamViewModel, onMenu: () -> Unit, onEditBorder: ()
     LaunchedEffect(vm.framesDue) { spots.indexOfFirst { it.kept?.id in vm.framesDue }.takeIf { it > 0 }?.let { grid.scrollToItem(it) } }
     Scaffold(topBar = {
         TopAppBar(title = { BarTitle(vm, Page.FRAMES.label) }, navigationIcon = { if (!vm.menuRight) NavButton(vm, onMenu) },
-            actions = { if (vm.menuRight) NavButton(vm, onMenu) }, modifier = Modifier.gridCover(), colors = gbBarColors(vm.gbTheme))
+            actions = { if (vm.menuRight) NavButton(vm, onMenu) }, modifier = Modifier.gridCover().barEdge(), colors = gbBarColors(vm.gbTheme))
     }, bottomBar = {
         if (held.isNotEmpty()) InColors(LocalSuper.current?.picked) {
             Column(Modifier.fillMaxWidth().gridCover().background(MaterialTheme.colorScheme.surface)) {

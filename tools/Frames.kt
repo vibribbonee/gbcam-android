@@ -587,6 +587,22 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     val c = r.onAllNodes(hasContentDescription("Drawing")).onFirst()
     c.performTouchInput { down(androidx.compose.ui.geometry.Offset(width * 0.05f, height * 0.05f)); moveTo(androidx.compose.ui.geometry.Offset(width * 0.95f, height * 0.9f)); up() }
     step(200); snap("draw"); r.onAllNodes(hasText("Keep")).onFirst().performClick(); step(900); snap("drawn"); board("myBorders", 2, 2) }
+  /** Nothing unlocked yet, plain look: the first unlock (Game Boy) turns Retro mode on and walks to its switch; then Color. */
+  fun unlockRetro() { start("nosave" to true, "gbMode" to false); r.runOnUiThread { vm.unlock(IntroStyle.DMG) }; sheet("unlockRetro", 32, 330, 8)
+    r.runOnUiThread { vm.unlock(IntroStyle.GBC) }; sheet("unlockColor", 24, 330, 8) }
+  /** Every console's theme: the bar and its edge in Retro mode, then the plain look's accents. */
+  fun consoleThemes() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    start(); hit("Later"); val all = listOf(IntroStyle.DMG, IntroStyle.GBC, IntroStyle.GBA, IntroStyle.SGB, IntroStyle.GBP)
+    all.forEach { t -> r.runOnUiThread { vm.pickTheme(t) }; step(400); snap(t.label) }
+    r.runOnUiThread { vm.toggleGbMode(icon = false) }; step(600)
+    all.forEach { t -> r.runOnUiThread { vm.pickTheme(t) }; step(400); snap("plain " + t.label) }; board("consoleThemes", 2, 5) }
+  /** Copy two photos of the open backup into another backup: they're there after, on top of its own. */
+  fun copyToBackup() { start(); hit("Later"); val app = RuntimeEnvironment.getApplication(); val f2 = File(app.cacheDir, "other.sav"); f2.writeBytes(save(3))
+    val before = CameraSave(f2.readBytes()).activeCount
+    r.runOnUiThread { vm.copyTo(vm.save!!.photos.filter { !it.deleted && !it.empty }.take(2), Uri.fromFile(f2)) }; step(3000)
+    val after = CameraSave(f2.readBytes())
+    File(System.getProperty("frames.out")!!, "copyToBackup.txt").writeText("before $before after ${after.activeCount} same ${after.photos.filter { !it.deleted }.count { p -> vm.save!!.photos.any { it.pixels.contentEquals(p.pixels) } }} msg ${vm.message}\n")
+    snap("after"); board("copyToBackup", 2, 1) }
   fun playerIntro() { start("nosave" to true, "introOn" to true, "intro" to "GBP"); r.runOnUiThread { vm.playIntro() }; sheet("playerIntro", 30, 100, 8) }
   /** A made-up Player border: a blue-green gradient with stripes around the black screen. */
   private fun playerBorder(): Bitmap = Bitmap.createBitmap(IntArray(304 * 224) { i -> val x = i % 304; val y = i / 304

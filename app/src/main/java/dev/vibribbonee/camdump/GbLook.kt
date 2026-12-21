@@ -310,11 +310,35 @@ private object GridHoles {
         actionIconContentColor = ink, navigationIconContentColor = ink)
 }
 
+/**
+ * The top bar's bottom edge in its console's style, in whole cells: Color = its three shell colours side by side,
+ * Advance = a lit line, Super = a checker in the game's colours, Player = a spice-orange line. Game Boy: none.
+ */
+@Composable fun Modifier.barEdge(): Modifier {
+    val s = LocalSuper.current ?: return this
+    val cell = LocalScreenGrid.current?.cellPx?.toFloat() ?: return this
+    // Each set's middle shade: the one that reads as its colour.
+    val a = s.bar.secondary; val b = s.menu.secondary; val c = s.picked.secondary; val light = s.picked.primaryContainer
+    return drawWithContent {
+        drawContent()
+        val w = size.width; val h = 3 * cell; val y = size.height - h
+        fun band(x0: Float, x1: Float, col: Color, yy: Float = y, hh: Float = h) = drawRect(col, androidx.compose.ui.geometry.Offset(x0, yy), androidx.compose.ui.geometry.Size(x1 - x0, hh))
+        when (s.kind) {
+            IntroStyle.GBC -> { val t = (w / 3f / cell).toInt() * cell; band(0f, t, a); band(t, 2 * t, b); band(2 * t, w, c) }
+            IntroStyle.GBA -> { band(0f, w, light, y + cell, cell); band(0f, w, b, y + 2 * cell, cell) }
+            IntroStyle.SGB -> { var x = 0f; var k = 0; while (x < w) { band(x, minOf(w, x + h), if (k % 2 == 0) b else c); x += h; k++ } }
+            IntroStyle.GBP -> band(0f, w, b)
+            else -> {}
+        }
+    }
+}
+
 /** Theme matching (GB mode): the bar, the menu and the bar for picked photos in the intro's own colours. */
 val LocalSuper = staticCompositionLocalOf<SuperColors?> { null }
 
 /** The page keeps the photos' palette; the top bar, the menu and the bar for picked photos each get their own. */
-class SuperColors(val bar: androidx.compose.material3.ColorScheme, val menu: androidx.compose.material3.ColorScheme, val picked: androidx.compose.material3.ColorScheme) {
+class SuperColors(val bar: androidx.compose.material3.ColorScheme, val menu: androidx.compose.material3.ColorScheme, val picked: androidx.compose.material3.ColorScheme,
+                  /** Which console's: decides the bar's edge ([barEdge]). */ val kind: IntroStyle = IntroStyle.DMG) {
     companion object {
         // The Color's teal, grape and dandelion shells; the Advance's indigo, glacier and fuchsia. The darkest is the bar.
         private val color = listOf(listOf(0xE4FCF4, 0x78D8C8, 0x189890, 0x086060), listOf(0xF4ECFC, 0xC0A0E8, 0x7848B8, 0x401878), listOf(0xFFF6D0, 0xF8C838, 0xD04870, 0x901840))
@@ -329,10 +353,14 @@ class SuperColors(val bar: androidx.compose.material3.ColorScheme, val menu: and
             val good = game.map { it.sortedByDescending(::light) }.filter { light(it.first()) - light(it.last()) > 140_000 }.distinct()
             return own.indices.map { if (good.isEmpty()) own[it] else good[it % good.size] }
         }
+        /** Plain mode's accents from [theme]: its first set; null = the palette's. */
+        fun accent(theme: IntroStyle, game: List<List<Int>>): Palette? = when (theme) {
+            IntroStyle.GBC -> color[0]; IntroStyle.GBA -> advance[0]; IntroStyle.GBP -> player[0]; IntroStyle.SGB -> sets(game)[0]; else -> null
+        }?.let { Palette("Theme", it) }
         /** Null: everything in the palette, like a Game Boy. */
         fun of(intro: IntroStyle, game: List<List<Int>>, dark: Boolean): SuperColors? = when (intro) {
             IntroStyle.GBC -> color; IntroStyle.GBA -> advance; IntroStyle.GBP -> player; IntroStyle.SGB -> sets(game); else -> null
-        }?.map { gameBoyScheme(Palette("Theme", it), dark) }?.let { (a, b, c) -> SuperColors(a, b, c) }
+        }?.map { gameBoyScheme(Palette("Theme", it), dark) }?.let { (a, b, c) -> SuperColors(a, b, c, intro) }
     }
 }
 

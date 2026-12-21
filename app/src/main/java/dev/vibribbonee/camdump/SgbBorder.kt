@@ -24,6 +24,8 @@ object SgbBorder {
         val game = valid && java.util.zip.CRC32().apply { update(rom0, 0x104, 48) }.value == 0x46195417L
         /** The game says it knows the Super Game Boy (without this the real one ignores it). */
         val sgb = rom0[0x146].toInt() == 0x03 && rom0[0x14B].toInt() == 0x33
+        /** A Color game (or one that also runs in colour). */
+        val color = rom0[0x143].toInt() and 0x80 != 0
     }
 
     /** What a game sent: its [borders] as ARGB, and the [palettes] it colours its own screen with that suit a photo (lightest first). */

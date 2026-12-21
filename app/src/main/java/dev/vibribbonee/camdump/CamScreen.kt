@@ -170,6 +170,9 @@ fun CamScreen(vm: CamViewModel) {
     LaunchedEffect(update.newer?.version) { if (update.newer != null) vm.sfx(Sfx.DETECTED) }
 
     val openSav = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::openSaveFile) }
+    // Photos on their way into another backup, once it's picked.
+    var copying by remember { mutableStateOf<List<CameraSave.Photo>>(emptyList()) }
+    val copyInto = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let { vm.copyTo(copying, it) }; copying = emptyList() }
     val restoreSav = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         uri?.let { confirm = ConfirmAction.Restore(it) }
     }
@@ -250,6 +253,12 @@ fun CamScreen(vm: CamViewModel) {
                                 val onCart = pickedPhotos.filter { !vm.isLost(it) }
                                 val toRecover = onCart.filter { it.deleted }
                                 val toDelete = onCart.filter { !it.deleted }
+                                // Into another save: a backup file, or from an open backup onto the cartridge.
+                                val toCopy = pickedPhotos.filter { !it.empty }
+                                if (toCopy.isNotEmpty()) OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null,
+                                    onClick = { copying = toCopy; picked = emptySet(); copyInto.launch(arrayOf("*/*")) }) { GbIcon(Icons.Default.SaveAlt); Text("Copy to backup…") }
+                                if (toCopy.isNotEmpty() && vm.canCopyToCart) OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null,
+                                    onClick = { picked = emptySet(); vm.copyTo(toCopy, null) }) { GbIcon(Icons.Default.VideogameAsset); Text("Copy to cartridge") }
                                 // Overwritten ones ("!"): back onto the cartridge, or off the list.
                                 if (pickedLost.isNotEmpty()) FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.canEditCart,
                                     onClick = { picked = emptySet(); vm.putBack(pickedLost) }) { GbIcon(Icons.Default.Restore); Text("Put back") }
@@ -278,7 +287,7 @@ fun CamScreen(vm: CamViewModel) {
         topBar = {
             TopAppBar(
                 title = { BarTitle(vm, Page.ALBUM.label) },
-                modifier = Modifier.gridCover(),
+                modifier = Modifier.gridCover().barEdge(),
                 colors = gbBarColors(vm.gbTheme),
                 navigationIcon = { if (!vm.menuRight) NavButton(vm) { navOpen = true } },
                 actions = { if (vm.menuRight) NavButton(vm) { navOpen = true } },
@@ -1181,7 +1190,7 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
             title = { BarTitle(vm, Page.LIBRARY.label) },
             navigationIcon = { if (!vm.menuRight) NavButton(vm, onMenu) },
             actions = { if (vm.menuRight) NavButton(vm, onMenu) },
-            modifier = Modifier.gridCover(),
+            modifier = Modifier.gridCover().barEdge(),
             colors = gbBarColors(vm.gbTheme),
         )
     }) { pad ->

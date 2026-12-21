@@ -14,6 +14,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.withContext
 
@@ -209,7 +210,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Gets the border off the game in the reader (its start is run on the phone, see [SgbBorder]). */
     fun readBorder() {
         if (!readerPresent) { sfx(Sfx.WARNING); message = "Plug in the reader first."; return }
-        runOp("Getting the border…", onFile = false) { cart -> val (h, bank) = cart.game(); keepFromGame(h, bank) }
+        runOp("Getting the border…", onFile = false) { cart -> val (h, bank) = cart.game(); if (h.game) unlock(if (h.color) IntroStyle.GBC else IntroStyle.DMG); keepFromGame(h, bank) }
     }
     /** The borders and frames kept from one or more games, and how many of them are new. */
     private class Kept(val all: List<KeptFrame>, val new: List<KeptFrame>)
@@ -244,30 +245,22 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (borders > 0 || name != null) got.all.firstOrNull { it.around }?.let { pickAround(it.id) }
         // The first of a kind unlocks its intro: it plays once, right after they've landed.
         val all = this@CamViewModel.borders
-        val unlock = when {
-            got.new.any { it.player } && all.count { it.player } == got.new.count { it.player } -> IntroStyle.GBP
-            got.new.any { it.around && !it.player } && all.count { !it.player } == got.new.count { it.around && !it.player } -> IntroStyle.SGB
-            else -> null
-        }.takeIf { gbMode }
+        val unlocks = listOfNotNull(IntroStyle.SGB.takeIf { got.all.any { it.around && !it.player && !it.own } },
+            IntroStyle.GBP.takeIf { got.all.any { it.player && !it.own } }).filter { it !in unlocked }
         fun n(k: Int, what: String) = if (k == 1) "1 $what" else "$k ${what}s"
         val what = listOfNotNull(n(borders, "border").takeIf { borders > 0 }, n(frames, "frame").takeIf { frames > 0 }).joinToString(" and ")
         sfx(Sfx.SAVED)
         val said = (if (what.isEmpty()) "You already have these." else "$what saved" + (name?.let { ": $it." } ?: ".")) +
             (if (bare > 0) " ${n(bare, "file")} had none." else "")
-        if (unlock == null) message = said
+        message = said
         val l = got.new.ifEmpty { got.all }
         if (extrasOn) framesDue = l.take(FRAMES_FLY).map { it.id }.toSet()
         if (!onFramesPage) wantPage = Page.FRAMES
         viewModelScope.launch {
             for (n in 0 until 24) { if (onFramesPage && wantPage == null && pageTurn == null && pageSwap == null) break; kotlinx.coroutines.delay(50) }
             playFrames(l)
-            if (unlock != null) {
-                kotlinx.coroutines.delay(300)
-                introOnce = unlock; playIntro()
-                while (introStartedAt != null) kotlinx.coroutines.delay(100)
-                introOnce = null
-                message = "$said New intro: ${unlock.label}."
-            }
+            kotlinx.coroutines.delay(300)
+            unlocks.forEach { unlock(it) }
         }
     }
     private suspend fun keepFromGame(h: SgbBorder.Header, bank: (Int) -> ByteArray) = framesKept(framesOf(h, bank = bank), h.title.ifEmpty { "Game" })
@@ -310,9 +303,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Palettes the user saved, by name ("My palette 1", …), kept one per line as name<TAB>colors. */
     var savedPalettes by mutableStateOf(loadSaved()); private set
     /** Everything Super Game Boy (border picker, Super intro and colors) stays out of sight until there's a border. */
-    val superOpen: Boolean get() = borders.any { !it.player && !it.own }
+    val superOpen: Boolean get() = IntroStyle.SGB in unlocked
     /** The Player intro and theme: once there's a Game Boy Player border. */
-    val playerOpen: Boolean get() = borders.any { it.player && !it.own }
+    val playerOpen: Boolean get() = IntroStyle.GBP in unlocked
     val gameInks: List<List<Int>> get() = borders.firstOrNull { it.id == around }?.palettes.orEmpty()
     /** The colours of the picked border's game, there while the border is. */
     val gamePalettes: List<Palette> get() = pickedBorder.game
@@ -467,10 +460,6 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** GB mode's screen grid over the whole app (on by default). */
     var gbGrid by mutableStateOf(prefs.getBoolean("gbGrid", true)); private set
-    /** Bar, menu and page each in their own colours ([SuperColors]). */
-    /** The bar and menu in the intro's colours ([SuperColors]). */
-    var themeMatch by mutableStateOf(prefs.getBoolean("superColors", false)); private set
-    fun toggleThemeMatch() { themeMatch = !themeMatch; prefs.edit().putBoolean("superColors", themeMatch).apply(); sfx(Sfx.CLICK) }
     fun toggleGbGrid() { gbGrid = !gbGrid; prefs.edit().putBoolean("gbGrid", gbGrid).apply(); sfx(Sfx.CLICK) }
     private val fx = SoundFx().also { it.gbChannels = prefs.getBoolean("gbChannels", false) }
     /** One sound per Game Boy channel, a new one cutting off the last (see [SoundFx.gbChannels]). */
@@ -493,6 +482,58 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun playIntro() { introStartedAt = android.os.SystemClock.uptimeMillis() }
     /** Plays instead of the picked intro, once (a new one unlocked). */
     var introOnce by mutableStateOf<IntroStyle?>(null)
+    /**
+     * The consoles unlocked by what was loaded: reading a camera (Game Boy), a Color or Advance game's file, a Super
+     * Game Boy border, a Player disc. Each brings its intro and theme; nothing unlocked = no Retro mode switch yet.
+     */
+    var unlocked by mutableStateOf(loadUnlocked()); private set
+    private fun loadUnlocked(): Set<IntroStyle> {
+        prefs.getStringSet("unlocked", null)?.let { s -> return s.mapNotNull { n -> IntroStyle.entries.firstOrNull { it.name == n } }.toSet() }
+        // From before unlocking: what GB mode had, and the borders already kept.
+        val had = (if (gbMode) setOf(IntroStyle.DMG, IntroStyle.GBC, IntroStyle.GBA) else emptySet()) +
+            (if (kept.any { it.around && !it.player && !it.own }) setOf(IntroStyle.SGB) else emptySet()) +
+            (if (kept.any { it.player && !it.own }) setOf(IntroStyle.GBP) else emptySet())
+        prefs.edit().putStringSet("unlocked", had.map { it.name }.toSet()).apply()
+        return had
+    }
+    /** Whether Settings shows the Retro mode switch. */
+    val retroShown get() = gbMode || unlocked.isNotEmpty()
+    /** A console's colours on the bar, menu and picked bar (Retro mode), or as the accents (plain); Game Boy = the palette. */
+    var theme by mutableStateOf(IntroStyle.entries.firstOrNull { it.name == prefs.getString("theme", null) }
+        ?: if (prefs.getBoolean("superColors", false)) introStyle else IntroStyle.DMG); private set
+    fun pickTheme(t: IntroStyle) { theme = t; prefs.edit().putString("theme", t.name).apply(); sfx(Sfx.CLICK) }
+    /** The Settings row pointed out after an unlock ("retro", "theme"), or null. */
+    var spotlight by mutableStateOf<String?>(null)
+    private val unlocking = kotlinx.coroutines.sync.Mutex()
+    /**
+     * [g] unlocked: the very first turns Retro mode on. Each one plays its intro, becomes the intro and the theme, and
+     * Settings opens on Look with the row pointed out, so it's clear where to change it back. One at a time.
+     */
+    fun unlock(g: IntroStyle) = viewModelScope.launch(Dispatchers.Main) {
+        if (g in unlocked || g == IntroStyle.OFF) return@launch
+        val first = unlocked.isEmpty()
+        unlocked = unlocked + g; prefs.edit().putStringSet("unlocked", unlocked.map { it.name }.toSet()).apply()
+        unlocking.withLock {
+            while (busy != null || live != null || cartBusy || saving != null || modeSwitching) kotlinx.coroutines.delay(100)
+            if (first && !gbMode) { switchGbMode(); kotlinx.coroutines.delay(100); while (modeSwitching) kotlinx.coroutines.delay(50) }
+            introStyle = g; prefs.edit().putString("intro", g.name).apply()
+            theme = g; prefs.edit().putString("theme", g.name).apply()
+            if (gbMode) {
+                introOnce = g; playIntro(); kotlinx.coroutines.delay(50)
+                while (introStartedAt != null) kotlinx.coroutines.delay(100)
+                introOnce = null
+            }
+            // Home → Settings → Look, each turn seen.
+            wantPage = Page.SETTINGS
+            suspend fun settle() { for (n in 0 until 30) { kotlinx.coroutines.delay(50); if (wantPage == null && pageTurn == null && pageSwap == null) break } }
+            settle(); kotlinx.coroutines.delay(250)
+            if (settingsPage != "LOOK") { openSettings("LOOK"); settle() }
+            kotlinx.coroutines.delay(300)
+            spotlight = if (first) "retro" else "theme"
+            message = if (first) "Retro mode is on. Switch it off here." else "New: ${g.label} intro and theme."
+            kotlinx.coroutines.delay(3200); spotlight = null
+        }
+    }
     /** The short plain splash when GB mode is off (on by default). */
     var plainIntro by mutableStateOf(prefs.getBoolean("plainIntro", true)); private set
     fun togglePlainIntro() { plainIntro = !plainIntro; prefs.edit().putBoolean("plainIntro", plainIntro).apply() }
@@ -1484,6 +1525,59 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Whether photos can go from the open backup onto the cartridge in the reader ([copyTo] with no file). */
+    val canCopyToCart get() = fileCart != null && readerPresent
+    /**
+     * Photos copied into another save: a backup file ([uri]; written back where it is), or, while a backup is open,
+     * the cartridge in the reader (null). Into free slots, empty ones first, like Put on cartridge.
+     */
+    fun copyTo(list: List<CameraSave.Photo>, uri: Uri?) {
+        val pics = forCartridge(list.filter { !it.empty }).filter { it.width == GbPicture.W && it.height == GbPicture.H }
+        if (pics.isEmpty()) { sfx(Sfx.ERROR); message = "Only 128 × 112 photos fit on a cartridge."; return }
+        val from = save
+        fun said(n: Int, where: String) = if (n == 1) "It's on $where now." else "$n photos are on $where now."
+        if (uri == null) {
+            val written = kotlinx.coroutines.CompletableDeferred<Boolean>()
+            val started = runOp(if (pics.size == 1) "Copying it to the cartridge…" else "Copying ${pics.size} photos to the cartridge…", onFile = false, onDone = { written.complete(it) }) { cam ->
+                cam.checkCamera()
+                val target = CameraSave(cam.readSave(onProgress())).also { progress = null }
+                val (out, slots) = withPhotos(target, pics, from)
+                slots.forEach { cam.writeRange(CameraSave.slotOffset(it), out.data.copyOfRange(CameraSave.slotOffset(it), CameraSave.slotOffset(it) + GbPicture.PHOTO_BYTES)) }
+                cam.writeAlbum(out.albumState)
+                sfx(Sfx.SAVED); message = said(slots.size, "the cartridge")
+            }
+            if (started) viewModelScope.launch { playSend(list, move = false, toCart = true, result = written) }
+            return
+        }
+        if (uri == backupUri) { sfx(Sfx.ERROR); message = "That's the backup that's open."; return }
+        viewModelScope.launch {
+            try {
+                val data = bytes(uri)
+                val target = data.takeIf { it.size >= CameraSave.SAVE_SIZE }?.let { runCatching { CameraSave(it.copyOf(CameraSave.SAVE_SIZE)) }.getOrNull() }
+                    ?: throw java.io.IOException("That's not a Game Boy Camera backup.")
+                val (out, slots) = withContext(Dispatchers.Default) { withPhotos(target, pics, from) }
+                // A backup bigger than the save (some readers add a few bytes) keeps its tail.
+                withContext(Dispatchers.IO) { ctx.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(out.data + data.drop(CameraSave.SAVE_SIZE).toByteArray()) } }
+                playSave(SaveFx.Kind.BACKUP)
+                sfx(Sfx.SAVED); message = said(slots.size, "that backup")
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
+        }
+    }
+    /** A camera photo's info block (owner data, its own checksums), from [s]'s first valid one. */
+    private fun infoOf(s: CameraSave?) = s?.let { (0 until 30).map { CameraSave.slotOffset(it) + GbPicture.INFO_AT }
+        .map { o -> it.data.copyOfRange(o, o + GbPicture.INFO_BYTES) }.firstOrNull { GbPicture.infoLooksValid(it) } }
+    /** [target] with [pics] in its free slots and on its album, and the slots used. */
+    private fun withPhotos(target: CameraSave, pics: List<CameraSave.Photo>, from: CameraSave?): Pair<CameraSave, List<Int>> {
+        val info = infoOf(target) ?: infoOf(from) ?: throw java.io.IOException("Take one picture on the Game Boy first.")
+        val free = freeSlots(target)
+        if (free.size < pics.size) throw java.io.IOException(if (free.isEmpty()) "That save is full: delete a photo first." else "Room for ${free.size} more there.")
+        val d = target.data.copyOf()
+        pics.forEachIndexed { k, p -> (GbPicture.slotPicture(p.pixels) + info).copyInto(d, CameraSave.slotOffset(free[k])) }
+        var cur = CameraSave(d)
+        free.take(pics.size).forEach { cur = cur.withAlbum(cur.albumWith(it)) }
+        return cur to free.take(pics.size)
+    }
+
     /** The phone's flashlight, to light up what the camera looks at. */
     var light by mutableStateOf(false); private set
     private fun lightId(): String? = runCatching {
@@ -2016,6 +2110,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         // The first time: the cartridge's own frames come along (about a second), so they're there in the viewer.
         val newFrames = runCatching { fetchCartFrames(cam) }.getOrDefault(0)
         val framesNote = if (newFrames > 0) " Saved its $newFrames frames too." else ""
+        unlock(IntroStyle.DMG)
         sfx(Sfx.SHUTTER)
         if (!dump) { message = "Read ${s.activeCount} photo${if (s.activeCount == 1) "" else "s"} from the cartridge.$framesNote"; return@runOp }
         val keep = s.photos.filter { !it.deleted && !it.empty && it.slot >= 0 }
@@ -2332,15 +2427,16 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (uris.size == 1) { openSaveFile(uris[0]); return }
         if (uris.isEmpty() || busy != null) return
         viewModelScope.launch {
-            val all = ArrayList<KeptFrame>(); val new = ArrayList<KeptFrame>(); var bare = 0
+            val all = ArrayList<KeptFrame>(); val new = ArrayList<KeptFrame>(); var bare = 0; val gens = LinkedHashSet<IntroStyle>()
             try {
                 uris.forEachIndexed { i, u ->
                     busy = "Getting borders… ${i + 1} of ${uris.size}"
-                    val k = try { playerIn(u) ?: framesIn(bytes(u)) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
+                    val k = try { playerIn(u) ?: bytes(u).let { d -> Consoles.of(d)?.let { gens += it }; framesIn(d) } } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
                     if (k == null) bare++ else { all += k.all; new += k.new }
                 }
             } finally { busy = null }
-            if (all.isEmpty()) { sfx(Sfx.ERROR); message = "No borders or frames in those files." } else framesKept(Kept(all.distinct(), new.distinct()), null, bare)
+            gens.sortedBy { it.ordinal }.forEach { unlock(it) }
+            if (all.isEmpty()) { if (gens.all { it in unlocked }) { sfx(Sfx.ERROR) }; message = "No borders or frames in those files." } else framesKept(Kept(all.distinct(), new.distinct()), null, bare)
         }
     }
 
@@ -2352,13 +2448,17 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 if (disc != null) { framesKept(disc, "Game Boy Player"); return@launch }
             }
             val data = bytes(uri)
+            // An Advance game: only what it unlocks.
+            if (Consoles.advance(data)) { if (IntroStyle.GBA in unlocked) message = "No borders or frames in that game."; unlock(IntroStyle.GBA); return@launch }
             // A game's file: its Super Game Boy borders and frames.
             val game = SuperBorders.model(data) != 0 || data.size >= 0x8000 && data.size % 0x4000 == 0 && SgbBorder.Header(data).game
             if (game) {
                 if (busy != null) return@launch
                 busy = "Getting the border…"
                 val got = try { framesIn(data) } finally { busy = null }
+                Consoles.of(data)?.let { unlock(it) }
                 if (got != null) framesKept(got, if (SuperBorders.model(data) != 0) "Super Game Boy" else SgbBorder.Header(data).title.ifEmpty { "Game" })
+                else message = "No borders or frames in that game."
                 return@launch
             }
             // Anything else (a log, a picture, a cut-off file) gets a plain message, not a parser error.

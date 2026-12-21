@@ -67,13 +67,13 @@ class MainActivity : ComponentActivity() {
                         MaterialTheme(
                             colorScheme = when {
                                 gb -> gameBoyScheme(vm.palette, dark)
-                                else -> paletteAccentScheme(vm.palette, dark)
+                                else -> paletteAccentScheme(SuperColors.accent(vm.theme, vm.gameInks) ?: vm.palette, dark)
                             },
                             typography = if (gb) pixelTypography(cell / (dens.density * dens.fontScale)) else Typography(),
                             shapes = if (gb) SquareShapes else Shapes(),
                         ) {
                             CompositionLocalProvider(LocalScreenGrid provides if (gb) GridSpec(cell.toInt(), dark, show = vm.gbGrid) else null,
-                                LocalSuper provides if (gb && vm.themeMatch) SuperColors.of(vm.introOnce ?: vm.introStyle, vm.gameInks, dark) else null) {
+                                LocalSuper provides if (gb) SuperColors.of(vm.introOnce ?: vm.theme, vm.gameInks, dark) else null) {
                                 Box(Modifier.fillMaxSize().screenGrid()) { CamScreen(vm) }
                             }
                             if (!gb) vm.introStartedAt?.let { PlainIntro(APP_NAME, it) { vm.introStartedAt = null } }

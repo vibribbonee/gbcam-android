@@ -10,6 +10,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -72,7 +73,7 @@ internal fun PaletteTiles(items: List<Pair<String, List<Int>?>>, picked: Int, on
 }
 
 private enum class SettingsPage(val title: String, val summary: String, val icon: ImageVector) {
-    LOOK("Look", "GB mode, intro, menu", Icons.Default.VideogameAsset),
+    LOOK("Look", "Theme, intro, menu", Icons.Default.VideogameAsset),
     SOUND("Sound & feel", "Sounds and haptics", Icons.Default.MusicNote),
     EFFECTS("Effects", "What every action looks like", Icons.Default.AutoAwesome),
     PICTURES("Palettes", "Make your own colors", Icons.Default.Palette),
@@ -112,7 +113,7 @@ internal fun SettingsScreen(
                     else if (!vm.menuRight) NavButton(vm, onMenu)
                 },
                 actions = { if (page == null && vm.menuRight) NavButton(vm, onMenu) },
-                modifier = Modifier.gridCover(),
+                modifier = Modifier.gridCover().barEdge(),
                 colors = gbBarColors(vm.gbTheme),
             )
         },
@@ -167,7 +168,15 @@ internal fun SettingsScreen(
                     SettingsPage.PRINTERS -> {}
                     SettingsPage.LOOK -> {
                         Group("Look") {
-                            SettingRow("GB mode", icon = Icons.Default.VideogameAsset, subtitle = null) { PxSwitch(vm.gbMode, { vm.switchGbMode() }) }
+                            if (vm.retroShown) Spot(vm, "retro") { SettingRow("Retro mode", icon = Icons.Default.VideogameAsset, subtitle = null) { PxSwitch(vm.gbMode, { vm.switchGbMode() }) } }
+                            // Each unlocked console's colours; Game Boy = the palette.
+                            if (vm.unlocked.size > 1 || vm.unlocked.any { it != IntroStyle.DMG }) Spot(vm, "theme") {
+                                Column {
+                                    SettingRow("Theme", icon = Icons.Default.Palette, subtitle = null) {}
+                                    ChipRow { (listOf(IntroStyle.DMG) + vm.unlocked.filter { it != IntroStyle.DMG }.sortedBy { it.ordinal }).forEach { t ->
+                                        PxChip(vm.theme == t, { vm.pickTheme(t) }, label = { Text(if (t == IntroStyle.DMG) "Palette" else t.label) }, modifier = Modifier.chosen(vm.theme == t)) } }
+                                }
+                            }
                             if (vm.gbMode) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = null) { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
                             SettingRow("Menu on the right", icon = Icons.Default.Menu, subtitle = null) { PxSwitch(vm.menuRight, { vm.toggleMenuSide() }) }
                         }
@@ -178,13 +187,11 @@ internal fun SettingsScreen(
                                 if (introOn) TextButton(shape = btnShape(), onClick = { vm.playIntro() }) { Text("Play") }
                             }
                             ChipRow {
-                                if (vm.gbMode) IntroStyle.entries.filter { (it != IntroStyle.SGB || vm.superOpen) && (it != IntroStyle.GBP || vm.playerOpen) || vm.introStyle == it }.forEach { st -> PxChip(vm.introStyle == st, { vm.pickIntro(st) }, label = { Text(st.label) }) }
+                                if (vm.gbMode) IntroStyle.entries.filter { it == IntroStyle.OFF || it in vm.unlocked || vm.introStyle == it }.forEach { st -> PxChip(vm.introStyle == st, { vm.pickIntro(st) }, label = { Text(st.label) }) }
                                 else listOf(false, true).forEach { on ->
                                     PxChip(vm.plainIntro == on, { if (vm.plainIntro != on) vm.togglePlainIntro() }, label = { Text(if (on) "On" else "Off") })
                                 }
                             }
-                            if (vm.gbMode && vm.introStyle != IntroStyle.OFF) SettingRow("Theme matching", icon = Icons.Default.Palette,
-                                subtitle = if (vm.introStyle == IntroStyle.DMG) "Game Boy follows your palette" else "Bar and menu in the intro's colors") { PxSwitch(vm.themeMatch, { vm.toggleThemeMatch() }) }
                             if (vm.gbMode && vm.introStyle != IntroStyle.OFF) SettingRow("Height", icon = Icons.Default.UnfoldMore, subtitle = null) {}
                             if (vm.gbMode && vm.introStyle != IntroStyle.OFF) ChipRow { IntroPlace.entries.forEach { p -> PxChip(vm.introPlace == p, { vm.pickIntroPlace(p) }, label = { Text(p.label) }) } }
                             if (vm.gbMode && vm.introStyle == IntroStyle.DMG) SettingRow("Intro in palette colors", icon = Icons.Default.Palette, subtitle = null) {
@@ -364,7 +371,7 @@ internal fun SettingsScreen(
                                 PxChip(!vm.extraFx, { vm.sfx(Sfx.CLICK); vm.pickExtraFx(false) }, { Text("Off") })
                             }
                         }
-                        if (!vm.gbMode) Text("More effects in GB mode.", style = MaterialTheme.typography.bodySmall)
+                        if (!vm.gbMode) Text("More effects in Retro mode.", style = MaterialTheme.typography.bodySmall)
                     }
                     SettingsPage.ABOUT -> {
                         Group("Updates") {
@@ -475,6 +482,24 @@ private fun Group(title: String, content: @Composable androidx.compose.foundatio
 @Composable
 private fun Section(title: String) {
     Text(title, style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 8.dp))
+}
+
+/** Points out [key]'s row after an unlock ([CamViewModel.spotlight]): scrolled to, with a blinking box round it. */
+@Composable
+private fun Spot(vm: CamViewModel, key: String, content: @Composable () -> Unit) {
+    val on = vm.spotlight == key
+    val bring = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+    var lit by remember { mutableStateOf(false) }
+    LaunchedEffect(on) {
+        if (!on) { lit = false; return@LaunchedEffect }
+        runCatching { bring.bringIntoView() }
+        // Blinks like a cursor: on and off, no fading.
+        while (true) { lit = !lit; kotlinx.coroutines.delay(320) }
+    }
+    val edge = pxBorder() ?: androidx.compose.foundation.BorderStroke(2.dp, MaterialTheme.colorScheme.primary)
+    androidx.compose.foundation.layout.Box(Modifier.bringIntoViewRequester(bring)
+        .then(if (lit) Modifier.border(androidx.compose.foundation.BorderStroke(edge.width, MaterialTheme.colorScheme.primary), MaterialTheme.shapes.small) else Modifier)
+        .padding(4.dp)) { content() }
 }
 
 @Composable
