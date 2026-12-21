@@ -76,7 +76,7 @@ class MainActivity : ComponentActivity() {
                                 Box(Modifier.fillMaxSize().screenGrid()) { CamScreen(vm) }
                             }
                             if (!gb) vm.introStartedAt?.let { PlainIntro(APP_NAME, it) { vm.introStartedAt = null } }
-                            else vm.introStartedAt?.let { IntroScreen(vm.introStyle, vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }, ladder = vm::introLadder,
+                            else vm.introStartedAt?.let { IntroScreen(vm.introStyle, vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }, ladder = vm::introLadder, place = vm.introPlace,
                                 palette = if (vm.introPalette) List(4) { i -> androidx.compose.ui.graphics.Color(vm.palette.argb(i)) } else null) { vm.introStartedAt = null } }
                         }
                     }

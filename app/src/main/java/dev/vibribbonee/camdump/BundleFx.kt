@@ -195,7 +195,7 @@ internal fun DrawScope.drawBundle(kind: Bundle, shades: List<Color>, pos: Offset
  * The bundle filling up, its top left at [hold]: [gt] ms since the last photo set off, [t] since the first. [homes] are
  * the photos' middles. Until [BundleTime.READY]; then it's shut, right way up and fully [full].
  */
-internal fun DrawScope.drawFilling(kind: Bundle, shades: List<Color>, pics: List<ImageBitmap>, homes: List<Offset>, photo: Size,
+internal fun DrawScope.drawFilling(kind: Bundle, shades: List<Color>, pics: List<ImageBitmap>, homes: List<Offset?>, photo: Size,
                                    hold: Offset, w: Float, h: Float, cell: Float, t: Float, gt: Float, full: Float) {
     fun snap(v: Float) = kotlin.math.round(v / cell) * cell
     val n = pics.size
@@ -212,7 +212,7 @@ internal fun DrawScope.drawFilling(kind: Bundle, shades: List<Color>, pics: List
     drawBundle(kind, shades, at, ww, hh, cell, open = 1f - ((gt - BundleTime.CLOSE) / BundleTime.SHUT).coerceIn(0f, 1f), down = turn < 0.5f, full = full * eaten / n, front = turn >= 0.5f) {
         // In an envelope you see them until the flap's over; a box hides them once they're down.
         if (kind != Bundle.PACKAGE || showing(gt) > 0f) for (i in n - 1 downTo 0) {
-            val c = hopIn(homes[i], mouth + Offset(fan(i, n, photo.width), 0f), photo.height, ((t - i * BundleTime.STEP) / BundleTime.IN).coerceIn(0f, 1f), peek(i, n, photo.height) * showing(gt))
+            val c = hopIn(homes[i] ?: continue, mouth + Offset(fan(i, n, photo.width), 0f), photo.height, ((t - i * BundleTime.STEP) / BundleTime.IN).coerceIn(0f, 1f), peek(i, n, photo.height) * showing(gt))
             drawPhoto(pics[i], c, photo, cell, shades[3])
         }
     }
@@ -258,20 +258,34 @@ internal class Scoop(val homes: List<Offset>, val photo: Size, val w: Float, val
     private val reached = FloatArray(homes.size) { whenAt(lifted[it] + photo.height / 2) }
     /** When each photo is in: from then on it rides along, its edge sticking out. */
     val inAt = FloatArray(homes.size) { whenAt(lifted[it] - photo.height / 2 + peek(it, homes.size, photo.height)) }
-    /** Where photo [i] is (its middle); [show] 1 = sticking out once it's in .. 0 = tucked in. */
-    fun at(i: Int, t: Float, cell: Float, show: Float = 1f): Offset {
+    // Ones at the bottom are reached sooner than a slide takes: theirs is shorter, so nothing jumps at the start.
+    private fun slide(i: Int) = minOf(SLIDE, reached[i]).coerceAtLeast(1f)
+    /** When photo [i] leaves its spot. */
+    fun leaves(i: Int) = reached[i] - slide(i)
+    /** In the bundle at [t]: photo [i] of [n], riding along; [show] 1 = sticking out .. 0 = tucked in. */
+    fun riding(i: Int, n: Int, t: Float, show: Float) = Offset(middle(t) + fan(i, n, photo.width), top(t) + photo.height / 2 - peek(i, n, photo.height) * show)
+    /** Where photo [i] is (its middle), having left from [home]. */
+    fun at(i: Int, home: Offset, t: Float, cell: Float, show: Float = 1f): Offset {
         val n = homes.size; val x = middle(t) + fan(i, n, photo.width)
-        if (t >= inAt[i]) return Offset(x, top(t) + photo.height / 2 - peek(i, n, photo.height) * show)
-        // Ones at the bottom are reached sooner than a slide takes: theirs is shorter, so nothing jumps at the start.
-        val slide = minOf(SLIDE, reached[i]).coerceAtLeast(1f)
-        val f = smooth((t - reached[i] + slide) / slide)
-        return Offset(homes[i].x + (x - homes[i].x) * f, homes[i].y + (lifted[i] - homes[i].y) * f - sin(PI.toFloat() * f) * 3 * cell)
+        if (t >= inAt[i]) return riding(i, n, t, show)
+        val f = smooth((t - leaves(i)) / slide(i))
+        return Offset(home.x + (x - home.x) * f, home.y + (lifted[i] - home.y) * f - sin(PI.toFloat() * f) * 3 * cell)
     }
-    companion object { const val TRAVEL = 1000f; private const val SLIDE = 240f }
+    companion object {
+        const val TRAVEL = 1000f; private const val SLIDE = 240f
+        /** From further up the page: when the [k]th drops, and how long it falls. */
+        const val DROP = 260f
+        fun late(k: Int) = TRAVEL - 120f + k * 120f
+    }
 }
 
-/** The [scoop] at [t] ms; [gt] as in [drawFilling]: it shuts from [BundleTime.CLOSE]. */
-internal fun DrawScope.drawScoop(kind: Bundle, scoop: Scoop, shades: List<Color>, pics: List<ImageBitmap>, cell: Float, t: Float, gt: Float, full: Float) {
+/**
+ * The [scoop] at [t] ms; [gt] as in [drawFilling]: it shuts from [BundleTime.CLOSE]. [from] = where each photo left from
+ * (null: not yet, its tile still has it). [riders] are some of the [below] that were in it already, [late] some of the
+ * [above] that drop in from over the screen once it's up.
+ */
+internal fun DrawScope.drawScoop(kind: Bundle, scoop: Scoop, shades: List<Color>, pics: List<ImageBitmap>, from: (Int) -> Offset?,
+                                 riders: List<ImageBitmap>, late: List<ImageBitmap>, below: Int, above: Int, cell: Float, t: Float, gt: Float, full: Float) {
     fun snap(v: Float) = kotlin.math.round(v / cell) * cell
     val eaten = scoop.inAt.count { t >= it }
     val since = scoop.inAt.filter { t >= it }.maxOrNull()?.let { t - it } ?: 999f
@@ -280,10 +294,20 @@ internal fun DrawScope.drawScoop(kind: Bundle, scoop: Scoop, shades: List<Color>
     val bob = ((t - Scoop.TRAVEL) / 160f).let { if (it in 0f..1f) sin(PI.toFloat() * it) else 0f }
     val ww = snap(scoop.w * (1f + 0.08f * sag + 0.05f * bob)); val hh = snap(scoop.h * (1f - 0.09f * sag - 0.07f * bob)).coerceAtLeast(3 * cell)
     val at = Offset(snap(scoop.middle(t) - ww / 2f), snap(scoop.top(t) + scoop.h - hh))
-    // The ones still waiting on their spots are behind it.
-    drawBundle(kind, shades, at, ww, hh, cell, open = 1f - ((gt - BundleTime.CLOSE) / BundleTime.SHUT).coerceIn(0f, 1f), down = false, full = full * eaten / pics.size) {
+    val dropped = late.indices.count { t >= Scoop.late(it) + Scoop.DROP }
+    val share = (below + eaten + if (late.isEmpty()) 0f else above * dropped / late.size.toFloat()) / (below + pics.size + above)
+    drawBundle(kind, shades, at, ww, hh, cell, open = 1f - ((gt - BundleTime.CLOSE) / BundleTime.SHUT).coerceIn(0f, 1f), down = false, full = full * share) {
         // In the bag they sag and bob along with its mouth.
         val dip = at.y - scoop.top(t)
-        if (kind != Bundle.PACKAGE || showing(gt) > 0f) for (i in pics.indices.reversed()) drawPhoto(pics[i], scoop.at(i, t, cell, showing(gt)).let { if (t >= scoop.inAt[i]) it + Offset(0f, dip) else it }, scoop.photo, cell, shades[3])
+        val show = showing(gt)
+        if (kind == Bundle.PACKAGE && show <= 0f) return@drawBundle
+        riders.forEachIndexed { k, pic -> drawPhoto(pic, scoop.riding(k + 1, 4, t, show) + Offset(0f, dip), scoop.photo, cell, shades[3]) }
+        for (i in pics.indices.reversed()) { val home = from(i) ?: continue
+            drawPhoto(pics[i], scoop.at(i, home, t, cell, show).let { if (t >= scoop.inAt[i]) it + Offset(0f, dip) else it }, scoop.photo, cell, shades[3]) }
+        late.forEachIndexed { k, pic ->
+            val f = (t - Scoop.late(k)) / Scoop.DROP; if (f < 0f) return@forEachIndexed
+            val rest = scoop.riding(k, 3, t, show) + Offset(0f, dip); val g = f.coerceAtMost(1f).let { it * it }
+            drawPhoto(pic, Offset(rest.x, -scoop.photo.height + (rest.y + scoop.photo.height) * g), scoop.photo, cell, shades[3])
+        }
     }
 }

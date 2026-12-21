@@ -100,10 +100,16 @@ fun CamScreen(vm: CamViewModel) {
     var managePrinters by remember { mutableStateOf(false) }
     var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(Page.ALBUM) }
     var navOpen by remember { mutableStateOf(false) }
+    // The pages you came through: back to the one before goes backwards, anywhere else is a step forward.
+    var trail by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(arrayListOf<Page>()) }
     fun go(to: Page) {
         if (to == page) { navOpen = false; return }
-        vm.turnPage(forward = to > page, menu = navOpen) { navOpen = false; vm.settingsPage = null; page = to }
+        val back = trail.lastOrNull() == to || (trail.isEmpty() && to == Page.ALBUM)
+        trail = ArrayList(if (back) trail.dropLast(1) else (trail + page).takeLast(8))
+        vm.turnPage(forward = !back, menu = navOpen) { navOpen = false; vm.settingsPage = null; page = to }
     }
+    fun back() = go(trail.lastOrNull() ?: Page.ALBUM)
+    LaunchedEffect(vm.wantPage) { vm.wantPage?.let { viewing = null; go(it); vm.wantPage = null } }
     // Library photos waiting for "Remove from the library?" (from the viewer or a Library selection).
     // Photos picked for a bulk delete (by album index). Long-press starts picking; taps add or remove.
     var picked by remember { mutableStateOf(setOf<Int>()) }
@@ -124,6 +130,8 @@ fun CamScreen(vm: CamViewModel) {
             }
         }
     }
+    // Something heavy came down ([CamViewModel.thump]): the photos jump.
+    LaunchedEffect(vm.thump) { vm.thump?.let { waves += Wave(it, System.nanoTime(), 18f); vm.thump = null } }
     LaunchedEffect(waves.size) {
         while (waves.isNotEmpty()) {
             androidx.compose.runtime.withFrameNanos { }
@@ -178,6 +186,15 @@ fun CamScreen(vm: CamViewModel) {
         }
     }
 
+    var frames by remember { mutableStateOf(false) }
+    if (frames) FramesDialog(vm) { frames = false }
+    vm.borderOffer?.let { game ->
+        AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { vm.borderOffer = null }, title = { Text(game) },
+            text = { Text("Not a camera, but it has a Super Game Boy border.") },
+            confirmButton = { Button(shape = btnShape(), onClick = { vm.borderOffer = null; vm.readBorder() }) { Text("Get the border") } },
+            dismissButton = { TextButton(shape = btnShape(), onClick = { vm.borderOffer = null }) { Text("Cancel") } })
+    }
+
     val navActions = listOf(
         NavAction("Open a backup…", Icons.Default.FolderOpen) { openSav.launch(arrayOf("*/*")) },
         NavAction("Back up cartridge", Icons.Default.SaveAlt, enabled = vm.save != null) { vm.exportSav() },
@@ -190,7 +207,7 @@ fun CamScreen(vm: CamViewModel) {
     Box(Modifier.fillMaxSize()) {
     when (page) {
     Page.SETTINGS -> {
-        BackHandler { go(Page.ALBUM) }
+        BackHandler { back() }
         SettingsScreen(
             vm, centers = centers, onMenu = { navOpen = true },
             onEditColor = { editColor = it }, onPickFrame = { pickFrame.launch("image/*") }, onEditBorder = { editBorder = true },
@@ -198,21 +215,21 @@ fun CamScreen(vm: CamViewModel) {
         )
     }
     Page.LIBRARY -> {
-        BackHandler { vm.sfx(Sfx.CLOSE); go(Page.ALBUM) }
+        BackHandler { vm.sfx(Sfx.CLOSE); back() }
         LibraryScreen(vm, onMenu = { navOpen = true }, onPrint = { printing = it }, onCombine = { combining = Combine(it) }, onRemove = { if (vm.binHours == 0) confirm = ConfirmAction.Forget(it) else vm.removeFromLibrary(it) },
-            onRecover = { vm.recoverPhotos(it) }, onForget = { confirm = ConfirmAction.Forget(it) },
+            onRecover = { vm.recoverPhotos(it) }, onForget = { confirm = ConfirmAction.Forget(it) }, onFrames = { vm.sfx(Sfx.OPEN); frames = true },
             shove = { i -> shove(centers[i]) }, onPlaced = { i, o -> centers.place(i, o) },
             onPut = { vm.forCartridge(it).let { l -> confirm = ConfirmAction.PutOnCamera(l, vm.putOverwrites(l.size), colors = it.any { p -> p.color != null }) } }, onOpen = { viewing = it })
     }
     Page.CAMERA -> {
-        BackHandler { vm.sfx(Sfx.CLOSE); go(Page.ALBUM) }
+        BackHandler { vm.sfx(Sfx.CLOSE); back() }
         CameraScreen(vm, onMenu = { navOpen = true })
     }
     Page.ALBUM -> Scaffold(
         bottomBar = {
             val save = vm.save
             if (save != null && picked.isNotEmpty() && vm.live == null) {
-                val shown = save.photos.filter { !it.deleted || (vm.showDeleted && !vm.partial && !it.empty) }
+                val shown = vm.cartPhotos
                 val pickedLost = vm.lost.filter { it.index in picked }
                 val pickedPhotos = save.photos.filter { it.index in picked } + pickedLost
                             // Selecting: the shared bar, plus the camera's own Recover / Delete.
@@ -266,7 +283,7 @@ fun CamScreen(vm: CamViewModel) {
         val save = vm.save
         // Deleted photos wiped for good are blank, so they aren't shown at all.
         // Deleted photos only once the whole save is in.
-        val shown = save?.photos?.filter { !it.deleted || (vm.showDeleted && !vm.partial && !it.empty) } ?: emptyList()
+        val shown = vm.cartPhotos; val places = vm.cartPlaces
         LazyVerticalGrid(
             columns = GridCells.Adaptive(104.dp),
             contentPadding = PaddingValues(16.dp, pad.calculateTopPadding() + 8.dp, 16.dp, pad.calculateBottomPadding() + 24.dp),
@@ -318,7 +335,8 @@ fun CamScreen(vm: CamViewModel) {
                         Text("No photos on the cartridge.", Modifier.padding(vertical = 24.dp), style = MaterialTheme.typography.bodyLarge)
                     }
                 }
-                items(shown, key = { it.index }) { p ->
+                items(places, key = { "slot${it.first}" }) { (_, photo) ->
+                    val p = photo ?: return@items EmptyPlace()
                     // Holding works without the reader (Save, Share, Print, Keep); the cartridge's own actions say if they can't.
                     val canPick = p.slot >= 0 && !p.empty && vm.busy == null
                     GridThumb(vm, p, picked = p.index in picked, shove = shove(centers[p.index]), onPlaced = { centers.place(p.index, it) },
@@ -348,11 +366,11 @@ fun CamScreen(vm: CamViewModel) {
     }
     vm.saveAsk?.let { list -> SaveAllDialog(vm, list, onChangeLook = { p -> vm.saveAsk = null; viewing = p }) }
     // Gone to the Library while something was on its way there: the rest plays from that side.
-    LaunchedEffect(page) { vm.libraryPage(page == Page.LIBRARY) }
+    LaunchedEffect(page) { vm.libraryPage(page == Page.LIBRARY); if (page != Page.ALBUM) vm.letGo() }
     SendOverlay(vm, centers)
     CombineOverlay(vm, centers)
     ArrivalOverlay(vm, centers, onLibrary = page == Page.LIBRARY && !navOpen)
-    SaveOverlay(vm)
+    SaveOverlay(vm, inside = false, centers)
     PrintOverlay(vm)
     ShotOverlay(vm)
     ExtraOverlay(vm)
@@ -389,7 +407,7 @@ fun CamScreen(vm: CamViewModel) {
             open == null -> emptyList()
             open.inLibrary -> vm.libraryPhotos
             open.index >= 30 -> listOf(open)
-            else -> vm.live?.let { l -> l.photos.values.sortedBy { q -> q.index } } ?: vm.save?.photos?.filter { q -> !q.deleted || (vm.showDeleted && !vm.partial && !q.empty) }.orEmpty()
+            else -> vm.live?.let { l -> l.photos.values.sortedBy { q -> q.index } } ?: vm.cartPhotos
         }
         PhotoDialog(vm, open, around, waitingTitle = "Photo %02d".format((waiting ?: 0) + 1), entrance = entering,
             onGo = { n -> entering = false; viewing = n }, onPrint = { open?.let { printing = listOf(it) } }, onEditBorder = { editBorder = true },
@@ -415,7 +433,7 @@ fun CamScreen(vm: CamViewModel) {
     // The Camera page's three filter shots open the same dialog.
     // A library photo open in the viewer follows its entry: new colours after an edit, closed once it's gone.
     LaunchedEffect(vm.library) { viewing?.let { v -> if (v.inLibrary) viewing = vm.libraryPhotos.firstOrNull { it.stem == v.stem } } }
-    LaunchedEffect(vm.combineRequest) { vm.combineRequest?.let { combining = Combine(it); vm.combineRequest = null } }
+    LaunchedEffect(vm.combineRequest) { vm.combineRequest?.let { combining = Combine(it, fresh = true); vm.combineRequest = null } }
     editColor?.let { slot -> ColorDialog(vm.palette.colors[slot], onDismiss = { editColor = null }) { vm.setCustomColor(slot, it); editColor = null } }
     var eraseBackup by remember { mutableStateOf(true) }
     confirm?.let { action ->
@@ -796,7 +814,8 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
     // The picture's place in the card.
     var inner by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
     var pic by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
-    val atPic = Modifier.onGloballyPositioned { c -> inner?.takeIf { it.isAttached && c.isAttached }?.let { i -> pic = i.localBoundingBoxOf(c, clipBounds = false) } }
+    val onScreen = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
+    val atPic = Modifier.onGloballyPositioned { c -> onScreen[0] = androidx.compose.ui.geometry.Rect(c.positionOnScreen(), androidx.compose.ui.geometry.Size(c.size.width.toFloat(), c.size.height.toFloat())); inner?.takeIf { it.isAttached && c.isAttached }?.let { i -> pic = i.localBoundingBoxOf(c, clipBounds = false) } }
     LaunchedEffect(card != null && pic != null) { if (card != null && pic != null) grown.animateTo(1f, androidx.compose.animation.core.tween(220)) }
     var leaving by remember { mutableStateOf(false) }
     val screen = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
@@ -826,7 +845,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 }
             }.pointerInput(Unit) { detectTapGestures { } }.screenGrid()) { Box(Modifier.onGloballyPositioned { inner = it }) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                val framedShape = if (vm.frame == FrameMode.NONE) 128f / 112f else 160f / 144f
+                val framedShape = if (vm.borders.any { it.id == vm.around }) SgbBorder.W / SgbBorder.H.toFloat() else if (vm.frame == FrameMode.NONE) 128f / 112f else 160f / 144f
                 if (photo == null) {
                     // Opened before it was read: an empty screen until it comes off the cart.
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -839,13 +858,15 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 val p = photo
                 // The LCD look takes a moment to draw, so the preview is made off the main thread.
                 // Drawn at the save size, so zooming in shows exactly what gets saved, dot grid and all.
-                val bmps by produceState<List<androidx.compose.ui.graphics.ImageBitmap>?>(null, p, vm.palette, vm.scale, vm.frame, vm.cartFrame, vm.cartFramesRom, vm.customFrame, vm.frameSpec, vm.lcd, vm.frameMatch) {
+                val bmps by produceState<List<androidx.compose.ui.graphics.ImageBitmap>?>(null, p, vm.lookKey) {
                     value = withContext(Dispatchers.Default) { p.stills.map { vm.exportBitmap(it).asImageBitmap() } }
                 }
                 // An animation plays its frames here too.
                 var frameAt by remember(p) { mutableStateOf(0) }
                 if (p.frames != null) LaunchedEffect(p) { while (true) { kotlinx.coroutines.delay(p.frameMs.coerceAtLeast(60).toLong()); frameAt++ } }
                 val bmp = bmps?.let { it[frameAt % it.size] }
+                // What Save and Keep take a copy of.
+                androidx.compose.runtime.SideEffect { vm.shown = { bmp?.let { b -> onScreen[0]?.let { Shown(it, b) } } } }
                 val at = around.indexOfFirst { it.index == p.index }
                 fun go(d: Int) { around.getOrNull(at + d)?.let { vm.sfx(Sfx.SWISH); onGo(it) } }
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -877,7 +898,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 val b = bmp
                 // The frame and screen look are there from the first moment: the same picture with a blank photo,
                 // with the photo playing in through the window (dot gaps on top when the screen look is on).
-                val shell by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p.index, vm.palette, vm.scale, vm.frame, vm.cartFrame, vm.cartFramesRom, vm.customFrame, vm.frameSpec, vm.lcd, vm.frameMatch) {
+                val shell by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p.index, vm.lookKey) {
                     val blank = CameraSave.Photo(p.index, -1, 128, 112, ByteArray(128 * 112), deleted = false, empty = false)
                     value = withContext(Dispatchers.Default) { evenPixels(vm.exportBitmap(blank), 2).asImageBitmap() }
                 }
@@ -902,21 +923,35 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     onSwipe = { d -> go(d) }, over = { if (p.frames == null) WipedOff(vm, b, p.index, CardDefaults.cardColors().containerColor) })
                 // Quick controls in two groups: changes show in the picture right away.
                 val l = vm.lcd
-                var palettes by remember { mutableStateOf(false) }
+                // GB mode: what folds out under the three buttons (0 = nothing), so they stay where they were tapped.
+                var fold by remember { mutableIntStateOf(0) }
                 val sc = if (l.enabled) maxOf(vm.scale, LcdSpec.MIN_SCALE) else vm.scale
                 val gbLook = LocalGbLook.current
-                val frameName = if (vm.frame == FrameMode.MADE) vm.savedBorders.firstOrNull { it.spec == vm.frameSpec }?.name ?: vm.frame.label else vm.frame.label
+                val frameName = frameName(vm)
+                // A colour photo has its own colours instead of a palette.
+                val colors: (() -> Unit)? = if (p.color != null && p.inLibrary && !p.deleted) onColors else null
                 GroupLabel("Picture")
                 if (gbLook) {
-                    // The palettes fold out right under their button, so the button stays where it was tapped.
-                    PxChip(palettes, { vm.sfx(Sfx.CLICK); palettes = !palettes }, { Text("Palette: ${vm.palette.short}") }, icon = Icons.Default.Palette)
-                    if (palettes) PaletteStrip(vm)
-                    // Frames fold out the same way, with this photo in each one (there can be a lot of saved borders).
-                    var frames by remember { mutableStateOf(false) }
-                    PxChip(frames, { vm.sfx(Sfx.CLICK); frames = !frames }, { Text("Frame: $frameName") }, icon = Icons.Default.CropOriginal)
-                    if (frames) FrameStrip(vm, p)
-                    if (vm.frame == FrameMode.MADE) PxChip(false, { vm.sfx(Sfx.CLICK); onEditBorder() }, { Text("Edit border") }, icon = Icons.Default.Edit)
-                    if (vm.frame == FrameMode.CUSTOM) FrameImageControls(vm)
+                    fun fold(n: Int) { vm.sfx(Sfx.CLICK); fold = if (fold == n) 0 else n }
+                    ChipRow {
+                        if (p.color == null) PxChip(fold == 1, { fold(1) }, { Text("Palette") }, icon = Icons.Default.Palette)
+                        else if (colors != null) PxChip(false, { vm.sfx(Sfx.CLICK); colors() }, { Text("Colors…") }, icon = Icons.Default.Palette)
+                        PxChip(fold == 2, { fold(2) }, { Text("Frame") }, icon = Icons.Default.CropOriginal)
+                        PxChip(fold == 3, { fold(3) }, { Text("SGB border") }, icon = Icons.Default.Tv)
+                    }
+                    if (fold == 1 && p.color == null) PaletteStrip(vm)
+                    // This photo in each frame (there can be a lot of saved ones), and what the picked one can do.
+                    if (fold == 2) {
+                        FrameStrip(vm, p)
+                        if (vm.frame == FrameMode.MADE) PxChip(false, { vm.sfx(Sfx.CLICK); onEditBorder() }, { Text("Edit border") }, icon = Icons.Default.Edit)
+                        if (vm.frame != FrameMode.NONE) InkStrip(vm, around = false)
+                        if (vm.frame == FrameMode.CUSTOM) FrameImageControls(vm)
+                    }
+                    // Around all of that: a Super Game Boy border.
+                    if (fold == 3) {
+                        AroundStrip(vm, p)
+                        if (vm.borders.any { it.id == vm.around }) InkStrip(vm, around = true)
+                    }
                     // Save size: one sideways row, like the palettes (the screen look needs ×6 or more for its dots).
                     GroupLabel("Size")
                     ScrollRow(gap = 6.dp) {
@@ -928,13 +963,19 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     // Without GB mode: ordinary drop-down menus.
                     ChipRow {
                         val pals = vm.palettes
-                        MenuChip("Palette: ${vm.palette.short}", Icons.Default.Palette, pals.map { it.name }, pals.indexOfFirst { it.name == vm.palette.name },
+                        @Composable fun inks(around: Boolean) { val inks = Inks(vm, around); MenuChip((if (around) "Border colors: " else "Frame colors: ") + inks.items[inks.picked].first, Icons.Default.Palette, inks.items.map { it.first }, inks.picked, onPick = inks::pick) }
+                        if (colors != null) PxChip(false, colors, { Text("Colors…") }, icon = Icons.Default.Palette)
+                        else if (p.color == null) MenuChip("Palette: ${vm.palette.short}", Icons.Default.Palette, pals.map { it.name }, pals.indexOfFirst { it.name == vm.palette.name },
                             leading = { i -> Row(Modifier.size(40.dp, 16.dp).clip(pxShape(3.dp))) { pals[i].colors.forEach { c -> Box(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF000000 or c.toLong()))) } } }) { vm.selectPalette(it) }
                         val fc = frameChoices(vm)
                         MenuChip("Frame: $frameName", Icons.Default.CropOriginal, fc.map { it.label },
-                            fc.indexOfFirst { vm.frame == it.mode && (it.spec == null || it.spec == vm.frameSpec) }) { i ->
-                            val c = fc[i]; if (c.spec != null) vm.updateFrameSpec(c.spec) else vm.updateFrame(c.mode)
+                            fc.indexOfFirst { it.picked(vm) }) { i -> fc[i].pick(vm) }
+                        if (vm.frame != FrameMode.NONE) inks(around = false)
+                        val sgb = vm.borders
+                        MenuChip("SGB border: ${aroundName(vm)}", Icons.Default.Tv, listOf("None") + sgb.map { it.name } + "From a cartridge…", sgb.indexOfFirst { it.id == vm.around } + 1) { i ->
+                            if (i > sgb.size) vm.readBorder() else vm.pickAround(if (i == 0) 0L else sgb[i - 1].id)
                         }
+                        if (sgb.any { it.id == vm.around }) inks(around = true)
                         val sizes = ((if (l.enabled) LcdSpec.MIN_SCALE else 1)..10).toList()
                         MenuChip("Size: ×$sc", Icons.Default.PhotoSizeSelectLarge, sizes.map { "×$it" }, sizes.indexOf(sc)) { vm.updateScale(sizes[it]) }
                         if (vm.frame == FrameMode.MADE) PxChip(false, { onEditBorder() }, { Text("Edit border") }, icon = Icons.Default.Edit)
@@ -974,14 +1015,12 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                         val kept = vm.inLibrary(p)
                         Button(shape = btnShape(), enabled = !kept, onClick = {
                             vm.addToLibrary(listOf(p))
-                            // Close the viewer so the copy can be seen flying off.
-                            if (vm.gbMode && vm.sendLook != SendLook.OFF) onDismiss()
                         }) {
                             GbIcon(if (kept) Icons.Default.LibraryAddCheck else Icons.Default.LibraryAdd); Text(if (kept) "Kept" else "Keep")
                         }
                     }
-                    if (onCartOnly) OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { if (vm.gbMode && vm.saveLook) onDismiss(); vm.savePhoto(p) }) { GbIcon(Icons.Default.Download); Text("Save") }
-                    else Button(shape = btnShape(), onClick = { if (vm.gbMode && vm.saveLook) onDismiss(); vm.savePhoto(p) }) { GbIcon(Icons.Default.Download); Text("Save") }
+                    if (onCartOnly) OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.savePhoto(p) }) { GbIcon(Icons.Default.Download); Text("Save") }
+                    else Button(shape = btnShape(), onClick = { vm.savePhoto(p) }) { GbIcon(Icons.Default.Download); Text("Save") }
                     OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { sharePhotos(context, scope, vm, listOf(p), posted = false) }) {
                         GbIcon(Icons.Default.Share); Text("Share")
                     }
@@ -995,9 +1034,6 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                         if (p.parts != null) OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = {
                             vm.libraryItem(p)?.let { vm.splitParts(it.id) }; onDismiss()
                         }) { GbIcon(Icons.Default.Layers); Text("Split into photos") }
-                        if (p.color != null) OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onColors) {
-                            GbIcon(Icons.Default.Palette); Text("Colors")
-                        }
                         OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.canEditCart && vm.save != null && p.width == GbPicture.W && p.height == GbPicture.H,
                             onClick = onPut) { GbIcon(Icons.Default.VideogameAsset); Text("Put on cartridge") }
                         OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onUnkeep,
@@ -1009,31 +1045,24 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { GbIcon(Icons.Default.Delete); Text("Delete") }
                     }
                 }
-                // The saved file's real size: the picture (framed or not) times the size picked.
-                val noFrame = vm.frame == FrameMode.NONE || p.index == CameraSave.LAST_SEEN ||
-                    (vm.frame == FrameMode.CUSTOM && vm.customFrame == null) || (vm.frame == FrameMode.FLASHGBX && vm.flashgbxFrame == null) ||
-                    (vm.frame == FrameMode.CART && vm.cartFramesRom == null)
-                val (fw, fh) = when {
-                    noFrame -> 128 to 112
-                    vm.frame == FrameMode.CUSTOM -> vm.customFrame!!.let { it.width to it.height }
-                    vm.frame == FrameMode.FLASHGBX -> vm.flashgbxFrame!!.let { it.width to it.height }
-                    else -> 160 to 144
-                }
                 // The untouched picture, for archiving or other tools.
                 TextButton(shape = btnShape(), onClick = { vm.saveOriginal(p) }, contentPadding = PaddingValues(horizontal = 4.dp)) {
                     Text("Save original (${p.width} × ${p.height})", style = MaterialTheme.typography.bodySmall)
                 }
-                Text("${fw * sc} × ${fh * sc} px · ${if (noFrame) "no frame" else vm.frame.label}${l.label?.let { " · $it" } ?: ""}",
-                    style = MaterialTheme.typography.bodySmall)
+                // The saved file's real size.
+                b?.let { Text("${it.width} × ${it.height} px · ${frameLine(vm)}${l.label?.let { " · $it" } ?: ""}",
+                    style = MaterialTheme.typography.bodySmall) }
                 }
             }
             // Pinned: stays at the top right however far the viewer is scrolled.
             Box(Modifier.align(Alignment.TopEnd).padding(6.dp).clip(pxShape(8.dp)).background(MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.9f))) {
                 CloseButton(::onDismiss)
             }
-            androidx.compose.runtime.DisposableEffect(Unit) { vm.photoOpen = true; onDispose { vm.photoOpen = false } }
+            androidx.compose.runtime.DisposableEffect(Unit) { vm.photoOpen = true; onDispose { vm.photoOpen = false; vm.shown = null } }
             Box(Modifier.matchParentSize()) { FramesOutOverlay(vm, inside = true) }
         } }
+        SaveOverlay(vm, inside = true, emptyMap())
+        KeepOverlay(vm)
         }
     }
 }
@@ -1057,7 +1086,7 @@ private fun FontGlyph(c: String) {
 private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<CameraSave.Photo>) -> Unit, onCombine: (List<CameraSave.Photo>) -> Unit,
                           onRemove: (List<CameraSave.Photo>) -> Unit, onPut: (List<CameraSave.Photo>) -> Unit, onOpen: (CameraSave.Photo) -> Unit,
                           onRecover: (List<CameraSave.Photo>) -> Unit, onForget: (List<CameraSave.Photo>) -> Unit,
-                          shove: (Int) -> Offset, onPlaced: (Int, Offset) -> Unit) {
+                          onFrames: () -> Unit, shove: (Int) -> Offset, onPlaced: (Int, Offset) -> Unit) {
     var fromPrinter by remember { mutableStateOf(false) }
     // Your own picture: picked here, turned into a camera photo in the convert dialog, kept in the library.
     val pickPicture = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(vm::startConvert) }
@@ -1123,6 +1152,9 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                                 }
                                 OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { fromPrinter = true }) {
                                     GbIcon(Icons.Default.Print); Text("From printer…")
+                                }
+                                OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onFrames) {
+                                    GbIcon(Icons.Default.CropOriginal); Text("Frames")
                                 }
                             }
                         })
@@ -1202,19 +1234,19 @@ private fun SaveAllDialog(vm: CamViewModel, list: List<CameraSave.Photo>, onChan
                 androidx.compose.foundation.pager.HorizontalPager(pager, Modifier.fillMaxWidth().height(240.dp).noGrid()) { i ->
                     val ph = list[i]
                     // Rendered off the main thread, exactly as Save writes it; shown 1:1 when it fits (no resampling).
-                    val bmp by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(null, ph, vm.palette, vm.scale, vm.frame, vm.cartFrame, vm.cartFramesRom, vm.lcd) {
+                    val bmp by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(null, ph, vm.lookKey) {
                         value = withContext(kotlinx.coroutines.Dispatchers.Default) { vm.exportBitmap(ph) }
                     }
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         bmp?.let { Image(it.asImageBitmap(), ph.title, contentScale = ContentScale.Inside, filterQuality = FilterQuality.Low) }
                     }
                 }
-                val b by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(null, p, vm.palette, vm.scale, vm.frame, vm.cartFrame, vm.cartFramesRom, vm.lcd) {
+                val b by androidx.compose.runtime.produceState<android.graphics.Bitmap?>(null, p, vm.lookKey) {
                     value = withContext(kotlinx.coroutines.Dispatchers.Default) { vm.exportBitmap(p) }
                 }
                 Text((if (list.size > 1) "${pager.currentPage + 1} / ${list.size} · " else "") +
                     (b?.let { "${it.width} × ${it.height} px · " } ?: "") + vm.palette.name +
-                    (if (vm.frame == FrameMode.NONE) " · no frame" else " · " + vm.frame.label.lowercase()) +
+                    " · " + frameLine(vm) +
                     (vm.lcd.label?.let { " · $it" } ?: ""), style = MaterialTheme.typography.bodySmall)
             }
         },
@@ -1246,14 +1278,19 @@ internal fun GridThumb(vm: CamViewModel, p: CameraSave.Photo, picked: Boolean, s
             }
         }
     }
-    // Sent away (QuickDump): the photo itself is the one flying off, so its spot is empty meanwhile.
+    // On its way: the photo itself is the one flying off, so its spot is empty meanwhile.
     // Waiting to arrive (just sent to the library): it shows once its envelope opens on the Library page.
-    val away = vm.sending?.let { it.move && p.index in it.indices } == true || p.index in vm.arrivingIdx
+    val sent by remember(p.index) { androidx.compose.runtime.derivedStateOf { vm.sending?.gone(p.index) == true } }
+    val arriving by remember(p.index) { androidx.compose.runtime.derivedStateOf { p.index in vm.arrivingIdx } }
+    val away = sent || arriving
     Box(Modifier.graphicsLayer { alpha = if (away) 0f else if (!playful) fadeAlpha.value else 1f }.turnsUp(vm, p)) {
     // Picked: it hops up a few cells.
     val hop = remember(p.index) { androidx.compose.animation.core.Animatable(0f) }
     var was by remember(p.index) { mutableStateOf(picked) }
     LaunchedEffect(picked) { if (picked != was) { was = picked; if (picked && vm.extrasOn) { hop.snapTo(1f); hop.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.35f, stiffness = 900f)) } } }
+    // A copy went off: the photo hops back into its place.
+    var wasSent by remember(p.index) { mutableStateOf(false) }
+    LaunchedEffect(sent) { if (!sent && wasSent) { hop.snapTo(1f); hop.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.35f, stiffness = 900f)) }; wasSent = sent }
     val cellPx = (LocalScreenGrid.current?.cellPx ?: 1).toFloat()
     val elsewhere = if (p.inLibrary) p.pixels.contentHashCode() in vm.cartHashes else p.pixels.contentHashCode() in vm.libraryHashes
     Thumb(p, vm.palette, exploding = playful && boomAt >= 0, stamp = vm.stamping, stayInPlace = vm.showDeleted, elsewhere = elsewhere, shove = (if (playful) shove else Offset.Zero) - Offset(0f, hop.value.times(3f).roundToInt() * cellPx),
@@ -1261,6 +1298,10 @@ internal fun GridThumb(vm: CamViewModel, p: CameraSave.Photo, picked: Boolean, s
         picked = picked, onLongClick = onLongClick, onClick = onClick)
     }
 }
+
+/** Where a photo was until it was deleted just now: its place stays empty, so the others stay where they are. */
+@Composable
+private fun EmptyPlace() = Box(Modifier.fillMaxWidth().aspectRatio(128f / 112f).border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), pxShape(6.dp)))
 
 /** Thin lines in the screen's own colour between the pixels, like the Game Boy screen look's dot grid. */
 @Composable
@@ -1273,41 +1314,9 @@ private fun DotGaps(paper: Color, share: Float) {
     }
 }
 
-/** Zoom and palette matching for your own frame picture; the picture above changes as you go. */
-@Composable
-internal fun FrameImageControls(vm: CamViewModel) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Zoom ×${"%.1f".format(vm.frameZoom)}", style = MaterialTheme.typography.bodySmall, modifier = Modifier.width(96.dp))
-            Slider(vm.frameZoom, { vm.updateFrameZoom(it) }, valueRange = 1f..4f, modifier = Modifier.weight(1f))
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Match the palette", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-            PxSwitch(vm.frameMatch, { vm.toggleFrameMatch() })
-        }
-    }
-}
-
-private class FrameChoice(val label: String, val mode: FrameMode, val spec: FrameSpec?, val cart: Int? = null)
-
-/** Every frame to pick from: no frame, the built-in ones, the border being edited, every saved border, your own frame image. */
-private fun frameChoices(vm: CamViewModel): List<FrameChoice> = buildList {
-    val saved = vm.savedBorders
-    add(FrameChoice("No frame", FrameMode.NONE, null))
-    if (vm.flashgbxFrame != null) add(FrameChoice(FrameMode.FLASHGBX.label, FrameMode.FLASHGBX, null))
-    // The border being edited, when it isn't one of the saved ones.
-    if (saved.none { it.spec == vm.frameSpec }) add(FrameChoice(FrameMode.MADE.label, FrameMode.MADE, vm.frameSpec))
-    saved.forEach { add(FrameChoice(it.name, FrameMode.MADE, it.spec)) }
-    if (vm.customFrame != null) add(FrameChoice(FrameMode.CUSTOM.label, FrameMode.CUSTOM, null))
-    // The cartridge's own frames, once read (Settings → Cartridge).
-    vm.cartFrameNumbers.forEach { add(FrameChoice("Cartridge ${it + 1}", FrameMode.CART, null, it)) }
-    // Not read yet: one tile that fetches them (with the reader plugged in).
-    if (vm.cartFramesRom == null) add(FrameChoice("Cartridge frames…", FrameMode.CART, null, -1))
-}
-
 /** A chip that opens an ordinary drop-down menu of [items], the picked one ticked. */
 @Composable
-private fun MenuChip(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, items: List<String>, selected: Int,
+internal fun MenuChip(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, items: List<String>, selected: Int,
                      leading: (@Composable (Int) -> Unit)? = null, onPick: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
@@ -1318,46 +1327,6 @@ private fun MenuChip(label: String, icon: androidx.compose.ui.graphics.vector.Im
                 DropdownMenuItem(text = { Text(t) }, onClick = { open = false; onPick(i) },
                     leadingIcon = leading?.let { f -> { f(i) } },
                     trailingIcon = if (i == selected) ({ Icon(Icons.Default.Check, "Picked") }) else null)
-            }
-        }
-    }
-}
-
-/** One sideways row of frames, like the palettes: no frame, the built-in ones, every saved border, your own frame image. */
-@Composable
-private fun FrameStrip(vm: CamViewModel, p: CameraSave.Photo) {
-    val choices = frameChoices(vm)
-    ScrollRow(gap = 8.dp) {
-        choices.forEach { c ->
-            val sel = c.cart != -1 && vm.frame == c.mode && (c.spec == null || c.spec == vm.frameSpec) && (c.cart == null || c.cart == vm.cartFrame)
-            val thumb by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, p, vm.palette, c.mode, c.spec, vm.customFrame, vm.frameMatch, c.cart) {
-                value = withContext(Dispatchers.Default) {
-                    evenPixels(PhotoRenderer.export(p, vm.palette, 1, c.mode, vm.customFrame, vm.flashgbxFrame, c.spec ?: vm.frameSpec, LcdSpec(), vm.frameMatch,
-                        c.cart?.let { vm.cartFrameBitmap(vm.palette, it) })).asImageBitmap()
-                }
-            }
-            Column(
-                Modifier.clip(pxShape(10.dp))
-                    .border(if (sel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), pxShape(10.dp))
-                    .clickable {
-                        vm.sfx(Sfx.CLICK)
-                        if (c.cart == -1) vm.readCartFrames() else if (c.cart != null) vm.pickCartFrame(c.cart) else if (c.spec != null) vm.updateFrameSpec(c.spec) else vm.updateFrame(c.mode)
-                    }
-                    .padding(6.dp).width(88.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                // A cartridge frame just read lands here ([FramesOutOverlay]).
-                val number = c.cart?.takeIf { it >= 0 }; val k = number?.let { vm.cartFrameNumbers.indexOf(it) } ?: -1
-                if (number != null) androidx.compose.runtime.DisposableEffect(number) { onDispose { vm.frameSpots.remove(number) } }
-                val show = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
-                if (k == 0 && vm.framesDue) LaunchedEffect(Unit) { show.bringIntoView() }
-                Box(Modifier.fillMaxWidth().aspectRatio(160f / 144f).then(if (k == 0) Modifier.bringIntoViewRequester(show) else Modifier)
-                    .then(if (number != null) Modifier.onGloballyPositioned { vm.frameSpots[number] = it } else Modifier)
-                    .graphicsLayer { alpha = if (k >= 0 && (vm.framesDue || vm.framesOut?.let { it.spots != null && !it.landed(k) } == true)) 0f else 1f }, contentAlignment = Alignment.Center) {
-                    thumb?.let { Image(it, null, Modifier.fillMaxWidth().aspectRatio(it.width.toFloat() / it.height).noGrid(), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.Low) }
-                }
-                Text(c.label, style = MaterialTheme.typography.labelSmall, maxLines = 2, minLines = 2, softWrap = ' ' in c.label, overflow = androidx.compose.ui.text.style.TextOverflow.Visible,
-                    textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 2.dp))
             }
         }
     }
@@ -1575,7 +1544,7 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
         if (r?.media != null) vm.sfx(Sfx.DETECTED)
         r?.media?.let { m -> vm.printers.firstOrNull { it.id == p.id }?.takeIf { it.mediaId != m.id }?.let { vm.savePrinter(it.copy(mediaId = m.id)) } }
     }
-    val preview by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, first, printer?.media, vm.printScaleTick, vm.printDarkness, vm.printGrid, vm.printFill, vm.printSmooth, vm.lcd, vm.frame, vm.cartFrame, vm.cartFramesRom, vm.frameSpec, vm.customFrame) {
+    val preview by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, first, printer?.media, vm.printScaleTick, vm.printDarkness, vm.printGrid, vm.printFill, vm.printSmooth, vm.lookKey) {
         value = if (first == null || printer == null) null else withContext(Dispatchers.Default) { dotsBitmap(vm.printPreview(first, printer.media, vm.printScale(printer)), ThermalProfile.of(printer.model)) }
     }
     AlertDialog(
@@ -1950,7 +1919,7 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
                 onDispose { FlyIn.flights.remove(index) }
             }
             // In the package until it has fallen onto this spot ([ParcelOverlay]).
-            val drop = remember(index, even) { if (effect == LoadEffect.PARCEL) Parcel.Drop(even) { bounds } else null }
+            val drop = remember(index, even) { if (effect == LoadEffect.PARCEL) Parcel.drop(index, even) { bounds } else null }
             if (drop != null) androidx.compose.runtime.DisposableEffect(drop) { Parcel.drops[index] = drop; onDispose { if (Parcel.drops[index] === drop) Parcel.drops.remove(index) } }
             LaunchedEffect(index) {
                 if (drop != null) {
@@ -2231,7 +2200,9 @@ private fun ConvertDialog(vm: CamViewModel, src: android.graphics.Bitmap) {
 
 /** What the Combine colors dialog opens with: source photos, or a library colour picture to tweak ([editing]). */
 private class Combine(val photos: List<CameraSave.Photo>, val picks: List<ColorCombine.Channel>? = null,
-                      val gains: FloatArray? = null, val editing: Long? = null) {
+                      val gains: FloatArray? = null, val editing: Long? = null,
+                      /** Just taken: the shots aren't in the library. */
+                      val fresh: Boolean = false) {
     companion object {
         /** A library colour picture opened again: its layers as photos, in channel order. */
         fun edit(id: Long, c: ColorCombine.Layers): Combine {
@@ -2257,7 +2228,7 @@ private fun CombineDialog(vm: CamViewModel, job: Combine, onDismiss: () -> Unit)
     var levels by remember(job) { mutableStateOf(List(4) { ch -> ((job.gains?.get(ch) ?: 1f) * 8).roundToInt().coerceIn(1, 16) }) }
     val w = photos[0].width; val h = photos[0].height
     // Per photo: how far it's moved to line up with the others (the camera moved a little between filter shots).
-    var shifts by remember(job) { mutableStateOf(List(photos.size) { 0 to 0 }) }
+    val line = remember(job) { LineUp(photos.size) }; val shifts = line.shifts
     val layers = remember(picks, levels, shifts) {
         ColorCombine.Layers(w, h, order.map { ch -> picks.indexOf(ch).takeIf { it >= 0 }?.let { k ->
             photos.getOrNull(k)?.pixels?.let { ColorCombine.shift(it, w, h, shifts[k].first, shifts[k].second) } } },
@@ -2268,51 +2239,22 @@ private fun CombineDialog(vm: CamViewModel, job: Combine, onDismiss: () -> Unit)
     }
     AlertDialog(
         modifier = Modifier.popOpen().screenGrid(),
-        onDismissRequest = onDismiss,
+        // Shots just taken are only here: Back doesn't throw them away.
+        onDismissRequest = { if (!job.fresh) onDismiss() },
         // A stray tap next to it doesn't lose the lining up.
         properties = DialogProperties(dismissOnClickOutside = false),
         title = { Text(if (job.editing != null) "Colors" else "Combine colors") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                // Line up: the photo picked here moves when you drag the picture, in whole pixels; colour fringes
-                // show how far off it is. Auto fits every photo to the green one (or the first).
-                var moving by remember(job) { mutableStateOf<Int?>(null) }
-                val scope = rememberCoroutineScope()
+                // Colour fringes show how far off a photo is. Auto fits every photo to the green one (or the first).
                 Box(Modifier.pictureSize(w.toFloat() / h).noGrid().background(Color.Black)
-                    .then(moving?.let { k -> Modifier.pointerInput(k, w) {
-                        var acc = Offset.Zero; var base = 0 to 0
-                        detectDragGestures(onDragStart = { acc = Offset.Zero; base = shifts[k] }) { change, d ->
-                            change.consume(); acc += d
-                            val cell = size.width / w.toFloat()
-                            val next = (base.first + (acc.x / cell).roundToInt()).coerceIn(-16, 16) to (base.second + (acc.y / cell).roundToInt()).coerceIn(-16, 16)
-                            if (next != shifts[k]) { vm.sfx(Sfx.CLICK); shifts = shifts.toMutableList().also { it[k] = next } }
-                        }
-                    } } ?: Modifier),
+                    .dragsLineUp(vm, line, w),
                     contentAlignment = Alignment.Center) {
                     if (color != null) Image(evenPixels(color).asImageBitmap(), "The colour picture", Modifier.fillMaxSize(), filterQuality = FilterQuality.Low)
                     else Text("Pick red, green and blue.", color = Color.White, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(16.dp))
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Line up", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    TextButton(shape = btnShape(), onClick = {
-                        vm.sfx(Sfx.CLICK)
-                        scope.launch {
-                            val r = picks.indexOf(ColorCombine.Channel.GREEN).takeIf { it >= 0 } ?: 0
-                            val fit = withContext(Dispatchers.Default) {
-                                photos.indices.map { k -> if (k == r) 0 to 0 else ColorCombine.bestShift(photos[k].pixels, photos[r].pixels, w, h) }
-                            }
-                            shifts = fit; vm.sfx(Sfx.SAVED)
-                        }
-                    }) { Text("Auto") }
-                    if (shifts.any { it != 0 to 0 }) TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); shifts = List(photos.size) { 0 to 0 } }) { Text("Reset") }
-                }
-                ChipRow {
-                    photos.indices.forEach { k ->
-                        PxChip(moving == k, { vm.sfx(Sfx.CLICK); moving = if (moving == k) null else k },
-                            { Text(if (picks[k] == ColorCombine.Channel.LIGHT) "Light" else picks[k].label) })
-                    }
-                }
-                if (moving != null) Text("Drag the picture to move it.", style = MaterialTheme.typography.bodySmall)
+                LineUpControls(vm, line, photos, picks.map { if (it == ColorCombine.Channel.LIGHT) "Light" else it.label }, picks.indexOf(ColorCombine.Channel.GREEN).coerceAtLeast(0))
+                GroupLabel("Strength")
                 photos.forEachIndexed { i, p ->
                     // The photo and its strength, then its channel: one row of equal buttons under them.
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -2338,6 +2280,9 @@ private fun CombineDialog(vm: CamViewModel, job: Combine, onDismiss: () -> Unit)
                         }
                     }
                 }
+                if (job.fresh) TextButton(shape = btnShape(), onClick = { vm.keepShots(photos); onDismiss() }) {
+                    GbIcon(Icons.Default.LibraryAdd); Text("Keep the shots instead")
+                }
                 if (job.editing != null) TextButton(shape = btnShape(), onClick = { vm.splitColor(job.editing); onDismiss() }) {
                     GbIcon(Icons.Default.Layers); Text("Split into photos")
                 }
@@ -2348,7 +2293,7 @@ private fun CombineDialog(vm: CamViewModel, job: Combine, onDismiss: () -> Unit)
                 GbIcon(Icons.Default.LibraryAdd); Text(if (job.editing != null) "Done" else "Keep in library")
             }
         },
-        dismissButton = { TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(shape = btnShape(), onClick = onDismiss) { Text(if (job.fresh) "Discard" else "Cancel") } },
     )
 }
 

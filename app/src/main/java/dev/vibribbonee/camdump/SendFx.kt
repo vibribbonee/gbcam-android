@@ -65,6 +65,36 @@ class Sending(val photos: List<CameraSave.Photo>, val move: Boolean, val full: B
               val toFile: Boolean = false) {
     val indices = photos.map { it.index }.toSet()
     val done = CompletableDeferred<Unit>()
+    /** The ones that have left their tile: it's empty from then on. The others are still just lying there. */
+    val off = androidx.compose.runtime.mutableStateMapOf<Int, Boolean>()
+    /** Everything's in: with a [move] no tile has its photo any more. */
+    var packed by mutableStateOf(false)
+    fun gone(index: Int) = index in indices && (index in off || (move && packed))
+}
+
+/**
+ * Where photos leave from: their tiles ([ids]), as they are on the screen at that moment, wherever the page has been
+ * scrolled to by then. Until it leaves, a photo is just its tile; then the tile is empty ([off]).
+ */
+internal class Homes(private val ids: List<Int>, private val centers: Map<Int, Offset>, private val off: MutableMap<Int, Boolean>) {
+    private val seen = Array(ids.size) { centers[ids[it]] }
+    private val left = arrayOfNulls<Offset>(ids.size)
+    val onScreen = seen.none { it == null }
+    /** Where they are now, on a page at [origin]; all of them on screen at the start. */
+    fun plan(origin: Offset) = seen.map { (it ?: Offset.Zero) - origin }
+    /** Every frame, before drawing: the ones that are [leaving] do, from where they are. */
+    fun follow(size: Size, origin: Offset, leaving: (Int) -> Boolean) = ids.forEachIndexed { i, id ->
+        if (left[i] != null) return@forEachIndexed
+        val now = centers[id]; if (now != null) seen[i] = now
+        if (!leaving(i)) return@forEachIndexed
+        val was = seen[i]?.let { it - origin }
+        // Scrolled away meanwhile: in over the edge it went off; never there: up from below.
+        left[i] = when { was == null -> Offset(size.width / 2f, size.height * 1.12f); now != null -> was
+            else -> Offset(was.x, size.height * if (was.y < size.height / 2f) -0.12f else 1.12f) }
+        off[id] = true
+    }
+    /** Where photo [i] left from; null = it hasn't yet. */
+    operator fun get(i: Int) = left[i]
 }
 
 /** One grid tile's side in pixels, from the last tile laid out (all tiles are the same size). */
@@ -74,7 +104,7 @@ internal object TileSize {
     fun on(screen: Size) = if (px > 0) px.toFloat() else minOf(screen.width, screen.height) / 3f
 }
 
-private const val SHOWN = 6
+private const val SHOWN = 12
 private const val RISE = 620f
 private const val CHARGE = 1000f
 private const val LAUNCH = 1700f
@@ -84,6 +114,8 @@ private const val FLY_SHORT = 420f
 private const val HOP = 560f
 /** Together in a bundle: how many hop in for show (the rest are taken to be in it). */
 internal const val HOPPING = 9
+/** Picked up from the page: as many as a screen holds. */
+internal const val PICKED_UP = 30
 
 /**
  * The send: the photos (copies, or the photos themselves for a move) go into one [Bundle], an envelope for a few, a
@@ -110,23 +142,28 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
     var ok by remember(s) { mutableStateOf(true) }
     val bundle = Bundle.of(s.count)
     // The ones on screen; if none is, a few come up from the bottom edge.
-    val shown = remember(s) { s.photos.filter { centers[it.index] != null }.take(HOPPING).ifEmpty { s.photos.take(3) } }
-    // Where they were at the start: the page may slide aside for the menu meanwhile.
-    val homes = remember(s) { shown.map { centers[it.index] } }
-    val pics = remember(s, pal) { shown.map { evenPixels(PhotoRenderer.render(it, pal)).asImageBitmap() } }
+    val shown = remember(s) { s.photos.filter { centers[it.index] != null }.take(if (s.scoop) PICKED_UP else HOPPING).ifEmpty { s.photos.take(3) } }
+    val homes = remember(s) { Homes(shown.map { it.index }, centers, s.off) }
+    fun pictures(l: List<CameraSave.Photo>) = l.map { evenPixels(PhotoRenderer.render(it, pal)).asImageBitmap() }
+    val pics = remember(s, pal) { pictures(shown) }
     // Scooped up from their spots; ones that aren't on screen (a backup's) hop in instead.
-    val scooping = s.scoop && homes.none { it == null }
+    val scooping = s.scoop && homes.onScreen
+    // The page goes on past the screen: what's further down is in the bundle when it comes up, what's further up drops in at the top.
+    val below = remember(s) { if (scooping) s.photos.filter { p -> p.index > shown.maxOf { it.index } } else emptyList() }
+    val above = remember(s) { if (scooping) s.photos.filter { p -> p.index < shown.minOf { it.index } } else emptyList() }
+    val riders = remember(s, pal) { pictures(below.take(3)) }
+    val late = remember(s, pal) { pictures(above.takeLast(3)) }
     var scoop by remember(s) { mutableStateOf<Scoop?>(null) }
     var size by remember { mutableStateOf(IntSize.Zero) }
-    val last = if (scooping) Scoop.TRAVEL - BundleTime.CLOSE + 40f else BundleTime.STEP * (shown.size - 1).coerceAtLeast(0)
+    val last = if (scooping) Scoop.TRAVEL - BundleTime.CLOSE + 40f + (if (late.isEmpty()) 0f else Scoop.late(late.size - 1) + Scoop.DROP - Scoop.TRAVEL + 40f) else BundleTime.STEP * (shown.size - 1).coerceAtLeast(0)
     val exit = BundleTime.READY + 60f
     val total = last + (if (s.full) LAUNCH + FLY_FULL else exit + FLY_SHORT) + 50f
     LaunchedEffect(s) {
         if (shown.isEmpty()) { s.done.complete(Unit); return@LaunchedEffect }
+        val full = snapshotFlow { size }.first { it != IntSize.Zero }.let { Size(it.width.toFloat(), it.height.toFloat()) }
         if (scooping) {
-            val full = snapshotFlow { size }.first { it != IntSize.Zero }.let { Size(it.width.toFloat(), it.height.toFloat()) }
             val (photo, w, h, hold) = sizes(full, cell, bundle)
-            scoop = Scoop(homes.map { it!! - origin }, photo, w, h, full, hold)
+            scoop = Scoop(homes.plan(origin), photo, w, h, full, hold)
         }
         val start = withFrameNanos { it }
         val cues = sortedMapOf<Float, () -> Unit>()
@@ -135,6 +172,7 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         if (sc != null) {
             cue(0f) { vm.sendLaunch() }
             sc.inAt.sorted().forEachIndexed { i, at -> cue(at) { vm.sfx(Sfx.POP); vm.sendTick(0.3f + 0.5f * i / shown.size) } }
+            late.indices.forEach { k -> cue(Scoop.late(k) + Scoop.DROP) { vm.sfx(Sfx.POP); vm.sendTick(0.8f) } }
             cue(last + BundleTime.CLOSE + BundleTime.SHUT) { vm.sendBonkSoft() }
         } else {
             cue(0f) { vm.sfx(Sfx.SWISH) }
@@ -145,6 +183,7 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
             }
             cue(last + BundleTime.CLOSE + BundleTime.SHUT) { vm.sendBonkSoft() }
         }
+        cue(last + BundleTime.CLOSE) { s.packed = true }
         val go = last + if (s.full) LAUNCH else exit
         val fly = if (s.full) FLY_FULL else FLY_SHORT
         if (s.full) {
@@ -166,6 +205,7 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         while (t < end) {
             val now = withFrameNanos { it }
             t = (now - start) / 1_000_000f
+            homes.follow(full, origin) { i -> t >= (sc?.leaves(i) ?: (i * BundleTime.STEP)) }
             while (cues.isNotEmpty() && cues.firstKey() <= t) cues.remove(cues.firstKey())!!.invoke()
             if (res == null) continue
             if (resultAt == null && res.isCompleted && t >= arrive) {
@@ -203,8 +243,8 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         val fat = Bundle.stuffed(s.count)
         val at = Offset(snap(hold.x, cell), snap(hold.y, cell))
         val sc = scoop
-        if (scooping && gt0 < BundleTime.READY) { if (sc != null) drawScoop(bundle, sc, shades, pics, cell, t, gt0, fat) }
-        else if (gt0 < BundleTime.READY) drawFilling(bundle, shades, pics, homes.map { c -> c?.let { it - origin } ?: Offset(size.width / 2f, size.height + h) },
+        if (scooping && gt0 < BundleTime.READY) { if (sc != null) drawScoop(bundle, sc, shades, pics, homes::get, riders, late, below.size, above.size, cell, t, gt0, fat) }
+        else if (gt0 < BundleTime.READY) drawFilling(bundle, shades, pics, List(pics.size) { homes[it] },
             photo, at, w, h, cell, t, gt0, fat)
         else drawPacket(bundle, shades, gt0, SendPath(at, out, w, h, cell, s.full, s.toCart, s.right, size.width, resultAt, ok, size.height, s.hop, exit), fat, front = !scooping)
         // The bonk: a burst of blocks out of the port and a flash along the bottom edge.
@@ -382,7 +422,7 @@ fun ArrivalOverlay(vm: CamViewModel, centers: Map<Int, Offset>, onLibrary: Boole
             if (!ready()) continue
             // Only the ones on screen fly in (up to SHOWN); the rest are just there.
             val new = vm.library.withIndex().filter { (_, it) -> it.id in vm.arrivals }.map { (i, it) -> it.id to it.photo(i) }
-            val batch = new.filter { (_, p) -> centers[p.index]?.let { c -> c.y in origin.y..(origin.y + size.height) } == true }.take(HOPPING)
+            val batch = new.filter { (_, p) -> centers[p.index]?.let { c -> c.y in origin.y..(origin.y + size.height) } == true }.take(PICKED_UP)
             val ids = batch.map { it.first }
             vm.arrivals.keys.filter { it !in ids }.forEach { vm.arrivals.remove(it) }
             if (batch.isEmpty()) continue
@@ -426,8 +466,8 @@ private const val SHAKE = 260f
 private const val UNPACK_FLAP = 260f
 private const val SHAKE_FROM = UNPACK_OPEN + UNPACK_FLAP + 60f
 private const val UNPACK_AWAY = 260f
-/** [n] photos come out over at most three shakes. */
-private fun perShake(n: Int) = (n + 2) / 3
+/** [n] photos come out over three shakes; more than 15, five a shake. */
+private fun perShake(n: Int) = ((n + 2) / 3).coerceAtMost(5)
 private fun shakes(n: Int) = 1 + (n + perShake(n) - 1) / perShake(n)
 private fun unpackAt(k: Int, n: Int) = SHAKE_FROM + SHAKE * (1 + k / perShake(n)) + 100f + (k % perShake(n)) * 45f
 
@@ -509,7 +549,8 @@ private fun BitsOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset>)
     // The order the bits leave in: shuffled, but the same every time for a photo.
     val orders = remember(s) { shown.map { p -> (0 until n).shuffled(java.util.Random(p.index * 7919L + 13)) } }
     val left = remember(s) { arrayOfNulls<Offset>(shown.size * n) }
-    val flyEnd = BIT_PHOTO * (shown.size - 1).coerceAtLeast(0) + BIT_GAP * (n - 1) + BIT_FLY
+    val gap = BIT_PHOTO * minOf(1f, 6f / shown.size.coerceAtLeast(1))
+    val flyEnd = gap * (shown.size - 1).coerceAtLeast(0) + BIT_GAP * (n - 1) + BIT_FLY
     LaunchedEffect(s) {
         if (shown.isEmpty()) { s.done.complete(Unit); return@LaunchedEffect }
         val start = withFrameNanos { it }
@@ -519,6 +560,8 @@ private fun BitsOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset>)
         while (t < end) {
             val now = withFrameNanos { it }
             t = (now - start) / 1_000_000f
+            shown.forEachIndexed { i, p -> if (t >= i * gap) s.off[p.index] = true }
+            if (t >= flyEnd - BIT_FLY) s.packed = true
             // A tick every other bit, rising as they go.
             while (t >= nextTick && nextTick < flyEnd - BIT_FLY) { vm.sendTick(0.2f + 0.8f * nextTick / (flyEnd - BIT_FLY)); k++; nextTick += BIT_GAP * 2 }
             if (t >= flyEnd && end <= flyEnd + 60f) {
@@ -548,12 +591,12 @@ private fun BitsOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset>)
             val sw = pic.width / BIT_COLS; val sh = pic.height / BIT_ROWS
             orders[i].forEachIndexed { order, b ->
                 val bx = b % BIT_COLS; val by = b / BIT_COLS
-                val lt = t - (i * BIT_PHOTO + order * BIT_GAP)
+                val lt = t - (i * gap + order * BIT_GAP)
                 // From where the tile was when it left: the page may still be sliding aside.
                 val home = left[i * n + b] ?: (from + Offset(bx * bw, by * bh)).also { if (lt >= 0f) left[i * n + b] = it }
                 val f = (lt / BIT_FLY).coerceIn(0f, 1f)
-                // A move leaves the tile empty: the bits not yet gone stay where they were.
-                if (lt < 0f) { if (s.move) drawBit(pic, bx * sw, by * sh, sw, sh, home, bw, bh, 1f); return@forEachIndexed }
+                // The bits not yet gone stay where they were.
+                if (lt < 0f) { if (t >= i * gap) drawBit(pic, bx * sw, by * sh, sw, sh, home, bw, bh, 1f); return@forEachIndexed }
                 if (f >= 1f) return@forEachIndexed
                 // Up a little first, then curving off: to the cartridge they arc up and drop into the port.
                 val ctrl = if (s.toCart) Offset((home.x + port.x) / 2f, minOf(home.y, port.y) - 24 * cell - by * cell)

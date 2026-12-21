@@ -140,24 +140,30 @@ object PhotoRenderer {
         flashgbxFrame: Bitmap? = null,
         spec: FrameSpec = FrameSpec(),
         lcd: LcdSpec = LcdSpec(),
-        /** Your own frame image redrawn in the palette's four shades. */
-        matchFrame: Boolean = false,
+        /** The frame's own palette; null: a made one follows [palette], a picture keeps its colours. */
+        frameInk: Palette? = null,
         /** One of the cartridge's own frames, in the palette ([CartFrames]). */
         cartFrame: Bitmap? = null,
+        /** A Super Game Boy border ([SgbBorder]) that goes around the framed picture. */
+        around: Bitmap? = null,
+        /** The border redrawn in this palette; null keeps its own colours. */
+        aroundInk: Palette? = null,
+        /** The row the photo starts at in your own frame picture (null = in the middle). */
+        frameTop: Int? = null,
     ): Bitmap {
         var pic = render(photo, palette)
         if (photo.index != CameraSave.LAST_SEEN) {
             val base: Bitmap? = when (frame) {
                 FrameMode.NONE -> null
-                FrameMode.FLASHGBX -> flashgbxFrame?.copy(Bitmap.Config.ARGB_8888, true)
+                FrameMode.FLASHGBX -> flashgbxFrame?.let { f -> frameInk?.let { toPalette(f, it) } ?: f.copy(Bitmap.Config.ARGB_8888, true) }
                 FrameMode.CART -> cartFrame?.copy(Bitmap.Config.ARGB_8888, true)
-                FrameMode.MADE -> madeFrame(spec, palette)
+                FrameMode.MADE -> madeFrame(spec, frameInk ?: palette)
                 FrameMode.CUSTOM -> customFrame?.takeIf { it.width >= 160 && it.height >= 144 }
-                    ?.let { if (matchFrame) toPalette(it, palette) else it.copy(Bitmap.Config.ARGB_8888, true) }
+                    ?.let { f -> frameInk?.let { toPalette(f, it) } ?: f.copy(Bitmap.Config.ARGB_8888, true) }
             }
             if (base != null) {
                 val left = base.width / 2 - 64
-                val top = base.height / 2 - 56
+                val top = frameTop?.takeIf { frame == FrameMode.CUSTOM } ?: (base.height / 2 - 56)
                 pic = if (frame == FrameMode.CUSTOM && hasWindow(base, left, top)) {
                     // A see-through window: the photo goes underneath, so the frame's own art can overlap its edges.
                     Bitmap.createBitmap(base.width, base.height, Bitmap.Config.ARGB_8888).also { out ->
@@ -169,10 +175,27 @@ object PhotoRenderer {
                 }
             }
         }
+        if (around != null && pic.width <= 160 && pic.height <= 144) pic = wrap(pic, aroundInk?.let { toPalette(around, it) } ?: around, palette)
         if (lcd.enabled && lcd.crt) return CrtRenderer.render(pic, maxOf(scale, LcdSpec.MIN_SCALE))
         if (lcd.enabled) return LcdRenderer.render(pic, palette.colors[0], lcd, maxOf(scale, LcdSpec.MIN_SCALE))
         val s = scale.coerceIn(1, 10)
         return if (s == 1) pic else Bitmap.createScaledBitmap(pic, pic.width * s, pic.height * s, false)
+    }
+
+    /** A frame kept in four greys (lightest first: 255, 170, 85, 0), in [palette]; see-through stays see-through. */
+    fun recolor(greys: Bitmap, palette: Palette): Bitmap {
+        val px = IntArray(greys.width * greys.height).also { greys.getPixels(it, 0, greys.width, 0, 0, greys.width, greys.height) }
+        for (i in px.indices) px[i] = if (px[i] ushr 24 < 128) 0 else palette.argb(3 - ((px[i] and 0xFF) + 42) / 85)
+        return Bitmap.createBitmap(px, greys.width, greys.height, Bitmap.Config.ARGB_8888)
+    }
+
+    /** [pic] in the middle of the Game Boy's screen (the palette's lightest around it), inside [border]. */
+    private fun wrap(pic: Bitmap, border: Bitmap, palette: Palette): Bitmap = Bitmap.createBitmap(SgbBorder.W, SgbBorder.H, Bitmap.Config.ARGB_8888).also { out ->
+        Canvas(out).apply {
+            drawColor(palette.argb(0))
+            drawBitmap(pic, SgbBorder.HOLE_X + (160 - pic.width) / 2f, SgbBorder.HOLE_Y + (144 - pic.height) / 2f, null)
+            drawBitmap(border, 0f, 0f, null)
+        }
     }
 
     /**
@@ -207,14 +230,17 @@ object PhotoRenderer {
     /**
      * Any picture as a Game Boy frame: scaled to cover 160×144 (the size of a framed Game Boy Camera picture) and
      * centred, cropping what sticks out. Big pictures are smoothed down; small ones are blown up in whole pixels.
+     * [zoom] above 1 blows it up further; [x] and [y] move it (frame pixels), its edge carrying on where it runs out.
      */
-    fun fitFrame(src: Bitmap, zoom: Float = 1f): Bitmap {
-        if (src.width == 160 && src.height == 144 && zoom <= 1f) return src
-        // [zoom] above 1 blows the picture up further, so less of it shows (it always covers the whole frame).
+    fun fitFrame(src: Bitmap, zoom: Float = 1f, x: Int = 0, y: Int = 0): Bitmap {
+        if (src.width == 160 && src.height == 144 && zoom <= 1f && x == 0 && y == 0) return src
         val k = maxOf(160.0 / src.width, 144.0 / src.height) * zoom.coerceIn(1f, 4f)
         val w = kotlin.math.ceil(src.width * k).toInt().coerceAtLeast(160)
         val h = kotlin.math.ceil(src.height * k).toInt().coerceAtLeast(144)
         val scaled = Bitmap.createScaledBitmap(src, w, h, k < 1.0)
-        return Bitmap.createBitmap(scaled, (w - 160) / 2, (h - 144) / 2, 160, 144)
+        val px = IntArray(w * h).also { scaled.getPixels(it, 0, w, 0, 0, w, h) }
+        val left = (w - 160) / 2 - x; val top = (h - 144) / 2 - y
+        val out = IntArray(160 * 144) { i -> px[(top + i / 160).coerceIn(0, h - 1) * w + (left + i % 160).coerceIn(0, w - 1)] }
+        return Bitmap.createBitmap(out, 160, 144, Bitmap.Config.ARGB_8888)
     }
 }

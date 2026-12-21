@@ -1,5 +1,8 @@
 package dev.vibribbonee.camdump
 
+import kotlinx.coroutines.flow.first
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -50,18 +53,23 @@ internal fun VacuumOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offse
     var t by remember(s) { mutableFloatStateOf(0f) }
     var away by remember(s) { mutableStateOf<Float?>(null) }
     var failed by remember(s) { mutableStateOf(false) }
-    val shown = remember(s) { s.photos.filter { centers[it.index] != null }.take(6).ifEmpty { s.photos.take(3) } }
-    val homes = remember(s) { shown.map { centers[it.index] } }
+    val shown = remember(s) { s.photos.filter { centers[it.index] != null }.take(PICKED_UP).ifEmpty { s.photos.take(3) } }
+    val homes = remember(s) { Homes(shown.map { it.index }, centers, s.off) }
+    val step = V_STEP * minOf(1f, 6f / shown.size.coerceAtLeast(1))
+    var screen by remember { mutableStateOf(IntSize.Zero) }
     val pics = remember(s, pal) { shown.map { evenPixels(PhotoRenderer.render(it, pal)).asImageBitmap() } }
-    fun swallowed(i: Int) = V_OUT + i * V_STEP + V_TUG + V_FLY + V_IN
+    fun swallowed(i: Int) = V_OUT + i * step + V_TUG + V_FLY + V_IN
     LaunchedEffect(s) {
         if (shown.isEmpty()) { s.done.complete(Unit); return@LaunchedEffect }
+        val full = snapshotFlow { screen }.first { it != IntSize.Zero }.let { Size(it.width.toFloat(), it.height.toFloat()) }
         val start = withFrameNanos { it }
         vm.sfx(Sfx.POP); vm.sendSwell((swallowed(shown.size - 1)).toLong())
         val all = swallowed(shown.size - 1) + V_HOSE
         var gone = 0; var end = Float.MAX_VALUE; var hum = V_OUT
         while (t < end) {
             t = (withFrameNanos { it } - start) / 1e6f
+            homes.follow(full, origin) { t >= V_OUT + it * step }
+            if (gone == shown.size) s.packed = true
             while (gone < shown.size && t >= swallowed(gone)) { vm.sfx(Sfx.POP); vm.sendTick(0.4f + 0.6f * gone / shown.size); gone++ }
             if (away == null && t >= hum) { vm.sendTick(0.1f); hum = t + 90f }
             if (away == null && t >= all && s.result?.isCompleted != false) {
@@ -72,7 +80,7 @@ internal fun VacuumOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offse
         }
         s.done.complete(Unit)
     }
-    Box(Modifier.fillMaxSize().graphicsLayer { translationX = -vm.pageShift }.onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
+    Box(Modifier.fillMaxSize().graphicsLayer { translationX = -vm.pageShift }.onGloballyPositioned { origin = it.positionInRoot(); screen = it.size }.drawBehind {
         fun snap(v: Float) = round(v / cell) * cell
         val w = snap(TileSize.on(size)); val h = snap(TileSize.on(size) * 112f / 128f)
         // Its own space: u along the mouth, v from the lip into the hose; d points into it.
@@ -97,7 +105,7 @@ internal fun VacuumOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offse
             box(snap(u), snap(v), cell, (if (k % 3 == 0) 3 else 2) * cell, shades[if (k % 2 == 0) 2 else 3].copy(alpha = 0.3f + 0.6f * f))
         }
         val before = lip - d * (long / 2f); val inside = lip + d * (long / 2f + 2 * cell)
-        fun stage(i: Int) = t - V_OUT - i * V_STEP
+        fun stage(i: Int) = t - V_OUT - i * step
         // Going in: only what's still outside the lip shows.
         clipRect(left = if (d.x < 0f) lip.x else 0f, right = if (d.x > 0f) lip.x else size.width, bottom = if (d.y > 0f) lip.y else size.height) {
             shown.indices.forEach { i -> val g = (stage(i) - V_TUG - V_FLY) / V_IN; if (g in 0f..1f) drawPhoto(pics[i], before + (inside - before) * g, Size(w, h), cell, shades[3]) }
@@ -110,8 +118,7 @@ internal fun VacuumOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offse
         }
         // Tugged off their spots one by one, faster and faster to just before the lip.
         shown.indices.reversed().forEach { i ->
-            val at = homes[i]?.let { it - origin } ?: Offset(size.width / 2f, -h); val e = stage(i)
-            if (e < 0f) { if (s.move) drawPhoto(pics[i], at, Size(w, h), cell, shades[3]); return@forEach }
+            val at = homes[i] ?: return@forEach; val e = stage(i)
             if (e < V_TUG) { drawPhoto(pics[i], at + Offset(if ((e / 32f).toInt() % 2 == 0) cell else -cell, 0f), Size(w, h), cell, shades[3]); return@forEach }
             val f = (e - V_TUG) / V_FLY; if (f >= 1f) return@forEach
             val g = f * f; val bend = before - d * (long * 0.9f)

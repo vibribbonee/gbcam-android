@@ -1,0 +1,328 @@
+package dev.vibribbonee.camdump
+
+/**
+ * Just enough of a Game Boy (with a Super Game Boy around it) to run the start of a game without picture or sound:
+ * processor, timer, screen timing, bank switching and the packets a game sends to the Super Game Boy. [SgbBorder] uses it
+ * to catch the border a game sends. [bank] hands over 16 KB ROM banks when the game first asks for them, so only
+ * those are read from a cartridge.
+ */
+class MiniGb(private val bankCount: Int, private val type: Int, private val bank: (Int) -> ByteArray) {
+    private val banks = arrayOfNulls<ByteArray>(bankCount)
+    private fun rom(n: Int): ByteArray { val k = n % bankCount; return banks[k] ?: bank(k).also { require(it.size == 0x4000); banks[k] = it } }
+    /** How many banks the game has asked for so far. */
+    val banksUsed get() = banks.count { it != null }
+
+    /** Hears each finished packet group to the Super Game Boy (its command in the top five bits of the first byte). */
+    var onPacket: (ByteArray) -> Unit = {}
+    /** Each time the screen has been drawn once. */
+    var onFrame: () -> Unit = {}
+
+    private var lo: ByteArray = rom(0)
+    private var hi: ByteArray = rom(1 % bankCount)
+    val vram = ByteArray(0x2000)
+    private val sram = ByteArray(0x20000)
+    private val wram = ByteArray(0x2000)
+    private val oam = ByteArray(0xA0)
+    private val hram = ByteArray(0x80)
+    private val io = IntArray(0x80)
+    private var ie = 0; private var iff = 0x01
+
+    // ----- bank switching -----
+    private var romLow = 1; private var romHigh = 0; private var ramBank = 0; private var ramOn = false; private var mode = 0
+    private val mbc = when (type) { 0x01, 0x02, 0x03 -> 1; 0x05, 0x06 -> 2; in 0x0F..0x13 -> 3; in 0x19..0x1E -> 5; 0xFC -> 6; 0x22 -> 7; 0xFF -> 1; 0xFE -> 3; 0x0B, 0x0C, 0x0D -> 1; else -> 0 }
+    private fun remap() {
+        when (mbc) {
+            1 -> { val b = (romLow and 0x1F).let { if (it == 0) 1 else it }; hi = rom(b or (romHigh shl 5)); lo = rom(if (mode == 1) romHigh shl 5 else 0) }
+            2 -> hi = rom((romLow and 0x0F).coerceAtLeast(1))
+            3, 7 -> hi = rom((romLow and 0xFF).coerceAtLeast(1))
+            5 -> hi = rom(romLow or (romHigh shl 8))
+            6 -> hi = rom(romLow and 0x3F)
+        }
+    }
+    private fun mapper(a: Int, v: Int) {
+        when (mbc) {
+            0 -> return
+            2 -> { if (a < 0x4000) { if (a and 0x100 != 0) { romLow = v and 0x0F; remap() } else ramOn = v and 0x0F == 0x0A }; return }
+            5 -> when { a < 0x2000 -> ramOn = v and 0x0F == 0x0A; a < 0x3000 -> { romLow = v; remap() }; a < 0x4000 -> { romHigh = v and 1; remap() }; a < 0x6000 -> ramBank = v and 0x0F }
+            1 -> when { a < 0x2000 -> ramOn = v and 0x0F == 0x0A; a < 0x4000 -> { romLow = v; remap() }; a < 0x6000 -> { romHigh = v and 3; ramBank = v and 3; remap() }; else -> { mode = v and 1; remap() } }
+            else -> when { a < 0x2000 -> ramOn = v and 0x0F == 0x0A; a < 0x4000 -> { romLow = if (mbc == 3) v and 0x7F else v; remap() }; a < 0x6000 -> ramBank = v and 0x1F }
+        }
+    }
+    private fun sramAt(a: Int) = ((if (mbc == 1 && mode == 0) 0 else ramBank and 0x0F) * 0x2000 + (a and 0x1FFF)) % sram.size
+
+    // ----- memory -----
+    fun read(a: Int): Int = when {
+        a < 0x4000 -> lo[a].toInt() and 0xFF
+        a < 0x8000 -> hi[a - 0x4000].toInt() and 0xFF
+        a < 0xA000 -> vram[a - 0x8000].toInt() and 0xFF
+        // The camera's sensor registers (bank 16 and up) say they're idle.
+        a < 0xC000 -> if (mbc == 6 && ramBank and 0x10 != 0) 0 else if (ramOn || mbc == 6) sram[sramAt(a)].toInt() and 0xFF else 0xFF
+        a < 0xFE00 -> wram[a and 0x1FFF].toInt() and 0xFF
+        a < 0xFEA0 -> oam[a - 0xFE00].toInt() and 0xFF
+        a < 0xFF00 -> 0xFF
+        a < 0xFF80 -> readIo(a and 0x7F)
+        a < 0xFFFF -> hram[a - 0xFF80].toInt() and 0xFF
+        else -> ie
+    }
+    private fun readIo(r: Int): Int = when (r) {
+        0x00 -> joypad()
+        0x04 -> (div shr 8) and 0xFF
+        0x0F -> iff or 0xE0
+        0x41 -> (io[0x41] and 0x78) or 0x80 or (if (line == io[0x45]) 4 else 0) or lcdMode()
+        0x44 -> line
+        // Colour-only registers and the unused ones read as 1s: this is not a Game Boy Color.
+        in 0x4C..0x7F, 0x03, in 0x08..0x0E -> 0xFF
+        else -> io[r]
+    }
+    fun write(a: Int, value: Int) {
+        val v = value and 0xFF
+        when {
+            a < 0x8000 -> mapper(a, v)
+            a < 0xA000 -> vram[a - 0x8000] = v.toByte()
+            a < 0xC000 -> if (ramOn && !(mbc == 6 && ramBank and 0x10 != 0)) sram[sramAt(a)] = v.toByte()
+            a < 0xFE00 -> wram[a and 0x1FFF] = v.toByte()
+            a < 0xFEA0 -> oam[a - 0xFE00] = v.toByte()
+            a < 0xFF00 -> {}
+            a < 0xFF80 -> writeIo(a and 0x7F, v)
+            a < 0xFFFF -> hram[a - 0xFF80] = v.toByte()
+            else -> ie = v
+        }
+    }
+    private fun writeIo(r: Int, v: Int) {
+        when (r) {
+            0x00 -> lines(v)
+            0x02 -> { io[2] = v; if (v and 0x81 == 0x81) serial = 4096 }
+            0x04 -> div = 0
+            0x0F -> iff = v and 0x1F
+            0x40 -> { val was = io[0x40]; io[0x40] = v; if (was and 0x80 != 0 && v and 0x80 == 0) { line = 0; dot = 0 } }
+            0x44 -> {}
+            0x46 -> { io[0x46] = v; val from = v shl 8; for (i in 0 until 0xA0) oam[i] = read((from + i) and 0xFFFF).toByte() }
+            else -> io[r] = v
+        }
+    }
+    val lcdc get() = io[0x40]
+    val bgp get() = io[0x47]
+    val scrollX get() = io[0x43]
+    val scrollY get() = io[0x42]
+
+    // ----- buttons and packets -----
+    /** Held buttons: low four bits A B Select Start, high four the cross (Right Left Up Down). */
+    var held = 0
+    private var select = 0x30
+    private var players = 1; private var player = 0
+    private var collecting = false; private var ready = false
+    private var bits = 0
+    private val packet = ByteArray(16 * 7)
+    private fun joypad(): Int {
+        if (select == 0x30) return 0xF0 or (0x0F - player)
+        var low = 0x0F
+        if (select and 0x10 == 0) low = low and (held shr 4).inv()
+        if (select and 0x20 == 0) low = low and (held and 0x0F).inv()
+        return 0xC0 or select or (low and 0x0F)
+    }
+    private fun lines(v: Int) {
+        val now = v and 0x30
+        if (now and 0x20 != 0 && select and 0x20 == 0 && players > 1) player = (player + 1) % players
+        select = now
+        when (now) {
+            0x00 -> { collecting = true; ready = false; if (bits % 129 != 0) bits = 0 }
+            0x30 -> ready = true
+            else -> if (collecting && ready) {
+                ready = false
+                val at = bits % 129
+                if (at == 128) {
+                    // The stop bit: this packet is whole. A command can take several.
+                    collecting = false; bits++
+                    val want = (packet[0].toInt() and 7).coerceAtLeast(1)
+                    if (bits / 129 >= want) { bits = 0; command(packet.copyOf()) }
+                } else {
+                    val byte = (bits / 129) * 16 + at / 8
+                    if (byte < packet.size) { if (at % 8 == 0) packet[byte] = 0; if (now == 0x10) packet[byte] = (packet[byte].toInt() or (1 shl (at % 8))).toByte() }
+                    bits++
+                }
+            }
+        }
+    }
+    private fun command(p: ByteArray) {
+        // MLT_REQ: how games find out there's a Super Game Boy at all.
+        if ((p[0].toInt() and 0xFF) shr 3 == 0x11) { players = intArrayOf(1, 2, 1, 4)[p[1].toInt() and 3]; player = 0 }
+        onPacket(p)
+    }
+
+    // ----- time -----
+    private var div = 0xABCC; private var line = 0; private var dot = 0; private var serial = 0; private var statLine = false
+    /** Clock ticks so far (4194304 a second). */
+    var clock = 0L; private set
+    private fun lcdMode() = if (io[0x40] and 0x80 == 0) 0 else if (line >= 144) 1 else if (dot < 80) 2 else if (dot < 252) 3 else 0
+    private fun tick(cycles: Int) {
+        clock += cycles
+        val was = div; div = (div + cycles) and 0xFFFF
+        if (io[7] and 4 != 0) {
+            val shift = intArrayOf(10, 4, 6, 8)[io[7] and 3]
+            var n = ((was + cycles) shr shift) - (was shr shift)
+            while (n-- > 0) { if (io[5] == 0xFF) { io[5] = io[6]; iff = iff or 4 } else io[5]++ }
+        }
+        if (serial > 0) { serial -= cycles; if (serial <= 0) { io[1] = 0xFF; io[2] = io[2] and 0x7F; iff = iff or 8 } }
+        if (io[0x40] and 0x80 == 0) { statLine = false; return }
+        dot += cycles
+        if (dot >= 456) {
+            dot -= 456; line++
+            if (line == 144) { iff = iff or 1; onFrame() }
+            if (line > 153) line = 0
+        }
+        val s = io[0x41]; val m = lcdMode()
+        val on = (s and 0x40 != 0 && line == io[0x45]) || (s and 0x20 != 0 && m == 2) || (s and 0x10 != 0 && m == 1) || (s and 0x08 != 0 && m == 0)
+        if (on && !statLine) iff = iff or 2
+        statLine = on
+    }
+
+    // ----- processor -----
+    // As a Super Game Boy hands over to the game.
+    private val g = intArrayOf(0x00, 0x14, 0x00, 0x00, 0xC0, 0x60, 0, 0x01)  // B C D E H L - A
+    private var fz = false; private var fn = false; private var fh = false; private var fc = false
+    private var pc = 0x100; private var sp = 0xFFFE
+    private var ime = false; private var imeNext = false; private var halted = false
+    /** It ran into an instruction that doesn't exist: a bad read, or not a game. */
+    var stuck = false; private set
+    init { io[0x40] = 0x91; io[0x47] = 0xFC; io[0x41] = 0x00; remap() }
+
+    internal val a get() = g[7]
+    internal val flags get() = (if (fz) 0x80 else 0) or (if (fn) 0x40 else 0) or (if (fh) 0x20 else 0) or (if (fc) 0x10 else 0)
+    private fun pair(n: Int) = (g[n * 2] shl 8) or g[n * 2 + 1]
+    private fun pair(n: Int, v: Int) { g[n * 2] = (v shr 8) and 0xFF; g[n * 2 + 1] = v and 0xFF }
+    private fun hl() = pair(2)
+    private fun next(): Int { val v = read(pc); pc = (pc + 1) and 0xFFFF; return v }
+    private fun next16(): Int { val l = next(); return l or (next() shl 8) }
+    private fun r8(n: Int) = if (n == 6) read(hl()) else g[n]
+    private fun r8(n: Int, v: Int) { if (n == 6) write(hl(), v) else g[n] = v and 0xFF }
+    private fun push(v: Int) { sp = (sp - 1) and 0xFFFF; write(sp, v shr 8); sp = (sp - 1) and 0xFFFF; write(sp, v and 0xFF) }
+    private fun pop(): Int { val l = read(sp); sp = (sp + 1) and 0xFFFF; val h = read(sp); sp = (sp + 1) and 0xFFFF; return l or (h shl 8) }
+    private fun cond(n: Int) = when (n) { 0 -> !fz; 1 -> fz; 2 -> !fc; else -> fc }
+
+    private fun alu(op: Int, v: Int) {
+        val x = g[7]
+        when (op) {
+            0, 1 -> { val c = if (op == 1 && fc) 1 else 0; val r = x + v + c; fh = (x and 15) + (v and 15) + c > 15; fc = r > 255; g[7] = r and 255; fz = g[7] == 0; fn = false }
+            2, 3, 7 -> { val c = if (op == 3 && fc) 1 else 0; val r = x - v - c; fh = (x and 15) - (v and 15) - c < 0; fc = r < 0; fz = r and 255 == 0; fn = true; if (op != 7) g[7] = r and 255 }
+            4 -> { g[7] = x and v; fz = g[7] == 0; fn = false; fh = true; fc = false }
+            5 -> { g[7] = x xor v; fz = g[7] == 0; fn = false; fh = false; fc = false }
+            6 -> { g[7] = x or v; fz = g[7] == 0; fn = false; fh = false; fc = false }
+        }
+    }
+    private fun spPlus(): Int { val v = next(); fz = false; fn = false; fh = (sp and 15) + (v and 15) > 15; fc = (sp and 255) + v > 255; return (sp + v.toByte()) and 0xFFFF }
+
+    /** One instruction (or an interrupt, or a wait for one). */
+    fun step() {
+        val asked = ie and iff and 0x1F
+        if (asked != 0) {
+            halted = false
+            if (ime) {
+                val n = Integer.numberOfTrailingZeros(asked)
+                iff = iff and (1 shl n).inv(); ime = false; push(pc); pc = 0x40 + n * 8; tick(20); return
+            }
+        }
+        if (halted) { tick(4); return }
+        if (imeNext) { ime = true; imeNext = false }
+        tick(run(next()))
+    }
+
+    private fun run(op: Int): Int {
+        when (op shr 6) {
+            1 -> { if (op == 0x76) { halted = true; return 4 }; r8((op shr 3) and 7, r8(op and 7)); return if (op and 7 == 6 || (op shr 3) and 7 == 6) 8 else 4 }
+            2 -> { alu((op shr 3) and 7, r8(op and 7)); return if (op and 7 == 6) 8 else 4 }
+        }
+        val y = (op shr 3) and 7
+        if (op < 0x40) when (op and 7) {
+            0 -> return when (y) {
+                0 -> 4
+                1 -> { val a = next16(); write(a, sp and 0xFF); write((a + 1) and 0xFFFF, sp shr 8); 20 }
+                2 -> { next(); 4 }
+                3 -> { val d = next().toByte(); pc = (pc + d) and 0xFFFF; 12 }
+                else -> { val d = next().toByte(); if (cond(y - 4)) { pc = (pc + d) and 0xFFFF; 12 } else 8 }
+            }
+            1 -> {
+                val p = y shr 1
+                if (y and 1 == 0) { val v = next16(); if (p == 3) sp = v else pair(p, v); return 12 }
+                val x = hl(); val v = if (p == 3) sp else pair(p)
+                fn = false; fh = (x and 0xFFF) + (v and 0xFFF) > 0xFFF; fc = x + v > 0xFFFF; pair(2, (x + v) and 0xFFFF); return 8
+            }
+            2 -> {
+                val at = when (y shr 1) { 0 -> pair(0); 1 -> pair(1); 2 -> hl().also { pair(2, (it + 1) and 0xFFFF) }; else -> hl().also { pair(2, (it - 1) and 0xFFFF) } }
+                if (y and 1 == 0) write(at, g[7]) else g[7] = read(at); return 8
+            }
+            3 -> { val p = y shr 1; val d = if (y and 1 == 0) 1 else -1; if (p == 3) sp = (sp + d) and 0xFFFF else pair(p, (pair(p) + d) and 0xFFFF); return 8 }
+            4 -> { val v = (r8(y) + 1) and 255; r8(y, v); fz = v == 0; fn = false; fh = v and 15 == 0; return if (y == 6) 12 else 4 }
+            5 -> { val v = (r8(y) - 1) and 255; r8(y, v); fz = v == 0; fn = true; fh = v and 15 == 15; return if (y == 6) 12 else 4 }
+            6 -> { r8(y, next()); return if (y == 6) 12 else 8 }
+            else -> {
+                val x = g[7]
+                when (y) {
+                    0 -> { fc = x and 0x80 != 0; g[7] = ((x shl 1) or (x shr 7)) and 255; fz = false; fn = false; fh = false }
+                    1 -> { fc = x and 1 != 0; g[7] = ((x shr 1) or (x shl 7)) and 255; fz = false; fn = false; fh = false }
+                    2 -> { val c = if (fc) 1 else 0; fc = x and 0x80 != 0; g[7] = ((x shl 1) or c) and 255; fz = false; fn = false; fh = false }
+                    3 -> { val c = if (fc) 0x80 else 0; fc = x and 1 != 0; g[7] = (x shr 1) or c; fz = false; fn = false; fh = false }
+                    4 -> {
+                        var v = x
+                        if (!fn) { if (fh || v and 15 > 9) v += 6; if (fc || x > 0x99) { v += 0x60; fc = true } } else { if (fh) v -= 6; if (fc) v -= 0x60 }
+                        g[7] = v and 255; fz = g[7] == 0; fh = false
+                    }
+                    5 -> { g[7] = x.inv() and 255; fn = true; fh = true }
+                    6 -> { fc = true; fn = false; fh = false }
+                    else -> { fc = !fc; fn = false; fh = false }
+                }
+                return 4
+            }
+        }
+        when (op) {
+            0xC0, 0xC8, 0xD0, 0xD8 -> { if (cond(y)) { pc = pop(); return 20 }; return 8 }
+            0xE0 -> { write(0xFF00 + next(), g[7]); return 12 }
+            0xF0 -> { g[7] = read(0xFF00 + next()); return 12 }
+            0xE8 -> { sp = spPlus(); return 16 }
+            0xF8 -> { pair(2, spPlus()); return 12 }
+            0xC1, 0xD1, 0xE1 -> { pair(y shr 1, pop()); return 12 }
+            0xF1 -> { val v = pop(); g[7] = v shr 8; fz = v and 0x80 != 0; fn = v and 0x40 != 0; fh = v and 0x20 != 0; fc = v and 0x10 != 0; return 12 }
+            0xC9 -> { pc = pop(); return 16 }
+            0xD9 -> { pc = pop(); ime = true; return 16 }
+            0xE9 -> { pc = hl(); return 4 }
+            0xF9 -> { sp = hl(); return 8 }
+            0xC2, 0xCA, 0xD2, 0xDA -> { val a = next16(); if (cond(y)) { pc = a; return 16 }; return 12 }
+            0xE2 -> { write(0xFF00 + g[1], g[7]); return 8 }
+            0xF2 -> { g[7] = read(0xFF00 + g[1]); return 8 }
+            0xEA -> { write(next16(), g[7]); return 16 }
+            0xFA -> { g[7] = read(next16()); return 16 }
+            0xC3 -> { pc = next16(); return 16 }
+            0xCB -> return bitOp(next())
+            0xF3 -> { ime = false; imeNext = false; return 4 }
+            0xFB -> { imeNext = true; return 4 }
+            0xC4, 0xCC, 0xD4, 0xDC -> { val a = next16(); if (cond(y)) { push(pc); pc = a; return 24 }; return 12 }
+            0xCD -> { val a = next16(); push(pc); pc = a; return 24 }
+            0xC5, 0xD5, 0xE5 -> { push(pair(y shr 1)); return 16 }
+            0xF5 -> { push((g[7] shl 8) or flags); return 16 }
+            0xC6, 0xCE, 0xD6, 0xDE, 0xE6, 0xEE, 0xF6, 0xFE -> { alu(y, next()); return 8 }
+            0xC7, 0xCF, 0xD7, 0xDF, 0xE7, 0xEF, 0xF7, 0xFF -> { push(pc); pc = op and 0x38; return 16 }
+        }
+        stuck = true; return 4
+    }
+
+    private fun bitOp(op: Int): Int {
+        val n = op and 7; val y = (op shr 3) and 7; val x = r8(n)
+        when (op shr 6) {
+            1 -> { fz = x and (1 shl y) == 0; fn = false; fh = true; return if (n == 6) 12 else 8 }
+            2 -> { r8(n, x and (1 shl y).inv()); return if (n == 6) 16 else 8 }
+            3 -> { r8(n, x or (1 shl y)); return if (n == 6) 16 else 8 }
+        }
+        val c = if (fc) 1 else 0
+        val v = when (y) {
+            0 -> { fc = x and 0x80 != 0; (x shl 1) or (x shr 7) }
+            1 -> { fc = x and 1 != 0; (x shr 1) or (x shl 7) }
+            2 -> { fc = x and 0x80 != 0; (x shl 1) or c }
+            3 -> { fc = x and 1 != 0; (x shr 1) or (c shl 7) }
+            4 -> { fc = x and 0x80 != 0; x shl 1 }
+            5 -> { fc = x and 1 != 0; (x shr 1) or (x and 0x80) }
+            6 -> { fc = false; (x shl 4) or (x shr 4) }
+            else -> { fc = x and 1 != 0; x shr 1 }
+        } and 255
+        r8(n, v); fz = v == 0; fn = false; fh = false
+        return if (n == 6) 16 else 8
+    }
+}

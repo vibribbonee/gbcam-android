@@ -188,7 +188,7 @@ abstract class AnimBase {
   fun pick(p: String) { try { val all = r.onAllNodes(hasText(p, ignoreCase = true) and hasClickAction()); val n = all.fetchSemanticsNodes(); val k = n.indices.maxByOrNull { n[it].boundsInRoot.left } ?: error("none"); all[k].performClick(); step(700) } catch (e: Throwable) { missed += p } }
   fun epson() = vm.addPrinter(SavedPrinter(PrinterModel.EPSON, "Receipt printer", "192.0.2.10", 9100, PrinterModel.EPSON.media.first().id))
   fun settings() { start("phoneCamera" to true); hit("Later"); toPage("SETTINGS"); for (n in listOf("Look", "Sound & feel", "Effects", "Palettes & frames", "Cartridge", "Updates & about")) { hit(n); snap(n); back() }; board("settings", 3, 6) }
-  fun popups() { start(); hit("Later"); epson(); step(200); hit(photos[0].title, last = false); snap("viewer"); hit("Frame: No frame"); snap("frames"); hit("My border"); hit("Edit border"); snap("border"); back(); hit("Palette: GBC JP"); snap("palettes")
+  fun popups() { start(); hit("Later"); epson(); step(200); hit(photos[0].title, last = false); snap("viewer"); hit("Frame"); snap("frames"); hit("My border"); hit("Edit border"); snap("border"); back(); hit("Palette"); snap("palettes")
     hit("Print"); Thread.sleep(500); snap("print"); back(); back(); back()
     hit("Save all"); snap("save all"); back(); for (i in 0..2) if (i == 0) hit(photos[i].title, false, true) else hit(photos[i].title, false); snap("selected"); hit("Combine colors"); snap("combine"); back()
     hit("Delete"); snap("delete"); back(); hit("Merge…"); snap("merge"); hit("Animation"); snap("animation"); back(); back(); hit("Share all"); snap("share"); board("popups", 3, 6) }
@@ -465,6 +465,29 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
   fun swViewPlain2() = sweep("Cartridge", false, "viewPlain", part = 2, of = 3) { hit("01"); step(700) }
   fun truck(right: Boolean, n: Int, name: String) { start("menuRight" to right); hit("Later"); kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend(photos.take(n), move = true, truck = true) }; step(16); sheet(name, 40, 100, 8) }
   fun truckRight() = truck(true, 9, "truckRight")
+  fun truckSpin() { start("truckSign" to 1); hit("Later"); kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend(photos.take(3), move = true, truck = true) }; step(1500); sheet("truckSpin", 32, 90, 8) }
+  fun menuBoard() { start("phoneCamera" to true); hit("Later"); hit("MENU", last = false); step(900); snap("menu"); back(); hit(photos[0].title, last = false); step(500); snap("viewer"); board("menuBoard", 1, 2) }
   fun truckLeft() = truck(false, 2, "truckLeft")
   fun intTruck() = interrupted("truck", listOf(500, 1500, 2700)) { kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend(photos.take(4), move = false, truck = true) } }
+  /** A made-up Super Game Boy border: stripes and dots around a see-through hole. */
+  private fun border(k: Int): Bitmap = Bitmap.createBitmap(IntArray(256 * 224) { i -> val x = i % 256; val y = i / 256
+    if (x in 48..207 && y in 40..183) 0 else if (x in 44..211 && y in 36..187) 0xFFF8E8B0.toInt() else if (hypot((x % 32) - 16f, (y % 32) - 16f) < 7) listOf(0xFFF8D030, 0xFFF870A0)[k % 2].toInt() else if (y / 8 % 2 == 0) listOf(0xFF3048A0, 0xFF902858)[k % 2].toInt() else listOf(0xFF283C88, 0xFF782048)[k % 2].toInt() }, 256, 224, Bitmap.Config.ARGB_8888)
+  private fun withBorders(vararg p: Pair<String, Any>) { val app = RuntimeEnvironment.getApplication(); for (k in 0..1) KeptFrames.write(app, 5L + k, border(k)); KeptFrames.write(app, 7L, shotPicture())
+    KeptFrames.store(app, listOf(KeptFrame(5, "MADE UP GAME", true), KeptFrame(6, "MADE UP GAME 2", true), KeptFrame(7, "My frame", false))); app.getSharedPreferences("settings", 0).edit().putLong("around", 5L).commit(); start(*p); hit("Later") }
+  private fun shotPicture() = Bitmap.createBitmap(IntArray(320 * 200) { i -> val c = scene(2, i % 320 * 128 / 320, i / 320 * 112 / 200); 0xFF000000.toInt() or c }, 320, 200, Bitmap.Config.ARGB_8888)
+  fun borders() { withBorders(); hit(photos[0].title, last = false); step(600); snap("viewer"); hit("SGB border"); step(400); snap("around"); hit("Frame"); step(300); hit("My frame"); step(300); snap("mine"); back(); toPage("Library"); hit("Frames"); step(300); snap("dialog"); hit("MADE UP GAME 2"); step(300); snap("picked"); back(); vm.borderOffer = "MADE UP GAME"; step(300); snap("offer"); board("borders", 3, 6) }
+  fun bordersPlain() { withBorders("gbMode" to false); hit(photos[0].title, last = false); step(600); snap("viewer"); hit("SGB border: MADE UP GAME"); step(400); snap("around"); board("bordersPlain", 3, 2) }
+  /** Something started with a photo open, as what's in front, every [ms]. */
+  private fun strip(name: String, n: Int, ms: Long, cols: Int) { repeat(n) { step(ms); got += "${it * ms}" to front() }; board(name, 4, cols) }
+  private fun touch(t: String) { r.mainClock.autoAdvance = false; r.onAllNodes(hasText(t, ignoreCase = true) and hasClickAction()).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); Thread.sleep(300) }
+  fun viewSave() { withBorders(); hit(photos[0].title, last = false); step(600); Thread.sleep(400); step(300); touch("Save"); strip("viewSave", 18, 80, 9) }
+  fun viewBook() { withBorders("saveStyle" to SaveStyle.BOOK.ordinal); hit(photos[0].title, last = false); step(600); Thread.sleep(400); step(300); touch("Save"); strip("viewBook", 16, 90, 8) }
+  fun viewKeep() { withBorders(); hit(photos[0].title, last = false); step(600); Thread.sleep(400); step(300); touch("Keep"); strip("viewKeep", 18, 70, 9) }
+  /** Colours of a frame and a border, the game's own palettes, a colour photo's viewer, Merge… and Combine colors lined up. */
+  fun inks() { withBorders(); val app = RuntimeEnvironment.getApplication(); KeptFrames.store(app, KeptFrames.load(app).map { if (it.id == 5L) it.copy(palettes = listOf(listOf(0xFFF8E0, 0xF0A040, 0xA04020, 0x201008), listOf(0xE0F8F8, 0x60B0E0, 0x3050A0, 0x101030))) else it })
+    vm.javaClass.declaredMethods.first { it.name.startsWith("setKept") }.apply { isAccessible = true }.invoke(vm, KeptFrames.load(app)); step(300)
+    hit(photos[0].title, last = false); step(500); hit("Palette"); step(300); snap("game palettes"); hit("Game 1"); step(900); snap("game 1"); hit("SGB border"); step(300); hit("Colors: Own colors"); step(300); snap("border colors"); hit("As photo"); step(500); snap("same as photo")
+    hit("Frame"); hit("My border"); hit("Colors: As photo"); step(300); hit("Gray"); step(500); snap("frame colors"); back()
+    vm.combineRequest = photos.take(3); step(900); snap("combine"); back(); snap("back does nothing"); hit("Discard"); vm.merging = photos.take(3); step(900); hit("2"); step(300); snap("merge"); board("inks", 2, 5) }
+  fun slots() { start("phoneCamera" to true, "colorStyle" to 2); hit("Later"); toPage("CAMERA"); step(900); snap("camera"); board("slots", 2, 2) }
 }

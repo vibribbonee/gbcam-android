@@ -17,7 +17,12 @@ interface CartIo {
     fun readRolls(progress: CameraCart.Progress? = null): List<Pair<Int, ByteArray>>
     /** [count] 16 KB ROM banks from [first] (empty for a backup file). */
     fun readRomBanks(first: Int, count: Int): ByteArray = ByteArray(0)
+    /** Any game's header and a way to read its 16 KB ROM banks, one at a time. */
+    fun game(): Pair<SgbBorder.Header, (Int) -> ByteArray> = throw IOException("No cartridge found. Reseat it.")
 }
+
+/** The cartridge in the reader is some other game; [sgb]: it has a Super Game Boy border. */
+class NotACamera(val title: String, val sgb: Boolean, type: Int) : IOException("\"$title\" isn't a Game Boy Camera (cartridge type 0x%02X).".format(type))
 
 /** An opened backup (.sav) as a cartridge: jobs read and write these bytes; nothing to check or verify. */
 class FileCart(val data: ByteArray) : CartIo {
@@ -55,11 +60,8 @@ class CameraCart(private val cart: GbxCart) : CartIo {
         val type = header[0x147].toInt() and 0xFF
         if (type != 0xFC) {
             val title = header.copyOfRange(0x134, 0x144).toString(Charsets.US_ASCII).trimEnd('\u0000', ' ')
-            throw IOException(
-                if (title.isBlank() || header.all { it == 0xFF.toByte() } || header.all { it == 0.toByte() })
-                    "No cartridge found. Reseat it."
-                else "\"$title\" isn't a Game Boy Camera (cartridge type 0x%02X).".format(type)
-            )
+            if (title.isBlank() || header.all { it == 0xFF.toByte() } || header.all { it == 0.toByte() }) throw IOException("No cartridge found. Reseat it.")
+            throw NotACamera(title, SgbBorder.Header(header).let { it.valid && it.sgb }, type)
         }
         onCamera?.invoke()
         return header.copyOfRange(0x134, 0x144).toString(Charsets.US_ASCII).trimEnd('\u0000', ' ')
@@ -233,6 +235,32 @@ class CameraCart(private val cart: GbxCart) : CartIo {
             for (k in 0 until count) { selectRom(first + k); cart.readRom(ROM_WINDOW, ROM_BANK_SIZE).copyInto(out, k * ROM_BANK_SIZE) }
             return out
         } finally { selectRom(1) }
+    }
+
+    override fun game(): Pair<SgbBorder.Header, (Int) -> ByteArray> {
+        cart.setModeDmg()
+        var h = SgbBorder.Header(cart.readRom(0, 0x150))
+        if (!h.valid) { Thread.sleep(150); h = SgbBorder.Header(cart.readRom(0, 0x150)) }
+        if (!h.valid) throw IOException("No cartridge found. Reseat it.")
+        return h to { n -> readBank(h.type, n) }
+    }
+
+    /** ROM bank [n] of any game, switched the way its cartridge does it. Only the ROM bank registers are touched, never the save. */
+    private fun readBank(type: Int, n: Int): ByteArray {
+        var from = ROM_WINDOW
+        if (n == 0) from = 0
+        else when (type) {
+            0x00, 0x08, 0x09 -> {}
+            in 0x01..0x03, 0xFF -> {
+                // The low five bits can't be 0 in the upper window: those banks show in the lower one.
+                val low = n and 0x1F
+                cart.cartWrite(0x6000, if (low == 0) 1 else 0); cart.cartWrite(0x4000, n shr 5)
+                if (low == 0) from = 0 else cart.cartWrite(0x2000, low)
+            }
+            in 0x19..0x1E -> { cart.cartWrite(0x3000, n shr 8); cart.cartWrite(0x2000, n and 0xFF) }
+            else -> cart.cartWrite(0x2100, n and 0xFF)
+        }
+        return cart.readRom(from, ROM_BANK_SIZE)
     }
 
     /** The camera's ROM bank register (MAC-GBD, like MBC5's low byte). */

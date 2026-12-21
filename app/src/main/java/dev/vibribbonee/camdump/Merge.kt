@@ -133,32 +133,45 @@ object Merge {
 
     /**
      * The GIF's colours (at most 256) and which one each picture colour becomes. Photos have 4 (or up to 64 in
-     * colour), so they come out exact; with more (a screen look, strengths) close colours go together and the most
-     * used ones stay.
+     * colour), so they come out exact; with more (a screen look, strengths) close colours go together (by their top
+     * five bits a channel) and the most used ones stay. Never keeps more than that: a screen look on colour photos has
+     * millions of different ones.
      */
-    private fun gifColors(frames: List<IntArray>): Pair<IntArray, HashMap<Int, Int>> {
-        val count = LinkedHashMap<Int, Int>()
-        for (f in frames) for (c in f) { val k = c and 0xFFFFFF; count[k] = (count[k] ?: 0) + 1 }
-        val index = HashMap<Int, Int>()
-        if (count.size <= 256) { count.keys.forEach { index[it] = index.size }; return count.keys.toIntArray() to index }
-        fun bin(c: Int) = ((c shr 19) and 31 shl 10) or ((c shr 11) and 31 shl 5) or ((c shr 3) and 31)
-        // Per bin: how often, and the sums for its average colour.
-        val bins = HashMap<Int, LongArray>()
-        for ((c, n) in count) { val b = bins.getOrPut(bin(c)) { LongArray(4) }; b[0] += n.toLong(); b[1] += n.toLong() * (c shr 16 and 255); b[2] += n.toLong() * (c shr 8 and 255); b[3] += n.toLong() * (c and 255) }
-        val table = bins.values.sortedByDescending { it[0] }.take(256)
-            .map { b -> ((b[1] / b[0]).toInt() shl 16) or ((b[2] / b[0]).toInt() shl 8) or (b[3] / b[0]).toInt() }.toIntArray()
-        for (c in count.keys) index[c] = table.indices.minBy { j ->
-            val a = table[j]; val dr = (a shr 16 and 255) - (c shr 16 and 255); val dg = (a shr 8 and 255) - (c shr 8 and 255); val db = (a and 255) - (c and 255)
-            dr * dr + dg * dg + db * db
+    private class GifColors(frames: Int, frame: (Int) -> IntArray) {
+        private val exact = HashMap<Int, Int>()
+        private val near = IntArray(1 shl 15)
+        val table: IntArray
+        private val few: Boolean
+        private fun bin(c: Int) = ((c shr 19) and 31 shl 10) or ((c shr 11) and 31 shl 5) or ((c shr 3) and 31)
+        init {
+            // Per bin: how often, and the sums for its average colour.
+            val n = LongArray(1 shl 15); val r = LongArray(1 shl 15); val g = LongArray(1 shl 15); val b = LongArray(1 shl 15)
+            for (k in 0 until frames) { var last = -1; for (p in frame(k)) {
+                val c = p and 0xFFFFFF; val i = bin(c); n[i]++; r[i] += (c shr 16).toLong(); g[i] += (c shr 8 and 255).toLong(); b[i] += (c and 255).toLong()
+                if (c != last && exact.size <= 256) { exact.putIfAbsent(c, exact.size); last = c }
+            } }
+            few = exact.size <= 256
+            if (few) table = IntArray(exact.size).also { t -> exact.forEach { (c, i) -> t[i] = c } }
+            else {
+                val used = n.indices.filter { n[it] > 0 }
+                fun mean(i: Int) = ((r[i] / n[i]).toInt() shl 16) or ((g[i] / n[i]).toInt() shl 8) or (b[i] / n[i]).toInt()
+                table = used.sortedByDescending { n[it] }.take(256).map(::mean).toIntArray()
+                for (i in used) { val c = mean(i); near[i] = table.indices.minBy { j ->
+                    val a = table[j]; val dr = (a shr 16 and 255) - (c shr 16 and 255); val dg = (a shr 8 and 255) - (c shr 8 and 255); val db = (a and 255) - (c and 255)
+                    dr * dr + dg * dg + db * db
+                } }
+            }
         }
-        return table to index
+        fun of(p: Int): Int = (p and 0xFFFFFF).let { if (few) exact[it]!! else near[bin(it)] }
     }
 
     /** An animated GIF (89a, loops forever) of [frames] (ARGB, all [w] × [h]), [delayMs] per frame. */
-    fun gif(frames: List<IntArray>, w: Int, h: Int, delayMs: Int): ByteArray {
-        val (table, colors) = gifColors(frames)
+    fun gif(frames: List<IntArray>, w: Int, h: Int, delayMs: Int): ByteArray = gif(frames.size, w, h, delayMs) { frames[it] }
+
+    /** The same with each [frame] made when it's needed (twice), so only one is in memory at a time. */
+    fun gif(count: Int, w: Int, h: Int, delayMs: Int, frame: (Int) -> IntArray): ByteArray {
+        val colors = GifColors(count, frame); val table = colors.table
         var bits = 1; while ((1 shl bits) < table.size.coerceAtLeast(2)) bits++
-        fun index(c: Int): Int = colors[c and 0xFFFFFF]!!
         val out = java.io.ByteArrayOutputStream()
         fun u16(v: Int) { out.write(v and 255); out.write((v shr 8) and 255) }
         out.write("GIF89a".toByteArray()); u16(w); u16(h)
@@ -167,12 +180,13 @@ object Merge {
         // Loop forever.
         out.write(byteArrayOf(0x21, 0xFF.toByte(), 11)); out.write("NETSCAPE2.0".toByteArray()); out.write(byteArrayOf(3, 1, 0, 0, 0))
         val delay = (delayMs / 10).coerceAtLeast(2)
-        for (f in frames) {
+        for (k in 0 until count) {
+            val px = frame(k); for (i in px.indices) px[i] = colors.of(px[i])
             out.write(byteArrayOf(0x21, 0xF9.toByte(), 4, 0)); u16(delay); out.write(0); out.write(0)
             out.write(0x2C); u16(0); u16(0); u16(w); u16(h); out.write(0)
             val min = bits.coerceAtLeast(2)
             out.write(min)
-            val data = lzw(IntArray(f.size) { index(f[it]) }, min)
+            val data = lzw(px, min)
             var p = 0
             while (p < data.size) { val n = minOf(255, data.size - p); out.write(n); out.write(data, p, n); p += n }
             out.write(0)
@@ -191,7 +205,8 @@ object Merge {
             acc = acc or (code shl accBits); accBits += width
             while (accBits >= 8) { out.write(acc and 255); acc = acc ushr 8; accBits -= 8 }
         }
-        val dict = HashMap<Long, Int>()
+        // The strings seen so far, (code, next pixel) → code: a flat hash table, at most half full.
+        val keys = IntArray(8192) { -1 }; val codes = IntArray(8192)
         var next = end + 1
         // The width grows once the next free code no longer fits, checked after writing (as the decoder lags by one).
         fun emitCode(code: Int) { emit(code); if (next >= (1 shl width) && width < 12) width++ }
@@ -200,12 +215,13 @@ object Merge {
         var cur = px[0]
         for (i in 1 until px.size) {
             val k = px[i]
-            val key = (cur.toLong() shl 12) or k.toLong()
-            val found = dict[key]
-            if (found != null) { cur = found; continue }
+            val key = (cur shl 8) or k
+            var at = (key * -0x61c88647) ushr 19
+            while (keys[at] != -1 && keys[at] != key) at = (at + 1) and 8191
+            if (keys[at] == key) { cur = codes[at]; continue }
             emitCode(cur)
-            if (next < 4096) dict[key] = next++
-            else { emit(clear); dict.clear(); next = end + 1; width = minBits + 1 }
+            if (next < 4096) { keys[at] = key; codes[at] = next++ }
+            else { emit(clear); keys.fill(-1); next = end + 1; width = minBits + 1 }
             cur = k
         }
         emitCode(cur); emit(end)

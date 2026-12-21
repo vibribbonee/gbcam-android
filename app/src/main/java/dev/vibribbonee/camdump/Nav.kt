@@ -315,7 +315,9 @@ private fun GbMenuRow(right: Boolean, slide: Float, row: Int, cell: Float?, icon
         Modifier.fillMaxWidth()
             .graphicsLayer {
                 // Each row arrives a beat after the one above, from the right.
-                val k = ((slide * 1.5f) - row * 0.08f).coerceIn(0f, 1f)
+                // However long the menu, the last row is in place too once it's open.
+                val late = (row * 0.045f).coerceAtMost(0.6f)
+                val k = ((slide - late) / (1f - late) * 1.15f).coerceIn(0f, 1f)
                 // In from the side the menu is on.
                 var x = (if (right) 1f else -1f) * (1f - k) * 60f * density
                 if (cell != null && cell > 0f) x = kotlin.math.round(x / cell) * cell

@@ -69,7 +69,7 @@ fun FramesOutOverlay(vm: CamViewModel, inside: Boolean) {
         var cols = 1; var w = 0f
         for (c in 2..9) { val rows = ceil(n / c.toFloat()); val fit = minOf(size.width * 0.94f / c, size.height * 0.86f / rows / 0.9f); if (fit > w) { w = fit; cols = c } }
         val rows = ceil(n / cols.toFloat()).toInt(); val cw = minOf(w, size.width * 0.34f); val ch = cw * 0.9f
-        val sz = s.spots?.firstOrNull { it.isAttached }?.let { Size(snap(it.size.width.toFloat()), snap(it.size.height.toFloat())) } ?: Size(snap(cw - 3 * cell), snap((cw - 3 * cell) * 0.9f))
+        val sz = s.spots?.firstOrNull { it.isAttached }?.let { Size(snap(it.size.width.toFloat()), snap(it.size.height.toFloat())) } ?: Size(snap(cw - 3 * cell), snap((cw - 3 * cell) * s.pics[0].height / s.pics[0].width))
         fun spot(k: Int): Offset {
             if (s.spots != null) return s.spots[k].takeIf { it.isAttached }?.let { it.positionInRoot() - origin + Offset(it.size.width / 2f, it.size.height / 2f) } ?: Offset(size.width + sz.width, size.height * 0.7f)
             val row = k / cols; val inRow = if (row == rows - 1) n - row * cols else cols

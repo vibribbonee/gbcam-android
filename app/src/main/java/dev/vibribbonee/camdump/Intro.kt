@@ -32,6 +32,14 @@ import kotlin.math.round
 private const val EXIT_MS = 380L
 private const val BLANK_MS = 90L
 
+/** Super: when the pen starts, how long it writes, and when the second line starts to light up. */
+private const val SGB_WRITE = 350L
+private const val SGB_PEN = 1200L
+private const val SGB_BLUE = SGB_WRITE + SGB_PEN + 100L
+
+/** How high the intro's screen sits: a share of the room above it. */
+enum class IntroPlace(val label: String, val share: Float) { MIDDLE("Middle", 0.5f), HIGHER("Higher", 0.25f), TOP("Top", 0.08f) }
+
 /** One frame of the handhelds' 59.73 Hz screens, in ms. */
 private const val FRAME = 1000.0 / 59.73
 /** The Game Boy moves its logo one pixel per step; measured on a real one, a step is about 2.43 frames. */
@@ -55,6 +63,8 @@ enum class IntroStyle(val label: String, val w: Int, val h: Int, val ms: Long, v
     GBC("Color", 160, 144, 2400, 550, Sfx.BOOT_GBC),
     /** Small line fades in; letters fly in big and shrink into place through a rainbow to blue; magenta wash; fade. */
     GBA("Advance", 240, 160, 3700, 0, Sfx.BOOT_GBA),
+    /** On a TV: black; the name is written in red with sparks at the pen's tip, the small line lights up blue under it; fade to black. */
+    SGB("Super", 256, 224, 3900, SGB_WRITE, Sfx.BOOT_SGB),
 }
 
 /** Lit pixels of each letter of [text] in font units, with the letter's left edge. */
@@ -127,6 +137,8 @@ private fun look(style: IntroStyle, dark: Boolean, palette: List<Color>?): Look 
 }
 
 private fun look(style: IntroStyle, dark: Boolean): Look = when (style) {
+    // A TV in a dark room, light or dark mode.
+    IntroStyle.SGB -> Look(Color.Black, Color(0xFF000000), Color(0xFF080808), Color(0xFFF02838), Color(0xFF4878F8))
     // Reflective green LCD: the gaps between pixels are lighter than the pixels; dark mode lights it the other way.
     IntroStyle.DMG -> if (!dark) Look(Color(0xFF55566A), Color(0xFFB9C48F), Color(0xFFC6D09E), Color(0xFF1E2A1A), Color(0xFF1E2A1A))
         else Look(Color(0xFF101014), Color(0xFF1C2418), Color(0xFF161D13), Color(0xFFB9C48F), Color(0xFFB9C48F))
@@ -145,6 +157,7 @@ fun IntroScreen(
     style: IntroStyle, text: String, subtitle: String, startedAt: Long, sfx: (Sfx) -> Unit, palette: List<Color>? = null,
     /** Advance: called once as the first letter takes off, with how long the ladder should climb (until the last letter is in place). */
     ladder: (Long) -> Unit = { },
+    place: IntroPlace = IntroPlace.MIDDLE,
     onDone: () -> Unit,
 ) {
     if (style == IntroStyle.OFF) { LaunchedEffect(Unit) { onDone() }; return }
@@ -189,7 +202,7 @@ fun IntroScreen(
             Canvas(Modifier.fillMaxSize()) {
                 // The console's screen fills the phone's width; the grid and background carry on past it.
                 val cell = floor(min(size.width / style.w, size.height / style.h)).coerceAtLeast(2f)
-                val ox = floor((size.width - style.w * cell) / 2); val oy = floor((size.height - style.h * cell) / 2)
+                val ox = floor((size.width - style.w * cell) / 2); val oy = floor((size.height - style.h * cell) * place.share)
                 val shown = if (e == null) t else e
                 val blankNow = e != null && style == IntroStyle.DMG
                 val s = Screen(this, ox, oy, cell, style.w, style.h, colors.gap, if (style == IntroStyle.DMG) 0.10f else 0.05f)
@@ -197,6 +210,7 @@ fun IntroScreen(
                     IntroStyle.DMG -> s.dmg(name, sub, shown, colors)
                     IntroStyle.GBC -> s.gbc(name, sub, shown, colors)
                     IntroStyle.GBA -> s.gba(name, sub, shown, colors)
+                    IntroStyle.SGB -> s.sgb(name, sub, shown, colors)
                     IntroStyle.OFF -> {}
                 }
                 s.grid()
@@ -343,5 +357,49 @@ private fun Screen.gba(name: Letters, sub: Letters, t: Long, c: Look) {
             val bx = left + fx * sx + lean(fy.toFloat(), sx); val by = top + fy * sy
             block(bx, by, bx + sx, by + sy, lerp(col, c.lcd.copy(alpha = col.alpha), toWhite))
         }
+    }
+}
+
+/**
+ * Super: a slanted name written from left to right as if by a pen, white-hot at the tip and red once it's down, throwing
+ * sparks that fall and go out. Its line sweeps off under it to the right. The small line comes up in blue, a hold,
+ * then everything goes dark.
+ */
+private fun Screen.sgb(name: Letters, sub: Letters, t: Long, c: Look) {
+    val k = scaleFor(name, 200, 5)
+    val hs = PixelFont.H * k; val slant = hs * 0.3f; val long = name.width * k
+    val x0 = floor((w - long - slant) / 2f); val y0 = 92f - hs
+    val dark = 1f - ramp((t - 3450) / 400f)
+    fun lit(col: Color, a: Float = 1f) = lerp(Color.Black, col, (a * dark).coerceIn(0f, 1f))
+    val pen = (t - SGB_WRITE) / SGB_PEN.toFloat()
+    // Slower at the start, then it gets going.
+    val at = ramp(pen).let { it * (0.7f + 0.3f * it) } * long
+    name.glyphs.forEach { (gx, pts) -> for ((fx, fy) in pts) {
+        val x = (gx + fx) * k; if (x > at) continue
+        val lean = (PixelFont.H - 1 - fy) * k * 0.3f
+        // Hot when it's just written.
+        val hot = (1f - (at - x) / (k * 7f)).coerceIn(0f, 1f).let { if (pen >= 1f) it * (1f - ramp((pen - 1f) * 4f)) else it }
+        // Lighter on top, like something round.
+        val col = lerp(lerp(c.ink, Color(0xFFFF9088), if (fy < 3) 0.45f else 0f), Color.White, hot)
+        block(x0 + x + lean, y0 + fy * k, x0 + x + lean + k, y0 + fy * k + k, lit(col))
+    } }
+    // The line under it: from the first letter on, thicker in the middle, and out to the right past the name.
+    val sweep = ramp((pen - 0.75f) / 0.45f).let { it * it }; val from = x0 + long * 0.1f; val to = x0 + long + slant + 22f
+    if (sweep > 0f) { val end = from + (to - from) * sweep; var x = from
+        while (x < end) { val u = (x - from) / (to - from); val thick = 1 + round(3 * kotlin.math.sin(Math.PI.toFloat() * u.coerceIn(0f, 1f)) * k / 5f)
+            val y = y0 + hs + 6 + round(5f * (1f - u) * (1f - u)); block(x, y, x + 1, y + thick, lit(if (end - x < 10 && sweep < 1f) Color.White else c.ink)); x += 1f } }
+    // Sparks: each leaves the tip at its own moment, goes up a little and falls.
+    for (i in 0 until 70) {
+        val born = SGB_WRITE + i * (SGB_PEN * 1.2f) / 70f; val age = (t - born) / 520f
+        if (age !in 0f..1f) continue
+        val r1 = ((i * 73) % 101) / 101f; val r2 = ((i * 37) % 89) / 89f
+        val p = ramp((born - SGB_WRITE) / SGB_PEN); val tipX = x0 + p * (0.7f + 0.3f * p) * long + slant * r2
+        val sx = tipX + (r1 - 0.35f) * 46f * age; val sy = y0 + hs * r2 - 16f * age * (0.4f + r1) + 46f * age * age
+        block(sx, sy, sx + if (i % 5 == 0) 2f else 1f, sy + if (i % 5 == 0) 2f else 1f, lit(if (age < 0.3f) Color.White else if (i % 3 == 0) Color(0xFFFFE070) else Color(0xFFFF6048), 1f - age * age))
+    }
+    if (!sub.isEmpty) {
+        val a = ramp((t - SGB_BLUE) / 700f); val ks = scaleFor(sub, 200, 2); val x = floor((w - sub.width * ks) / 2f)
+        // Twice, a pixel apart: bold.
+        for (d in 0..1) text(sub, x + d, 112f, ks) { _, _, fy -> lit(lerp(c.dim, Color.White, if (fy < 2) 0.35f else 0f), a) }
     }
 }

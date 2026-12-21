@@ -79,7 +79,10 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val w = photos[0].width; val h = photos[0].height
-    val pics = photos.map { it.pixels }
+    // Same-size photos can be lined up; a panorama has its joins for that.
+    val line = remember(photos.size, given) { LineUp(photos.size) }
+    val lined = remember(photos, line.shifts, mode) { if (mode == Merge.Mode.PANORAMA) photos else line.apply(photos) }
+    val pics = lined.map { it.pixels }
     // The same merge on any grey layer list (the photos, or one colour channel of each).
     fun mergeOf(layer: List<ByteArray>, sizes: List<Pair<Int, Int>>): Triple<ByteArray, Int, Int>? = when (mode) {
         Merge.Mode.DOUBLE -> Triple(Merge.doubleExposure(layer, w, h, blend, mix / 16f), w, h)
@@ -87,16 +90,19 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
         Merge.Mode.PANORAMA -> Merge.panorama(layer.mapIndexed { i, px -> Triple(px, sizes[i].first, sizes[i].second) }, vertical, joins)
         Merge.Mode.ANIMATION -> null
     }
-    val result: Triple<ByteArray, Int, Int>? = remember(photos, mode, blend, mix, vertical, joins) { mergeOf(pics, photos.map { it.width to it.height }) }
+    val result: Triple<ByteArray, Int, Int>? = remember(lined, mode, blend, mix, vertical, joins) { mergeOf(pics, photos.map { it.width to it.height }) }
     // With a colour picture among them each channel is merged on its own, so the result is in colour.
-    val resultColor: ColorCombine.Layers? = remember(photos, mode, blend, mix, vertical, joins) {
-        if (mode == Merge.Mode.ANIMATION) null else photos.map { it.width to it.height }.let { sizes -> ColorCombine.perChannel(photos) { mergeOf(it, sizes) } }
+    val resultColor: ColorCombine.Layers? = remember(lined, mode, blend, mix, vertical, joins) {
+        if (mode == Merge.Mode.ANIMATION) null else photos.map { it.width to it.height }.let { sizes -> ColorCombine.perChannel(lined) { mergeOf(it, sizes) } }
     }
     // The animation's preview plays the frames at the chosen speed.
     var frame by remember { mutableIntStateOf(0) }
     LaunchedEffect(mode, speed) { while (mode == Merge.Mode.ANIMATION) { delay(delays[speed].toLong()); frame = (frame + 1) % photos.size } }
-    val shown = result?.let { (px, rw, rh) -> CameraSave.Photo(96, -1, rw, rh, px, deleted = false, empty = false, color = resultColor) } ?: photos[frame % photos.size]
-    val bmp = remember(shown, vm.palette) { evenPixels(PhotoRenderer.render(shown, vm.palette)).asImageBitmap() }
+    val shown = result?.let { (px, rw, rh) -> CameraSave.Photo(96, -1, rw, rh, px, deleted = false, empty = false, color = resultColor) }
+        // Lining up an animation: the photo being moved over the first one (or the second, for the first).
+        ?: line.moving?.let { k -> val other = if (k == 0) 1 else 0; CameraSave.Photo(96, -1, w, h, Merge.doubleExposure(listOf(pics[other], pics[k]), w, h, Merge.Blend.AVERAGE, 0.5f), deleted = false, empty = false) }
+        ?: lined[frame % lined.size]
+    val bmp = remember(shown.pixels, shown.color, vm.palette) { evenPixels(PhotoRenderer.render(shown, vm.palette)).asImageBitmap() }
     AlertDialog(
         modifier = Modifier.popOpen().screenGrid(),
         onDismissRequest = onDismiss,
@@ -115,7 +121,8 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    fun move(d: Int) { vm.sfx(Sfx.CLICK); photos = photos.toMutableList().also { l -> val x = l.removeAt(chosen); l.add(chosen + d, x) }; chosen += d }
+                    fun move(d: Int) { vm.sfx(Sfx.CLICK); fun <T> List<T>.moved() = toMutableList().also { l -> val x = l.removeAt(chosen); l.add(chosen + d, x) }
+                        line.shifts = line.shifts.moved(); photos = photos.moved(); chosen += d }
                     @Composable fun small(text: String, what: String, on: Boolean, act: () -> Unit) = OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = on, onClick = act,
                         contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp), modifier = Modifier.width(48.dp).semantics { contentDescription = what }) { Text(text) }
                     small("<", "Move left", chosen > 0) { move(-1) }
@@ -139,8 +146,9 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
                 // Fits inside the box whatever its shape (a stacked panorama is tall), so the buttons stay in view.
                 val ratio = shown.width.toFloat() / shown.height
                 androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().heightIn(max = 280.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                    Image(bmp, mode.label, Modifier.aspectRatio(ratio, matchHeightConstraintsFirst = ratio < 1f).noGrid(), filterQuality = FilterQuality.Low)
+                    Image(bmp, mode.label, Modifier.aspectRatio(ratio, matchHeightConstraintsFirst = ratio < 1f).noGrid().then(if (mode == Merge.Mode.PANORAMA) Modifier else Modifier.dragsLineUp(vm, line, w)), filterQuality = FilterQuality.Low)
                 }
+                if (mode != Merge.Mode.PANORAMA) LineUpControls(vm, line, photos, photos.indices.map { "${it + 1}" }, 0)
                 when (mode) {
                     Merge.Mode.DOUBLE -> {
                         ChipRow { Merge.Blend.entries.forEach { b -> PxChip(blend == b, { vm.sfx(Sfx.CLICK); blend = b }, { Text(b.label) }) } }
@@ -173,12 +181,12 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
             // Keep in library like the other kinds; Share and Save GIF on a row under it (three didn't fit in one).
             if (mode == Merge.Mode.ANIMATION) androidx.compose.foundation.layout.Column(horizontalAlignment = androidx.compose.ui.Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button(shape = btnShape(), onClick = { onDismiss(); vm.keepAnimation(photos, delays[speed]) }) { Text("Keep in library") }
+                Button(shape = btnShape(), onClick = { onDismiss(); vm.keepAnimation(lined, delays[speed]) }) { Text("Keep in library") }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = {
-                        scope.launch { vm.gifUri(photos, delays[speed])?.let { shareUris(context, arrayListOf(it), "image/gif") } }
+                        scope.launch { vm.gifUri(lined, delays[speed])?.let { shareUris(context, arrayListOf(it), "image/gif") } }
                     }) { GbIcon(androidx.compose.material.icons.Icons.Default.Share); Text("Share") }
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.saveGif(photos, delays[speed]); onDismiss() }) { Text("Save GIF") }
+                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.saveGif(lined, delays[speed]); onDismiss() }) { Text("Save GIF") }
                 }
                 // Cancel here too: as the dialog's own dismiss button it landed on top of this column.
                 TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") }
@@ -197,7 +205,7 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
 
 /** A number with − and +; holding one keeps going. */
 @Composable
-private fun Nudge(label: String, value: Int, range: IntRange, onChange: (Int) -> Unit) {
+internal fun Nudge(label: String, value: Int, range: IntRange, onChange: (Int) -> Unit) {
     val latest by androidx.compose.runtime.rememberUpdatedState(onChange); val at by androidx.compose.runtime.rememberUpdatedState(value)
     Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
         Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)

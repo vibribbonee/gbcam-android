@@ -8,7 +8,7 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /** GBCam's own little chiptune sounds, made from square waves and noise the way the Game Boy's sound chip does. */
-enum class Sfx { POP, LAND, SWISH, CLICK, OPEN, CLOSE, SHUTTER, SAVED, DELETED, STAMP, EXPLODE, HEAVENLY, DETECTED, PRINT, WARNING, ERROR, BOOT_DMG, BOOT_GBC, BOOT_GBA }
+enum class Sfx { POP, LAND, SWISH, CLICK, OPEN, CLOSE, SHUTTER, SAVED, DELETED, STAMP, EXPLODE, HEAVENLY, DETECTED, PRINT, WARNING, ERROR, BOOT_DMG, BOOT_GBC, BOOT_GBA, BOOT_SGB }
 
 private const val CHARGE_STEPS = 24
 
@@ -17,32 +17,33 @@ class SoundFx {
     private val tracks = HashMap<Sfx, AudioTrack>()
 
     /**
-     * Game Boy channels (Settings, off by default): like the real sound chip, only one sound per channel (pulse 1,
-     * pulse 2, wave, noise), so a new sound cuts off the one playing on its channel. Off, sounds mix freely.
+     * Game Boy channels (Settings, off by default): like the real sound chip there are two pulse channels, one for
+     * waves and one for noise. A sound's notes and its noise play on channels of their own; a new sound takes a free pulse
+     * channel, or the one that has been playing longest, and whatever is left of the old sound plays on, thinner. Off,
+     * sounds mix freely.
      */
     @Volatile var gbChannels = false
-    private val channel = arrayOfNulls<AudioTrack>(4)
-    private fun claim(ch: Int?, t: AudioTrack) {
-        if (!gbChannels || ch == null) return
-        channel[ch]?.takeIf { it !== t && it.playState == AudioTrack.PLAYSTATE_PLAYING }?.let { runCatching { it.stop() } }
-        channel[ch] = t
+    private val channel = arrayOfNulls<AudioTrack>(4); private val since = LongArray(4)
+    private fun busy(ch: Int) = channel[ch]?.playState == AudioTrack.PLAYSTATE_PLAYING
+    private fun claim(ch: Int, t: AudioTrack) {
+        for (k in channel.indices) if (channel[k] === t) channel[k] = null
+        channel[ch]?.takeIf { it.playState == AudioTrack.PLAYSTATE_PLAYING }?.let { runCatching { it.stop() } }
+        channel[ch] = t; since[ch] = System.nanoTime()
     }
-    /** Which channel each sound would use on the Game Boy: its main voice. The boot chimes play on their own. */
-    private fun channelOf(s: Sfx): Int? = when (s) {
-        Sfx.CLICK, Sfx.OPEN, Sfx.CLOSE, Sfx.SAVED, Sfx.DETECTED, Sfx.WARNING, Sfx.ERROR -> 0
-        Sfx.POP, Sfx.DELETED -> 1
-        Sfx.HEAVENLY -> 2
-        Sfx.LAND, Sfx.SWISH, Sfx.SHUTTER, Sfx.STAMP, Sfx.EXPLODE, Sfx.PRINT -> 3
-        Sfx.BOOT_DMG, Sfx.BOOT_GBC, Sfx.BOOT_GBA -> null
+    private fun pulse() = (0..1).firstOrNull { !busy(it) } ?: if (since[0] <= since[1]) 0 else 1
+    /** The notes of a sound (without its noise), and the noise alone. */
+    private val stems = HashMap<Pair<Sfx, Boolean>, AudioTrack?>()
+    private fun stem(s: Sfx, noise: Boolean) = stems.getOrPut(s to noise) {
+        parts(s).takeIf { l -> l.any { it.noise == noise && it.vol > 0 } }?.let { l -> build(render(l.map { if (it.noise == noise) it else Tone(it.ms, 0.0, vol = 0.0) })) }
     }
+    private fun start(t: AudioTrack) { if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.stop(); t.reloadStaticData(); t.play() }
 
     fun play(s: Sfx) {
         runCatching {
-            val t = tracks.getOrPut(s) { build(synth(s)) }
-            if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.stop()
-            claim(channelOf(s), t)
-            t.reloadStaticData()
-            t.play()
+            // The boot chimes play on their own.
+            if (!gbChannels || s in BOOTS) { start(tracks.getOrPut(s) { build(synth(s)) }); return }
+            stem(s, noise = false)?.let { claim(if (s == Sfx.HEAVENLY) 2 else pulse(), it); start(it) }
+            stem(s, noise = true)?.let { claim(3, it); start(it) }
         }
     }
 
@@ -56,10 +57,8 @@ class SoundFx {
                 val hz = 220.0 * Math.pow(2.0, step * 3.0 / (CHARGE_STEPS - 1)) // three octaves up
                 build(render(listOf(Tone(22, hz, hz * 1.06, duty = 0.125, vol = 0.12 + 0.14 * step / (CHARGE_STEPS - 1), fade = 1.0))))
             }
-            if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.stop()
-            claim(0, t)
-            t.reloadStaticData()
-            t.play()
+            if (gbChannels) claim(pulse(), t)
+            start(t)
         }
     }
 
@@ -100,6 +99,7 @@ class SoundFx {
     fun release() {
         ladderTrack?.let { runCatching { it.release() } }; ladderTrack = null
         chargeTracks.values.forEach { runCatching { it.release() } }; chargeTracks.clear(); tracks.values.forEach { runCatching { it.release() } }; tracks.clear()
+        stems.values.forEach { runCatching { it?.release() } }; stems.clear()
     }
 
     private fun build(pcm: ShortArray): AudioTrack = AudioTrack.Builder()
@@ -112,7 +112,8 @@ class SoundFx {
     /** One sound part: a square wave (duty 0.125–0.5) or noise, with a frequency sweep and a volume fade. */
     private class Tone(val ms: Int, val hz: Double, val toHz: Double = hz, val duty: Double = 0.5, val vol: Double = 0.5, val fade: Double = 1.0, val noise: Boolean = false)
 
-    private fun synth(s: Sfx): ShortArray = if (s == Sfx.BOOT_GBA) bling() else render(when (s) {
+    internal fun synth(s: Sfx): ShortArray = when (s) { Sfx.BOOT_GBA -> bling(); Sfx.BOOT_SGB -> twinkle(); else -> render(parts(s)) }
+    private fun parts(s: Sfx): List<Tone> = when (s) {
         Sfx.CLICK -> listOf(Tone(28, 1760.0, 1320.0, duty = 0.25, vol = 0.35))
         // A photo has landed: a quick upward chirp.
         Sfx.POP -> listOf(Tone(26, 520.0, 1560.0, duty = 0.25, vol = 0.3), Tone(30, 1560.0, 1560.0, duty = 0.5, vol = 0.12))
@@ -205,12 +206,12 @@ class SoundFx {
             Tone(85, 784.0, duty = 0.5, vol = 0.30, fade = 0.3),
             Tone(850, 1568.0, duty = 0.5, vol = 0.30, fade = 1.0),
         )
-        Sfx.BOOT_GBA -> emptyList()
+        Sfx.BOOT_GBA, Sfx.BOOT_SGB -> emptyList()
         Sfx.ERROR -> listOf(
             Tone(110, 330.0, duty = 0.5, vol = 0.32, fade = 0.5),
             Tone(220, 233.0, 196.0, duty = 0.5, vol = 0.32, fade = 1.0),
         )
-    })
+    }
 
     /**
      * Renders like the Game Boy's sound path: channels are unipolar (0 or the volume step, never negative), go
@@ -228,6 +229,11 @@ class SoundFx {
         110 to render(listOf(Tone(950, 1319.0, duty = 0.5, vol = 0.08, fade = 1.0))),
         110 to render(listOf(Tone(950, 784.0, duty = 0.5, vol = 0.07, fade = 1.0))),
     ))
+
+    /** Super: a scratchy glitter while the pen writes, then a warm two-part chord as the second line lights up. GBCam's own notes. */
+    private fun twinkle() = mix((0 until 14).map { i ->
+        i * 85 to render(listOf(Tone(18, 0.0, noise = true, vol = 0.05), Tone(110, 1175.0 * Math.pow(2.0, intArrayOf(0, 7, 3, 10, 5, 12, 8)[i % 7] / 12.0), duty = 0.125, vol = 0.09, fade = 1.0)))
+    } + listOf(392.0, 587.0, 988.0).mapIndexed { i, f -> 1300 + i * 70 to render(listOf(Tone(1100, f, duty = 0.5, vol = 0.12, fade = 1.0))) })
 
     private fun render(parts: List<Tone>): ShortArray {
         val os = 4
@@ -254,7 +260,7 @@ class SoundFx {
                     }
                     noiseOut
                 } else {
-                    val hz = p.hz * (p.toHz / p.hz).pow(t)
+                    val hz = if (p.hz <= 0.0) 0.0 else p.hz * (p.toHz / p.hz).pow(t)
                     phase = (phase + hz / hi) % 1.0
                     if (phase < p.duty) 1.0 else 0.0
                 }
@@ -269,6 +275,7 @@ class SoundFx {
     }
 
     companion object {
+        private val BOOTS = setOf(Sfx.BOOT_DMG, Sfx.BOOT_GBC, Sfx.BOOT_GBA, Sfx.BOOT_SGB)
         /** The DMG's output capacitor: charge factor per 4.194304 MHz cycle (about a 28 Hz high-pass). */
         private const val DMG_CHARGE = 0.999958
         private const val CPU_HZ = 4194304.0

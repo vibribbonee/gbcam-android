@@ -26,7 +26,9 @@ import androidx.compose.ui.unit.IntSize
 import kotlin.math.round
 
 /** A picture just taken, on its way out of the viewfinder ([from], root coordinates). */
-class Shot(val photo: CameraSave.Photo, val from: Rect)
+class Shot(val photo: CameraSave.Photo, val from: Rect,
+           /** One of a colour photo's shots: into its slot on the viewfinder, not the menu. */
+           val slot: Int? = null)
 
 private const val SHUT = 130f
 private const val LIFT = 140f
@@ -57,13 +59,14 @@ private fun ShotFlight(vm: CamViewModel, s: Shot) {
                 t = (withFrameNanos { it } - start) / 1e6f
                 if (!gone && t >= SHUT + LIFT) { gone = true; vm.sfx(Sfx.SWISH) }
             }
-            vm.shotLanded()
+            vm.shotLanded(s.slot)
         } finally { vm.shots.remove(s) }
     }
     Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
         if (t < SHUT) return@drawBehind
         fun snap(v: Float) = round(v / cell) * cell
-        val to = (vm.menuButton ?: Offset(if (vm.menuRight) origin.x + size.width - 8 * cell else origin.x + 8 * cell, origin.y + 12 * cell)) - origin
+        val slot = s.slot?.let { vm.slotSpots[it] }
+        val to = (slot?.center ?: vm.menuButton ?: Offset(if (vm.menuRight) origin.x + size.width - 8 * cell else origin.x + 8 * cell, origin.y + 12 * cell)) - origin
         val a = s.from.center - origin
         // Up off the glass a little, then away, smaller and smaller.
         val up = ((t - SHUT) / LIFT).coerceIn(0f, 1f).let { it * (2f - it) }
@@ -71,7 +74,8 @@ private fun ShotFlight(vm: CamViewModel, s: Shot) {
         val c0 = a - Offset(0f, 3 * cell * up)
         val ctrl = Offset(c0.x + (to.x - c0.x) * 0.25f, minOf(c0.y, to.y) + (c0.y - to.y) * 0.15f); val v = 1f - f
         val at = Offset(v * v * c0.x + 2 * v * f * ctrl.x + f * f * to.x, v * v * c0.y + 2 * v * f * ctrl.y + f * f * to.y)
-        val w = snap(s.from.width * (1f - 0.12f * up) * (1f - 0.94f * f)).coerceAtLeast(4 * cell); val h = snap(w * s.photo.height / s.photo.width).coerceAtLeast(3 * cell)
+        val small = if (slot != null) slot.width / s.from.width / 0.88f else 0.06f
+        val w = snap(s.from.width * (1f - 0.12f * up) * (1f - (1f - small) * f)).coerceAtLeast(4 * cell); val h = snap(w * s.photo.height / s.photo.width).coerceAtLeast(3 * cell)
         val x = snap(at.x - w / 2f); val y = snap(at.y - h / 2f)
         val edge = if (w > 30 * cell) 3 * cell else cell
         drawRect(shades[3].copy(alpha = 0.25f), Offset(x - edge + 2 * cell, y - edge + 2 * cell), Size(w + 2 * edge, h + 2 * edge))

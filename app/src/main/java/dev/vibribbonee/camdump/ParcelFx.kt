@@ -42,6 +42,11 @@ internal object Parcel {
         var down by mutableStateOf(false)
     }
     val drops = mutableStateMapOf<Int, Drop>()
+    /** The ones this read has already dropped: scrolled off and back on, they're just there. */
+    val landed = HashSet<Int>()
+    /** This read's package has gone: whatever tile comes on screen now has its photo, no second package. */
+    var over = false
+    fun drop(index: Int, img: ImageBitmap, bounds: () -> Rect) = Drop(img, bounds).also { if (over || index in landed) it.down = true }
     /** Photos still on their way to tiles that are on screen. */
     val busy get() = drops.values.any { !it.down }
 }
@@ -63,6 +68,7 @@ fun ParcelOverlay(vm: CamViewModel) {
     var kind by remember { mutableStateOf(Bundle.PACKAGE) }
     var fat by remember { mutableFloatStateOf(0f) }
     var reading by remember { mutableStateOf<CamViewModel.LiveRead?>(null) }
+    LaunchedEffect(vm.live == null) { if (vm.live == null) { Parcel.over = false; Parcel.landed.clear() } }
     LaunchedEffect(Unit) {
         while (true) {
             // One per read, and one for photos that turn up by themselves (the preview in Settings).
@@ -82,9 +88,9 @@ fun ParcelOverlay(vm: CamViewModel) {
                     if (t < OPEN) continue
                     val waiting = Parcel.drops.toSortedMap().values.filter { !it.down }
                     waiting.firstOrNull { it.go == null }?.takeIf { t - last >= GAP }?.let { it.go = t; last = t; vm.loadSound(null, 0.4f) }
-                    waiting.forEach { d -> if (d.go.let { it != null && t >= it + DROP + BOUNCE }) { d.down = true; vm.loadSound(Sfx.LAND) } }
+                    waiting.forEach { d -> if (d.go.let { it != null && t >= it + DROP + BOUNCE }) { d.down = true; if (live != null) Parcel.drops.entries.firstOrNull { it.value === d }?.let { Parcel.landed += it.key }; vm.loadSound(Sfx.LAND) } }
                     val more = live != null && vm.live === live && live.photos.size < live.count
-                    if (!Parcel.busy && !more && t - last > DROP + BOUNCE + 120f) { gone = t; vm.loadSound(Sfx.SWISH) }
+                    if (!Parcel.busy && !more && t - last > DROP + BOUNCE + 120f) { gone = t; Parcel.over = live != null && vm.live === live; vm.loadSound(Sfx.SWISH) }
                 }
             } finally { t = -1f; Parcel.drops.values.forEach { it.down = true } }
         }

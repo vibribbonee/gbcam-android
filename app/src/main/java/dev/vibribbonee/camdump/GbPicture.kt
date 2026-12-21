@@ -158,3 +158,52 @@ fun cameraLuma(src: android.graphics.Bitmap, zoom: Float = 1f, cx: Float = 0.5f,
     val px = IntArray(w * h).also { small.getPixels(it, 0, w, 0, 0, w, h) }
     return IntArray(w * h) { i -> val c = px[i]; (((c shr 16) and 0xFF) * 299 + ((c shr 8) and 0xFF) * 587 + (c and 0xFF) * 114) / 1000 }
 }
+
+/**
+ * A picture file that already is a Game Boy photo (saved by this app or another): its pixels are taken as they are
+ * instead of going through the camera's dithering once more.
+ */
+object GbExact {
+    class Photo(val width: Int, val height: Int, val pixels: ByteArray, val color: ColorCombine.Layers? = null)
+
+    /**
+     * [px] is [w] × [h] ARGB. Bare photos, ones in a frame and ones in a Super Game Boy border are known by their size, at any whole
+     * enlargement with every pixel flat; the photo is cut out of the middle. At most four shades (a palette of
+     * [palettes] when they're from one, else by brightness), or the colours three filter shots make. Null for any other picture.
+     */
+    fun read(px: IntArray, w: Int, h: Int, palettes: List<List<Int>> = emptyList()): Photo? {
+        for ((bw, bh, ph) in listOf(Triple(128, 112, 112), Triple(128, 123, 123), Triple(160, 144, 112), Triple(256, 224, 112))) {
+            if (w % bw != 0 || h % bh != 0 || w / bw != h / bh) continue
+            val k = w / bw; val x0 = (bw - 128) / 2; val y0 = (bh - ph) / 2
+            val out = IntArray(128 * ph)
+            for (y in 0 until ph) for (x in 0 until 128) {
+                val at = (y0 + y) * k * w + (x0 + x) * k; val c = px[at]
+                if (c ushr 24 != 255) return null
+                for (j in 0 until k) for (i in 0 until k) if (px[at + j * w + i] != c) return null
+                out[y * 128 + x] = c and 0xFFFFFF
+            }
+            return shades(out, palettes)?.let { Photo(128, ph, it) } ?: layers(out, ph)?.let { Photo(128, ph, it.grey(), it) }
+        }
+        return null
+    }
+
+    private fun luma(c: Int) = (299 * (c shr 16 and 255) + 587 * (c shr 8 and 255) + 114 * (c and 255)) / 1000
+
+    private fun shades(px: IntArray, palettes: List<List<Int>>): ByteArray? {
+        val used = HashSet<Int>(); for (c in px) { used += c; if (used.size > 4) return null }
+        if (used.size < 2) return null
+        val greys = listOf(0xFFFFFF, 0xAAAAAA, 0x555555, 0x000000)
+        val from = (listOf(greys) + palettes).firstOrNull { it.containsAll(used) }
+        val shade: Map<Int, Int> = if (from != null) used.associateWith { from.indexOf(it) }
+            // Four unknown colours: lightest to darkest. Fewer: each to the nearest of four even steps.
+            else if (used.size == 4) used.sortedByDescending(::luma).withIndex().associate { it.value to it.index }
+            else used.associateWith { 3 - (luma(it) + 42) / 85 }.also { if (it.values.toSet().size != used.size) return null }
+        return ByteArray(px.size) { shade[px[it]]!!.toByte() }
+    }
+
+    /** Every channel only has the camera's four steps: it was made of three photos. */
+    private fun layers(px: IntArray, h: Int): ColorCombine.Layers? {
+        if (px.any { c -> (c shr 16 and 255) % 85 != 0 || (c shr 8 and 255) % 85 != 0 || (c and 255) % 85 != 0 }) return null
+        return ColorCombine.Layers(128, h, listOf(16, 8, 0).map { s -> ByteArray(px.size) { (3 - (px[it] shr s and 255) / 85).toByte() } } + null)
+    }
+}

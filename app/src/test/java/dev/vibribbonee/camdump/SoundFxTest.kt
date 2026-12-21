@@ -25,4 +25,12 @@ class SoundFxTest {
         val swing = tail.max() - tail.min()
         assertTrue("edges are rounded off ($maxStep of $swing)", maxStep < swing * 0.8)
     }
+
+    @Test fun aPauseDoesntSilenceTheRest() {
+        // Two pings with a pause between them: the second one is there too, and so is the last beep of an alarm.
+        for (s in listOf(Sfx.DETECTED, Sfx.WARNING, Sfx.STAMP)) {
+            val pcm = SoundFx().synth(s); val end = pcm.drop(pcm.size * 3 / 4)
+            assertTrue("$s ends in silence", end.max() - end.min() > 1000)
+        }
+    }
 }

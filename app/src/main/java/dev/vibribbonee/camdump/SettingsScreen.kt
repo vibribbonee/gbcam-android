@@ -40,25 +40,33 @@ import kotlinx.coroutines.withContext
 fun PaletteStrip(vm: CamViewModel) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Palette: ${vm.palette.name}", style = MaterialTheme.typography.titleSmall)
-        ScrollRow(gap = 8.dp) {
-            vm.palettes.forEachIndexed { i, pal ->
-                val sel = i == vm.paletteIndex
-                Column(
-                    Modifier
-                        .clip(pxShape(10.dp))
-                        .border(if (sel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), pxShape(10.dp))
-                        .clickable { vm.sfx(Sfx.CLICK); vm.washPalette(i) }
-                        .padding(6.dp)
-                        .width(76.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    // Outlined so a swatch the same colour as the background still shows.
-                    Row(Modifier.fillMaxWidth().height(18.dp).clip(pxShape(4.dp)).border(1.dp, MaterialTheme.colorScheme.outline, pxShape(4.dp))) {
-                        pal.colors.forEach { c -> Box(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF000000 or c.toLong()))) }
-                    }
-                    Text(pal.short, style = MaterialTheme.typography.labelSmall, maxLines = 2, minLines = 2,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 2.dp))
-                }
+        // The border's own game comes first: it's there because of what was just picked.
+        val order = vm.palettes.indices.sortedBy { i -> vm.gamePalettes.none { it.name == vm.palettes[i].name } }
+        PaletteTiles(order.map { vm.palettes[it].let { p -> p.short to p.colors } }, order.indexOf(vm.paletteIndex)) { vm.sfx(Sfx.CLICK); vm.washPalette(order[it]) }
+    }
+}
+
+/** A sideways row of palettes by name; one without colours (Own colors, Same as photo) is just its name. */
+@Composable
+internal fun PaletteTiles(items: List<Pair<String, List<Int>?>>, picked: Int, onPick: (Int) -> Unit) {
+    ScrollRow(gap = 8.dp) {
+        items.forEachIndexed { i, (name, colors) ->
+            val sel = i == picked
+            Column(
+                Modifier
+                    .clip(pxShape(10.dp))
+                    .border(if (sel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), pxShape(10.dp))
+                    .clickable { onPick(i) }
+                    .padding(6.dp)
+                    .width(76.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                // Outlined so a swatch the same colour as the background still shows.
+                if (colors != null) Row(Modifier.fillMaxWidth().height(18.dp).clip(pxShape(4.dp)).border(1.dp, MaterialTheme.colorScheme.outline, pxShape(4.dp))) {
+                    colors.forEach { c -> Box(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF000000 or c.toLong()))) }
+                } else Box(Modifier.height(18.dp))
+                Text(name, style = MaterialTheme.typography.labelSmall, maxLines = 2, minLines = 2,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = 2.dp))
             }
         }
     }
@@ -162,7 +170,7 @@ internal fun SettingsScreen(
                         Text("Your own frame image", style = MaterialTheme.typography.titleSmall)
                         Text("At least 160 × 144, see-through middle.", style = MaterialTheme.typography.bodySmall)
                         // Picking one switches the frame to it; after that it's one of the frames in the viewer.
-                        AssistChip(onClick = onPickFrame, label = { Text(if (vm.customFrame == null) "Pick a picture…" else "Change…") }, border = chipBorder())
+                        AssistChip(onClick = onPickFrame, label = { Text("Add a picture…") }, border = chipBorder())
                     }
                     SettingsPage.PRINTERS -> {}
                     SettingsPage.LOOK -> {
@@ -183,6 +191,8 @@ internal fun SettingsScreen(
                                     PxChip(vm.plainIntro == on, { if (vm.plainIntro != on) vm.togglePlainIntro() }, label = { Text(if (on) "On" else "Off") })
                                 }
                             }
+                            if (vm.gbMode && vm.introStyle != IntroStyle.OFF) SettingRow("Height", icon = Icons.Default.UnfoldMore, subtitle = null) {}
+                            if (vm.gbMode && vm.introStyle != IntroStyle.OFF) ChipRow { IntroPlace.entries.forEach { p -> PxChip(vm.introPlace == p, { vm.pickIntroPlace(p) }, label = { Text(p.label) }) } }
                             if (vm.gbMode && vm.introStyle == IntroStyle.DMG) SettingRow("Intro in palette colors", icon = Icons.Default.Palette, subtitle = null) {
                                 PxSwitch(vm.introPalette, { vm.toggleIntroPalette() })
                             }
@@ -264,36 +274,48 @@ internal fun SettingsScreen(
                             // Picking an effect plays it on your photo, starting from the row you tapped.
                             if (vm.gbMode) ChipRow(Modifier.onGloballyPositioned { sendAt = it.boundsInRoot().center }) {
                                 SendLook.shown.forEach { l -> PxChip(vm.sendLook == l, {
-                                    vm.pickSendLook(l); centers[CameraSave.PREVIEW] = sendAt; vm.previewSend()
+                                    vm.pickSendLook(l); centers[CameraSave.PREVIEW] = sendAt - androidx.compose.ui.geometry.Offset(vm.pageShift, 0f); vm.previewSend()
                                 }, { Text(l.label) }) }
                             }
                             if (vm.sendLook == SendLook.FULL || vm.sendLook == SendLook.SHORT) {
                                 Text("Several at once", style = MaterialTheme.typography.titleSmall)
                                 ChipRow {
                                     BundleLook.entries.forEach { l -> PxChip(vm.bundleLook == l, {
-                                        vm.pickBundleLook(l); centers[CameraSave.PREVIEW] = sendAt; vm.previewBundle()
+                                        vm.pickBundleLook(l); centers[CameraSave.PREVIEW] = sendAt - androidx.compose.ui.geometry.Offset(vm.pageShift, 0f); vm.previewBundle()
                                     }, { Text(l.label) }) }
                                 }
                             }
                             if (vm.gbMode && (vm.sendLook == SendLook.FULL || vm.sendLook == SendLook.SHORT)) SettingRow("Hops into the cartridge", icon = Icons.Default.Mail, subtitle = null) {
-                                PxSwitch(vm.sendHop, { vm.toggleSendHop(); centers[CameraSave.PREVIEW] = sendAt; vm.previewCart() })
+                                PxSwitch(vm.sendHop, { vm.toggleSendHop(); centers[CameraSave.PREVIEW] = sendAt - androidx.compose.ui.geometry.Offset(vm.pageShift, 0f); vm.previewCart() })
+                            }
+                            fun playMove() {
+                                for (k in 0 until 4) centers[CameraSave.PREVIEW - k] = androidx.compose.ui.geometry.Offset(moveAt.left + moveAt.width * (k * 2 + 1) / 8f, moveAt.top)
+                                vm.previewMove()
                             }
                             Text("Move all", style = MaterialTheme.typography.titleSmall)
                             ChipRow(Modifier.onGloballyPositioned { moveAt = it.boundsInRoot() }) {
                                 listOf(true to "Truck", false to "Same as sending").forEach { (on, l) -> PxChip(vm.moveTruck == on, {
                                     vm.sfx(Sfx.CLICK); vm.pickMoveTruck(on)
-                                    for (k in 0 until 4) centers[CameraSave.PREVIEW - k] = androidx.compose.ui.geometry.Offset(moveAt.left + moveAt.width * (k * 2 + 1) / 8f, moveAt.top)
-                                    vm.previewMove()
+                                    playMove()
                                 }, { Text(l) }) }
+                            }
+                            if (vm.moveTruck) {
+                                Text("Library sign", style = MaterialTheme.typography.titleSmall)
+                                ChipRow(Modifier.onGloballyPositioned { moveAt = it.boundsInRoot() }) {
+                                    TruckSign.entries.forEach { l -> PxChip(vm.truckSign == l, { vm.sfx(Sfx.CLICK); vm.pickTruckSign(l); playMove() }, { Text(l.label) }) }
+                                }
                             }
                             // Sending, combining and merging to the library all open the menu and land on Library (or fly out the side).
                             if (vm.gbMode) SettingRow("Land on Library", icon = Icons.Default.Menu, subtitle = null) {
-                                PxSwitch(vm.peekMenu, { vm.togglePeekMenu(); if (vm.peekMenu) { centers[CameraSave.PREVIEW] = sendAt; vm.previewLanding() } })
+                                PxSwitch(vm.peekMenu, { vm.togglePeekMenu(); if (vm.peekMenu) { centers[CameraSave.PREVIEW] = sendAt - androidx.compose.ui.geometry.Offset(vm.pageShift, 0f); vm.previewLanding() } })
+                            }
+                            if (vm.gbMode && vm.sendLook != SendLook.OFF) SettingRow("Stay wrapped", icon = Icons.Default.Mail, subtitle = "Until you open the Library") {
+                                PxSwitch(vm.stayWrapped, { vm.toggleStayWrapped() })
                             }
                             if (vm.gbMode && vm.peekMenu) Text("Landing", style = MaterialTheme.typography.titleSmall)
                             if (vm.gbMode && vm.peekMenu) ChipRow {
                                 LibraryHit.entries.forEach { l -> PxChip(vm.hitLook == l, {
-                                    vm.pickHitLook(l); centers[CameraSave.PREVIEW] = sendAt; vm.previewLanding()
+                                    vm.pickHitLook(l); centers[CameraSave.PREVIEW] = sendAt - androidx.compose.ui.geometry.Offset(vm.pageShift, 0f); vm.previewLanding()
                                 }, { Text(l.label) }) }
                             }
                             if (vm.gbMode) Text("Combining colors", style = MaterialTheme.typography.titleSmall)
@@ -402,6 +424,9 @@ internal fun SettingsScreen(
                         OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.readerPresent && vm.busy == null, onClick = { vm.readCartFrames() }) {
                             GbIcon(Icons.Default.Image); Text(if (vm.cartFramesRom == null) "Get the cartridge's frames" else "Read the frames again")
                         }
+                        OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.readerPresent && vm.busy == null, onClick = { vm.readBorder() }) {
+                            GbIcon(Icons.Default.Tv); Text("Get a Super Game Boy border")
+                        }
                         // Kept apart from the switches above, in a box marked as risky, so nobody taps one by accident.
                         val err = MaterialTheme.colorScheme.error
                         androidx.compose.material3.OutlinedCard(Modifier.fillMaxWidth().padding(top = 16.dp), shape = pxShape(12.dp),
@@ -438,7 +463,7 @@ private fun SavedPreview(vm: CamViewModel) {
     val at = if (choices.isEmpty()) 0 else vm.previewPhoto.mod(choices.size)
     val photo = choices.getOrNull(at)
     fun step(d: Int) { vm.sfx(Sfx.CLICK); vm.previewPhoto = at + d }
-    val bmp by produceState<ImageBitmap?>(null, photo, vm.palette, vm.scale, vm.frame, vm.cartFrame, vm.cartFramesRom, vm.frameSpec, vm.customFrame, vm.lcd) {
+    val bmp by produceState<ImageBitmap?>(null, photo, vm.lookKey) {
         value = photo?.let { p -> withContext(Dispatchers.Default) { vm.exportBitmap(p).asImageBitmap() } }
     }
     Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).clip(RectangleShape).padding(12.dp), contentAlignment = Alignment.Center) {

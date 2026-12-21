@@ -259,16 +259,20 @@ private fun Viewfinder(vm: CamViewModel) {
     }
 }
 
-/** The colour shots on the viewfinder's corner: one block per shot (filled once taken), the next one bigger. */
+/** The colour shots' slots on the viewfinder's corner: each shot in its colour once it's in, a thick edge on the next one. */
 @Composable
 private fun ShotBlocks(vm: CamViewModel, modifier: Modifier) {
     val tints = listOf(Color(0xFFE53935), Color(0xFF43A047), Color(0xFF1E88E5), Color.White)
-    Row(modifier.background(Color(0x99000000)).padding(4.dp), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+    Row(modifier.background(Color(0x99000000)).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         for (k in 0 until vm.shotsNeeded) {
-            val done = k < vm.rgbShots.size; val next = k == vm.rgbShots.size
-            Box(Modifier.size(if (next) 16.dp else 12.dp).background(if (done) tints[k] else Color.Transparent)
-                .border(2.dp, tints[k]))
+            val px = vm.rgbShots.getOrNull(k)?.takeIf { vm.shots.none { s -> s.slot == k } }; val next = k == vm.rgbShots.size
+            Box(Modifier.size(32.dp, 28.dp).onGloballyPositioned { vm.slotSpots[k] = it.boundsInRoot() }.border(if (next) 4.dp else 2.dp, tints[k]), contentAlignment = Alignment.Center) {
+                if (px != null) {
+                    val pic = remember(px) { PhotoRenderer.render(CameraSave.Photo(99, -1, GbPicture.W, GbPicture.H, px, deleted = false, empty = false), CamViewModel.PRINT_GRAYS).asImageBitmap() }
+                    androidx.compose.foundation.Image(pic, null, Modifier.fillMaxSize().padding(2.dp), contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
+                        colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(tints[k], androidx.compose.ui.graphics.BlendMode.Modulate))
+                }
+            }
         }
     }
 }

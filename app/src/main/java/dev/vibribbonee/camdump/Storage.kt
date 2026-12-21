@@ -92,6 +92,4 @@ object Storage {
         val dir = File(context.cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
         return File(dir, name).also { it.writeBytes(data) }
     }
-
-    fun customFrameFile(context: Context) = File(context.filesDir, "frame.png")
 }
