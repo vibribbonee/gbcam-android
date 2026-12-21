@@ -126,7 +126,7 @@ object PixelFont {
 
     private fun bits(s: String): BooleanArray { val rows = s.split(" "); return BooleanArray(W * H) { rows[it / W][it % W] == '#' } }
     /** By code point, so emoji (two chars in a String) are one glyph. */
-    private val glyphs: Map<Int, BooleanArray> = src.entries.associate { (c, s) -> c.code to bits(s) } +
+    internal val glyphs: Map<Int, BooleanArray> = src.entries.associate { (c, s) -> c.code to bits(s) } +
         emoji.entries.associate { (e, s) -> e.codePointAt(0) to bits(s) }
 
     /** The symbols offered as buttons in the border editor (everything here can also be typed). */

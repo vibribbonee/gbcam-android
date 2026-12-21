@@ -15,6 +15,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.drop
 import androidx.compose.ui.graphics.asImageBitmap
 import kotlinx.coroutines.withContext
 
@@ -135,18 +136,18 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         around = id; prefs.edit().putLong("around", id).apply()
     }
     /** The border picked last, for switching it back on. */
+    private var aroundBefore = prefs.getLong("around", 0L)
+    /** Border off, or the last one back on. */
+    fun toggleBorder() {
+        val back = aroundBefore.takeIf { id -> borders.any { it.id == id } } ?: borders.firstOrNull()?.id ?: return
+        sfx(Sfx.CLICK); pickAround(if (around != 0L && borders.any { it.id == around }) 0L else back)
+    }
     /** The frame picked last, for switching it back on. */
     private var frameBefore: FrameMode? = null
     /** Frame off, or the last one back on (holding the viewer's Frame chip). */
     fun toggleFrame() {
         if (frame != FrameMode.NONE) { frameBefore = frame; sfx(Sfx.CLICK); updateFrame(FrameMode.NONE) }
         else frameBefore?.let { sfx(Sfx.CLICK); updateFrame(it) }
-    }
-    private var aroundBefore = prefs.getLong("around", 0L)
-    /** Border off, or the last one back on. */
-    fun toggleBorder() {
-        val back = aroundBefore.takeIf { id -> borders.any { it.id == id } } ?: borders.firstOrNull()?.id ?: return
-        sfx(Sfx.CLICK); pickAround(if (around != 0L && borders.any { it.id == around }) 0L else back)
     }
     private val pickedBorder get() = borders.firstOrNull { it.id == around }
     /**
@@ -233,7 +234,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val around = found.borders.map { keepFrame(if (camera && CartFrames.knownTitle(name)) CartFrames.name(name) else name, Bitmap.createBitmap(it, SgbBorder.W, SgbBorder.H, Bitmap.Config.ARGB_8888), around = true, palettes = found.palettes) }
         val own = when {
             !camera -> emptyList()
-            CartFrames.knownTitle(name) -> { keepStamps(once(CartStamps.BANK)); keepCartFrames(once(CartFrames.FIRST_BANK) + once(CartFrames.FIRST_BANK + 1), CartFrames.name(name)) }
+            CartFrames.knownTitle(name) -> { keepStamps(once(CartStamps.BANK)); keepCameraFont(once(CartFont.BANK)); keepCartFrames(once(CartFrames.FIRST_BANK) + once(CartFrames.FIRST_BANK + 1), CartFrames.name(name)) }
             else -> withContext(Dispatchers.Default) { PhotoFrames.find(h.banks, once) }.map { f -> keepShades(f.name, f.shades, f.height, f.top) }
         }
         if (around.isEmpty() && own.isEmpty()) throw java.io.IOException("Couldn't find frames in $name.")
@@ -714,6 +715,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun turnPage(forward: Boolean, menu: Boolean, change: () -> Unit) {
         pageTurn?.swap(); pageSwap?.swap()
         if (!gbMode || pageLook == PageLook.OFF) { change(); return }
+        // The Player look has no Game Boy menu to slide: every turn is its glass cube.
+        if (playerLook) { menuShut = menu; pageTurn = PageTurn(pageLook, forward, cube = true, change = change); return }
         val turn = PageTurn(pageLook, forward, change = change)
         if (menu && pageLook == PageLook.SLIDE) pageSwap = turn else { menuShut = menu; pageTurn = turn }
     }
@@ -768,6 +771,20 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     private var cameraStamps by mutableStateOf<List<Draw.Stamp>>(emptyList())
     val stamps: List<Draw.Stamp> get() = cameraStamps + Draw.OWN
     init { viewModelScope.launch { cameraStamps = withContext(Dispatchers.IO) { CartStamps.load(ctx) } } }
+    /** Retro mode in the Player theme: not pixels but the console's own menus ([PlayerLook]). */
+    val playerLook: Boolean get() = gbMode && (introOnce ?: theme) == IntroStyle.GBP
+    /** The camera's own lettering ([CartFont]), once read off a cartridge or ROM file; Retro mode uses it with [cameraFont] on. */
+    var cameraFontData by mutableStateOf<ByteArray?>(null); private set
+    var cameraFont by mutableStateOf(prefs.getBoolean("cameraFont", false)); private set
+    fun toggleCameraFont() { cameraFont = !cameraFont; prefs.edit().putBoolean("cameraFont", cameraFont).apply(); sfx(Sfx.CLICK) }
+    init { viewModelScope.launch { cameraFontData = withContext(Dispatchers.IO) { CartFont.load(ctx) } } }
+    private suspend fun keepCameraFont(bank: ByteArray) {
+        if (cameraFontData != null) return
+        val d = withContext(Dispatchers.Default) { CartFont.find(bank) } ?: return
+        withContext(Dispatchers.IO) { CartFont.store(ctx, d) }; cameraFontData = d
+    }
+    // A console theme brings its own screen look for photos (ConsoleScreens.forTheme); it can be changed after.
+    init { viewModelScope.launch { androidx.compose.runtime.snapshotFlow { theme }.drop(1).collect { t -> ConsoleScreens.forTheme(t, lcd)?.let { lcd = it; prefs.edit().putString("lcd", it.encode()).apply() } } } }
     private suspend fun keepStamps(bank: ByteArray) {
         if (cameraStamps.isNotEmpty()) return
         val l = withContext(Dispatchers.Default) { CartStamps.find(bank) }
@@ -1698,6 +1715,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val title = cam.checkCamera()
         if (!CartFrames.knownTitle(title)) return 0
         if (cameraStamps.isEmpty()) runCatching { keepStamps(cam.readRomBanks(CartStamps.BANK, 1)) }
+        if (cameraFontData == null) runCatching { keepCameraFont(cam.readRomBanks(CartFont.BANK, 1)) }
         if (prefs.getBoolean("cameraFrames", false)) return 0
         val had = kept.size
         val l = keepCartFrames(cam.readRomBanks(CartFrames.FIRST_BANK, CartFrames.BANKS), CartFrames.name(title))
@@ -2617,9 +2635,12 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     private val SMOOTH_PRINT_SCALE = 5 // 800 dots wide: more than any label, so every printer dot gets its own sample
 
     fun printSource(photo: CameraSave.Photo): Bitmap =
-        // Smooth: the saved look (Game Boy screen, shadow, grain) drawn bigger than the label and finely dithered.
+        // Smooth: the picked screen look (Game Boy when off) drawn bigger than the label, in greys, finely dithered.
         // No edge shade: it is the casing's shadow on the screen, and on paper it greys the border so it can't be cropped.
-        if (printSmooth) framed(photo, PRINT_GRAYS, SMOOTH_PRINT_SCALE, lcd.copy(enabled = true, bezel = false, crt = false)) else framed(photo, PRINT_GRAYS)
+        if (printSmooth) framed(photo, PRINT_GRAYS, SMOOTH_PRINT_SCALE, if (lcd.enabled) lcd.copy(bezel = false) else lcd.copy(enabled = true, bezel = false, crt = false, screen = ScreenKind.DMG))
+            .let { b -> IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height); ConsoleScreens.greys(it) }
+                .let { Bitmap.createBitmap(it, b.width, b.height, Bitmap.Config.ARGB_8888) } }
+        else framed(photo, PRINT_GRAYS)
 
     /** Asks the printer which roll or tape is loaded; null if it can't be asked or doesn't answer. */
     suspend fun detectMedia(p: SavedPrinter): MediaDetect.Result? = withContext(Dispatchers.IO) {

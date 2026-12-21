@@ -858,14 +858,16 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
     var pic by remember { mutableStateOf<androidx.compose.ui.geometry.Rect?>(null) }
     val onScreen = remember { arrayOfNulls<androidx.compose.ui.geometry.Rect>(1) }
     val atPic = Modifier.onGloballyPositioned { c -> onScreen[0] = androidx.compose.ui.geometry.Rect(c.positionOnScreen(), androidx.compose.ui.geometry.Size(c.size.width.toFloat(), c.size.height.toFloat())); inner?.takeIf { it.isAttached && c.isAttached }?.let { i -> pic = i.localBoundingBoxOf(c, clipBounds = false) } }
-    LaunchedEffect(card != null && pic != null) { if (card != null && pic != null) grown.animateTo(1f, androidx.compose.animation.core.tween(220)) }
+    // Player look: no steps; the block swings round and comes up past its place before it settles.
+    val swing = vm.playerLook
+    LaunchedEffect(card != null && pic != null) { if (card != null && pic != null) grown.animateTo(1f, androidx.compose.animation.core.tween(if (swing) 460 else 220)) }
     var leaving by remember { mutableStateOf(false) }
     val screen = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
     fun onDismiss() {
         val to = tile()?.takeIf { it.y in 0f..screen.height.toFloat() }
         if (leaving || to == null) { onDone(); return }
         leaving = true; from = to
-        scope.launch { grown.animateTo(0f, androidx.compose.animation.core.tween(180)); onDone() }
+        scope.launch { grown.animateTo(0f, androidx.compose.animation.core.tween(if (swing) 320 else 180)); onDone() }
     }
     Dialog(::onDismiss, DialogProperties(usePlatformDefaultWidth = false)) {
         // The whole screen, so nothing is cut off on the way; a tap next to the card closes it.
@@ -874,12 +876,13 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
             // The photo keeps its shape: the card is sized so the photo in it covers the tile, and opens up around it.
             .graphicsLayer {
                 val f = from; val c = card; val p = pic
-                val g = kotlin.math.round(grown.value * 8f) / 8f
+                val g = if (swing) grown.value else kotlin.math.round(grown.value * 8f) / 8f
                 if (f == null || g >= 1f) return@graphicsLayer
                 if (c == null || p == null) { alpha = 0f; return@graphicsLayer }
                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-                val k = TileSize.px / p.width; val z = k + (1f - k) * g
+                val k = TileSize.px / p.width; val z = (k + (1f - k) * g) * (if (swing) 1f + 0.07f * kotlin.math.sin(Math.PI.toFloat() * g) else 1f)
                 scaleX = z; scaleY = z
+                if (swing) { rotationY = -32f * (1f - g); rotationX = 12f * (1f - g); cameraDistance = 12f * density }
                 translationX = (f.x - c.left - p.center.x * k) * (1f - g); translationY = (f.y - c.top - p.center.y * k) * (1f - g)
                 clip = true
                 shape = androidx.compose.foundation.shape.GenericShape { full, _ ->
@@ -1031,8 +1034,16 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 GroupLabel("Screen look")
                 ChipRow {
                     PxChip(!l.enabled, { vm.updateLcd(l.copy(enabled = false)) }, { Text("Off") })
-                    PxChip(l.enabled && !l.crt, { vm.updateLcd(l.copy(enabled = true, crt = false)) }, { Text("Game Boy") }, icon = Icons.Default.VideogameAsset)
-                    PxChip(l.enabled && l.crt, { vm.updateLcd(l.copy(enabled = true, crt = true)) }, { Text("CRT") }, icon = Icons.Default.Tv)
+                    // The consoles' own screens come with their unlocks (ConsoleScreens.shown).
+                    ConsoleScreens.shown(vm.unlocked).forEach { k ->
+                        PxChip(l.enabled && !l.crt && l.screen == k, { vm.updateLcd(l.copy(enabled = true, crt = false, screen = k)) }, { Text(k.chip) },
+                            icon = if (k == ScreenKind.DMG) Icons.Default.VideogameAsset else null)
+                    }
+                    val superTv = l.crt && l.cable == Cable.COMPOSITE && l.mask == Mask.SLOTS
+                    PxChip(l.enabled && l.crt && !superTv, { vm.updateLcd(l.copy(enabled = true, crt = true)) }, { Text("CRT") }, icon = Icons.Default.Tv)
+                    // A living-room TV over composite, as a Super Game Boy or a Player was mostly seen.
+                    if (IntroStyle.SGB in vm.unlocked || IntroStyle.GBP in vm.unlocked)
+                        PxChip(l.enabled && superTv, { vm.updateLcd(l.copy(enabled = true, crt = true, cable = Cable.COMPOSITE, mask = Mask.SLOTS)) }, { Text("TV") })
                 }
                 if (l.enabled && l.crt) {
                     fun pick(n: LcdSpec) { vm.sfx(Sfx.CLICK); vm.updateLcd(n) }
@@ -1049,7 +1060,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                         MenuChip("Glass: ${l.mask.label}", Icons.Default.Grain, Mask.entries.map { it.label }, l.mask.ordinal) { vm.updateLcd(l.copy(mask = Mask.entries[it])) }
                     }
                 }
-                if (l.enabled && !l.crt) ChipRow {
+                if (l.enabled && !l.crt && l.screen in listOf(ScreenKind.DMG, ScreenKind.POCKET)) ChipRow {
                     run {
                         PxChip(l.shadow > 0, { vm.updateLcd(l.copy(shadow = (l.shadow + 1) % 3)) },
                             { Text("Shadow: " + listOf("none", "soft", "strong")[l.shadow]) }, icon = Icons.Default.Layers)
@@ -1349,7 +1360,9 @@ internal fun GridThumb(vm: CamViewModel, p: CameraSave.Photo, picked: Boolean, s
     val sent by remember(p.index) { androidx.compose.runtime.derivedStateOf { vm.sending?.gone(p.index) == true } }
     val arriving by remember(p.index) { androidx.compose.runtime.derivedStateOf { p.index in vm.arrivingIdx } }
     val away = sent || arriving
-    Box(Modifier.zIndex(if (playful && boomAt >= 0) 1f else 0f).graphicsLayer { alpha = if (away) 0f else if (!playful) fadeAlpha.value else 1f }.turnsUp(vm, p).rubbedOut(vm, p.index, MaterialTheme.colorScheme.background)) {
+    Box(Modifier.zIndex(if (playful && boomAt >= 0) 1f else 0f).graphicsLayer { alpha = if (away) 0f else if (!playful) fadeAlpha.value else 1f }
+        .then(with(PlayerLook) { Modifier.cube(vm.playerLook, p.index) })
+        .turnsUp(vm, p).rubbedOut(vm, p.index, if (vm.playerLook) Color.Black else MaterialTheme.colorScheme.background)) {
     // Picked: it hops up a few cells.
     val hop = remember(p.index) { androidx.compose.animation.core.Animatable(0f) }
     var was by remember(p.index) { mutableStateOf(picked) }
@@ -1671,7 +1684,7 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                         if (!vm.printSmooth && PrintJobs.gridFits(printer.media)) PxChip(vm.printGrid, { vm.updatePrintGrid(!vm.printGrid) }, { Text("Grid") })
                     }
                     // The same effect switches as the photo viewer; the print preview above follows them.
-                    if (vm.printSmooth) {
+                    if (vm.printSmooth && (!vm.lcd.enabled || !vm.lcd.crt && vm.lcd.screen in listOf(ScreenKind.DMG, ScreenKind.POCKET))) {
                         val l = vm.lcd
                         ChipRow {
                             PxChip(l.shadow > 0, { vm.updateLcd(l.copy(enabled = true, shadow = (l.shadow + 1) % 3)) },

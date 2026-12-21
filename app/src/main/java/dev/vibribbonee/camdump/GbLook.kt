@@ -23,13 +23,13 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -67,13 +67,13 @@ val PixelFamily = FontFamily(Font(R.font.pixel5x7), Font(R.font.pixel5x7_bold, a
  * every size is a whole number of cells per font pixel, so the grid splits letters cleanly into their pixels.
  * Null: the plain sizes.
  */
-fun pixelTypography(unitSp: Float? = null): Typography {
+fun pixelTypography(unitSp: Float? = null, family: FontFamily = PixelFamily): Typography {
     // The font's em is 8 font pixels. Every text style is 1 cell per font pixel: bigger titles would mean bigger pixels
     // next to smaller ones (mixels). Titles stand out by the pixel bold, their place and colour instead.
     fun snap(size: Int): Float = if (unitSp == null) 16f else 8f * unitSp
     // Trim.None: keep the full line box on the first and last line too, so stacked texts never touch.
     fun s(size: Int) = TextStyle(
-        fontFamily = PixelFamily, fontSize = snap(size).sp, lineHeight = (snap(size) * 1.5f).sp, letterSpacing = 0.em,
+        fontFamily = family, fontSize = snap(size).sp, lineHeight = (snap(size) * 1.5f).sp, letterSpacing = 0.em,
         lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
         platformStyle = PlatformTextStyle(includeFontPadding = false),
     )
@@ -92,6 +92,13 @@ fun pixelTypography(unitSp: Float? = null): Typography {
 private val Sq = RoundedCornerShape(0.dp)
 val SquareShapes = Shapes(extraSmall = Sq, small = Sq, medium = Sq, large = Sq, extraLarge = Sq)
 
+/** Rounded normally, square in the Game Boy look. */
+@Composable fun pxShape(radius: Dp): Shape = if (LocalGbLook.current) RectangleShape else RoundedCornerShape(radius)
+@Composable fun pxCircle(): Shape = if (LocalGbLook.current) RectangleShape else CircleShape
+@Composable fun btnShape(): Shape = if (LocalGbLook.current) RectangleShape else if (LocalPlayerLook.current) RoundedCornerShape(3.dp) else ButtonDefaults.shape
+
+/** A filter chip whose selected state shows on any palette colour: solid dark when on, outlined when off. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 /** [action] when held, instead of the tap: watches before the control does and eats the rest of a long press. */
 fun Modifier.onHold(action: () -> Unit): Modifier = pointerInput(action) {
     awaitEachGesture {
@@ -105,13 +112,6 @@ fun Modifier.onHold(action: () -> Unit): Modifier = pointerInput(action) {
     }
 }
 
-/** Rounded normally, square in the Game Boy look. */
-@Composable fun pxShape(radius: Dp): Shape = if (LocalGbLook.current) RectangleShape else RoundedCornerShape(radius)
-@Composable fun pxCircle(): Shape = if (LocalGbLook.current) RectangleShape else CircleShape
-@Composable fun btnShape(): Shape = if (LocalGbLook.current) RectangleShape else ButtonDefaults.shape
-
-/** A filter chip whose selected state shows on any palette colour: solid dark when on, outlined when off. */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable fun PxChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, icon: ImageVector? = null,
                        modifier: Modifier = Modifier) {
     val lead: (@Composable () -> Unit)? = icon?.let { { SmallIcon(it) } }
@@ -135,7 +135,8 @@ fun Modifier.onHold(action: () -> Unit): Modifier = pointerInput(action) {
     if (LocalGbLook.current) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
 
 @Composable fun AppCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
-    if (LocalGbLook.current) OutlinedCard(modifier, border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary), content = content)
+    if (LocalPlayerLook.current) Column(with(PlayerLook) { modifier.panel() }, content = content)
+    else if (LocalGbLook.current) OutlinedCard(modifier, border = BorderStroke(2.dp, MaterialTheme.colorScheme.primary), content = content)
     else ElevatedCard(modifier, content = content)
 }
 
@@ -149,6 +150,7 @@ fun Modifier.stepsSemantics(value: Int, max: Int, onChange: (Int) -> Unit): Modi
 @Composable fun PxSwitch(checked: Boolean, onChanged: (Boolean) -> Unit) {
     val click = LocalClick.current
     val onChange: (Boolean) -> Unit = { click(); onChanged(it) }
+    if (LocalPlayerLook.current) { PlayerLook.CubeSwitch(checked, onChange); return }
     if (!LocalGbLook.current) { Switch(checked, onChange); return }
     val c = MaterialTheme.colorScheme
     // It fills up from the left, in eight steps.
@@ -287,6 +289,7 @@ private object GridHoles {
  */
 @Composable fun Modifier.screenGrid(): Modifier {
     val spec = LocalScreenGrid.current?.takeIf { it.show } ?: return this
+    val kind = LocalSuper.current?.kind ?: IntroStyle.DMG
     val origin = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     val root = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Any?>(null) }
     return this.onGloballyPositioned { origin.value = it.positionInWindow(); root.value = it.findRootCoordinates() }.drawWithContent {
@@ -303,12 +306,7 @@ private object GridHoles {
         val cut = if (covers.isEmpty) holes else androidx.compose.ui.graphics.Path().apply {
             op(holes, covers, androidx.compose.ui.graphics.PathOperation.Difference)
         }
-        clipPath(cut, androidx.compose.ui.graphics.ClipOp.Difference) {
-            var x = -(((o.x % cell) + cell) % cell)
-            while (x < size.width) { if (x + g > 0) drawRect(gap, androidx.compose.ui.geometry.Offset(x, 0f), androidx.compose.ui.geometry.Size(g, size.height)); x += cell }
-            var y = -(((o.y % cell) + cell) % cell)
-            while (y < size.height) { if (y + g > 0) drawRect(gap, androidx.compose.ui.geometry.Offset(0f, y), androidx.compose.ui.geometry.Size(size.width, g)); y += cell }
-        }
+        clipPath(cut, androidx.compose.ui.graphics.ClipOp.Difference) { consoleGrid(kind, o, cell, spec.dark, gap, g) }
     }
 }
 
@@ -323,7 +321,10 @@ private object GridHoles {
     val dark = c.background.luminance() < 0.5f
     val bar = if (dark) c.surfaceContainerHigh else c.primary
     val ink = gbBarInk()
-    return androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = bar, titleContentColor = ink,
+    // A console theme paints the bar itself, with its own face ([barEdge]).
+    val face = LocalSuper.current?.kind?.let { it != IntroStyle.DMG } == true && LocalScreenGrid.current != null
+    return androidx.compose.material3.TopAppBarDefaults.topAppBarColors(containerColor = if (face) Color.Transparent else bar,
+        scrolledContainerColor = if (face) Color.Transparent else bar, titleContentColor = ink,
         actionIconContentColor = ink, navigationIconContentColor = ink)
 }
 
@@ -336,7 +337,10 @@ private object GridHoles {
     val cell = LocalScreenGrid.current?.cellPx?.toFloat() ?: return this
     // Each set's middle shade: the one that reads as its colour.
     val a = s.bar.secondary; val b = s.menu.secondary; val c = s.picked.secondary; val light = s.picked.primaryContainer
+    val fill = s.bar.let { if (it.background.luminance() < 0.5f) it.surfaceContainerHigh else it.primary }
+    if (LocalPlayerLook.current) return drawWithContent { with(PlayerLook) { bar() }; drawContent() }
     return drawWithContent {
+        if (s.kind != IntroStyle.DMG) barFace(s.kind, cell, fill, a, light)
         drawContent()
         val w = size.width; val h = 3 * cell; val y = size.height - h
         fun band(x0: Float, x1: Float, col: Color, yy: Float = y, hh: Float = h) = drawRect(col, androidx.compose.ui.geometry.Offset(x0, yy), androidx.compose.ui.geometry.Size(x1 - x0, hh))

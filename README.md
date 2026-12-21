@@ -30,7 +30,7 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 - Your own borders: a picture (covering or repeated, Super Game Boy or Player size), or drawn in four shades
 - In the photo viewer, hold Frame or Border to switch it off (or back on)
 - Draw on photos in their four shades: pen, fill, stamps (the camera's own, once read off your cartridge or ROM file), mirror
-- Screen looks: the original Game Boy screen, or an old tube TV (RGB to composite cable, NTSC or PAL)
+- Screen looks: the original Game Boy screen, Pocket, Light, Color, Advance and Advance SP screens (each comes with its console's unlock), an old tube TV (RGB to composite cable, NTSC or PAL), Smooth pixels (rounded pixel-art edges) and Soft
 
 **Library**
 - Keeps photos on the phone, so you can empty the cartridge and keep shooting
@@ -54,7 +54,7 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 - Only the QL-710W has been tried so far
 
 **And**
-- **Retro mode**: the whole app in Game Boy style, with sounds, effects and boot intros (Settings → Look). It unlocks with your first camera read; each console unlocks its own intro and theme when you load its games (Game Boy, Color, Advance, Super Game Boy borders, Game Boy Player disc). Pick a console under Theme: its colours, and its intro if Intro is on. Themes also give the plain look its accents
+- **Retro mode**: the whole app in Game Boy style, with sounds, effects and boot intros (Settings → Look). It unlocks with your first camera read; each console unlocks its own intro and theme when you load its games (Game Boy, Color, Advance, Super Game Boy borders, Game Boy Player disc). Pick a console under Theme: its colours, font, screen grid, top bar and boxes, and its intro if Intro is on. Super Game Boy and Game Boy Player have their own menus along the bottom; the Player theme is a dark glassy look with photos as cubes. Color and Advance photos default to that console's screen. There's an experimental Camera font (Settings → Look), read from your own camera cartridge and kept on your phone only. Themes also give the plain look its accents
 - **Copy photos to another backup**, or from an open backup onto the cartridge
 - `.sav` backups: save, open, edit and write back
 - Reads Game Boy Printer emulators and Photo! rolls
@@ -79,6 +79,6 @@ GBCam checks that the camera still holds the photos on screen before it changes 
 
 ## Credits
 
-GPL-3.0, like [FlashGBX](https://github.com/Lesserkuma/FlashGBX) by Lesserkuma: the USB protocol, save layout, palettes and the FlashGBX frame come from it. Also uses [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android) (MIT), and follows [brother_ql](https://github.com/pklaus/brother_ql) (GPL-3.0) and [ptouch](https://pypi.org/project/ptouch/) (LGPL-2.1+) for printing. The screen look follows Harlequin's Game Boy shader for libretro and grain measurements from the Brick Boy emulator.
+GPL-3.0, like [FlashGBX](https://github.com/Lesserkuma/FlashGBX) by Lesserkuma: the USB protocol, save layout, palettes and the FlashGBX frame come from it. Also uses [usb-serial-for-android](https://github.com/mik3y/usb-serial-for-android) (MIT), and follows [brother_ql](https://github.com/pklaus/brother_ql) (GPL-3.0) and [ptouch](https://pypi.org/project/ptouch/) (LGPL-2.1+) for printing. The screen look follows Harlequin's Game Boy shader for libretro and grain measurements from the Brick Boy emulator. Smooth pixels uses the Scale2x / Scale3x rules (AdvanceMAME); the Color and Advance screens use the usual emulator colour corrections.
 
 A fan project, not affiliated with Nintendo, insideGadgets or Lesserkuma. Game Boy and Game Boy Camera are trademarks of Nintendo.

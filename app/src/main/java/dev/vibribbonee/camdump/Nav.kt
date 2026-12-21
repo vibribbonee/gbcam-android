@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.clipToBounds
 import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,6 +28,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
@@ -90,8 +93,17 @@ class NavAction(val label: String, val icon: ImageVector, val enabled: Boolean =
 @Composable
 fun NavShell(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Unit, page: Page, onGo: (Page) -> Unit,
              actions: List<NavAction>, content: @Composable () -> Unit) {
-    if (LocalGbLook.current) GbNav(vm, open, onOpenChange, page, onGo, actions, content)
-    else PlainNav(vm.menuRight, open, onOpenChange, page, onGo, actions, content)
+    val kind = LocalSuper.current?.kind
+    val shell = @Composable {
+        if (LocalGbLook.current) GbNav(vm, open, onOpenChange, page, onGo, actions, content)
+        else PlainNav(vm.menuRight, open, onOpenChange, page, onGo, actions, content)
+    }
+    // Super and Player keep their menu at the bottom (ConsoleDock); the side menu stays for what isn't a page.
+    if (kind != null && dockFor(kind, vm.gbMode)) Column(Modifier.fillMaxSize()) {
+        // Clipped: the Game Boy menu's page slides past its own box and would cover the dock.
+        Box(Modifier.weight(1f).clipToBounds().consumeWindowInsets(WindowInsets.navigationBars)) { shell() }
+        ConsoleDock(kind, page, onGo) { onOpenChange(true) }
+    } else shell()
 }
 
 /**

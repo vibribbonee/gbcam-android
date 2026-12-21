@@ -178,6 +178,8 @@ internal fun SettingsScreen(
                                 }
                             }
                             if (vm.gbMode) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = null) { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
+                            // The camera's own lettering, once read off a cartridge or ROM file.
+                            if (vm.gbMode && vm.cameraFontData != null) SettingRow("Camera font", icon = Icons.Default.TextFields, subtitle = "Experimental") { PxSwitch(vm.cameraFont, { vm.toggleCameraFont() }) }
                             SettingRow("Menu on the right", icon = Icons.Default.Menu, subtitle = null) { PxSwitch(vm.menuRight, { vm.toggleMenuSide() }) }
                         }
                         Group("Intro") {
@@ -463,7 +465,8 @@ private fun Group(title: String, content: @Composable androidx.compose.foundatio
     val shape = pxShape(16.dp)
     Column(
         Modifier.fillMaxWidth()
-            .then(if (gb) Modifier.border(BorderStroke(2.dp, MaterialTheme.colorScheme.outline), shape)
+            .then(if (gb) Modifier.consoleFrame(Modifier.border(BorderStroke(2.dp, MaterialTheme.colorScheme.outline), shape))
+                else if (LocalPlayerLook.current) with(PlayerLook) { Modifier.panel() }
                 else Modifier.background(MaterialTheme.colorScheme.surfaceContainerLow, shape))
             .padding(horizontal = 12.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -471,7 +474,9 @@ private fun Group(title: String, content: @Composable androidx.compose.foundatio
         // GB mode: the header is a dark bar across the box, like a Game Boy menu title, so it can't pass for a setting.
         if (gb) androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.primary).padding(horizontal = 8.dp, vertical = 4.dp)) {
             Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onPrimary)
-        } else Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        } else if (LocalPlayerLook.current) Text(title, style = MaterialTheme.typography.titleMedium, color = PlayerLook.sky,
+            modifier = with(PlayerLook) { Modifier.fillMaxWidth().heading().padding(bottom = 4.dp) })
+        else Text(title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
         content()
     }
 }

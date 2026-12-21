@@ -55,6 +55,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             val dark = isSystemInDarkTheme()
             val gb = vm.gbTheme
+            // Retro mode's console look: its font, or (Player) not pixels at all but the console's own menus (PlayerLook).
+            val console = vm.introOnce ?: vm.theme
+            val player = gb && console == IntroStyle.GBP
+            val pixels = gb && !player
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val family = androidx.compose.runtime.remember(console, vm.cameraFont, vm.cameraFontData) {
+                runCatching { ConsoleFonts.family(ctx, console, vm.cameraFontData.takeIf { vm.cameraFont }) }.getOrDefault(PixelFamily) }
             val dens = androidx.compose.ui.platform.LocalDensity.current
             val cell = gridCellPx(dens.density, dens.fontScale).toFloat()
             vm.gridCell = cell.toInt()
@@ -62,19 +69,21 @@ class MainActivity : ComponentActivity() {
             Box(Modifier.fillMaxSize()) {
                 // Recorded so the GB mode switch can break the screen into blocks (ModeSwitchOverlay).
                 Box(Modifier.fillMaxSize().drawWithContent { screen.record { this@drawWithContent.drawContent() }; drawLayer(screen) }) {
-                    CompositionLocalProvider(LocalGbLook provides gb, LocalExtras provides vm.extrasOn, LocalClick provides { vm.sfx(Sfx.CLICK) },
+                    CompositionLocalProvider(LocalGbLook provides pixels, LocalPlayerLook provides player, LocalExtras provides vm.extrasOn, LocalClick provides { vm.sfx(Sfx.CLICK) },
                         androidx.compose.foundation.LocalOverscrollFactory provides if (gb) null else androidx.compose.foundation.LocalOverscrollFactory.current) {
                         MaterialTheme(
                             colorScheme = when {
+                                player -> PlayerLook.scheme()
+                                gb && console == IntroStyle.SGB -> SuperLook.scheme(dark)
                                 gb -> gameBoyScheme(vm.palette, dark)
                                 else -> paletteAccentScheme(SuperColors.accent(vm.theme, vm.gameInks) ?: vm.palette, dark)
                             },
-                            typography = if (gb) pixelTypography(cell / (dens.density * dens.fontScale)) else Typography(),
-                            shapes = if (gb) SquareShapes else Shapes(),
+                            typography = if (pixels) pixelTypography(cell / (dens.density * dens.fontScale), family) else if (player) PlayerLook.typography() else Typography(),
+                            shapes = if (pixels) SquareShapes else if (player) PlayerLook.shapes else Shapes(),
                         ) {
-                            CompositionLocalProvider(LocalScreenGrid provides if (gb) GridSpec(cell.toInt(), dark, show = vm.gbGrid) else null,
-                                LocalSuper provides if (gb) SuperColors.of(vm.introOnce ?: vm.theme, vm.gameInks, dark) else null) {
-                                Box(Modifier.fillMaxSize().screenGrid()) { CamScreen(vm) }
+                            CompositionLocalProvider(LocalScreenGrid provides if (gb) GridSpec(cell.toInt(), dark || player, show = vm.gbGrid && pixels) else null,
+                                LocalSuper provides if (gb) SuperColors.of(console, vm.gameInks, dark || player) else null) {
+                                Box(Modifier.fillMaxSize().then(if (player) with(PlayerLook) { Modifier.backdrop() } else Modifier).screenGrid()) { CamScreen(vm) }
                             }
                             if (!gb) vm.introStartedAt?.let { PlainIntro(APP_NAME, it) { vm.introStartedAt = null } }
                             else vm.introStartedAt?.let { IntroScreen(vm.introOnce ?: vm.introStyle, vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }, ladder = vm::introLadder, place = vm.introPlace,

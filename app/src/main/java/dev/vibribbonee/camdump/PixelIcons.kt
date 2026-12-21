@@ -36,6 +36,7 @@ object PixelIcons {
         "Check" to "....... ......# .....## #...##. ##.##.. .###... ..#....",
         "Palette" to ".####.. #....#. #.#.#.# #.....# #.#..#. #...#.. .###...",
         "Tv" to "####### #.....# #.....# #.....# ####### ..#.#.. .#####.",
+        "TextFields" to "####### #..#..# ...#... ...#... ...#... ..###.. .......",
         "Brush" to "......# .....#. ....#.. ..##... .####.. ####... ##.....",
         "FormatColorFill" to "..#.... .#.#... #...#.. .#...#. ..#.### ...#.## ....#.#",
         "EmojiEmotions" to ".#####. #.....# #.#.#.# #.....# ##...## #.###.# .#####.",
@@ -108,7 +109,8 @@ private fun ImageVector.shortName() = name.substringAfterLast('.')
     if (LocalGbLook.current) {
         if (!PixelIcons.has(icon.shortName())) return
         PixelIcon(icon.shortName())
-    } else Icon(icon, null)
+    } else if (LocalPlayerLook.current) PlayerLook.Icon(icon)
+    else Icon(icon, null)
     if (gap) Spacer(Modifier.width(6.dp))
 }
 
@@ -120,5 +122,7 @@ private fun ImageVector.shortName() = name.substringAfterLast('.')
 
 /** A small icon for chips and setting rows. */
 @Composable fun SmallIcon(icon: ImageVector, color: Color = LocalContentColor.current) {
-    if (LocalGbLook.current) PixelIcon(icon.shortName(), color) else Icon(icon, null, Modifier.size(18.dp), tint = color)
+    if (LocalGbLook.current) PixelIcon(icon.shortName(), color)
+    else if (LocalPlayerLook.current) PlayerLook.Icon(icon, 18.dp, color)
+    else Icon(icon, null, Modifier.size(18.dp), tint = color)
 }

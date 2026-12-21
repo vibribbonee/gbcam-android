@@ -1,0 +1,186 @@
+package dev.vibribbonee.camdump
+
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/**
+ * Super and Player themes keep their menu at the bottom, like the consoles did: a row of the pages, the one you're on
+ * picked, and the menu (for everything that isn't a page) at the start.
+ * Super: tan tiles with a bevel and a dark outline on a wooden strip, in whole cells; the page you're on is white.
+ * Player: round dark buttons with a glowing cyan ring on black; the page you're on is bigger with its name above it.
+ */
+fun dockFor(kind: IntroStyle?, gbMode: Boolean): Boolean = gbMode && (kind == IntroStyle.SGB || kind == IntroStyle.GBP)
+
+@Composable
+fun ConsoleDock(kind: IntroStyle, page: Page, onGo: (Page) -> Unit, onMenu: () -> Unit) {
+    if (kind == IntroStyle.GBP) PlayerDock(page, onGo, onMenu) else SuperDock(page, onGo, onMenu)
+}
+
+private fun Modifier.tap(label: String, picked: Boolean, onClick: () -> Unit) = this
+    .semantics { contentDescription = label; selected = picked }
+    .clickable(null, null, role = Role.Tab, onClick = onClick)
+
+/** The Super dock's own 11 × 11 drawings, one cell per pixel. */
+private val superIcons = mapOf(
+    "Menu" to "........... ########### ########### ........... ........... ########### ########### ........... ........... ########### ###########",
+    Page.ALBUM.name to "#########.. #.......##. #.#####..#. #.#...#..#. #.#...#..#. #.#####..#. #........#. #........#. #.#.#.#..#. #.#.#.#..#. ##########.",
+    Page.LIBRARY.name to "....####### ....#.....# ..#######.# ..#.....#.# #######.#.# #.....#.#.# #.###.#.### #.###.#.#.. #.###.###.. #.....#.... #######....",
+    Page.FRAMES.name to "########### #.........# #.#######.# #.#.....#.# #.#.....#.# #.#.....#.# #.#..#..#.# #.#.###.#.# #.#######.# #.........# ###########",
+    Page.CAMERA.name to "..###...... ########### #.........# #...###...# #..#...#..# #..#.#.#..# #..#...#..# #...###...# #.........# ########### ...........",
+    Page.SETTINGS.name to "....###.... .##.###.##. .#########. ..#######.. ####...#### ####...#### ####...#### ..#######.. .#########. .##.###.##. ....###....",
+).mapValues { (_, v) -> v.split(' ').joinToString("").map { it == '#' } }
+
+/** Each page's own bright tile colour on the Super dock. */
+private fun superTint(p: Page) = when (p) {
+    Page.ALBUM -> Color(0xFFF8F070); Page.LIBRARY -> Color(0xFFB0B0F8); Page.FRAMES -> Color(0xFFF0A098)
+    Page.CAMERA -> Color(0xFF98E890); Page.SETTINGS -> Color(0xFFA8E0F0)
+}
+
+@Composable
+private fun SuperDock(page: Page, onGo: (Page) -> Unit, onMenu: () -> Unit) {
+    val cellPx = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
+    val cell = with(LocalDensity.current) { cellPx.toDp() }
+    Row(
+        Modifier.fillMaxWidth()
+            .drawWithCache {
+                // Wavy light grain over tan wood, in whole cells; a groove (dark, then light) one cell inside the edge.
+                val grain = Path()
+                val cols = (size.width / cellPx).toInt() + 1; val rows = (size.height / cellPx).toInt() + 1
+                for (y in 0 until rows) for (x in 0 until cols) {
+                    val v = kotlin.math.sin(x * 0.32f + kotlin.math.sin(y * 0.8f + x * 0.05f) * 2.2f + y * 0.45f)
+                    if (v > 0.55f) grain.addRect(androidx.compose.ui.geometry.Rect(x * cellPx, y * cellPx, (x + 1) * cellPx, (y + 1) * cellPx))
+                }
+                onDrawBehind {
+                    drawRect(Color(0xFF5A3C18))
+                    drawRect(Color(0xFFC89858), Offset(0f, cellPx), Size(size.width, size.height - cellPx))
+                    drawPath(grain, Color(0xFFE2B878))
+                    val g = Size(size.width - 2 * cellPx, size.height - 3 * cellPx)
+                    drawRect(Color(0xFF8A6430), Offset(cellPx, 2 * cellPx), g, style = Stroke(cellPx))
+                    drawRect(Color(0xFFF4DCA8), Offset(2 * cellPx, 3 * cellPx), Size(g.width - 2 * cellPx, g.height - 2 * cellPx), style = Stroke(cellPx))
+                }
+            }
+            .windowInsetsPadding(WindowInsets.navigationBars)
+            .padding(start = cell * 5, end = cell * 5, top = cell * 6, bottom = cell * 5),
+        horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
+    ) {
+        SuperTile("Menu", "Menu", null, false, cell, cellPx) { onMenu() }
+        Page.entries.forEach { p -> SuperTile(p.name, p.label, superTint(p), p == page, cell, cellPx) { onGo(p) } }
+    }
+}
+
+/** A tile: black outline, white rim, its colour, a hard shadow down-right. [tint] null = pressed into the wood. Picked = pushed down onto its shadow. */
+@Composable
+private fun SuperTile(icon: String, label: String, tint: Color?, picked: Boolean, cell: Dp, c: Float, onClick: () -> Unit) {
+    val down by animateFloatAsState(if (picked) 1f else 0f, spring(dampingRatio = 0.4f, stiffness = 900f), label = "tile")
+    val side = 17
+    Box(Modifier.size(cell * (side + 2)).tap(label, picked, onClick)) {
+        val push = kotlin.math.round(down * 2f) * c
+        Box(Modifier.size(cell * side)
+            .graphicsLayer { translationX = push; translationY = push }
+            .drawBehind {
+                val w = size.width
+                // The shadow, left behind as the tile goes down.
+                if (push < 2 * c) drawRect(Color(0xFF2A1A08), Offset(2 * c - push, 2 * c - push), Size(w, w))
+                if (tint == null) {
+                    drawRect(Color(0xFF9C7840)); drawRect(Color(0xFFB08A50), Offset(c, c), Size(w - 2 * c, w - 2 * c))
+                    drawRect(Color(0xFF7A5A2C), Offset(2 * c, 2 * c), Size(w - 4 * c, w - 4 * c), style = Stroke(c))
+                } else {
+                    drawRect(Color(0xFF101010))
+                    drawRect(Color.White, Offset(c, c), Size(w - 2 * c, w - 2 * c))
+                    drawRect(if (picked) Color.White else tint, Offset(2 * c, 2 * c), Size(w - 4 * c, w - 4 * c))
+                    if (picked) drawRect(tint, Offset(3 * c, 3 * c), Size(w - 6 * c, w - 6 * c), style = Stroke(c))
+                }
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            val bits = superIcons[icon]
+            val ink = if (tint == null) Color(0xFF6A4A20) else Color(0xFF101010)
+            if (bits != null) androidx.compose.foundation.Canvas(Modifier.size(cell * 11)) {
+                for (i in bits.indices) if (bits[i]) drawRect(ink, Offset((i % 11) * c, (i / 11) * c), Size(c, c))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerDock(page: Page, onGo: (Page) -> Unit, onMenu: () -> Unit) {
+    val cyan = Color(0xFF34D8F4)
+    Box(Modifier.fillMaxWidth().drawBehind {
+        // Black under a curved silver edge that dips at the middle, like the Player's screen frame.
+        val top = 18.dp.toPx(); val dip = 10.dp.toPx()
+        val edge = Path().apply { moveTo(0f, top - dip); quadraticTo(size.width / 2, top + dip, size.width, top - dip); lineTo(size.width, size.height); lineTo(0f, size.height); close() }
+        drawPath(edge, Color.Black)
+        val line = Path().apply { moveTo(0f, top - dip); quadraticTo(size.width / 2, top + dip, size.width, top - dip) }
+        drawPath(line, Brush.horizontalGradient(listOf(Color(0xFFF0A0C8), Color(0xFFE8ECF4), Color(0xFF9CB0F8))), style = Stroke(1.5.dp.toPx()))
+    }.windowInsetsPadding(WindowInsets.navigationBars).padding(top = 16.dp, bottom = 8.dp)) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Bottom) {
+            PlayerButton(Icons.Default.Menu, "Menu", false, cyan, onMenu)
+            Page.entries.forEach { p -> PlayerButton(p.icon, p.label, p == page, cyan) { onGo(p) } }
+        }
+    }
+}
+
+@Composable
+private fun PlayerButton(icon: ImageVector, label: String, picked: Boolean, cyan: Color, onClick: () -> Unit) {
+    val grow by animateFloatAsState(if (picked) 1f else 0f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "button")
+    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.tap(label, picked, onClick)) {
+        // The picked one's name, with the gold arrows above and below it on the console.
+        Box(Modifier.height(22.dp), contentAlignment = Alignment.BottomCenter) {
+            if (picked) Text(label, style = MaterialTheme.typography.labelMedium, color = Color.White, modifier = Modifier.graphicsLayer { alpha = grow })
+        }
+        val side = 40.dp + 14.dp * grow
+        Box(Modifier.size(side), contentAlignment = Alignment.Center) {
+            Canvas(Modifier.size(side)) {
+                val r = size.minDimension / 2; val ring = 2.5.dp.toPx()
+                // Glow: a few faint rings outside, then the bright ring, a dark glassy middle with a lit top.
+                for (k in 3 downTo 1) drawCircle(cyan.copy(alpha = 0.10f), r - ring + k * 1.5.dp.toPx())
+                drawCircle(Brush.verticalGradient(listOf(Color(0xFF34404C), Color(0xFF0A0E12))), r - ring)
+                drawCircle(cyan, r - ring / 2, style = Stroke(ring))
+                drawCircle(Color.White.copy(alpha = 0.10f), r * 0.55f, Offset(center.x, center.y - r * 0.35f))
+            }
+            PlayerLook.Icon(icon, 20.dp + 6.dp * grow, Color.White)
+        }
+    }
+}
