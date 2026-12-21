@@ -66,10 +66,11 @@ class CameraCart(private val cart: GbxCart) : CartIo {
         if (type != 0xFC) {
             // Only the readable start: newer headers put a maker code and flags in the title's last bytes.
             val title = SgbBorder.Header(header).title
-            if (title.isBlank() || header.all { it == 0xFF.toByte() } || header.all { it == 0.toByte() }) throw IOException("No cartridge found. Reseat it.")
-            // A header that fails its own checksum is no read at all (a loose cartridge, or a flash cart the reader can't
-            // drive, like the EZ-Flash Junior: every byte 0x80), not some other game.
-            if (!SgbBorder.Header(header).valid) throw IOException("Can't read this cartridge. Reseat it.")
+            // Nothing answering reads as all 0xFF (or 0x00): no cartridge.
+            if (header.all { it == 0xFF.toByte() } || header.all { it == 0.toByte() }) throw IOException("No cartridge found. Reseat it.")
+            // Anything else that fails the header's own checksum is a cartridge the reader can't read: a loose one, or a flash
+            // cart it can't drive (the EZ-Flash Junior answers 0x80 everywhere).
+            if (title.isBlank() || !SgbBorder.Header(header).valid) throw IOException("Can't read this cartridge. Reseat it.")
             // The EZ-Flash Junior's own loader: its games and saves live on its microSD card, out of the reader's reach.
             if (title == "GBOS") throw SdFlashCart()
             throw NotACamera(title, SgbBorder.Header(header).let { it.valid && it.sgb }, type)
