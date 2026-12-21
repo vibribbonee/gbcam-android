@@ -166,6 +166,10 @@ class CameraSave(val data: ByteArray) {
         const val LOST_BASE = 500
         /** The photo Settings plays effect previews on (and the two beside it for Combining colors). */
         const val PREVIEW = 490
+        /** The photo the erase preview in Settings erases. */
+        const val ERASE_PREVIEW = 480
+        /** A backup's photos on their way onto the cartridge. */
+        const val RESTORE_BASE = 700
 
         /**
          * FlashGBX "Erase cartridge save data" for the camera's MAC-GBD mapper: all zeros, plus both copies

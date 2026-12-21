@@ -100,6 +100,7 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
     AlertDialog(
         modifier = Modifier.screenGrid(),
         onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
         title = { Text(if (vm.mergeEditing != null) "Edit merge" else "Merge ${photos.size} photos") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {

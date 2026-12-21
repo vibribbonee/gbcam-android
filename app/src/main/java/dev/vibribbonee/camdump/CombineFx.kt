@@ -137,7 +137,7 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
     }
     Box(Modifier.fillMaxSize().graphicsLayer { translationX = -vm.pageShift }.onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
         fun snap(v: Float) = round(v / cell) * cell
-        val side = TileSize.px.toFloat().takeIf { it > 0 } ?: (size.width / 3f)
+        val side = TileSize.on(size)
         val w = snap(side); val h = snap(side * 112f / 128f)
         // Everything by its middle.
         val mid = Offset(size.width / 2f, size.height * 0.38f)
@@ -193,7 +193,7 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
                     }
                 }
             }
-            drawMix(c, pics, places.map { (at, sz) ->
+            drawMix(c.mix, c.channels, pics, places.map { (at, sz) ->
                 val sw = snap(sz.width).coerceAtLeast(cell); val sh = snap(sz.height).coerceAtLeast(cell)
                 Offset(snap(at.x - sw / 2f), snap(at.y - sh / 2f)) to Size(sw, sh)
             }, cell, shades)
@@ -244,16 +244,80 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
     })
 }
 
+/**
+ * A combined picture coming apart, the other way round from [Combining]: [parts] leave the spot it had ([from], root
+ * coordinates) for their own ([ids] in the library). [channels] as in [Combining] (colour shots), else empty.
+ */
+class Splitting(val parts: List<CameraSave.Photo>, val channels: List<Int>, val ids: List<Long>, val whole: CameraSave.Photo, val from: Offset)
+
+private const val SPLIT_SHAKE = 300f
+private const val SPLIT_FLY = 480f
+private const val SPLIT_NEXT = 90f
+
+@Composable
+fun SplitOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
+    val s = vm.splitting ?: return
+    val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
+    val pal = vm.palette
+    val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    var t by remember(s) { mutableFloatStateOf(0f) }
+    var home by remember(s) { mutableStateOf(emptySet<Int>()) }
+    val light = s.channels.isNotEmpty()
+    val gains = s.whole.color?.gains
+    val pics = remember(s, pal) { s.parts.mapIndexed { i, p ->
+        evenPixels(if (light) channelPicture(p, s.channels[i], gains?.getOrNull(s.channels[i]) ?: 1f) else PhotoRenderer.render(p, pal)).asImageBitmap()
+    } }
+    val whole = remember(s, pal) { evenPixels(PhotoRenderer.render(s.whole, pal)).asImageBitmap() }
+    LaunchedEffect(s) {
+        val start = withFrameNanos { it }
+        var next = 0; var tick = 0f; var out = false
+        while (next < s.parts.size) {
+            t = (withFrameNanos { it } - start) / 1e6f
+            if (t < SPLIT_SHAKE && t >= tick) { vm.sendTick(0.2f + 0.6f * t / SPLIT_SHAKE); tick += 60f }
+            if (!out && t >= SPLIT_SHAKE) { out = true; vm.sfx(Sfx.POP); vm.sendLaunch() }
+            // Its tile takes over as each one lands; the picture stays a moment until that's drawn.
+            while (next < s.parts.size && t >= SPLIT_SHAKE + next * SPLIT_NEXT + SPLIT_FLY) { vm.arrivals.remove(s.ids[next]); vm.sfx(Sfx.LAND); vm.sendTick(0.5f); next++ }
+            home = (0 until s.parts.size).filterTo(HashSet()) { t >= SPLIT_SHAKE + it * SPLIT_NEXT + SPLIT_FLY + 50f }
+        }
+        kotlinx.coroutines.delay(60)
+        vm.splitDone(s)
+    }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
+        fun snap(v: Float) = round(v / cell) * cell
+        val w = TileSize.on(size); val h = w * 112f / 128f
+        fun fit(p: CameraSave.Photo) = minOf(w / p.width, h / p.height).let { Size(p.width * it, p.height * it) }
+        val from = s.from - origin
+        if (t < SPLIT_SHAKE) {
+            // Trembles harder and harder, until it bursts.
+            val by = if ((t / 40f).toInt() % 2 == 0) cell else -cell
+            val z = fit(s.whole); val at = Offset(snap(from.x - z.width / 2f) + if (t > 60f) by * (1 + (t / 160f).toInt()) else 0f, snap(from.y - z.height / 2f))
+            drawPic(whole, at, z)
+            return@drawBehind
+        }
+        val left = s.parts.indices.filter { it !in home }
+        val at = left.map { i ->
+            val to = vm.library.indexOfFirst { it.id == s.ids[i] }.takeIf { it >= 0 }?.let { centers[CameraSave.LIBRARY_BASE + it] }?.let { it - origin } ?: Offset(from.x, size.height + h)
+            val f = ease((t - SPLIT_SHAKE - i * SPLIT_NEXT) / SPLIT_FLY)
+            val p = quadTo(from, Offset((from.x + to.x) / 2f, minOf(from.y, to.y) - h * 0.7f), to, f); val z = fit(s.parts[i])
+            Offset(snap(p.x - z.width / 2f), snap(p.y - z.height / 2f)) to z
+        }
+        // Colour shots still show the colours they make where they lie over each other.
+        drawMix(if (light) CombineMix.LIGHT else CombineMix.FLIP, left.map { s.channels.getOrElse(it) { 0 } }, left.map { pics[it] }, at, cell, shades)
+        if (t < SPLIT_SHAKE + 90f) drawRect(shades[0].copy(alpha = 1f - (t - SPLIT_SHAKE) / 90f), Offset(snap(from.x - w / 2f) - 2 * cell, snap(from.y - h / 2f) - 2 * cell), Size(snap(w) + 4 * cell, snap(h) + 4 * cell))
+    })
+}
+
 /** The shots where they are now (top-left and size), mixed for real wherever they overlap. */
-private fun DrawScope.drawMix(c: Combining, pics: List<ImageBitmap>, places: List<Pair<Offset, Size>>, cell: Float, shades: List<Color>) {
+private fun DrawScope.drawMix(mix: CombineMix, channels: List<Int>, pics: List<ImageBitmap>, places: List<Pair<Offset, Size>>, cell: Float, shades: List<Color>) {
     places.forEach { (at, sz) -> drawRect(shades[3].copy(alpha = 0.25f), at + Offset(2 * cell, 2 * cell), sz) }
     drawIntoCanvas { it.saveLayer(androidx.compose.ui.geometry.Rect(Offset.Zero, size), Paint()) }
-    when (c.mix) {
+    when (mix) {
         CombineMix.LIGHT -> {
             // Light adds up on black; the brightness shot then sets how light it is and keeps the colours.
             places.forEach { (at, sz) -> drawRect(Color.Black, at, sz) }
-            val order = pics.indices.sortedBy { c.channels[it] == 3 }
-            for (i in order) drawPic(pics[i], places[i].first, places[i].second, if (c.channels[i] == 3) BlendMode.Luminosity else BlendMode.Plus)
+            val order = pics.indices.sortedBy { channels[it] == 3 }
+            for (i in order) drawPic(pics[i], places[i].first, places[i].second, if (channels[i] == 3) BlendMode.Luminosity else BlendMode.Plus)
         }
         CombineMix.DARKEN -> pics.forEachIndexed { i, p -> drawPic(p, places[i].first, places[i].second, BlendMode.Darken) }
         CombineMix.LIGHTEN -> pics.forEachIndexed { i, p -> drawPic(p, places[i].first, places[i].second, BlendMode.Lighten) }

@@ -49,7 +49,7 @@ object Palettes {
     const val DEFAULT_INDEX = 3
 }
 
-enum class FrameMode(val label: String) { NONE("No frame"), FLASHGBX("FlashGBX frame"), MADE("My border"), CUSTOM("My frame image"), CART("Cartridge frame") }
+enum class FrameMode(val label: String) { NONE("No frame"), FLASHGBX("FlashGBX"), MADE("My border"), CUSTOM("My frame image"), CART("Cartridge frame") }
 
 enum class FramePattern(val label: String) { NONE("Solid"), DOTS("Dots"), STRIPES("Stripes"), CHECKER("Checker"), GRID("Grid") }
 
@@ -169,6 +169,7 @@ object PhotoRenderer {
                 }
             }
         }
+        if (lcd.enabled && lcd.crt) return CrtRenderer.render(pic, maxOf(scale, LcdSpec.MIN_SCALE))
         if (lcd.enabled) return LcdRenderer.render(pic, palette.colors[0], lcd, maxOf(scale, LcdSpec.MIN_SCALE))
         val s = scale.coerceIn(1, 10)
         return if (s == 1) pic else Bitmap.createScaledBitmap(pic, pic.width * s, pic.height * s, false)

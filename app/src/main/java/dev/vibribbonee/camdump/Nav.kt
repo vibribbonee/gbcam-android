@@ -72,7 +72,6 @@ enum class Page(val label: String, val icon: ImageVector, val hint: String) {
     ALBUM("Cartridge", Icons.Default.SdCard, "Photos on the cartridge"),
     LIBRARY("Library", Icons.Default.PhotoLibrary, "Photos kept on this phone"),
     CAMERA("Camera", Icons.Default.PhotoCamera, "See what the camera sees"),
-    TRACKER("Tracker", Icons.Default.MusicNote, "Make chiptune loops"),
     SETTINGS("Settings", Icons.Default.Settings, "Pictures, printing, app, cartridge"),
 }
 
@@ -200,9 +199,9 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
     val measurer = androidx.compose.ui.text.rememberTextMeasurer()
     val labelStyle = MaterialTheme.typography.bodyLarge
     val density = LocalDensity.current
-    val peekPx = remember(cell, labelStyle) {
+    val peekPx = remember(cell, labelStyle, vm.landPage) {
         with(density) { (16.dp + 18.dp + 6.dp + 10.dp).toPx() } + 7 * (cell ?: with(density) { 2.dp.toPx() }) +
-            measurer.measure(Page.LIBRARY.label, labelStyle).size.width
+            measurer.measure(vm.landPage.label, labelStyle).size.width
     }
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val panel = maxWidth * 0.7f
@@ -234,8 +233,8 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
             var row = 0
             var libraryRow by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
             Page.entries.forEach { p ->
-                // The Library item is where photos fly to (its icon).
-                Box(if (p == Page.LIBRARY) Modifier.onGloballyPositioned { libraryRow = it }
+                // The Library item (or Cartridge, for an opened backup) is where photos fly to: its icon.
+                Box(if (p == vm.landPage) Modifier.onGloballyPositioned { libraryRow = it }
                     .graphicsLayer {
                         val c = cell ?: 1f
                         translationX = kotlin.math.round(knock.value * 5f) * c * (if (right) 1f else -1f)
@@ -257,7 +256,7 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
                         }
                     } else Modifier) {
                     GbMenuRow(right, rowSlide, row++, cell, p.icon, p.label, null, current = p == page, enabled = true,
-                        onIcon = if (p == Page.LIBRARY) ({ vm.libraryIcon = it }) else null) {
+                        onIcon = { vm.menuIcons[p] = it }) {
                         vm.sfx(Sfx.CLICK); onGo(p)
                     }
                 }

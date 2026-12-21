@@ -328,6 +328,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     // ----- sending photos between the cartridge and the library -----
 
     var sendLook by mutableStateOf(SendLook.entries.getOrNull(prefs.getInt("sendLook", 0)) ?: SendLook.FULL); private set
+    var bundleLook by mutableStateOf(BundleLook.entries.getOrNull(prefs.getInt("bundleLook", 0)) ?: BundleLook.SCOOP); private set
+    fun pickBundleLook(l: BundleLook) { bundleLook = l; prefs.edit().putInt("bundleLook", l.ordinal).apply() }
+    /** A photo grows out of its tile when it's opened, and goes back into it (GB mode). */
+    var growPhotos by mutableStateOf(prefs.getBoolean("growPhotos", true)); private set
+    fun pickGrowPhotos(on: Boolean) { growPhotos = on; prefs.edit().putBoolean("growPhotos", on).apply() }
     fun pickSendLook(l: SendLook) { sendLook = l; prefs.edit().putInt("sendLook", l.ordinal).apply() }
     var combineLook by mutableStateOf(CombineLook.entries.getOrNull(prefs.getInt("combineLook", 0)) ?: CombineLook.COLLIDE); private set
     fun pickCombineLook(l: CombineLook) { combineLook = l; prefs.edit().putInt("combineLook", l.ordinal).apply() }
@@ -338,7 +343,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun libraryPage(on: Boolean) {
         onLibraryPage = on
         if (!on) return
-        sending?.takeIf { !it.toCart }?.let { sending = null; menuPeek = false; it.done.complete(Unit) }
+        sending?.takeIf { !it.toCart && !it.toFile }?.let { sending = null; menuPeek = false; it.done.complete(Unit) }
         combining?.let { it.stays = it.stays || !it.leaving }
     }
     /**
@@ -348,9 +353,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun playCombine(shots: List<CameraSave.Photo>, channels: List<Int>, result: CameraSave.Photo, mix: CombineMix, frameMs: Int = 0,
                                     at: List<Pair<Int, Int>>? = null): Combining? {
         if (!gbMode || combineLook == CombineLook.OFF || shots.isEmpty()) return null
-        val c = Combining(shots, channels, result, combineLook, menuRight, mix, frameMs, stays = onLibraryPage, at = at)
+        val c = Combining(shots.take(MANY), channels.take(MANY), result, combineLook, menuRight, mix, frameMs, stays = onLibraryPage, at = at?.take(MANY))
         return withContext(Dispatchers.Main) {
             combining?.done?.complete(Unit)
+            landPage = Page.LIBRARY
             combining = c
             kotlinx.coroutines.withTimeoutOrNull(5000) { c.done.await() }
             if (c.stays && combining === c) return@withContext c
@@ -376,6 +382,18 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun pickSaveStyle(s: SaveStyle) { saveStyle = s; prefs.edit().putInt("saveStyle", s.ordinal).apply() }
     val saveLook: Boolean get() = saveStyle != SaveStyle.OFF
     var saving by mutableStateOf<Saving?>(null)
+    /** Settings → Effects → Printing ([PrintOverlay]). */
+    var printLook by mutableStateOf(prefs.getBoolean("printLook", true)); private set
+    fun pickPrintLook(on: Boolean) { printLook = on; prefs.edit().putBoolean("printLook", on).apply() }
+    var printing by mutableStateOf<Printing?>(null); private set
+    /** The photos coming out of a little printer; without it, just the sound. */
+    private suspend fun playPrint(photos: List<CameraSave.Photo>) {
+        if (!gbMode || !printLook || photos.isEmpty()) { sfx(Sfx.PRINT); return }
+        val p = Printing(photos)
+        printing?.done?.complete(Unit); printing = p
+        kotlinx.coroutines.withTimeoutOrNull(5000) { p.done.await() }
+        if (printing === p) printing = null
+    }
     suspend fun playSave(kind: SaveFx.Kind, photos: List<CameraSave.Photo> = emptyList()) {
         if (!gbMode || !saveLook) return
         val s = Saving(kind, photos, saveStyle)
@@ -400,20 +418,12 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     val lost: List<CameraSave.Photo> get() = lostLeft.map { it.first }.filter { it.pixels.contentHashCode() !in cartHashes }
     fun isLost(p: CameraSave.Photo) = p.index in CameraSave.LOST_BASE until CameraSave.LIBRARY_BASE
     /** Drops overwritten photos from the list (they're not on the cartridge, so nothing is written). */
-    fun forgetLost(list: List<CameraSave.Photo>) {
+    fun forgetLost(list: List<CameraSave.Photo>) = viewModelScope.launch {
         val keys = list.map { it.pixels.contentHashCode() }.toSet()
-        lostLeft = lostLeft.filter { it.first.pixels.contentHashCode() !in keys }
-        sfx(Sfx.STAMP)
+        animateOut(list.map { it.index }.toSet(), soft = true) { lostLeft = lostLeft.filter { it.first.pixels.contentHashCode() !in keys } }
     }
-    /** Overwritten photos back onto the cartridge: in GB mode they heal first (the revive light), then go in. */
-    fun putBack(list: List<CameraSave.Photo>) = viewModelScope.launch {
-        if (gbMode) {
-            reviving = list.map { it.index }.toSet(); sfx(Sfx.HEAVENLY)
-            kotlinx.coroutines.delay(REVIVE_MS)
-            reviving = emptySet()
-        }
-        putOnCamera(list)
-    }
+    /** Overwritten photos back onto the cartridge: once they're written they return on their new spots. */
+    fun putBack(list: List<CameraSave.Photo>) = putOnCamera(list, back = true)
     private fun updateLost(prev: CameraSave?, now: CameraSave) {
         if (lostReads == 0) { lostLeft = emptyList(); return }
         fun key(p: CameraSave.Photo) = p.pixels.contentHashCode()
@@ -456,6 +466,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         }, deleted = false, empty = false, label = "Sample")
     }
     fun previewSend() = viewModelScope.launch { playSend(listOf(effectPhoto), move = false) }
+    private var previewed = 0
+    /** Several at once: an envelope, a package and a mailer in turn. */
+    fun previewBundle() = viewModelScope.launch { val p = effectPhoto; playSend(List(4) { p }, move = false, count = listOf(4, 14, 24)[previewed++ % 3]) }
+    fun previewPrint() = viewModelScope.launch { playPrint(listOf(effectPhoto)) }
     fun previewSave() = viewModelScope.launch { playSave(SaveFx.Kind.PHOTO, listOf(effectPhoto)) }
     fun previewCombine() = viewModelScope.launch {
         val p = effectPhoto
@@ -469,6 +483,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Photos picked for Merge… (double exposure, HDR, panorama, animation); the dialog shows while set. */
     var merging by mutableStateOf<List<CameraSave.Photo>?>(null)
+    /** Counts pop-ups that did something with the picked photos: the pages let go of them then. */
+    var pickDone by androidx.compose.runtime.mutableIntStateOf(0)
     /** Merge… reopened on a kept merge or animation (its library id): Keep replaces it. */
     var mergeEditing by mutableStateOf<Long?>(null)
     /** Opens Merge… on what a kept merge or animation is made of, to change it. */
@@ -486,7 +502,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun mergeChoices(): List<CameraSave.Photo> = (libraryPhotos.filter { !it.deleted && it.frameMs == 0 } + bulkPhotos().filter { !it.deleted })
         .distinctBy { p -> Triple(p.width, p.pixels.contentHashCode(), p.color != null) }
     /** After keeping an edited merge: the old entry goes. */
-    private fun dropEdited(): Long? = mergeEditing.also { mergeEditing = null }
+    private fun dropEdited(): Long? = mergeEditing.also { mergeEditing = null; pickDone++ }
 
     /** A merged picture into the library, the photos flying together first. */
     fun keepMerged(px: ByteArray, w: Int, h: Int, label: String, from: List<CameraSave.Photo>, color: ColorCombine.Layers? = null,
@@ -515,22 +531,48 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+    /** Where a grid tile is right now (its middle, root coordinates), if it's on screen. */
+    var tileAt: (Int) -> androidx.compose.ui.geometry.Offset? = { null }
+    /** How many pictures at most fly together or apart. */
+    private val MANY = 8
+    /** A combined picture coming apart ([SplitOverlay]). */
+    var splitting by mutableStateOf<Splitting?>(null); private set
+    fun splitDone(s: Splitting) { s.ids.forEach { arrivals.remove(it); arrivalPlaying.remove(it) }; if (splitting === s) splitting = null }
+    /**
+     * [item] has been split: shows [now], its photos (each with its colour channel, or -1) flying out of its tile onto
+     * their own when the Library page is open, also the ones that were there already. They're simply there otherwise.
+     */
+    private fun splitInto(item: Library.Item, all: List<Pair<Library.Item, Int>>, now: List<Library.Item>) {
+        // A few fly (a long animation has dozens); the rest are just there.
+        val each = all.distinctBy { it.first.id }; val new = each.take(MANY)
+        val at = library.indexOfFirst { it.id == item.id }
+        val from = tileAt(CameraSave.LIBRARY_BASE + at)
+        val s = if (gbMode && combineLook != CombineLook.OFF && onLibraryPage && from != null && new.isNotEmpty())
+            Splitting(new.map { (it, _) -> it.photo(0) }, if (new.all { it.second >= 0 }) new.map { it.second } else emptyList(), new.map { it.first.id }, item.photo(0), from) else null
+        splitting?.let { splitDone(it) }
+        if (s != null) { arrivalPlaying += s.ids; splitting = s }
+        library = now
+        each.drop(if (s == null) 0 else MANY).forEach { arrivals.remove(it.first.id) }
+    }
     /** An animation or merge back into its photos: those not already in the library are added, it goes. */
     fun splitParts(id: Long) = viewModelScope.launch {
         val item = library.firstOrNull { it.id == id } ?: return@launch
         val parts = item.parts ?: return@launch
         try {
-            library = withContext(Dispatchers.IO) {
+            val new = ArrayList<Pair<Library.Item, Int>>()
+            val now = withContext(Dispatchers.IO) {
                 var n = 0
                 parts.forEachIndexed { i, part ->
-                    if (library.any { it.parts == null && (it.color == null) == (part.color == null) && it.width == part.width && it.pixels.contentEquals(part.pixels) }) return@forEachIndexed
+                    library.firstOrNull { it.binnedAt == null && it.parts == null && (it.color == null) == (part.color == null) && it.width == part.width && it.pixels.contentEquals(part.pixels) }
+                        ?.let { new += it to -1; return@forEachIndexed }
                     val now = System.currentTimeMillis() + n++
-                    if (part.color != null) { Library.addColor(ctx, part.color, id = now * 100 + 80 + i % 10, savedAt = now); return@forEachIndexed }
-                    Library.add(ctx, CameraSave.Photo(80 + i % 10, -1, part.width, part.height, part.pixels, deleted = false, empty = false,
-                        label = if (item.frameMs > 0) "Frame ${i + 1}" else "Photo ${i + 1}"), now)
+                    if (part.color != null) { new += Library.addColor(ctx, part.color, id = now * 100 + 80 + i % 10, savedAt = now) to -1; return@forEachIndexed }
+                    new += Library.add(ctx, CameraSave.Photo(80 + i % 10, -1, part.width, part.height, part.pixels, deleted = false, empty = false,
+                        label = if (item.frameMs > 0) "Frame ${i + 1}" else "Photo ${i + 1}"), now) to -1
                 }
                 Library.remove(ctx, id); Library.load(ctx)
             }
+            splitInto(item, new, now)
             sfx(Sfx.SAVED); message = "Split into photos."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
@@ -566,16 +608,17 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var sending by mutableStateOf<Sending?>(null); private set
     /** Plays the send over the grid and waits for it (at most a few seconds). Only in GB mode, with the send on. */
     suspend fun playSend(photos: List<CameraSave.Photo>, move: Boolean, toCart: Boolean = false,
-                         result: kotlinx.coroutines.Deferred<Boolean>? = null) {
+                         result: kotlinx.coroutines.Deferred<Boolean>? = null, count: Int = photos.size, toFile: Boolean = false) {
         if (!gbMode || sendLook == SendLook.OFF || photos.isEmpty()) return
         // On the Library page they arrive right there ([ArrivalOverlay]).
-        if (!toCart && onLibraryPage) return
-        val s = Sending(photos, move, sendLook == SendLook.FULL, toCart, menuRight, sendHop, result, bits = sendLook == SendLook.BITS)
+        if (!toCart && !toFile && onLibraryPage) return
+        val s = Sending(photos, move, sendLook == SendLook.FULL, toCart, menuRight, sendHop, result, bits = sendLook == SendLook.BITS, count = count, scoop = bundleLook == BundleLook.SCOOP, toFile = toFile)
         withContext(Dispatchers.Main) {
             sending?.done?.complete(Unit)
             if (toCart) menuPeek = false
+            landPage = if (toFile) Page.ALBUM else Page.LIBRARY
             sending = s
-            kotlinx.coroutines.withTimeoutOrNull(if (result != null) 300_000 else 4000) { s.done.await() }
+            kotlinx.coroutines.withTimeoutOrNull(if (result != null) 300_000 else 6000) { s.done.await() }
             // To the library: the menu peeked open to catch it; it hits the Library item, then the menu slides shut.
             // Another one started meanwhile (the previews in Settings): that one lands.
             if (sending === s) { sending = null; if (!toCart) landOnLibrary() }
@@ -600,8 +643,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun askPeek() { if (peekMenu) menuPeek = true }
     /** How far the page is slid aside by the menu (px, + = right), so the flying photos can stay put on screen. */
     var pageShift by androidx.compose.runtime.mutableFloatStateOf(0f)
-    /** The icon of the menu's Library item, while the menu is there. */
-    var libraryIcon: androidx.compose.ui.layout.LayoutCoordinates? = null
+    /** The menu item things land on: Library, or Cartridge when photos go into an opened backup (no reader, so no port). */
+    var landPage by mutableStateOf(Page.LIBRARY); private set
+    /** The menu items' icons, while the menu is there. */
+    val menuIcons = HashMap<Page, androidx.compose.ui.layout.LayoutCoordinates>()
+    val libraryIcon get() = menuIcons[landPage]
     /** Where that icon is right now (its middle, root coordinates) while the menu is open to catch something, for photos flying into it. */
     fun libraryAt(): androidx.compose.ui.geometry.Offset? = libraryIcon?.takeIf { menuPeek && it.isAttached }
         ?.let { it.localToRoot(androidx.compose.ui.geometry.Offset(it.size.width / 2f, it.size.height / 2f)) }
@@ -732,26 +778,6 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun restartShots() { if (rgbShots.isNotEmpty()) { rgbShots = emptyList(); sfx(Sfx.CLOSE) } }
     /** A Take picture still being stored: more taps wait, so quick taps can't mix up the filter shots. */
     private var snapping = false
-    // ----- the tracker: a little chiptune pattern, played with the same sound engine (whether or not app sounds are on) -----
-    var song by mutableStateOf(Song.decode(prefs.getString("song", null)) ?: Song.blank()); private set
-    var songPlaying by mutableStateOf(false); private set
-    var songSamples = 1; private set
-    private fun keepSong(s: Song) { song = s; prefs.edit().putString("song", s.encode()).apply(); if (songPlaying) playSong() }
-    fun placeNote(ch: Int, step: Int, n: Int) { keepSong(song.with(ch, step, n)); if (n >= 0 && !songPlaying) fx.note(ch, n) }
-    fun setTempo(bpm: Int) { if (bpm != song.bpm) keepSong(song.withBpm(bpm)) }
-    fun clearSong() { stopSong(); keepSong(Song.blank(song.bpm)); sfx(Sfx.DELETED) }
-    fun playSong() { songSamples = fx.playLoop(fx.song(song)); songPlaying = true }
-    fun stopSong() { fx.stopLoop(); songPlaying = false }
-    fun songPosition() = fx.loopPosition()
-    /** The pattern, played four times, as a WAV to share. */
-    suspend fun songUri(): Uri? = try {
-        withContext(Dispatchers.Default) {
-            val once = fx.song(song); val pcm = ShortArray(once.size * 4) { once[it % once.size] }
-            val f = Storage.shareWav(ctx, "GBCam-tracker", pcm, fx.sampleRate)
-            androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
-        }
-    } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; null }
-
     /** The viewfinder streamed to the local network (see [StreamServer]); off by default, off when GBCam closes. */
     var streamUrl by mutableStateOf<String?>(null); private set
     private val stream = StreamServer(
@@ -940,20 +966,22 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      * them. Each gets a copy of the info block of one of the camera's own photos (owner, checksums), so the camera
      * takes it as its own. Checks the album first, then reads the whole camera again.
      */
-    fun putOnCamera(list: List<CameraSave.Photo>) {
+    /** [back] = overwritten photos: they return on their new spots, like a recovered one, instead of flying off. */
+    fun putOnCamera(list: List<CameraSave.Photo>, back: Boolean = false) {
         val shown = save
         if (shown == null || (!readerPresent && fileCart == null)) { sfx(Sfx.ERROR); message = "Read the cartridge first."; return }
         val pics = list.filter { it.width == GbPicture.W && it.height == GbPicture.H }
         if (pics.isEmpty()) { sfx(Sfx.ERROR); message = "Only 128 × 112 photos fit on $cartName."; return }
-        // Copies fly off to the cartridge while they're written.
         // Copies fly off to the cartridge and push into the cable for as long as the write takes.
         val written = kotlinx.coroutines.CompletableDeferred<Boolean>()
         // No room left (as of the last read): it flies to the port anyway and gets bonked off, then says so.
         val room = freeSlots(shown).size
-        if (room < pics.size && gbMode && sendLook != SendLook.OFF) {
+        val toFile = fileCart != null
+        val going = if (back) emptyList() else libraryPhotos.filter { lp -> pics.any { it.index == lp.index } }
+        if (room < pics.size && gbMode && sendLook != SendLook.OFF && !toFile && going.isNotEmpty()) {
             written.complete(false)
             viewModelScope.launch {
-                playSend(libraryPhotos.filter { lp -> pics.any { it.index == lp.index } }, move = false, toCart = true, result = written)
+                playSend(going, move = false, toCart = true, result = written)
                 message = if (room == 0) "${cartName.replaceFirstChar { it.uppercase() }} is full: delete a photo first." else "Room for $room more on $cartName."
             }
             return
@@ -977,10 +1005,15 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             val after = CameraSave(cam.readSave(onProgress())).also { progress = null }
             saveSource = sourceLabel
             withContext(Dispatchers.Main) { save = after }
-            sfx(Sfx.SAVED)
+            val slots = free.take(pics.size).toSet()
+            if (back) revive(after.photos.filter { it.slot in slots && !it.deleted }.map { it.index }.toSet()) else sfx(Sfx.SAVED)
             message = if (pics.size == 1) "It's on $cartName now." else "${pics.size} photos are on $cartName now."
         }
-        if (started) viewModelScope.launch { playSend(libraryPhotos.filter { lp -> pics.any { it.index == lp.index } }, move = false, toCart = true, result = written) }
+        // Into the port the reader's on; into an opened backup (written in a blink): onto Cartridge in the menu, once it worked.
+        if (started) viewModelScope.launch {
+            if (!toFile) playSend(going, move = false, toCart = true, result = written)
+            else if (written.await()) playSend(going, move = false, toFile = true)
+        }
     }
 
     /** The phone's flashlight, to light up what the camera looks at. */
@@ -1112,15 +1145,17 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun readRolls() = runOp("Reading Photo! rolls…", onFile = false) { cam ->
         cam.checkCamera()
         val rolls = cam.readRolls(onProgress(quiet = true))
-        var added = 0
+        val new = ArrayList<CameraSave.Photo>()
         val have = Library.load(ctx)
         for ((n, data) in rolls) for (p in CameraSave(data).photos.filter { !it.deleted && !it.empty }) {
             if (have.any { it.samePicture(p) }) continue
-            Library.add(ctx, CameraSave.Photo(p.index, -1, p.width, p.height, p.pixels, deleted = false, empty = false, label = "Roll $n"), System.currentTimeMillis() + added++)
+            Library.add(ctx, CameraSave.Photo(p.index, -1, p.width, p.height, p.pixels, deleted = false, empty = false, label = "Roll $n"), System.currentTimeMillis() + new.size); new += p
         }
         val lib = Library.load(ctx)
         withContext(Dispatchers.Main) {
             library = lib
+            playSend(new.take(HOPPING).mapIndexed { i, p -> CameraSave.Photo(CameraSave.RESTORE_BASE + i, -1, p.width, p.height, p.pixels, deleted = false, empty = false) }, move = false, count = new.size)
+            val added = new.size
             if (rolls.isEmpty()) { sfx(Sfx.WARNING); message = "No Photo! rolls on this cart." }
             else { sfx(Sfx.SAVED); message = "${rolls.size} roll${if (rolls.size == 1) "" else "s"}, $added new photo${if (added == 1) "" else "s"} in the library." }
         }
@@ -1132,6 +1167,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** A colour picture into the library, kept as its layers; [editing] replaces that entry. */
     fun keepColor(layers: ColorCombine.Layers, editing: Long? = null, from: List<CameraSave.Photo> = emptyList(),
                   channels: List<ColorCombine.Channel> = emptyList()) = viewModelScope.launch {
+        pickDone++
         val shown = if (editing == null && from.isNotEmpty()) {
             val grey = layers.layers.firstOrNull { it != null } ?: ByteArray(layers.width * layers.height)
             playCombine(from, from.indices.map { i -> channels.getOrNull(i)?.ordinal ?: 3 },
@@ -1148,15 +1184,18 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val item = library.firstOrNull { it.id == id } ?: return@launch
         val c = item.color ?: return@launch
         try {
-            library = withContext(Dispatchers.IO) {
+            val new = ArrayList<Pair<Library.Item, Int>>()
+            val now = withContext(Dispatchers.IO) {
                 var n = 0
                 c.layers.forEachIndexed { ch, px ->
-                    if (px == null || library.any { it.color == null && it.pixels.contentEquals(px) }) return@forEachIndexed
-                    Library.add(ctx, CameraSave.Photo(90 + ch, -1, c.width, c.height, px, deleted = false, empty = false,
-                        label = ColorCombine.Channel.entries[ch].label), System.currentTimeMillis() + n++)
+                    if (px == null) return@forEachIndexed
+                    library.firstOrNull { it.binnedAt == null && it.color == null && it.pixels.contentEquals(px) }?.let { new += it to ch; return@forEachIndexed }
+                    new += Library.add(ctx, CameraSave.Photo(90 + ch, -1, c.width, c.height, px, deleted = false, empty = false,
+                        label = ColorCombine.Channel.entries[ch].label), System.currentTimeMillis() + n++) to ch
                 }
                 Library.remove(ctx, id); Library.load(ctx)
             }
+            splitInto(item, new, now)
             sfx(Sfx.SAVED); message = "Split into photos."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
@@ -1249,9 +1288,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 new.forEachIndexed { i, p -> Library.add(ctx, p, now + i) }
                 Library.load(ctx)
             }
-            playSend(new, move = false)
+            val all = photos.filter { it in new || it in back }
+            playSend(all, move = false)
             sfx(Sfx.SAVED)
-            message = if (new.size == 1) "Kept ${new[0].title} in the library." else "Kept ${new.size} photos in the library."
+            message = if (all.size == 1) "Kept ${all[0].title} in the library." else "Kept ${all.size} photos in the library."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
 
@@ -1283,10 +1323,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Takes library photos back out of the bin, with the same return as a recovered cartridge photo. */
     private fun unbinLibrary(ids: List<Long>) = viewModelScope.launch {
         library = withContext(Dispatchers.IO) { Library.unbin(ctx, ids); Library.load(ctx) }
-        reviving = library.mapIndexedNotNull { i, it -> if (it.id in ids) CameraSave.LIBRARY_BASE + i else null }.toSet()
-        sfx(Sfx.HEAVENLY)
-        kotlinx.coroutines.delay(REVIVE_MS)
-        reviving = emptySet()
+        revive(library.mapIndexedNotNull { i, it -> if (it.id in ids) CameraSave.LIBRARY_BASE + i else null }.toSet())
     }
 
     /** Library photos in the bin, deleted for good now. */
@@ -1508,7 +1545,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val s = CameraSave(data)
         // Let the last photos finish their entrance before the real album takes over.
         if (lr != null && !partial) kotlinx.coroutines.delay(loadFxWait + 150)
-        val prev = save
+        // An opened backup's photos were never on this read's cartridge: not "overwritten".
+        val prev = save.takeIf { fileCart == null }
         withContext(Dispatchers.Main) { updateLost(prev, s); save = s; live = null; partial = false }
         saveSource = sourceLabel
         // The first time: the cartridge's own frames come along (about a second), so they're there in the viewer.
@@ -1630,14 +1668,27 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             val after = shown.withAlbum(old)
             withContext(Dispatchers.Main) {
                 save = after
-                reviving = after.photos.filter { it.slot in undoSlots && !it.deleted }.map { it.index }.toSet()
-                sfx(Sfx.HEAVENLY)
-                kotlinx.coroutines.delay(REVIVE_MS)
-                reviving = emptySet()
+                revive(after.photos.filter { it.slot in undoSlots && !it.deleted }.map { it.index }.toSet())
             }
             message = "Back on $cartName."
         }
     }
+
+    /** Settings → Effects → Erasing everything. */
+    var eraseLook by mutableStateOf(EraseLook.entries.getOrNull(prefs.getInt("eraseLook", 0)) ?: EraseLook.EXPLODE); private set
+    fun pickEraseLook(l: EraseLook) { eraseLook = l; prefs.edit().putInt("eraseLook", l.ordinal).apply() }
+    var wiping by mutableStateOf<Wiping?>(null); private set
+    /** Everything goes at once, the way it's set; plain mode just fades. */
+    private suspend fun eraseOut(indices: Set<Int>, then: suspend () -> Unit) = when {
+        !gbMode || eraseLook == EraseLook.EXPLODE -> animateOut(indices, false, then)
+        eraseLook == EraseLook.OFF -> then()
+        else -> withContext(Dispatchers.Main) {
+            val w = Wiping(indices); wiping = w
+            kotlinx.coroutines.withTimeoutOrNull(2500) { w.swept.await() }
+            then(); if (wiping === w) wiping = null
+        }
+    }
+    fun previewErase(index: Int) = viewModelScope.launch { eraseOut(setOf(index)) { } }
 
     /** FlashGBX-style full erase: wipes everything incl. Game Face and settings. Backs up first. */
     fun eraseEverything(backup: Boolean) = runOp("Erasing save data…", onFile = false) { cam ->
@@ -1647,14 +1698,21 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             progress = null
         }
         cam.writeSave(CameraSave.erasedImage(), onProgress())
+        // With a backup open, that's what is on screen, and nothing happens to it.
         val before = save
-        saveSource = sourceLabel
-        explodeThen(before?.photos?.filter { !it.deleted && it.slot >= 0 }?.map { it.index }?.toSet() ?: emptySet(), CameraSave(CameraSave.erasedImage()))
+        if (fileCart == null) saveSource = sourceLabel
+        if (fileCart == null) eraseOut(before?.photos?.filter { !it.deleted && it.slot >= 0 }?.map { it.index }?.toSet() ?: emptySet()) { save = CameraSave(CameraSave.erasedImage()) }
         message = if (backup) "Erased. Backup in Download/GBCam." else "Save data erased."
     }
 
     /** A recovered photo's index while its heavenly return plays on the grid. */
     var reviving by mutableStateOf<Set<Int>>(emptySet())
+    private suspend fun revive(indices: Set<Int>) = withContext(Dispatchers.Main) {
+        reviving = indices
+        sfx(Sfx.HEAVENLY)
+        kotlinx.coroutines.delay(REVIVE_MS)
+        reviving = emptySet()
+    }
 
 
     /** Puts a deleted photo back in the album, as the newest one. Its picture never left the camera. */
@@ -1702,10 +1760,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             saveSource = sourceLabel
             withContext(Dispatchers.Main) {
                 save = after
-                reviving = after.photos.filter { it.slot in chosen && !it.deleted }.map { it.index }.toSet()
-                sfx(Sfx.HEAVENLY)
-                kotlinx.coroutines.delay(REVIVE_MS)
-                reviving = emptySet()
+                revive(after.photos.filter { it.slot in chosen && !it.deleted }.map { it.index }.toSet())
             }
             message = if (targets.size == 1) "${targets[0].title} is back on $cartName." else "${targets.size} photos are back on $cartName."
         }
@@ -1737,15 +1792,23 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; return@launch }
         if (data.size != CameraSave.SAVE_SIZE) { sfx(Sfx.ERROR); message = "That file is ${data.size} bytes; a Game Boy Camera save is 131072 bytes."; return@launch }
-        runOp("Writing save…", onFile = false) { cam ->
+        // Some of the backup's photos hop into the cartridge and push for as long as the write takes.
+        val written = kotlinx.coroutines.CompletableDeferred<Boolean>()
+        val inIt = runCatching { CameraSave(data).photos.filter { !it.deleted && !it.empty } }.getOrDefault(emptyList())
+        val pics = inIt.take(3).mapIndexed { i, p -> CameraSave.Photo(CameraSave.RESTORE_BASE + i, -1, p.width, p.height, p.pixels, deleted = false, empty = false) }
+        val started = runOp("Writing save…", onFile = false, onDone = { written.complete(it) }) { cam ->
             cam.checkCamera()
             val backup = cam.readSave(onProgress())
             Storage.saveSav(ctx, backup, "GBCamera-backup-${Storage.stamp()}")
             cam.writeSave(data, onProgress())
-            save = CameraSave(data)
-            saveSource = sourceLabel
+            // The cartridge is what's shown now, unless an opened backup still has unsaved changes.
+            if (!backupChanged) withContext(Dispatchers.Main) {
+                fileCart = null; backupUri = null
+                save = CameraSave(data); saveSource = sourceLabel
+            }
             sfx(Sfx.SAVED); message = "Save written. Old one backed up."
         }
+        if (started) playSend(pics, move = false, toCart = true, result = written, count = inIt.size)
     }
 
     // ----- files -----
@@ -1801,6 +1864,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun saveOriginal(photo: CameraSave.Photo) = viewModelScope.launch {
         try {
             withContext(Dispatchers.IO) { Storage.savePng(ctx, PhotoRenderer.render(photo, PRINT_GRAYS), "${photo.fileStem}-original-${Storage.stamp()}", "Originals") }
+            playSave(SaveFx.Kind.PHOTO, listOf(photo))
             sfx(Sfx.SAVED); message = "Saved to Pictures/GBCam/Originals."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
@@ -1890,7 +1954,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun printSource(photo: CameraSave.Photo): Bitmap =
         // Smooth: the saved look (Game Boy screen, shadow, grain) drawn bigger than the label and finely dithered.
         // No edge shade: it is the casing's shadow on the screen, and on paper it greys the border so it can't be cropped.
-        if (printSmooth) PhotoRenderer.export(photo, PRINT_GRAYS, SMOOTH_PRINT_SCALE, frame, customFrame, flashgbxFrame, frameSpec, lcd.copy(enabled = true, bezel = false), frameMatch, cartFrameBitmap(PRINT_GRAYS))
+        if (printSmooth) PhotoRenderer.export(photo, PRINT_GRAYS, SMOOTH_PRINT_SCALE, frame, customFrame, flashgbxFrame, frameSpec, lcd.copy(enabled = true, bezel = false, crt = false), frameMatch, cartFrameBitmap(PRINT_GRAYS))
         else PhotoRenderer.export(photo, PRINT_GRAYS, 1, frame, customFrame, flashgbxFrame, frameSpec, matchFrame = frameMatch, cartFrame = cartFrameBitmap(PRINT_GRAYS))
 
     /** Asks the printer which roll or tape is loaded; null if it can't be asked or doesn't answer. */
@@ -1956,7 +2020,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 if (printer.isUsb) UsbPrinter.send(ctx, printer.serviceName!!, job) else PrinterNet.send(host, port, job)
                 if (photos.size > 1) progress = (i + 1f) / photos.size
             }
-            sfx(Sfx.PRINT); message = if (photos.size == 1) "Sent ${photos[0].title} to the ${printer.model.label}." else "Sent ${photos.size} photos to the ${printer.model.label}."
+            message = if (photos.size == 1) "Sent ${photos[0].title} to the ${printer.model.label}." else "Sent ${photos.size} photos to the ${printer.model.label}."
+            busy = null; progress = null
+            playPrint(photos)
         } catch (e: java.net.SocketTimeoutException) {
             sfx(Sfx.ERROR); message = "The ${printer.model.label} didn't answer."
         } catch (e: java.io.IOException) {

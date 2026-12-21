@@ -52,13 +52,23 @@ class Sending(val photos: List<CameraSave.Photo>, val move: Boolean, val full: B
               /** To the cartridge: whether the write worked. Until it's known the packet pushes into the cable. */
               val result: kotlinx.coroutines.Deferred<Boolean>? = null,
               /** Bits: the photo breaks into tiles that fly off one after another, no envelope. */
-              val bits: Boolean = false) {
+              val bits: Boolean = false,
+              /** How many are really going: more than fly ([photos] can be a few of them). */
+              val count: Int = photos.size,
+              /** Several at once: the bundle swoops up and takes them in, instead of them hopping into it. */
+              val scoop: Boolean = true,
+              /** Into an opened backup: like to the library, but onto Cartridge in the menu. */
+              val toFile: Boolean = false) {
     val indices = photos.map { it.index }.toSet()
     val done = CompletableDeferred<Unit>()
 }
 
 /** One grid tile's side in pixels, from the last tile laid out (all tiles are the same size). */
-internal object TileSize { var px = 0 }
+internal object TileSize {
+    var px = 0
+    /** A tile's width on [screen]; none laid out yet: a third of its shorter side, so what's drawn from it fits sideways too. */
+    fun on(screen: Size) = if (px > 0) px.toFloat() else minOf(screen.width, screen.height) / 3f
+}
 
 private const val SHOWN = 6
 private const val STAGGER = 90f
@@ -70,10 +80,12 @@ private const val EXIT = 600f
 private const val FLY_SHORT = 420f
 /** One hop in the cable, landing to landing. */
 private const val HOP = 560f
+/** Together in a bundle: how many hop in for show (the rest are taken to be in it). */
+internal const val HOPPING = 9
 
 /**
  * The send: each photo lifts off its tile (a copy, or the photo itself for a move), gets wrapped in a paper packet
- * (sides fold in, the bottom comes up, the flap folds down and gets a seal). Short: it curves straight off to
+ * (sides fold in, the bottom comes up, the flap folds down and gets a seal). Several hop into one [Bundle] instead. Short: it curves straight off to
  * where it's going. Full: it curves up to the top middle, gathers with the others, charges up (shaking harder,
  * rings going out, ticks and buzzes rising), then swoops off. To the library it arcs out the menu's side at the
  * Library item's height, squeezing smaller in whole cells as it goes in; to the cartridge it dives down into the
@@ -92,26 +104,51 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
     // Pushing into the cable: when the write's result is in (in ms after the last packet started), and how it went.
     var resultAt by remember(s) { mutableStateOf<Float?>(null) }
     var ok by remember(s) { mutableStateOf(true) }
+    // Several go together in one envelope, package or mailer ([Bundle]); one is wrapped by itself.
+    val bundle = if (s.count > 1) Bundle.of(s.count) else null
     // The ones on screen; if none is, a few come up from the bottom edge.
-    val shown = remember(s) { s.photos.filter { centers[it.index] != null }.take(SHOWN).ifEmpty { s.photos.take(3) } }
+    val shown = remember(s) { s.photos.filter { centers[it.index] != null }.take(if (bundle != null) HOPPING else 1).ifEmpty { s.photos.take(3) } }
     // Where they were at the start: the page may slide aside for the menu meanwhile.
     val homes = remember(s) { shown.map { centers[it.index] } }
     val pics = remember(s, pal) { shown.map { evenPixels(PhotoRenderer.render(it, pal)).asImageBitmap() } }
-    val last = STAGGER * (shown.size - 1).coerceAtLeast(0)
-    val total = last + (if (s.full) LAUNCH + FLY_FULL else EXIT + FLY_SHORT) + 50f
+    // Scooped up from their spots; ones that aren't on screen (a backup's) hop in instead.
+    val scooping = bundle != null && s.scoop && homes.none { it == null }
+    var scoop by remember(s) { mutableStateOf<Scoop?>(null) }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    val last = if (scooping) Scoop.TRAVEL - BundleTime.CLOSE + 40f else (if (bundle != null) BundleTime.STEP else STAGGER) * (shown.size - 1).coerceAtLeast(0)
+    val exit = if (bundle != null) BundleTime.READY + 60f else EXIT
+    val total = last + (if (s.full) LAUNCH + FLY_FULL else exit + FLY_SHORT) + 50f
     LaunchedEffect(s) {
         if (shown.isEmpty()) { s.done.complete(Unit); return@LaunchedEffect }
+        if (scooping) {
+            val full = snapshotFlow { size }.first { it != IntSize.Zero }.let { Size(it.width.toFloat(), it.height.toFloat()) }
+            val (photo, w, h, hold) = sizes(full, cell, bundle)
+            scoop = Scoop(homes.map { it!! - origin }, photo, w, h, full, hold)
+        }
         val start = withFrameNanos { it }
         val cues = sortedMapOf<Float, () -> Unit>()
         fun cue(at: Float, f: () -> Unit) { var k = at; while (cues.containsKey(k)) k += 0.01f; cues[k] = f }
-        shown.indices.forEach { i ->
+        val sc = scoop
+        if (sc != null) {
+            cue(0f) { vm.sendLaunch() }
+            sc.inAt.sorted().forEachIndexed { i, at -> cue(at) { vm.sfx(Sfx.POP); vm.sendTick(0.3f + 0.5f * i / shown.size) } }
+            cue(last + BundleTime.CLOSE + BundleTime.SHUT) { vm.sendBonkSoft() }
+        } else if (bundle != null) {
+            cue(0f) { vm.sfx(Sfx.SWISH) }
+            shown.indices.forEach { i ->
+                cue(i * BundleTime.STEP) { vm.sendTick(0.15f) }
+                // Gulp, a little more each time.
+                cue(BundleTime.swallowed(i)) { vm.sfx(Sfx.POP); vm.sendTick(0.3f + 0.5f * i / shown.size) }
+            }
+            cue(last + BundleTime.CLOSE + BundleTime.SHUT) { vm.sendBonkSoft() }
+        } else shown.indices.forEach { i ->
             val o = i * STAGGER
             cue(o) { vm.sendTick(0.15f) }
             cue(o + 260f) { vm.sendTick(0.25f) }; cue(o + 340f) { vm.sendTick(0.3f) }
             cue(o + 430f) { vm.sendTick(0.35f) }
             cue(o + 520f) { vm.sfx(Sfx.POP) }
         }
-        val go = last + if (s.full) LAUNCH else EXIT
+        val go = last + if (s.full) LAUNCH else exit
         val fly = if (s.full) FLY_FULL else FLY_SHORT
         if (s.full) {
             cue(last + RISE) { vm.sendSwell(380) }
@@ -124,6 +161,8 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         // Arriving: a soft thunk into the library, or against the cable at the bottom.
         val arrive = go + fly
         cue(if (s.toCart) arrive else go + fly * 0.8f) { vm.sfx(Sfx.LAND) }
+        // A package or a mailer comes down hard.
+        if (bundle != null && bundle != Bundle.ENVELOPE) cue(arrive + 40f) { vm.sendHit(); if (bundle == Bundle.MAILER) vm.sendBonkSoft() }
         val res = s.result
         var end = if (res == null) total else Float.MAX_VALUE
         var nextPush = arrive + if (s.hop) HOP else 150f
@@ -154,23 +193,30 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         s.done.complete(Unit)
     }
     // Stays put on screen while the page slides aside for the menu.
-    Box(Modifier.fillMaxSize().graphicsLayer { translationX = -vm.pageShift }.onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
-        val side = TileSize.px.toFloat().takeIf { it > 0 } ?: (size.width / 3f)
-        val w = snap(side, cell); val h = snap(side * 112f / 128f, cell)
-        val hold = Offset(size.width / 2f - w / 2f, size.height * 0.04f)
+    Box(Modifier.fillMaxSize().graphicsLayer { translationX = -vm.pageShift }.onGloballyPositioned { origin = it.positionInRoot(); size = it.size }.drawBehind {
+        val size = this.size
+        val (photo, w, h, hold) = sizes(size, cell, bundle)
         // To the cartridge it stops half into the bottom edge (the cable) and pushes there until the write is done;
         // to the library onto the menu's Library item (peeking open), else out the menu's side.
         val row = vm.libraryAt()
-        val exit = if (s.toCart) Offset(size.width / 2f - w / 2f, size.height - h * 0.45f)
+        val out = if (s.toCart) Offset(size.width / 2f - w / 2f, size.height - h * 0.45f)
             else if (row != null) Offset(row.x - origin.x - w / 2f, row.y - origin.y - h / 2f)
             else Offset(if (s.right) size.width + 2 * cell else -w - 2 * cell, size.height * 0.2f - h / 2f)
         val gt0 = t - last
-        shown.forEachIndexed { i, p ->
+        if (bundle != null) {
+            val fat = Bundle.stuffed(s.count)
+            val at = Offset(snap(hold.x, cell), snap(hold.y, cell))
+            val sc = scoop
+            if (scooping && gt0 < BundleTime.READY) { if (sc != null) drawScoop(bundle, sc, shades, pics, cell, t, gt0, fat) }
+            else if (gt0 < BundleTime.READY) drawFilling(bundle, shades, pics, homes.map { c -> c?.let { it - origin } ?: Offset(size.width / 2f, size.height + h) },
+                photo, at, w, h, cell, t, gt0, fat)
+            else drawPacket(null, shades, gt0, gt0, SendPath(at, at, out, w, h, cell, s.full, s.toCart, s.right, size.width, resultAt, ok, size.height, s.hop, exit, lifts = false), bundle, fat)
+        } else shown.forEachIndexed { i, p ->
             val c = homes[i] ?: Offset(origin.x + size.width / 2f, origin.y + size.height + h)
             val from = Offset(c.x - origin.x - w / 2f, c.y - origin.y - h / 2f)
             val lt = t - i * STAGGER
             if (lt < 0f) return@forEachIndexed
-            val path = SendPath(from, hold + Offset(i * 2 * cell, -i * 2 * cell), exit, w, h, cell, s.full, s.toCart, s.right, size.width,
+            val path = SendPath(from, hold, out, w, h, cell, s.full, s.toCart, s.right, size.width,
                 resultAt, ok, size.height, s.hop)
             drawPacket(pics[i], shades, lt, gt0, path)
         }
@@ -192,6 +238,19 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
     })
 }
 
+private data class Sizes(val photo: Size, val w: Float, val h: Float, val hold: Offset)
+/** How big a photo and its packet (or [bundle]) are on a screen of [size], and where the packet gathers. */
+private fun sizes(size: Size, cell: Float, bundle: Bundle?): Sizes {
+    val side = TileSize.on(size)
+    val photo = Size(snap(side, cell), snap(side * 112f / 128f, cell))
+    val w = snap(photo.width * (bundle?.wide ?: 1f), cell); val h = snap(photo.height * (bundle?.high ?: 1f), cell)
+    // A bundle stops low enough for its open flap (or lids) to stay on screen.
+    return Sizes(photo, w, h, Offset(size.width / 2f - w / 2f, if (bundle != null) minOf(h * 0.72f, size.height * 0.24f) else size.height * 0.04f))
+}
+
+/** A stuffed bundle strains: it swells and gives, more the fuller it is. */
+private fun strain(fat: Float, t: Float) = (fat * (1f + 0.22f * fat * kotlin.math.sin(t / 70f))).coerceAtLeast(0f)
+
 private const val BONK_SQUASH = 110f
 private const val BONK_FLY = 700f
 
@@ -205,9 +264,10 @@ private fun quad(a: Offset, c: Offset, b: Offset, f: Float): Offset {
 /** Where a packet is (top-left) and how big ([Place.k] of full size) at [lt] ms into its run, [gt] since the last one started. */
 private class SendPath(val from: Offset, val hold: Offset, val exit: Offset, val w: Float, val h: Float, val cell: Float,
                        val full: Boolean, val toCart: Boolean, val right: Boolean, val width: Float,
-                       val resultAt: Float? = null, val ok: Boolean = true, val height: Float = 0f, val hop: Boolean = true) {
+                       val resultAt: Float? = null, val ok: Boolean = true, val height: Float = 0f, val hop: Boolean = true,
+                       val exitMs: Float = EXIT, val lifts: Boolean = true) {
     class Place(val at: Offset, val kx: Float, val ky: Float, val flying: Boolean, val alpha: Float = 1f)
-    fun lift(lt: Float) = ease(lt / 200f) * 2 * cell
+    fun lift(lt: Float) = if (lifts) ease(lt / 200f) * 2 * cell else 0f
     fun at(lt: Float, gt: Float): Place {
         val p0 = from - Offset(0f, lift(lt))
         var k = 1f
@@ -222,7 +282,7 @@ private class SendPath(val from: Offset, val hold: Offset, val exit: Offset, val
                 pos += Offset(kotlin.math.sin(gt / (60f - 40f * lv)) * (1f + 2f * lv) * cell, 0f)
             }
             start = hold; g = ((gt - LAUNCH) / FLY_FULL).coerceIn(0f, 1f)
-        } else { start = p0; g = ((lt - EXIT) / FLY_SHORT).coerceIn(0f, 1f) }
+        } else { start = p0; g = ((lt - exitMs) / FLY_SHORT).coerceIn(0f, 1f) }
         if (g > 0f) {
             flying = true
             val f = g * g
@@ -247,7 +307,7 @@ private class SendPath(val from: Offset, val hold: Offset, val exit: Offset, val
                 var at = exit + Offset(0f, shove * 2 * cell)
                 if (hop) {
                     // Hopping on the cable: squash on landing (pushing a little deeper), stretch on take-off, up in an arc.
-                    val tt = if (full) gt - LAUNCH - FLY_FULL else lt - EXIT - FLY_SHORT
+                    val tt = if (full) gt - LAUNCH - FLY_FULL else lt - exitMs - FLY_SHORT
                     val u = ((tt % HOP) + HOP) % HOP / HOP
                     when {
                         u < 0.15f -> { val q = kotlin.math.sin(Math.PI.toFloat() * u / 0.15f); kx = 1f + 0.22f * q; ky = 1f - 0.28f * q; at = exit + Offset(0f, q * 2 * cell) }
@@ -282,8 +342,8 @@ private class SendPath(val from: Offset, val hold: Offset, val exit: Offset, val
     }
 }
 
-/** One packet at [lt] ms into its own run ([gt] = time since the last packet started, for the shared charge). */
-private fun DrawScope.drawPacket(pic: ImageBitmap, shades: List<Color>, lt: Float, gt: Float, path: SendPath) {
+/** One packet at [lt] ms into its own run ([gt] = time since the last photo started): [pic] being wrapped, or a shut [bundle]. */
+private fun DrawScope.drawPacket(pic: ImageBitmap?, shades: List<Color>, lt: Float, gt: Float, path: SendPath, bundle: Bundle? = null, fat: Float = 0f) {
     val cell = path.cell
     val place = path.at(lt, gt)
     val a = place.alpha
@@ -310,7 +370,9 @@ private fun DrawScope.drawPacket(pic: ImageBitmap, shades: List<Color>, lt: Floa
     val lift = path.lift(lt)
     if (lift > 0f && lt < RISE) drawRect(Color.Black.copy(alpha = 0.18f), Offset(snap(path.from.x, cell) + cell, snap(path.from.y, cell) + cell), Size(w, h))
     // Wrap, 220..620 ms: photo inside, then the sides, the bottom and the flap close over it.
-    drawWrap(pic, listOf(paper, light, mid, ink), pos, w, h, cell, ((lt - 220f) / 400f).coerceIn(0f, 1f))
+    val inks = listOf(paper, light, mid, ink)
+    if (bundle != null) drawBundle(bundle, inks, pos, w, h, cell, open = 0f, down = false, full = strain(fat, gt))
+    else if (pic != null) drawWrap(pic, inks, pos, w, h, cell, ((lt - 220f) / 400f).coerceIn(0f, 1f))
 }
 
 /** The photo at [pos] wrapped [wrap] of the way into an envelope (0 = just the photo, 1 = sealed); all in whole cells. */
@@ -318,32 +380,33 @@ private fun DrawScope.drawWrap(pic: ImageBitmap, shades: List<Color>, pos: Offse
     val paper = shades[0]; val light = shades[1]; val mid = shades[2]; val ink = shades[3]
     if (wrap < 1f) drawImage(pic, IntOffset.Zero, IntSize(pic.width, pic.height), IntOffset(pos.x.toInt(), pos.y.toInt()), IntSize(w.toInt(), h.toInt()), filterQuality = FilterQuality.Low)
     val cols = (w / cell).toInt(); val rows = (h / cell).toInt()
-    fun block(x: Int, y: Int, c: Color) = drawRect(c, Offset(pos.x + x * cell, pos.y + y * cell), Size(cell, cell))
+    fun part(x: Int, y: Int, c: Color, across: Int = 1, tall: Int = 1) = drawRect(c, Offset(pos.x + x * cell, pos.y + y * cell), Size(across * cell, tall * cell))
     if (wrap > 0f) {
         // Sides fold in from left and right (to the middle), stepping a column at a time.
         val side = (ease(wrap / 0.35f) * cols / 2f).toInt()
-        for (y in 0 until rows) for (x in 0 until side) { block(x, y, paper); block(cols - 1 - x, y, paper) }
+        if (side > 0) { part(0, 0, paper, side, rows); part(cols - side, 0, paper, side, rows) }
         // Bottom comes up.
         val up = (ease((wrap - 0.3f) / 0.3f) * rows).toInt()
-        for (y in rows - up until rows) for (x in 0 until cols) block(x, y, paper)
+        if (up > 0) part(0, rows - up, paper, cols, up)
         // Flap folds down from the top: a stepped V in the palette's light shade with dark edges, reaching the middle.
         val flap = ease((wrap - 0.6f) / 0.3f)
         val deep = rows * 0.55f
         val fr = (flap * deep).toInt()
         for (y in 0 until fr) {
             val half = ((cols / 2f) * (1f - y / deep)).toInt().coerceAtLeast(1)
-            for (x in cols / 2 - half until cols / 2 + half) block(x, y, light)
-            block(cols / 2 - half, y, ink); block(cols / 2 + half - 1, y, ink)
+            part(cols / 2 - half, y, light, 2 * half)
+            part(cols / 2 - half, y, ink); part(cols / 2 + half - 1, y, ink)
         }
         // A seal on the flap's tip.
-        if (wrap >= 0.95f) { val sy = deep.toInt() - 2; for (dy in -1..1) for (dx in -2..1) block(cols / 2 + dx, sy + dy, mid) }
+        if (wrap >= 0.95f) { val sy = deep.toInt() - 2; part(cols / 2 - 2, sy - 1, mid, 4, 3) }
         drawOutline(pos, w, h, cell, ink)
     }
 }
 
 /**
  * The other side of a trip to the library, on the Library page: each photo that just came in ([CamViewModel.arrivals])
- * flies in sealed from the menu's side, lands on its spot with a squash and unwraps into its tile. Waits for the send
+ * flies in sealed from the menu's side, lands on its spot with a squash and unwraps into its tile. Several come in one
+ * [Bundle], which turns over, opens and is shaken until they've all fallen onto their spots. Waits for the send
  * (or combine) on the other page to finish first; [onLibrary] = the Library page is showing.
  */
 @Composable
@@ -357,8 +420,10 @@ fun ArrivalOverlay(vm: CamViewModel, centers: Map<Int, Offset>, onLibrary: Boole
     var shown by remember { mutableStateOf(emptyList<Pair<Long, CameraSave.Photo>>()) }
     var pics by remember { mutableStateOf(emptyList<ImageBitmap>()) }
     var t by remember { mutableFloatStateOf(0f) }
+    var bundle by remember { mutableStateOf<Bundle?>(null) }
+    var fat by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(Unit) {
-        fun ready() = size != IntSize.Zero && vm.arrivals.isNotEmpty() && vm.sending == null && vm.combining == null && !vm.menuPeek
+        fun ready() = size != IntSize.Zero && vm.arrivals.isNotEmpty() && vm.sending == null && vm.combining == null && vm.splitting == null && !vm.menuPeek
         while (true) {
             snapshotFlow { ready() }.first { it }
             // The page has slid in and nothing else is flying.
@@ -366,17 +431,30 @@ fun ArrivalOverlay(vm: CamViewModel, centers: Map<Int, Offset>, onLibrary: Boole
             if (!ready()) continue
             // Only the ones on screen fly in (up to SHOWN); the rest are just there.
             val new = vm.library.withIndex().filter { (_, it) -> it.id in vm.arrivals }.map { (i, it) -> it.id to it.photo(i) }
-            val batch = new.filter { (_, p) -> centers[p.index]?.let { c -> c.y in origin.y..(origin.y + size.height) } == true }.take(SHOWN)
+            val batch = new.filter { (_, p) -> centers[p.index]?.let { c -> c.y in origin.y..(origin.y + size.height) } == true }.take(HOPPING)
             val ids = batch.map { it.first }
             vm.arrivals.keys.filter { it !in ids }.forEach { vm.arrivals.remove(it) }
             if (batch.isEmpty()) continue
             vm.arrivalPlaying += ids
             try {
                 pics = batch.map { (_, p) -> evenPixels(PhotoRenderer.render(p, vm.palette)).asImageBitmap() }
+                bundle = if (batch.size > 1) Bundle.of(new.size) else null; fat = Bundle.stuffed(new.size)
                 t = 0f; shown = batch
                 val start = withFrameNanos { it }
                 var next = 0
-                val total = ARRIVE_STAGGER * (batch.size - 1) + ARRIVE_FLY + ARRIVE_LAND + ARRIVE_OPEN + ARRIVE_OVER
+                if (bundle != null) {
+                    val cues = (listOf<Pair<Float, () -> Unit>>(0f to { vm.sendLaunch() }, UNPACK_FLY to { vm.sendHit(); if (bundle == Bundle.MAILER) vm.sendBonkSoft() }, UNPACK_OPEN to { vm.sfx(Sfx.POP) }) +
+                        // A rattle back and forth with every shake.
+                        (0 until shakes(batch.size)).flatMap { k -> (0 until 4).map { q -> SHAKE_FROM + SHAKE * k + q * 50f to { vm.sendTick(if (q % 2 == 0) 0.8f else 0.4f) } } } +
+                        batch.indices.flatMap { k -> val at = unpackAt(k, batch.size); listOf<Pair<Float, () -> Unit>>(at + UNPACK_DROP to { vm.sfx(Sfx.LAND); vm.sendTick(0.6f) },
+                            at + UNPACK_DROP + UNPACK_BOUNCE to { vm.arrivals.remove(ids[k]) }) }).sortedBy { it.first }
+                    while (t < unpackAt(batch.size - 1, batch.size) + UNPACK_DROP + UNPACK_BOUNCE + UNPACK_AWAY) {
+                        t = (withFrameNanos { it } - start) / 1e6f
+                        while (next < cues.size && cues[next].first <= t) cues[next++].second()
+                    }
+                    continue
+                }
+                val total = ARRIVE_FLY + ARRIVE_LAND + ARRIVE_OPEN + ARRIVE_OVER
                 while (t < total) {
                     t = (withFrameNanos { it } - start) / 1e6f
                     // Each one: a swish as it comes in, a thud as it lands, a pop as it opens; its tile shows then.
@@ -398,8 +476,13 @@ fun ArrivalOverlay(vm: CamViewModel, centers: Map<Int, Offset>, onLibrary: Boole
         }
     }
     Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot(); size = it.size }.drawBehind {
-        val side = TileSize.px.toFloat().takeIf { it > 0 } ?: (this.size.width / 3f)
+        val side = TileSize.on(this.size)
         val w = snap(side, cell); val h = snap(side * 112f / 128f, cell)
+        val b = bundle
+        if (b != null && shown.isNotEmpty()) {
+            drawUnpacking(b, shades, pics, shown.map { (_, p) -> centers[p.index]?.let { it - origin } }, Size(w, h), vm.menuRight, cell, t, fat)
+            return@drawBehind
+        }
         shown.forEachIndexed { k, (_, p) ->
             val lt = t - k * ARRIVE_STAGGER
             // Stays open a moment longer, until the tile under it has drawn (it blinked off in between).
@@ -426,6 +509,68 @@ fun ArrivalOverlay(vm: CamViewModel, centers: Map<Int, Offset>, onLibrary: Boole
 private fun arriveCue(n: Int, count: Int): Triple<Float, Int, Int> = (0 until count).flatMap { k ->
     listOf(Triple(k * ARRIVE_STAGGER, k, 0), Triple(k * ARRIVE_STAGGER + ARRIVE_FLY, k, 1), Triple(k * ARRIVE_STAGGER + ARRIVE_FLY + ARRIVE_LAND + ARRIVE_OPEN, k, 2))
 }.sortedBy { it.first }[n]
+
+/** Unpacking on the Library page: it flies in, turns over, opens, gets shaken (the first time nothing falls out), and folds away. */
+private const val UNPACK_FLY = 420f
+private const val UNPACK_OPEN = 640f
+private const val UNPACK_DROP = 330f
+private const val UNPACK_BOUNCE = 130f
+private const val SHAKE = 260f
+/** How long the flap takes to come open. */
+private const val UNPACK_FLAP = 260f
+private const val SHAKE_FROM = UNPACK_OPEN + UNPACK_FLAP + 60f
+private const val UNPACK_AWAY = 260f
+/** [n] photos come out over at most three shakes. */
+private fun perShake(n: Int) = (n + 2) / 3
+private fun shakes(n: Int) = 1 + (n + perShake(n) - 1) / perShake(n)
+private fun unpackAt(k: Int, n: Int) = SHAKE_FROM + SHAKE * (1 + k / perShake(n)) + 100f + (k % perShake(n)) * 45f
+
+private fun DrawScope.drawUnpacking(kind: Bundle, shades: List<Color>, pics: List<ImageBitmap>, homes: List<Offset?>, photo: Size, right: Boolean, cell: Float, t: Float, fat: Float) {
+    val n = pics.size
+    val w = snap(photo.width * kind.wide, cell); val h = snap(photo.height * kind.high, cell)
+    val hold = Offset(size.width / 2f - w / 2f, size.height * 0.04f)
+    val f = ease(t / UNPACK_FLY)
+    var at = quad(Offset(if (right) size.width + cell else -w - cell, size.height * 0.2f), Offset(size.width / 2f - w / 2f, -h * 0.4f), hold, f)
+    // A squash as it stops, a turn, the shaking, and folding away at the end.
+    val stop = ((t - UNPACK_FLY) / 110f).let { if (it in 0f..1f) kotlin.math.sin(Math.PI.toFloat() * it) else 0f }
+    val turn = ((t - UNPACK_FLY - 110f) / (UNPACK_OPEN - UNPACK_FLY - 110f)).coerceIn(0f, 1f)
+    val gone = (0 until n).count { t >= unpackAt(it, n) }
+    val st = t - SHAKE_FROM
+    val u = if (st >= 0f && st < SHAKE * shakes(n)) (st % SHAKE) / 200f else 1f
+    // Side to side and a jab down, dying out within each shake.
+    val shakeX = if (u < 1f) kotlin.math.sin(u * 4f * Math.PI.toFloat()) * (1f - u * 0.6f) * 4f * cell else 0f
+    val shakeY = if (u < 1f) kotlin.math.sin(u * Math.PI.toFloat()) * 5f * cell else 0f
+    val away = ((t - unpackAt(n - 1, n) - 120f) / 240f).coerceIn(0f, 1f)
+    val ww = snap(w * (1f + 0.12f * stop) * (1f - 0.8f * away), cell)
+    val hh = snap(h * (1f - 0.14f * stop) * kotlin.math.abs(kotlin.math.cos(Math.PI.toFloat() * turn)) * (1f - 0.8f * away), cell).coerceAtLeast(3 * cell)
+    val still = Offset(size.width / 2f, hold.y + h)
+    at = Offset(snap(at.x + (w - ww) / 2f + shakeX, cell), snap(at.y + (h - hh) / 2f + shakeY - away * (h * 1.3f), cell))
+    fun photos(out: Boolean) { for (k in n - 1 downTo 0) {
+        val lt = t - unpackAt(k, n); val home = homes[k] ?: continue
+        // Stays a moment after landing, until its tile has drawn.
+        if (lt > UNPACK_DROP + UNPACK_BOUNCE + 50f) continue
+        // Once it's open their edges stick out of the mouth and rattle along, until they fall.
+        val from0 = UNPACK_OPEN + UNPACK_FLAP * if (kind != Bundle.PACKAGE) 0.6f else 0.95f
+        val sticks = peek(k, n, photo.height) * ((t - from0) / 160f).coerceIn(0f, 1f); val side = fan(k, n, photo.width)
+        if (lt < 0f) {
+            if (!out && t > if (kind != Bundle.PACKAGE) UNPACK_OPEN else from0) drawPhoto(pics[k], Offset(at.x + ww / 2f + side, at.y + hh - photo.height / 2f + sticks), photo, cell, shades[3])
+            continue
+        }
+        // Falls: slow out of the mouth, faster and faster, then one small bounce.
+        val g = (lt / UNPACK_DROP).coerceIn(0f, 1f); val fall = g * g
+        val from = still + Offset(side, sticks - photo.height / 2f)
+        val hop = ((lt - UNPACK_DROP) / UNPACK_BOUNCE).let { if (it in 0f..1f) kotlin.math.sin(Math.PI.toFloat() * it) * 4f * cell else 0f }
+        // Straight down until it's out of the mouth, then over to its spot.
+        val y = from.y + (home.y - from.y) * fall; val free = still.y + photo.height * 0.1f
+        val aside = if (home.y > free + cell) ((y - free) / (home.y - free)).coerceIn(0f, 1f).let { it * (2f - it) } else g
+        val c = Offset(from.x + (home.x - from.x) * aside, y - hop)
+        if (out != c.y - photo.height / 2f > still.y) continue
+        drawPhoto(pics[k], c, photo, cell, shades[3])
+    } }
+    if (away < 1f) drawBundle(kind, shades, at, ww, hh, cell, open = ((t - UNPACK_OPEN) / UNPACK_FLAP).coerceIn(0f, 1f), down = turn >= 0.5f, full = fat * (1f - gone / n.toFloat())) { photos(false) }
+    else photos(false)
+    photos(true)
+}
 
 private const val ARRIVE_FLY = 420f
 private const val ARRIVE_LAND = 90f
@@ -489,7 +634,7 @@ private fun BitsOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset>)
         s.done.complete(Unit)
     }
     Box(Modifier.fillMaxSize().graphicsLayer { translationX = -vm.pageShift }.onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
-        val side = TileSize.px.toFloat().takeIf { it > 0 } ?: (size.width / 3f)
+        val side = TileSize.on(size)
         val w = snap(side, cell); val h = snap(side * 112f / 128f, cell)
         val bw = snap(w / BIT_COLS, cell).coerceAtLeast(cell); val bh = snap(h / BIT_ROWS, cell).coerceAtLeast(cell)
         val port = Offset(size.width / 2f - bw / 2f, size.height - bh)

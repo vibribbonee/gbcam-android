@@ -239,6 +239,18 @@ internal fun SettingsScreen(
                                 Text(if (vm.loadEffect.random) "${shown.label}. Tap the photo for another." else "Tap the photo to play it again.", style = MaterialTheme.typography.bodySmall)
                             }
                         }
+                        if (vm.gbMode) Group("Erasing everything") {
+                            var plays by remember { mutableIntStateOf(0) }
+                            ChipRow { EraseLook.entries.forEach { l -> PxChip(vm.eraseLook == l, { vm.sfx(Sfx.CLICK); vm.pickEraseLook(l); plays++ }, { Text(l.label) }) } }
+                            // Your photo, erased the way it's set, and back again.
+                            if (plays > 0 && vm.eraseLook != EraseLook.OFF) {
+                                val sample = remember { vm.effectPhoto.let { CameraSave.Photo(CameraSave.ERASE_PREVIEW, -1, it.width, it.height, it.pixels, deleted = false, empty = false, color = it.color) } }
+                                androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.33f)) {
+                                    GridThumb(vm, sample, false, androidx.compose.ui.geometry.Offset.Zero, { centers.place(CameraSave.ERASE_PREVIEW, it) }, null) { plays++ }
+                                }
+                                LaunchedEffect(plays) { kotlinx.coroutines.delay(500); vm.previewErase(CameraSave.ERASE_PREVIEW) }
+                            }
+                        }
                         var sendAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
                         if (vm.gbMode) Group("Library") {
                             if (vm.gbMode) Text("Sending photos", style = MaterialTheme.typography.titleSmall)
@@ -247,6 +259,14 @@ internal fun SettingsScreen(
                                 SendLook.shown.forEach { l -> PxChip(vm.sendLook == l, {
                                     vm.pickSendLook(l); centers[CameraSave.PREVIEW] = sendAt; vm.previewSend()
                                 }, { Text(l.label) }) }
+                            }
+                            if (vm.sendLook == SendLook.FULL || vm.sendLook == SendLook.SHORT) {
+                                Text("Several at once", style = MaterialTheme.typography.titleSmall)
+                                ChipRow {
+                                    BundleLook.entries.forEach { l -> PxChip(vm.bundleLook == l, {
+                                        vm.pickBundleLook(l); centers[CameraSave.PREVIEW] = sendAt; vm.previewBundle()
+                                    }, { Text(l.label) }) }
+                                }
                             }
                             if (vm.gbMode && (vm.sendLook == SendLook.FULL || vm.sendLook == SendLook.SHORT)) SettingRow("Hops into the cartridge", icon = Icons.Default.Mail, subtitle = null) {
                                 PxSwitch(vm.sendHop, { vm.toggleSendHop() })
@@ -274,9 +294,19 @@ internal fun SettingsScreen(
                             }
                         }
                         if (vm.gbMode) Group("Phone") {
+                            Text("Opening a photo", style = MaterialTheme.typography.titleSmall)
+                            ChipRow {
+                                PxChip(vm.growPhotos, { vm.sfx(Sfx.CLICK); vm.pickGrowPhotos(true) }, { Text("Grow") })
+                                PxChip(!vm.growPhotos, { vm.sfx(Sfx.CLICK); vm.pickGrowPhotos(false) }, { Text("Off") })
+                            }
                             if (vm.gbMode) Text("Saving", style = MaterialTheme.typography.titleSmall)
                             if (vm.gbMode) ChipRow {
                                 SaveStyle.entries.forEach { l -> PxChip(vm.saveStyle == l, { vm.pickSaveStyle(l); if (vm.saveLook) vm.previewSave() }, { Text(l.label) }) }
+                            }
+                            Text("Printing", style = MaterialTheme.typography.titleSmall)
+                            ChipRow {
+                                PxChip(vm.printLook, { vm.pickPrintLook(true); vm.previewPrint() }, { Text("Paper") })
+                                PxChip(!vm.printLook, { vm.sfx(Sfx.CLICK); vm.pickPrintLook(false) }, { Text("Off") })
                             }
                         }
                         if (!vm.gbMode) Text("More effects in GB mode.", style = MaterialTheme.typography.bodySmall)

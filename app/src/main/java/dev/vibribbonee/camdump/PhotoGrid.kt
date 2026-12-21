@@ -128,20 +128,21 @@ fun SelectionBar(
             TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); onCancel() }) { Text("Cancel") }
         }
         Text("Tap to add or remove.", style = MaterialTheme.typography.bodySmall)
-        // One row that scrolls sideways, not several lines of buttons.
+        // One row that scrolls sideways, not several lines of buttons. What opens a pop-up keeps the photos picked until
+        // it's really done ([CamViewModel.pickDone]), so Cancel there loses nothing.
         ScrollRow(Modifier.fillMaxWidth(), 6.dp) {
             val ready = vm.busy == null
             lead()
             FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready,
-                onClick = { vm.askSaveAll(photos); onCancel() }) { GbIcon(Icons.Default.Download); Text("Save") }
+                onClick = { vm.askSaveAll(photos) }) { GbIcon(Icons.Default.Download); Text("Save") }
             FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = { onShare(); onCancel() }) { GbIcon(Icons.Default.Share); Text("Share") }
-            FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = { onPrint(); onCancel() }) { GbIcon(Icons.Default.Print); Text("Print") }
+            FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = { onPrint() }) { GbIcon(Icons.Default.Print); Text("Print") }
             // Three photos through red, green and blue filters (and maybe one without) make one colour picture.
             if (onCombine != null && photos.size in 3..4 && photos.all { it.width == photos[0].width && it.height == photos[0].height })
-                FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = { onCombine(); onCancel() }) { GbIcon(Icons.Default.Palette); Text("Combine colors") }
+                FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = { onCombine() }) { GbIcon(Icons.Default.Palette); Text("Combine colors") }
             // Double exposure, HDR, panorama or an animation from two or more.
             if (photos.size >= 2) FilledTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready,
-                onClick = { vm.merging = photos; onCancel() }) { GbIcon(Icons.Default.Layers); Text("Merge…") }
+                onClick = { vm.merging = photos }) { GbIcon(Icons.Default.Layers); Text("Merge…") }
             extra()
         }
     }

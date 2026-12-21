@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -212,7 +213,7 @@ private fun Viewfinder(vm: CamViewModel) {
     LaunchedEffect(vm.liveShots) { if (vm.liveShots > 0) { flash.snapTo(1f); flash.animateTo(0f, tween(260)) } }
     val dark = Color(0xFF000000 or vm.palette.colors[3].toLong())
     Box(
-        Modifier.fillMaxWidth().aspectRatio(128f / 112f).noGrid().clip(pxShape(6.dp)).background(dark)
+        Modifier.pictureSize(128f / 112f).noGrid().clip(pxShape(6.dp)).background(dark)
             .border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp)),
         contentAlignment = Alignment.Center,
     ) {
@@ -239,7 +240,12 @@ private fun Viewfinder(vm: CamViewModel) {
         if (vm.liveRunning) Text("%.1f per second".format(vm.liveFps), color = Color.White, style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.align(Alignment.BottomEnd).background(Color(0x99000000)).padding(horizontal = 4.dp))
         if (vm.guided) ShotBlocks(vm, Modifier.align(Alignment.TopStart).padding(6.dp))
-        if (flash.value > 0f) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = flash.value)))
+        // GB mode: the shutter snaps shut and open again, in steps.
+        if (flash.value > 0f && vm.gbMode) {
+            val shut = (1f - kotlin.math.abs(flash.value - 0.6f) / 0.4f).coerceIn(0f, 1f).let { kotlin.math.ceil(it * 6f) / 6f }
+            Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().fillMaxHeight(shut / 2f).background(dark))
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(shut / 2f).background(dark))
+        } else if (flash.value > 0f) Box(Modifier.fillMaxSize().background(Color.White.copy(alpha = flash.value)))
     }
 }
 

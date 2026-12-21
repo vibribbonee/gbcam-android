@@ -97,48 +97,7 @@ class SoundFx {
         return ShortArray(len) { acc[it].coerceIn(-32768, 32767).toShort() }
     }
 
-    // ----- the tracker -----
-    private var loopTrack: AudioTrack? = null
-    private var noteTrack: AudioTrack? = null
-    val sampleRate get() = rate
-
-    /**
-     * A tracker song as sound: each channel rendered on its own like the hardware's (pulse 1 at 50 % duty, pulse 2
-     * at 25 %, noise), then mixed. One pass of the pattern.
-     */
-    fun song(song: Song): ShortArray {
-        val stepMs = song.stepMs
-        return mix((0 until Song.CHANNELS).map { ch ->
-            0 to render(song.notes[ch].map { n -> channelTone(ch, n, stepMs) })
-        })
-    }
-
-    private fun channelTone(ch: Int, n: Int, ms: Int): Tone = when {
-        n < 0 -> Tone(ms, 440.0, vol = 0.0)
-        ch == Song.NOISE -> Tone(ms, Song.noiseHz(n), noise = true, vol = 0.20, fade = 1.0)
-        else -> Tone(ms, Song.hz(n), duty = if (ch == 0) 0.5 else 0.25, vol = if (ch == 0) 0.17 else 0.14, fade = 0.75)
-    }
-
-    /** Plays [pcm] over and over until [stopLoop]. Returns the number of samples in one pass. */
-    fun playLoop(pcm: ShortArray): Int {
-        stopLoop()
-        runCatching { loopTrack = build(pcm).also { it.setLoopPoints(0, pcm.size, -1); it.play() } }
-        return pcm.size
-    }
-    fun stopLoop() { loopTrack?.let { runCatching { it.stop(); it.release() } }; loopTrack = null }
-    /** Where the loop is, in samples into the pass (for the playhead). */
-    fun loopPosition(): Int = loopTrack?.playbackHeadPosition ?: -1
-
-    /** A quick preview of one note when it's placed. */
-    fun note(ch: Int, n: Int) {
-        runCatching {
-            noteTrack?.release()
-            noteTrack = build(render(listOf(channelTone(ch, n, 160)))).also { it.play() }
-        }
-    }
-
     fun release() {
-        stopLoop(); noteTrack?.let { runCatching { it.release() } }; noteTrack = null
         ladderTrack?.let { runCatching { it.release() } }; ladderTrack = null
         chargeTracks.values.forEach { runCatching { it.release() } }; chargeTracks.clear(); tracks.values.forEach { runCatching { it.release() } }; tracks.clear()
     }
@@ -285,7 +244,7 @@ class SoundFx {
                 // Volume steps in 16 levels like the hardware envelope.
                 val env = (p.vol * (1.0 - p.fade * t).coerceIn(0.0, 1.0) * 15).toInt() / 15.0
                 val v = if (p.noise) {
-                    // The noise clock: [Tone.hz] when given (the tracker's noise pitches), else 8 kHz.
+                    // The noise clock: [Tone.hz] when given, else 8 kHz.
                     noiseAcc += (if (p.hz > 0) p.hz else 8000.0) / hi
                     while (noiseAcc >= 1) {
                         noiseAcc -= 1

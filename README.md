@@ -25,7 +25,7 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 **Photos**
 - Reads the 30 photos, the Game Face, the last seen image, deleted photos, and photos the camera just overwrote
 - Palettes, frames and borders (yours too), saved at 1× to 10× with sharp pixels
-- Game Boy screen look: dot grid, soft shadow, grain
+- Screen looks: the original Game Boy screen, or an old tube TV
 
 **Library**
 - Keeps photos on the phone, so you can empty the cartridge and keep shooting
@@ -50,7 +50,6 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 
 **And**
 - **GB mode**: the whole app in Game Boy style, with sounds, effects and a boot intro (Settings → Look)
-- **Tracker**: make small chiptune loops
 - `.sav` backups: save, open, edit and write back
 - Reads Game Boy Printer emulators and Photo! rolls
 

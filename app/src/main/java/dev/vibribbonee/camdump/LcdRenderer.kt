@@ -9,7 +9,7 @@ import kotlin.math.min
 import kotlin.math.sqrt
 
 /**
- * Options for the original Game Boy (DMG-01) screen look.
+ * Options for the screen look: the original Game Boy (DMG-01), or a tube TV.
  * [shadow]: 0 = off, 1 = soft, 2 = strong.
  */
 data class LcdSpec(
@@ -18,8 +18,12 @@ data class LcdSpec(
     val boldGrid: Boolean = false,
     val bezel: Boolean = true,
     val grain: Boolean = true,
+    /** A tube TV ([CrtRenderer]) in place of the Game Boy screen. */
+    val crt: Boolean = false,
 ) {
-    fun encode() = listOf(enabled, shadow, boldGrid, bezel, grain).joinToString(",")
+    /** What the picture is shown on, or null for nothing. */
+    val label: String? get() = if (!enabled) null else if (crt) "CRT" else "Game Boy screen"
+    fun encode() = listOf(enabled, shadow, boldGrid, bezel, grain, crt).joinToString(",")
 
     companion object {
         /** The DMG grid needs room: below this many output pixels per Game Boy pixel it turns to mush. */
@@ -27,7 +31,7 @@ data class LcdSpec(
 
         fun decode(s: String?): LcdSpec = runCatching {
             val f = s!!.split(",")
-            LcdSpec(f[0].toBoolean(), f[1].toInt(), f[2].toBoolean(), f[3].toBoolean(), f[4].toBoolean())
+            LcdSpec(f[0].toBoolean(), f[1].toInt(), f[2].toBoolean(), f[3].toBoolean(), f[4].toBoolean(), f.getOrNull(5).toBoolean())
         }.getOrDefault(LcdSpec())
     }
 }

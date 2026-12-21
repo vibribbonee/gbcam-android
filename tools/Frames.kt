@@ -13,6 +13,7 @@ import org.robolectric.annotation.*
 import java.io.File
 import kotlin.math.*
 import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.asImageBitmap
 /**
  * Draws the app without a phone: each function here is a scene that ends in a picture (frames next to each other).
  * Run with tools/frames.sh; not part of the app or its tests. The photos are made up in code.
@@ -90,7 +91,7 @@ abstract class AnimBase {
     val all = mutableListOf<Bitmap>(); fun snap() { step(400); all += frame() }
     fun menu(p: String) { (if (gb) r.onAllNodes(hasText("MENU") and hasClickAction()) else r.onAllNodes(hasContentDescription("Menu"))).onFirst().performClick(); step(1200); if (p == "Library") snap()
       r.onAllNodes(hasText(p, ignoreCase = true) and hasClickAction()).onLast().performClick(); step(1200) }
-    snap(); menu("Library"); snap(); menu("Camera"); snap(); menu("Tracker"); snap(); menu("Settings"); snap()
+    snap(); menu("Library"); snap(); menu("Camera"); snap(); menu("Settings"); snap()
     for (n in listOf("Look", "Effects", "Cartridge", "Printers", "Library", "About")) runCatching { r.onAllNodes(hasText(n, ignoreCase = true, substring = true) and hasClickAction()).onLast().performClick(); snap(); r.runOnUiThread { act.onBackPressedDispatcher.onBackPressed() }; step(600) }
     val k = 3; val w = all[0].width / k; val h = all[0].height / k; val cols = 6
     val o = Bitmap.createBitmap(cols * (w + 8), ((all.size + cols - 1) / cols) * (h + 8), Bitmap.Config.ARGB_8888); val c = android.graphics.Canvas(o); c.drawColor(0xFF808080.toInt())
@@ -142,4 +143,153 @@ abstract class AnimBase {
     val b = Bitmap.createBitmap(w.width, w.height, Bitmap.Config.ARGB_8888); w.draw(android.graphics.Canvas(b)); File(out, "rm-merge.png").outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
     vm.merging = null; step(400) }
   fun readmePlain() { start("gbMode" to false); step(500); full("plain") }
+  /** A colour picture coming apart into its shots, and an animation into its photos. */
+  fun splitColor() { libPage(2); val c = shots(); vm.keepColor(c); step(4000); vm.splitColor(vm.library.first { it.color != null }.id); sheet("splitColor", 24, 70) }
+  fun splitAnim() { libPage(2); vm.keepAnimation(photos.drop(3).take(3), 250); step(6000); vm.splitParts(vm.library.first { it.parts != null }.id); sheet("splitAnim", 24, 70) }
+  fun shots(): ColorCombine.Layers = ColorCombine.Layers(128, 112, listOf(shot(0, 0), shot(0, 1), shot(0, 2), null))
+  /** Erasing everything with the wipe. */
+  fun wipe() { start(); vm.pickEraseLook(EraseLook.WIPE); step(100)
+    val f = vm.javaClass.getDeclaredField("wiping\$delegate"); f.isAccessible = true
+    @Suppress("UNCHECKED_CAST") (f.get(vm) as androidx.compose.runtime.MutableState<Wiping?>).value = Wiping(photos.map { it.index }.toSet()); sheet("wipe", 16, 70) }
+  fun crt() { start(); val c = shots()
+    val pics = listOf(PhotoRenderer.export(photos[0], vm.palette, 6, FrameMode.NONE, null, null, lcd = LcdSpec(true, crt = true)),
+      PhotoRenderer.export(CameraSave.Photo(0, -1, 128, 112, c.grey(), false, false, color = c), vm.palette, 6, FrameMode.NONE, null, null, lcd = LcdSpec(true, crt = true)))
+    val o = Bitmap.createBitmap(pics[0].width * 2 + 12, pics[0].height, Bitmap.Config.ARGB_8888); val cv = android.graphics.Canvas(o); cv.drawBitmap(pics[0], 0f, 0f, null); cv.drawBitmap(pics[1], pics[0].width + 12f, 0f, null)
+    File(out, "crt.png").outputStream().use { o.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+  fun effects() { start(); r.onAllNodes(hasText("MENU") and hasClickAction()).onFirst().performClick(); step(900); r.onAllNodes(hasText("SETTINGS", ignoreCase = true) and hasClickAction()).onLast().performClick(); step(900)
+    r.onAllNodes(hasText("Effects", ignoreCase = true) and hasClickAction()).onFirst().performClick(); step(700)
+    r.onAllNodes(hasText("Wipe", ignoreCase = true) and hasClickAction()).onFirst().performClick(); sheet("effects", 16, 110) }
+  /** The photo viewer, scrolled down to its controls, and the border editor. */
+  fun viewer() { libPage(1); 
+    r.onAllNodes(hasClickAction() and hasContentDescription(vm.libraryPhotos[0].title)).onFirst().performClick(); Thread.sleep(400); step(900)
+    r.onAllNodes(hasText("CRT", ignoreCase = true)).onFirst().performScrollTo().performClick(); repeat(8) { Thread.sleep(300); step(200) }; pop("viewer") }
+  // ----- every page and pop-up, one picture each -----
+  val got = mutableListOf<Pair<String, Bitmap>>(); val missed = mutableListOf<String>()
+  /** What's in front: the newest open pop-up, else the page. */
+  fun front(): Bitmap { val d = org.robolectric.shadows.ShadowDialog.getShownDialogs().lastOrNull { it.isShowing }?.window?.decorView; return if (d == null || d.width == 0) frame()
+    else Bitmap.createBitmap(d.width, d.height, Bitmap.Config.ARGB_8888).also { b -> android.graphics.Canvas(b).let { it.drawColor(0xFF808080.toInt()); d.draw(it) } } }
+  fun snap(name: String) { Thread.sleep(250); step(500); got += name to front() }
+  fun hit(t: String, last: Boolean = true, long: Boolean = false) { try { val n = r.onAllNodes((hasText(t, ignoreCase = true) or hasContentDescription(t, ignoreCase = true)) and hasClickAction()).let { if (last) it.onLast() else it.onFirst() }
+      n.performSemanticsAction(if (long) androidx.compose.ui.semantics.SemanticsActions.OnLongClick else androidx.compose.ui.semantics.SemanticsActions.OnClick); step(900) } catch (e: Throwable) { missed += t } }
+  fun back() { val d = org.robolectric.shadows.ShadowDialog.getShownDialogs().lastOrNull { it.isShowing }; r.runOnUiThread { if (d is androidx.activity.ComponentDialog) d.onBackPressedDispatcher.onBackPressed() else act.onBackPressedDispatcher.onBackPressed() }; step(700) }
+  fun board(name: String, k: Int, cols: Int) { val w = got.maxOf { it.second.width } / k; val hs = got.chunked(cols).map { row -> row.maxOf { it.second.height } / k + 30 }
+    val o = Bitmap.createBitmap(cols * (w + 10), hs.sum(), Bitmap.Config.ARGB_8888); val c = android.graphics.Canvas(o); c.drawColor(0xFF606060.toInt()); val t = Paint().apply { color = -1; textSize = 20f }; var y = 0f
+    got.chunked(cols).forEachIndexed { ri, row -> row.forEachIndexed { i, (n, b) -> c.drawText(n, i * (w + 10f) + 4, y + 21, t); c.drawBitmap(Bitmap.createScaledBitmap(b, b.width / k, b.height / k, true), i * (w + 10f), y + 28, null) }; y += hs[ri] }
+    File(out, "$name$tag.png").outputStream().use { o.compress(Bitmap.CompressFormat.PNG, 100, it) }; if (missed.isNotEmpty()) File(out, "$name$tag-missed.txt").writeText(missed.joinToString()) }
+  fun toPage(p: String) { hit("MENU", last = false); hit(p) }
+  fun epson() = vm.addPrinter(SavedPrinter(PrinterModel.EPSON, "Receipt printer", "192.0.2.10", 9100, PrinterModel.EPSON.media.first().id))
+  fun settings() { start("phoneCamera" to true); hit("Later"); toPage("SETTINGS"); for (n in listOf("Look", "Sound & feel", "Effects", "Palettes & frames", "Cartridge", "Updates & about")) { hit(n); snap(n); back() }; board("settings", 3, 6) }
+  fun popups() { start(); hit("Later"); epson(); step(200); hit(photos[0].title, last = false); snap("viewer"); hit("Frame: No frame"); snap("frames"); hit("My border"); hit("Edit border"); snap("border"); back(); hit("Palette: GBC JP"); snap("palettes")
+    hit("Print"); Thread.sleep(500); snap("print"); back(); back(); back()
+    hit("Save all"); snap("save all"); back(); for (i in 0..2) if (i == 0) hit(photos[i].title, false, true) else hit(photos[i].title, false); snap("selected"); hit("Combine colors"); snap("combine"); back()
+    hit("Delete"); snap("delete"); back(); hit("Merge…"); snap("merge"); hit("Animation"); snap("animation"); back(); back(); hit("Share all"); snap("share"); board("popups", 3, 6) }
+  fun more() { start("phoneCamera" to true); vm.addToLibrary(photos.take(4)); step(3000); toPage("SETTINGS"); hit("Cartridge"); hit("Erase all save data…"); snap("erase"); back(); hit("Restore a backup…"); snap("write"); back()
+    toPage("Camera"); hit("Phone camera"); snap("phone camera"); toPage("Library"); step(3000); hit("From printer…"); snap("from printer"); back(); hit(vm.libraryPhotos[0].title, false); snap("library viewer"); hit("More"); snap("more"); back(); back()
+    hit(vm.libraryPhotos[1].title, false, true); snap("library selected"); board("more", 3, 6) }
+  /** A backup being written: its photos hop into the port. */
+  fun restore() { start(); val w = kotlinx.coroutines.CompletableDeferred<Boolean>(); kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend(photos.take(3).mapIndexed { i, p -> CameraSave.Photo(CameraSave.RESTORE_BASE + i, -1, p.width, p.height, p.pixels, false, false) }, move = false, toCart = true, result = w) }
+    sheet("restore", 24, 100) }
+  fun send(n: Int, name: String) { start(); kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend(photos.take(9), move = false, count = n) }; sheet(name, 32, 90) }
+  fun sendFew() = send(4, "sendFew")
+  fun sendBox() = send(14, "sendBox")
+  fun sendSack() = send(30, "sendSack")
+  fun unpack() { start(); vm.addToLibrary(photos.take(5)); step(3000); r.onAllNodes(hasText("LIBRARY", ignoreCase = true) and hasClickAction()).onFirst().performClick(); sheet("unpack", 32, 90) }
+  /** The page and an open pop-up over it, as on screen. */
+  fun both(): Bitmap { val b = frame().copy(Bitmap.Config.ARGB_8888, true); org.robolectric.shadows.ShadowDialog.getShownDialogs().lastOrNull { it.isShowing }?.window?.decorView?.let { d -> if (d.width > 0) android.graphics.Canvas(b).let { c -> c.drawColor(0x60000000); d.draw(c) } }; return b }
+  /** The Library's own bar and questions. */
+  fun libpops() { start(); hit("Later"); vm.addToLibrary(photos.take(4)); step(3000); toPage("Library"); step(5000); snap("library"); val t = vm.libraryPhotos.map { it.title }; hit(t[0], false, true); hit(t[1], false); hit(t[2], false); snap("selected")
+    hit("Print"); snap("no printer"); back(); hit("Put on cartridge"); snap("put"); back(); hit("Delete"); snap("deleted"); toPage("Library"); hit(vm.libraryPhotos[0].title, false); snap("viewer"); board("libpops", 3, 6) }
+  fun popupsPlain() { start("gbMode" to false); hit("Later"); epson(); step(200); hit(photos[0].title, last = false); snap("viewer"); hit("Frame: No frame"); snap("frames"); hit("My border"); hit("Edit border"); snap("border"); back(); hit("Print"); Thread.sleep(500); snap("print"); back(); back()
+    hit("Save all"); snap("save all"); back(); hit(photos[0].title, false, true); hit(photos[1].title, false); hit(photos[2].title, false); snap("selected"); hit("Combine colors"); snap("combine"); back(); hit("Delete"); snap("delete"); back(); hit("Merge…"); snap("merge"); back(); board("popupsPlain", 3, 5) }
+  /** Opening a photo out of its tile, and closing it. */
+  fun open() { start(); hit("Later"); r.mainClock.autoAdvance = false
+    r.onAllNodes(hasClickAction() and hasContentDescription(photos[4].title)).onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+    for (i in 0 until 10) { step(33); got += "$i" to both() }; step(600); Thread.sleep(300); step(100); got += "open" to both()
+    val d = org.robolectric.shadows.ShadowDialog.getShownDialogs().last { it.isShowing }; r.runOnUiThread { (d as androidx.activity.ComponentDialog).onBackPressedDispatcher.onBackPressed() }
+    for (i in 0 until 9) { step(33); got += "c$i" to both() }; board("open", 5, 10) }
+  /** Photos from the library into an opened backup. */
+  fun toFile() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(3000); toPage("Library"); step(6000); vm.message = null
+    kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend(vm.libraryPhotos.take(3), move = false, toFile = true) }; sheet("toFile", 32, 90) }
+  /** Every action for real on an opened backup: which animation plays, what it says, and what's in the file after. */
+  fun actions() {
+    start(); hit("Later"); val log = StringBuilder(); val file = File(RuntimeEnvironment.getApplication().cacheDir, "demo.sav")
+    fun act(name: String, ms: Long = 4000, what: () -> Unit) {
+      vm.message = null; vm.undoOffer = null; val seen = LinkedHashSet<String>(); what(); var t = 0L
+      while (t < ms) { step(48); t += 48
+        vm.sending?.let { seen += (if (it.toCart) "fly to port" else if (it.toFile) "fly to Cartridge" else "fly to Library") + " x" + it.photos.size + "/" + it.count }
+        vm.combining?.let { seen += "combine" }; vm.splitting?.let { seen += "split" }; vm.wiping?.let { seen += "wipe" }
+        vm.saving?.let { seen += "save " + it.kind + " x" + it.photos.size }
+        if (vm.reviving.isNotEmpty()) seen += "return " + vm.reviving; if (vm.exploding.isNotEmpty()) seen += (if (vm.stamping) "stamp " else "explode ") + vm.exploding
+        (vm.message ?: vm.undoOffer)?.let { seen += "“$it”" }
+        if (vm.arrivalPlaying.isNotEmpty()) seen += "arrive x" + vm.arrivalPlaying.size; if (vm.menuPeek) seen += "menu:" + vm.landPage }
+      val disk = CameraSave(file.readBytes()).photos.count { !it.deleted && !it.empty }
+      log.append(name.padEnd(34) + seen.joinToString(" > ").ifEmpty { "-" } + " | " + (vm.message ?: vm.undoOffer) + " | shown " + (vm.save?.activeCount) + " file " + disk + " lib " + vm.library.count { it.binnedAt == null } + "\n"); File(out, "actions.txt").writeText(log.toString()) }
+    act("keep 1") { vm.addToLibrary(photos.take(1)) }
+    act("keep same again") { vm.addToLibrary(photos.take(1)) }
+    act("keep 4 (1 there already)") { vm.addToLibrary(photos.take(4)) }
+    act("bin 1 of library") { vm.removeFromLibrary(vm.libraryPhotos.take(1)) }
+    act("keep all (1 in bin)") { vm.addToLibrary(photos) }
+    act("put 1, no info block") { vm.putOnCamera(vm.libraryPhotos.take(1)) }
+    act("delete 2") { vm.deletePhotos(photos.take(2)) }
+    act("undo") { vm.undoDelete() }
+    act("delete 3") { vm.deletePhotos(photos.take(3)) }
+    vm.toggleShowDeleted(); step(200)
+    act("recover 1") { vm.recoverPhotos(vm.save!!.photos.filter { it.deleted && !it.empty }.take(1)) }
+    act("delete 1 forever") { vm.forgetPhotos(vm.save!!.photos.filter { it.deleted && !it.empty }.take(1)) }
+    // A save the Game Boy wrote itself has its mark in every slot.
+    file.writeBytes(file.readBytes().also { b -> for (s in 0 until 30) for (o in listOf(0xF55, 0xF55 + 0x5C)) "Magic".toByteArray().copyInto(b, 0x2000 + s * 0x1000 + o) })
+    vm.openSaveFile(Uri.fromFile(file)); step(1500)
+    act("put 1") { vm.putOnCamera(vm.libraryPhotos.take(1)) }
+    act("put 3") { vm.putOnCamera(vm.libraryPhotos.take(3)) }
+    act("save 1") { vm.savePhoto(photos[0]) }
+    act("save original") { vm.saveOriginal(photos[0]) }
+    act("save all") { vm.saveAll(photos) }
+    act("save all again") { vm.saveAll(photos) }
+    act("back up") { vm.exportSav() }
+    val f = CamViewModel::class.java.getDeclaredMethod("setLostLeft", List::class.java).also { it.isAccessible = true }
+    fun lose(n: Int) = f.invoke(vm, (0 until n).map { i -> CameraSave.Photo(CameraSave.LOST_BASE + i, -1, 128, 112, shot(20 + i), deleted = false, empty = false, label = "Overwritten $i") to 1 })
+    lose(2); step(300)
+    act("put back 1 overwritten") { vm.putBack(vm.lost.take(1)) }
+    act("remove 1 overwritten") { vm.forgetLost(vm.lost.take(1)) }
+    var k = 40; while (vm.save!!.activeCount < 30) { val n = minOf(5, 30 - vm.save!!.activeCount); lose(5); f.invoke(vm, (0 until n).map { i -> CameraSave.Photo(CameraSave.LOST_BASE + i, -1, 128, 112, shot(k + i).also { it[0] = (k % 4).toByte(); it[1] = (k / 4 % 4).toByte(); it[2] = i.toByte().rem(4).toByte(); it[3] = (i / 4).toByte() }, deleted = false, empty = false) to 1 }); k += 5; val had = vm.save!!.activeCount; vm.putBack(vm.lost); step(2500); if (vm.save!!.activeCount == had) { log.append("stuck: " + vm.message + "\n"); break } }
+    act("put 1 when full") { vm.putOnCamera(vm.libraryPhotos.take(1)) }
+    lose(1); step(100)
+    act("put back when full") { vm.putBack(vm.lost) }
+    toPage("Library"); step(4000)
+    act("on Library: keep new", 6000) { vm.addToLibrary(vm.save!!.photos.filter { !it.empty && !it.deleted }.takeLast(12)) }
+    act("on Library: put 1 when full") { vm.putOnCamera(vm.libraryPhotos.take(1)) }
+    act("on Library: bin 2") { vm.removeFromLibrary(vm.libraryPhotos.filter { !it.deleted }.take(2)) }
+    act("on Library: undo") { vm.undoDelete() }
+    act("on Library: bin 1") { vm.removeFromLibrary(vm.libraryPhotos.filter { !it.deleted }.take(1)) }
+    act("on Library: delete forever") { vm.forgetPhotos(vm.libraryPhotos.filter { it.deleted }.take(1)) }
+  }
+  fun printing(n: Int, name: String) { start(); hit("Later"); vm.previewPrint(); step(16)
+    val f = CamViewModel::class.java.getDeclaredMethod("setPrinting", Printing::class.java).also { it.isAccessible = true }; f.invoke(vm, Printing(photos.take(n))); sheet(name, 24, if (n == 1) 66 else 120) }
+  fun print1() = printing(1, "print1")
+  fun print3() = printing(3, "print3")
+  /** The envelope up close: open, filling, shaken. */
+  fun envelope() { start(); hit("Later"); kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend(photos.take(4), move = false) }; sheet("envelope", 24, 60) }
+  fun gulp() { start("bundleLook" to 1); hit("Later"); kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend(photos.take(4), move = false) }; sheet("gulp", 24, 90) }
+  /** The flap up close, 24 ms a frame: [from] ms in. */
+  fun flap(name: String, from: Long, n: Int = 24) { step(from); var o: Bitmap? = null; lateinit var c: android.graphics.Canvas
+    for (i in 0 until n) { val f = frame(); val x = f.width / 4; val w = f.width / 2; val h = f.width * 6 / 10
+      if (o == null) { o = Bitmap.createBitmap(8 * (w / 2 + 6), (n / 8) * (h / 2 + 6), Bitmap.Config.ARGB_8888); c = android.graphics.Canvas(o) }
+      c.drawBitmap(Bitmap.createScaledBitmap(Bitmap.createBitmap(f, x, 0, w, h), w / 2, h / 2, true), ((i % 8) * (w / 2 + 6)).toFloat(), ((i / 8) * (h / 2 + 6)).toFloat(), null); step(24) }
+    File(out, name + tag + ".png").outputStream().use { o!!.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+  fun flapShut() { start(); hit("Later"); kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend(photos.take(4), move = false) }; flap("flapShut", 820) }
+fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(3000); r.onAllNodes(hasText("LIBRARY", ignoreCase = true) and hasClickAction()).onFirst().performClick(); var t = 0; while (vm.arrivalPlaying.isEmpty() && t++ < 200) step(16); flap("flapOpen", 480, 32) }
+  /** Every bundle by how much is in it: shut, and open with the photos in. */
+  fun stuffed() { start(); val pal = vm.palette; val shades = List(4) { androidx.compose.ui.graphics.Color(pal.argb(it)) }
+    val pics = photos.take(9).map { evenPixels(PhotoRenderer.render(it, pal)).asImageBitmap() }
+    val counts = listOf(2, 4, 7, 10, 11, 15, 20, 21, 25, 30); val cw = 640; val ch = 800; val b = Bitmap.createBitmap(5 * cw, 4 * ch, Bitmap.Config.ARGB_8888); android.graphics.Canvas(b).drawColor(0xFFF0F0F0.toInt())
+    val cell = 4f; val photo = androidx.compose.ui.geometry.Size(320f, 280f)
+    androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(androidx.compose.ui.unit.Density(1f), androidx.compose.ui.unit.LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(android.graphics.Canvas(b)), androidx.compose.ui.geometry.Size(b.width + 0f, b.height + 0f)) {
+      counts.forEachIndexed { i, n -> for (o in 0..1) { val k = Bundle.of(n); val w = round(photo.width * k.wide / cell) * cell; val h = round(photo.height * k.high / cell) * cell
+        val at = androidx.compose.ui.geometry.Offset(round((i % 5 * cw + (cw - w) / 2) / cell) * cell, ((i / 5 * 2 + o) * ch + 176f)); val m = min(n, 9)
+        drawBundle(k, shades, at, w, h, cell, open = o.toFloat(), down = false, full = Bundle.stuffed(n)) { if (o == 1) for (q in m - 1 downTo 0) drawPhoto(pics[q], androidx.compose.ui.geometry.Offset(at.x + w / 2 + fan(q, m, 320f), at.y + 140 - peek(q, m, 280f)), photo, cell, shades[3]) } } } }
+    File(out, "stuffed$tag.png").outputStream().use { Bitmap.createScaledBitmap(b, b.width * 5 / 8, b.height * 5 / 8, true).compress(Bitmap.CompressFormat.PNG, 100, it) } }
+  fun unpackMany() { start(); hit("Later"); vm.addToLibrary((0 until 26).map { i -> CameraSave.Photo(200 + i, -1, 128, 112, shot(i).also { it[0] = (i % 4).toByte(); it[1] = (i / 4 % 4).toByte(); it[2] = (i / 16).toByte() }, deleted = false, empty = false, label = "Made up $i") })
+    step(4200); r.onAllNodes(hasText("LIBRARY", ignoreCase = true) and hasClickAction()).onFirst().performClick(); var t = 0; while (vm.arrivalPlaying.isEmpty() && t++ < 200) step(16); sheet("unpackMany", 32, 90) }
+  /** The tall mailer folding shut, close up. */
+  fun mailShut() { start(); hit("Later"); kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend((0 until 25).map { photos[it % photos.size] }, move = false) }; flap("mailShut", 820) }
 }
