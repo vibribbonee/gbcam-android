@@ -22,19 +22,25 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.pow
 import kotlin.math.round
 import kotlin.math.sin
 
-private const val T_IN = 650f
-private const val T_OPEN = 850f
-private const val T_STEP = 140f
-private const val T_HOP = 330f
+private const val T_IN = 850f
+private const val T_OPEN = 1080f
+private const val T_STEP = 90f
+private const val T_HOP = 430f
 private const val T_SLIDE = 150f
 private const val T_SHUT = 200f
 private const val T_WAIT = 160f
 private const val T_GO = 620f
+/** How it brakes on the way in: 1 = not at all. */
+private const val BRAKE = 1.6f
 
-/** Move all to the library: a truck pulls up, the photos hop in at the back, the tailgate shuts and it drives off to the menu's side. */
+/**
+ * Move all to the library: a truck drives in over the grid and stops near the edge, its tailgate comes down,
+ * the photos fly into the back, the tailgate shuts and it drives off to the menu's side.
+ */
 @Composable
 internal fun TruckOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset>) {
     val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
@@ -45,15 +51,21 @@ internal fun TruckOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset
     val shown = remember(s) { s.photos.filter { centers[it.index] != null }.take(HOPPING).ifEmpty { s.photos.take(4) } }
     val homes = remember(s) { shown.map { centers[it.index] } }
     val pics = remember(s, pal) { shown.map { evenPixels(PhotoRenderer.render(it, pal)).asImageBitmap() } }
-    fun inAt(i: Int) = T_OPEN + i * T_STEP + T_HOP + T_SLIDE
-    val shut = inAt(shown.size - 1) + 60f
+    /** When each photo leaps: the ones nearest its back first. */
+    val leaps = remember(s) {
+        val out = FloatArray(shown.size)
+        shown.indices.sortedWith(compareBy({ (homes[it]?.x ?: 0f) * (if (s.right) 1f else -1f) }, { -(homes[it]?.y ?: 0f) })).forEachIndexed { n, i -> out[i] = T_OPEN + n * T_STEP }
+        out
+    }
+    fun inAt(i: Int) = leaps[i] + T_HOP + T_SLIDE
+    val shut = (shown.indices.maxOfOrNull { inAt(it) } ?: 0f) + 60f
     val go = shut + T_SHUT + T_WAIT
     LaunchedEffect(s) {
         if (shown.isEmpty()) { s.done.complete(Unit); return@LaunchedEffect }
         val start = withFrameNanos { it }
         val cues = ArrayList<Pair<Float, () -> Unit>>()
         var at = 60f; while (at < T_IN) { cues += at to { vm.sendTick(0.15f) }; at += 80f }
-        cues += T_IN to { vm.sfx(Sfx.SWISH) }; cues += T_OPEN to { vm.sfx(Sfx.LAND) }
+        cues += T_IN to { vm.sfx(Sfx.SWISH) }; cues += T_OPEN - 40f to { vm.sfx(Sfx.LAND) }
         shown.indices.forEach { i -> cues += inAt(i) to { vm.sfx(Sfx.POP); vm.sendTick(0.3f + 0.6f * i / shown.size) } }
         cues += shut + T_SHUT to { vm.sendHit(); vm.sfx(Sfx.LAND) }
         cues += go to { vm.sendLaunch() }; cues += go + 180f to { vm.askPeek() }
@@ -72,12 +84,16 @@ internal fun TruckOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset
         val box = Size(snap(w * 1.35f), h + 8 * cell); val cab = snap(w * 0.55f); val wheel = snap(w * 0.14f).coerceAtLeast(4 * cell)
         val long = box.width + cab; val dir = if (s.right) 1f else -1f
         val inside = shown.indices.count { t >= inAt(it) }
+        fun home(i: Int) = homes[i]?.let { it - origin } ?: Offset(size.width / 2f, -h)
+        // Still on their spots: the truck drives in front of them.
+        shown.indices.forEach { i -> if (t < leaps[i]) drawPhoto(pics[i], home(i), Size(w, h), cell, shades[3]) }
         // In from the side it's not going to, braking; off with a little step back first.
-        val f = (t / T_IN).coerceIn(0f, 1f).let { 1f - (1f - it) * (1f - it) }
+        val f = (t / T_IN).coerceIn(0f, 1f).let { 1f - (1f - it).pow(BRAKE) }
         val o = ((t - go) / T_GO).coerceIn(0f, 1f)
-        val mid = size.width / 2f
-        val far = size.width / 2f + long
-        val x = mid - dir * far * (1f - f) + dir * (if (o < 0.18f) -4 * cell * sin(PI.toFloat() * o / 0.36f) else far * ((o - 0.18f) / 0.82f).let { it * it } - 4 * cell * (1f - (o - 0.18f) / 0.82f))
+        // It stops with its nose just short of the edge it leaves by, so there's room behind it.
+        val park = size.width / 2f + dir * ((size.width - long) / 2f - 4 * cell).coerceAtLeast(0f)
+        val come = size.width + long; val leave = long + 12 * cell
+        val x = park - dir * come * (1f - f) + dir * (if (o < 0.18f) -4 * cell * sin(PI.toFloat() * o / 0.36f) else leave * ((o - 0.18f) / 0.82f).let { it * it } - 4 * cell * (1f - (o - 0.18f) / 0.82f))
         val since = shown.indices.map { t - inAt(it) }.filter { it >= 0f }.minOrNull() ?: 999f
         val dip = (if (since < 120f) sin(PI.toFloat() * since / 120f) * 2 * cell else 0f) + 2 * cell * inside / shown.size
         val rough = if (t < T_IN || o > 0f) (if ((x / (6 * cell)).toInt() % 2 == 0) cell else 0f) else 0f
@@ -91,7 +107,7 @@ internal fun TruckOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset
         val door = when { t < T_IN -> 1f; t < T_OPEN -> 1f - (t - T_IN) / (T_OPEN - T_IN); t < shut -> 0f; else -> ((t - shut) / T_SHUT).coerceIn(0f, 1f) }
         val behind = Offset(back - dir * (w / 2f + 2 * cell), floor - h / 2f - 3 * cell)
         shown.indices.forEach { i ->
-            val lt = t - T_OPEN - i * T_STEP - T_HOP
+            val lt = t - leaps[i] - T_HOP
             if (lt in 0f..T_SLIDE) clipRect(left = if (dir > 0f) 0f else back, right = if (dir > 0f) back else size.width) {
                 drawPhoto(pics[i], behind + Offset(dir * (w + 4 * cell) * lt / T_SLIDE, 0f), Size(w, h), cell, shades[3])
             }
@@ -125,17 +141,19 @@ internal fun TruckOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset
             drawRect(shades[1], c - Offset(2 * cell, 2 * cell), Size(4 * cell, 4 * cell))
             drawRect(shades[3], c + Offset(snap(cos(turn) * cell) - cell / 2f, snap(sin(turn) * cell) - cell / 2f), Size(cell, cell))
         }
-        // Puffs out of the exhaust.
-        if (o > 0f || t < T_IN) for (k in 0 until 5) {
-            val p = ((t / 380f + k / 5f) % 1f); val z = (2 + (p * 4).toInt()) * cell
-            drawRect(shades[2].copy(alpha = 0.6f * (1f - p)), Offset(snap(back - dir * (4 * cell + p * 22 * cell) - z / 2f), snap(ground - 3 * cell - p * 12 * cell)), Size(z, z))
+        // The exhaust stands up behind the cab; smoke leaves its top, trailing back and up, growing as it thins.
+        val pipe = top - 5 * cell
+        rect(box.width + cell, pipe, 2 * cell, floor - ch - pipe, shades[3]); rect(box.width, pipe, 4 * cell, cell, shades[3])
+        if (o > 0f || t < T_IN) for (k in 0 until 6) {
+            val p = ((t / 520f + k / 6f) % 1f); val z = (3 + (p * 5).toInt()) * cell
+            val px = back + dir * (box.width + 2 * cell - p * 26 * cell); val py = pipe - rough - 3 * cell - p * 24 * cell
+            drawRect(shades[2].copy(alpha = 0.75f * (1f - p)), Offset(snap(px - z / 2f), snap(py - z / 2f)), Size(z, z))
         }
-        // Still on their spots, then a hop to behind the truck.
-        shown.indices.reversed().forEach { i ->
-            val at = homes[i]?.let { it - origin } ?: Offset(mid - dir * size.width, -h); val lt = t - T_OPEN - i * T_STEP
-            if (lt < 0f) { drawPhoto(pics[i], at, Size(w, h), cell, shades[3]); return@forEach }
-            val g = lt / T_HOP; if (g >= 1f) return@forEach
-            val over = Offset((at.x + behind.x) / 2f, minOf(at.y, behind.y) - 26 * cell)
+        // Leaping over the roof and down to behind the tailgate.
+        shown.indices.sortedByDescending { leaps[it] }.forEach { i ->
+            val g = (t - leaps[i]) / T_HOP; if (g < 0f || g >= 1f) return@forEach
+            val at = home(i)
+            val over = Offset((at.x + behind.x) / 2f, minOf(at.y, top) - h * 1.3f)
             drawPhoto(pics[i], at * ((1f - g) * (1f - g)) + over * (2f * g * (1f - g)) + behind * (g * g), Size(w, h), cell, shades[3])
         }
     })
