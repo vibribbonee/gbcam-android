@@ -41,6 +41,7 @@ enum class LoadEffect(val label: String) {
     FLY("Fly in");
     val random get() = this == RANDOM_PHOTO || this == RANDOM_READ
     companion object {
+
         /** What Settings offers. */
         val choices get() = entries.filter { it != SMOOTH }
         /** The effects random modes pick from. */
@@ -393,6 +394,52 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         printing?.done?.complete(Unit); printing = p
         kotlinx.coroutines.withTimeoutOrNull(5000) { p.done.await() }
         if (printing === p) printing = null
+    }
+    /** Settings → Effects → Switching pages ([PageTurnOverlay]). */
+    var pageLook by mutableStateOf(PageLook.entries.getOrNull(prefs.getInt("pageLook", 0)) ?: PageLook.SLIDE); private set
+    fun pickPageLook(l: PageLook) {
+        pageLook = l; prefs.edit().putInt("pageLook", l.ordinal).apply()
+        if (l != PageLook.OFF) pageTurn = PageTurn(l, forward = true, preview = true, change = null)
+    }
+    var pageTurn by mutableStateOf<PageTurn?>(null)
+    /** Picked in the menu: the menu itself slides the pages (GbNav). */
+    var pageSwap by mutableStateOf<PageTurn?>(null)
+    /** The menu closes at once, under the picture of the old page. */
+    var menuShut = false
+    /** Goes to another page by way of the effect; [change] always happens, right away when there's none. */
+    fun turnPage(forward: Boolean, menu: Boolean, change: () -> Unit) {
+        pageTurn?.swap(); pageSwap?.swap()
+        if (!gbMode || pageLook == PageLook.OFF) { change(); return }
+        val turn = PageTurn(pageLook, forward, change = change)
+        if (menu && pageLook == PageLook.SLIDE) pageSwap = turn else { menuShut = menu; pageTurn = turn }
+    }
+    /** The screen grid's cell in pixels, for what's drawn over the whole app. */
+    var gridCell = 4
+    /** Pictures just taken, flying to the menu ([ShotOverlay]; Settings → Effects → Taking a picture). */
+    val shots = androidx.compose.runtime.mutableStateListOf<Shot>()
+    var shotLook by mutableStateOf(prefs.getBoolean("shotLook", true)); private set
+    fun pickShotLook(on: Boolean) { shotLook = on; prefs.edit().putBoolean("shotLook", on).apply() }
+    /** Where the viewfinder and the MENU button (its middle) are, in root coordinates; null while they aren't there. */
+    var finder: androidx.compose.ui.geometry.Rect? = null
+    var menuButton: androidx.compose.ui.geometry.Offset? = null
+    /** Counts pictures landing in the MENU button: each one knocks it. */
+    var menuHit by androidx.compose.runtime.mutableIntStateOf(0); private set
+    fun shotLanded() { menuHit++; sfx(Sfx.LAND); sendTick(0.4f) }
+    /** Where the picture being added is on the screen, while its window is open. */
+    var convertAt: androidx.compose.ui.geometry.Rect? = null
+    private fun flyShot(p: CameraSave.Photo, from: androidx.compose.ui.geometry.Rect? = finder) { from?.takeIf { gbMode && shotLook }?.let { if (shots.size < MANY) shots += Shot(p, it) } }
+    fun previewShot(from: androidx.compose.ui.geometry.Rect) { if (shots.size < MANY) shots += Shot(effectPhoto, from) }
+    /** The smaller effects together (Settings → Effects → The rest): see MoreFx.kt. */
+    var extraFx by mutableStateOf(prefs.getBoolean("extraFx", true)); private set
+    val extrasOn get() = gbMode && extraFx
+    var extra by mutableStateOf<Extra?>(null); private set
+    fun pickExtraFx(on: Boolean) { extraFx = on; prefs.edit().putBoolean("extraFx", on).apply(); if (on) viewModelScope.launch { playExtra(Extra.Kind.POST, listOf(effectPhoto)) } }
+    suspend fun playExtra(kind: Extra.Kind, photos: List<CameraSave.Photo>) {
+        if (!extrasOn || photos.isEmpty()) return
+        val e = Extra(kind, photos)
+        extra?.done?.complete(Unit); extra = e
+        kotlinx.coroutines.withTimeoutOrNull(kind.ms.toLong() + 1500) { e.done.await() }
+        if (extra === e) extra = null
     }
     suspend fun playSave(kind: SaveFx.Kind, photos: List<CameraSave.Photo> = emptyList()) {
         if (!gbMode || !saveLook) return
@@ -883,12 +930,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             val names = SHOT_NAMES
             val photo = CameraSave.Photo(99, -1, GbPicture.W, GbPicture.H, px.copyOf(), deleted = false, empty = false, label = names[shots.size - 1])
             rgbShots = if (shots.size < shotsNeeded) shots else emptyList()
+            flyShot(photo)
             try { library = withContext(Dispatchers.IO) { Library.add(ctx, photo); Library.load(ctx) } } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; return }
             if (shots.size < shotsNeeded) return
             combineRequest = shots.mapIndexed { i, s -> CameraSave.Photo(99, -1, GbPicture.W, GbPicture.H, s, deleted = false, empty = false, label = names[i]) }
             return
         }
         val p = CameraSave.Photo(99, -1, GbPicture.W, GbPicture.H, px.copyOf(), deleted = false, empty = false, label = if (phoneSource) "Phone camera" else "Live View")
+        flyShot(p)
         try {
             library = withContext(Dispatchers.IO) { Library.add(ctx, p); Library.load(ctx) }
             message = "Taken. It's in the library."
@@ -932,7 +981,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val p = CameraSave.Photo(98, -1, GbPicture.W, GbPicture.H, px, deleted = false, empty = false, label = "Your picture")
         try {
             library = withContext(Dispatchers.IO) { Library.add(ctx, p); Library.load(ctx) }
-            converting = null; sfx(Sfx.SAVED); message = "It's in the library."
+            converting = null; sfx(Sfx.SAVED); flyShot(p, convertAt); message = "It's in the library."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
 
@@ -1045,20 +1094,21 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var printerListening by mutableStateOf(false); private set
     /** Pictures received since listening started. */
     var printerReceived by mutableIntStateOf(0); private set
+    var printerLast by mutableStateOf<CameraSave.Photo?>(null); private set
     private var printerJob: kotlinx.coroutines.Job? = null
 
     private fun printerLog() = PrinterLog { w, h, px ->
         val p = CameraSave.Photo(97, -1, w, h, px, deleted = false, empty = false, label = "Printer")
         runCatching { Library.add(ctx, p, System.currentTimeMillis() + printerReceived) }
         viewModelScope.launch(Dispatchers.Main) {
-            printerReceived++; sfx(Sfx.SAVED)
+            printerReceived++; printerLast = p; if (!extrasOn) sfx(Sfx.SAVED)
             library = withContext(Dispatchers.IO) { Library.load(ctx) }
         }
     }
 
     fun listenPrinter() {
         if (printerListening) return
-        printerReceived = 0; printerListening = true; sfx(Sfx.CLICK)
+        printerReceived = 0; printerLast = null; printerListening = true; sfx(Sfx.CLICK)
         printerJob = viewModelScope.launch {
             try {
                 val port = usb.openSerial(PrinterLog.BAUD)
@@ -1088,7 +1138,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A text log from a printer emulator (saved from a serial monitor). */
     fun importPrinterLog(uri: Uri) = viewModelScope.launch {
-        printerReceived = 0
+        printerReceived = 0; printerLast = null
         try {
             withContext(Dispatchers.IO) {
                 val log = printerLog()
@@ -1154,6 +1204,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val lib = Library.load(ctx)
         withContext(Dispatchers.Main) {
             library = lib
+            playExtra(Extra.Kind.FILM, new)
             playSend(new.take(HOPPING).mapIndexed { i, p -> CameraSave.Photo(CameraSave.RESTORE_BASE + i, -1, p.width, p.height, p.pixels, deleted = false, empty = false) }, move = false, count = new.size)
             val added = new.size
             if (rolls.isEmpty()) { sfx(Sfx.WARNING); message = "No Photo! rolls on this cart." }
@@ -1339,7 +1390,20 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** The library photos the last Undo would take back out of the bin. */
     private var libUndo: List<Long>? = null
 
-    fun toggleShowDeleted() { showDeleted = !showDeleted; prefs.edit().putBoolean("showDeleted", showDeleted).apply() }
+    /** 1 while the deleted photos turn up, -1 while they turn away again ([turnsUp]), otherwise 0. */
+    var deletedTurn by mutableIntStateOf(0); private set
+    private var turning: kotlinx.coroutines.Job? = null
+    /** What the box says: already off while they turn away. */
+    val showDeletedOn get() = showDeleted && deletedTurn >= 0
+    fun toggleShowDeleted() {
+        val on = !showDeletedOn
+        prefs.edit().putBoolean("showDeleted", on).apply()
+        turning?.cancel()
+        if (!extrasOn) { deletedTurn = 0; showDeleted = on; return }
+        sfx(Sfx.SWISH); deletedTurn = if (on) 1 else -1
+        if (on) showDeleted = true
+        turning = viewModelScope.launch { kotlinx.coroutines.delay(TURN_MS + if (on) 150L else 0L); showDeleted = on; deletedTurn = 0 }
+    }
 
     fun setCustomFrame(uri: Uri) = viewModelScope.launch {
         try {

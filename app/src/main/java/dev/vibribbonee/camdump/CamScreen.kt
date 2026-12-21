@@ -97,9 +97,12 @@ fun CamScreen(vm: CamViewModel) {
     // Photos being combined into one colour picture.
     var combining by remember { mutableStateOf<Combine?>(null) }
     var managePrinters by remember { mutableStateOf(false) }
-    var page by remember { mutableStateOf(Page.ALBUM) }
+    var page by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(Page.ALBUM) }
     var navOpen by remember { mutableStateOf(false) }
-    fun go(to: Page) { navOpen = false; if (to != page) vm.settingsPage = null; page = to }
+    fun go(to: Page) {
+        if (to == page) { navOpen = false; return }
+        vm.turnPage(forward = to > page, menu = navOpen) { navOpen = false; vm.settingsPage = null; page = to }
+    }
     // Library photos waiting for "Remove from the library?" (from the viewer or a Library selection).
     // Photos picked for a bulk delete (by album index). Long-press starts picking; taps add or remove.
     var picked by remember { mutableStateOf(setOf<Int>()) }
@@ -271,7 +274,7 @@ fun CamScreen(vm: CamViewModel) {
             modifier = Modifier.fillMaxSize(),
         ) {
             update.newer?.takeIf { !updateLater }?.let { r ->
-                item(span = { GridItemSpan(maxLineSpan) }) { UpdateCard(r, update.progress, onUpdate = updater::install, onLater = { updateLater = true }) }
+                item(span = { GridItemSpan(maxLineSpan) }) { UpdateCard(vm, r, update.progress, onUpdate = updater::install, onLater = { updateLater = true }) }
             }
             item(span = { GridItemSpan(maxLineSpan) }) { ReaderCard(vm, onOpenBackup = { openSav.launch(arrayOf("*/*")) }, onLibrary = { go(Page.LIBRARY) }) }
 
@@ -301,7 +304,7 @@ fun CamScreen(vm: CamViewModel) {
                             PhotosHeader(null, if (vm.partial) "${save.activeCount} of 30 photos · reading the rest…" else "${save.activeCount} of 30 photos · ${vm.saveSource}",
                                 onSaveAll = if (ready) ({ vm.askSaveAll() }) else null,
                                 onShareAll = if (ready) ({ sharePhotos(context, scope, vm, vm.bulkPhotos()); Unit }) else null,
-                                showDeleted = vm.showDeleted, onShowDeleted = if (vm.partial) null else ({ vm.toggleShowDeleted() }))
+                                showDeleted = vm.showDeletedOn, onShowDeleted = if (vm.partial) null else ({ vm.toggleShowDeleted() }))
                             // An opened backup that was edited: write it back.
                             if (vm.backupChanged) Button(shape = btnShape(), enabled = vm.busy == null, onClick = { vm.saveBackup() }) {
                                 GbIcon(Icons.Default.SaveAlt); Text("Save backup")
@@ -350,6 +353,8 @@ fun CamScreen(vm: CamViewModel) {
     ArrivalOverlay(vm, centers, onLibrary = page == Page.LIBRARY && !navOpen)
     SaveOverlay(vm)
     PrintOverlay(vm)
+    ShotOverlay(vm)
+    ExtraOverlay(vm)
     WipeOverlay(vm, centers)
     SplitOverlay(vm, centers)
     androidx.compose.runtime.SideEffect { vm.tileAt = { centers[it] } }
@@ -892,7 +897,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     // The bare photo until it's drawn with its border and screen look.
                     else Image(remember(p, vm.palette) { evenPixels(PhotoRenderer.render(p, vm.palette)).asImageBitmap() }, null, Modifier.fillMaxSize(), filterQuality = FilterQuality.Low)
                 } else ZoomImage(b, "${p.title}. Pinch or double-tap to zoom, swipe for the next photo.", atPic.pictureSize(b.width.toFloat() / b.height), key = p,
-                    onSwipe = { d -> go(d) })
+                    onSwipe = { d -> go(d) }, over = { if (p.frames == null) WipedOff(vm, b, p.index, CardDefaults.cardColors().containerColor) })
                 // Quick controls in two groups: changes show in the picture right away.
                 val l = vm.lcd
                 var palettes by remember { mutableStateOf(false) }
@@ -975,7 +980,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     }
                     if (onCartOnly) OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { if (vm.gbMode && vm.saveLook) onDismiss(); vm.savePhoto(p) }) { GbIcon(Icons.Default.Download); Text("Save") }
                     else Button(shape = btnShape(), onClick = { if (vm.gbMode && vm.saveLook) onDismiss(); vm.savePhoto(p) }) { GbIcon(Icons.Default.Download); Text("Save") }
-                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { sharePhotos(context, scope, vm, listOf(p)) }) {
+                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { sharePhotos(context, scope, vm, listOf(p), posted = false) }) {
                         GbIcon(Icons.Default.Share); Text("Share")
                     }
                     OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onPrint) { GbIcon(Icons.Default.Print); Text("Print") }
@@ -1106,7 +1111,7 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                         onSaveAll = if (ready) ({ vm.askSaveAll(photos) }) else null,
                         onShareAll = if (ready) ({ sharePhotos(context, scope, vm, photos); Unit }) else null,
                         showAll = photos.isNotEmpty(), hint = if (photos.isEmpty()) "" else null,
-                        showDeleted = if (vm.libraryHasBin) vm.showDeleted else null, onShowDeleted = { vm.toggleShowDeleted() },
+                        showDeleted = if (vm.libraryHasBin) vm.showDeletedOn else null, onShowDeleted = { vm.toggleShowDeleted() },
                         more = {
                             ChipRow {
                                 OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { pickPicture.launch("image/*") }) {
@@ -1237,7 +1242,7 @@ internal fun GridThumb(vm: CamViewModel, p: CameraSave.Photo, picked: Boolean, s
     // Sent away (QuickDump): the photo itself is the one flying off, so its spot is empty meanwhile.
     // Waiting to arrive (just sent to the library): it shows once its envelope opens on the Library page.
     val away = vm.sending?.let { it.move && p.index in it.indices } == true || p.index in vm.arrivingIdx
-    Box(Modifier.graphicsLayer { alpha = if (away) 0f else if (!playful) fadeAlpha.value else 1f }) {
+    Box(Modifier.graphicsLayer { alpha = if (away) 0f else if (!playful) fadeAlpha.value else 1f }.turnsUp(vm, p)) {
     val elsewhere = if (p.inLibrary) p.pixels.contentHashCode() in vm.cartHashes else p.pixels.contentHashCode() in vm.libraryHashes
     Thumb(p, vm.palette, exploding = playful && boomAt >= 0, stamp = vm.stamping, stayInPlace = vm.showDeleted, elsewhere = elsewhere, shove = if (playful) shove else Offset.Zero,
         onPlaced = onPlaced, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = playful && p.index in vm.reviving,
@@ -1804,12 +1809,14 @@ private fun ShadeBoxes(label: String, shades: List<Long>, good: Boolean) {
 }
 
 @Composable
-internal fun UpdateCard(r: Release, progress: Float?, onUpdate: () -> Unit, onLater: (() -> Unit)? = null) {
+internal fun UpdateCard(vm: CamViewModel, r: Release, progress: Float?, onUpdate: () -> Unit, onLater: (() -> Unit)? = null) {
     AppCard(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("New version ${r.version}", style = MaterialTheme.typography.titleMedium)
             if (r.notes.isNotBlank()) Text(r.notes, style = MaterialTheme.typography.bodySmall, maxLines = 6, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            if (progress != null) PxProgress(progress)
+            if (progress != null && vm.gbMode) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FillingCart(vm, progress); Text("${(progress * 100).toInt()}%", style = MaterialTheme.typography.titleMedium)
+            } else if (progress != null) PxProgress(progress)
             else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(shape = btnShape(), onClick = onUpdate) { GbIcon(Icons.Default.SystemUpdate); Text("Update") }
                 if (onLater != null) TextButton(shape = btnShape(), onClick = onLater) { Text("Later") }
@@ -1823,7 +1830,7 @@ internal fun UpdateCard(r: Release, progress: Float?, onUpdate: () -> Unit, onLa
  * scrolling dialog around it still scrolls. Pixel-sharp once zoomed past 1 bitmap pixel per screen pixel.
  */
 @Composable
-private fun ZoomImage(b: androidx.compose.ui.graphics.ImageBitmap, description: String, modifier: Modifier, key: Any? = null, onSwipe: ((Int) -> Unit)? = null) {
+private fun ZoomImage(b: androidx.compose.ui.graphics.ImageBitmap, description: String, modifier: Modifier, key: Any? = null, onSwipe: ((Int) -> Unit)? = null, over: @Composable () -> Unit = {}) {
     var zoom by remember(key, b.width, b.height) { mutableStateOf(1f) }
     var pan by remember(key, b.width, b.height) { mutableStateOf(Offset.Zero) }
     BoxWithConstraints(modifier.clipToBounds().noGrid()) {
@@ -1860,6 +1867,7 @@ private fun ZoomImage(b: androidx.compose.ui.graphics.ImageBitmap, description: 
             contentScale = ContentScale.FillBounds,
             filterQuality = if (zoom > 1.5f) FilterQuality.None else FilterQuality.Low,
         )
+        if (zoom <= 1f) over()
     }
 }
 
@@ -2159,7 +2167,8 @@ private fun ConvertDialog(vm: CamViewModel, src: android.graphics.Bitmap) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 // Pinch and drag move the picture under the frame: dragging right shows more of its left side.
                 Image(bmp, "Your picture as a Game Boy Camera photo. Pinch to zoom, drag to move it.",
-                    Modifier.pictureSize(128f / 112f).noGrid().pointerInput(src) {
+                    Modifier.onGloballyPositioned { c -> vm.convertAt = androidx.compose.ui.geometry.Rect(c.positionOnScreen(), androidx.compose.ui.geometry.Size(c.size.width.toFloat(), c.size.height.toFloat())) }
+                        .pictureSize(128f / 112f).noGrid().pointerInput(src) {
                         detectTransformGestures { _, pan, zoom, _ ->
                             vm.convertZoom = (vm.convertZoom * zoom).coerceIn(1f, 8f)
                             val win = cameraWindow(src.width, src.height, vm.convertZoom, vm.convertX, vm.convertY)
@@ -2349,6 +2358,7 @@ private fun PrinterAdapterDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                     style = MaterialTheme.typography.bodyMedium)
                 if (vm.printerReceived > 0) Text(if (vm.printerReceived == 1) "1 picture in the library." else "${vm.printerReceived} pictures in the library.",
                     style = MaterialTheme.typography.bodyMedium)
+                vm.printerLast?.let { PaperFeed(vm, it, vm.printerReceived) }
                 if (vm.printerListening) PxProgress(null)
                 OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { openLog.launch("text/*") }) {
                     GbIcon(Icons.Default.FolderOpen); Text("Open a log…")

@@ -294,6 +294,14 @@ internal fun SettingsScreen(
                             }
                         }
                         if (vm.gbMode) Group("Phone") {
+                            Text("Switching pages", style = MaterialTheme.typography.titleSmall)
+                            ChipRow { PageLook.entries.forEach { l -> PxChip(vm.pageLook == l, { if (l == PageLook.OFF) vm.sfx(Sfx.CLICK); vm.pickPageLook(l) }, { Text(l.label) }) } }
+                            Text("Taking a picture", style = MaterialTheme.typography.titleSmall)
+                            var shotAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
+                            ChipRow(Modifier.onGloballyPositioned { shotAt = it.boundsInRoot().let { r -> androidx.compose.ui.geometry.Rect(r.center, r.width / 6f) } }) {
+                                PxChip(vm.shotLook, { vm.pickShotLook(true); vm.previewShot(shotAt) }, { Text("Print") })
+                                PxChip(!vm.shotLook, { vm.sfx(Sfx.CLICK); vm.pickShotLook(false) }, { Text("Off") })
+                            }
                             Text("Opening a photo", style = MaterialTheme.typography.titleSmall)
                             ChipRow {
                                 PxChip(vm.growPhotos, { vm.sfx(Sfx.CLICK); vm.pickGrowPhotos(true) }, { Text("Grow") })
@@ -309,6 +317,13 @@ internal fun SettingsScreen(
                                 PxChip(!vm.printLook, { vm.sfx(Sfx.CLICK); vm.pickPrintLook(false) }, { Text("Off") })
                             }
                         }
+                        if (vm.gbMode) Group("The rest") {
+                            Text("Sharing, film rolls, deleted photos, palettes", style = MaterialTheme.typography.titleSmall)
+                            ChipRow {
+                                PxChip(vm.extraFx, { vm.pickExtraFx(true) }, { Text("On") })
+                                PxChip(!vm.extraFx, { vm.sfx(Sfx.CLICK); vm.pickExtraFx(false) }, { Text("Off") })
+                            }
+                        }
                         if (!vm.gbMode) Text("More effects in GB mode.", style = MaterialTheme.typography.bodySmall)
                     }
                     SettingsPage.ABOUT -> {
@@ -320,7 +335,7 @@ internal fun SettingsScreen(
                                 }
                             }
                             // What Check now found, right here (the same card as on the Cartridge page).
-                            update.newer?.let { r -> UpdateCard(r, update.progress, onUpdate = updater::install) }
+                            update.newer?.let { r -> UpdateCard(vm, r, update.progress, onUpdate = updater::install) }
                         }
                         Text("Credits", style = MaterialTheme.typography.titleSmall)
                         Text("Based on FlashGBX by Lesserkuma (GPL-3.0). Brother printing follows brother_ql and ptouch.",

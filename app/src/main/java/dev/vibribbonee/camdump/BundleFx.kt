@@ -58,10 +58,11 @@ internal fun hopIn(home: Offset, mouth: Offset, h: Float, f: Float, out: Float):
 
 /**
  * A bundle at [pos] ([w] × [h]), all in whole cells. [open] 0 = shut .. 1 = mouth wide open; [down] = the mouth is at the
- * bottom. [full] 0..1 = how far it bulges. [inside] draws what's half in the mouth: over its back, behind its front.
+ * bottom. [full] 0..1 = how far it bulges. [front] = an envelope's address side, not its flap side: tipping over shows
+ * the other side. [inside] draws what's half in the mouth: over its back, behind its front.
  */
 internal fun DrawScope.drawBundle(kind: Bundle, shades: List<Color>, pos: Offset, w: Float, h: Float, cell: Float,
-                                  open: Float, down: Boolean, full: Float, inside: DrawScope.() -> Unit = {}) {
+                                  open: Float, down: Boolean, full: Float, front: Boolean = false, inside: DrawScope.() -> Unit = {}) {
     val paper = shades[0]; val light = shades[1]; val mid = shades[2]; val ink = shades[3]
     val cols = (w / cell).roundToInt().coerceAtLeast(4); val rows = (h / cell).roundToInt().coerceAtLeast(3)
     // Drawn with the mouth on top (row 0); mirrored when it's at the bottom. One piece per call: cheap, however big.
@@ -112,12 +113,26 @@ internal fun DrawScope.drawBundle(kind: Bundle, shades: List<Color>, pos: Offset
         return n
     }
     /** An envelope's front in [fill], open at the top down to row [dip]: [gap] is half the opening's width at a row. */
-    fun front(side: Int, sag: Int, dip: Int, fill: Color, gap: (Int) -> Int) { for (y in 0 until rows + sag) {
+    fun mouth(side: Int, sag: Int, dip: Int, fill: Color, gap: (Int) -> Int) { for (y in 0 until rows + sag) {
         val e = swell(y, side, 0, sag); val f = minOf(swell(y + 1, side, 0, sag), e - 1)
         val l = c2 - gap(y); val rt = c2 + gap(y); val lu = c2 - gap((y - 1).coerceAtLeast(0)); val ru = c2 + gap((y - 1).coerceAtLeast(0))
         part(c2 - e, y, l, y + 1, ink); part(rt, y, c2 + e, y + 1, ink)
         part(c2 - f, y, if (y > dip) c2 else minOf(lu, l - 1), y + 1, fill); part(if (y > dip) c2 else maxOf(ru, rt + 1), y, c2 + f, y + 1, fill)
     } }
+    /** The address and a stamp, on an envelope's plain side; the mailer has its address on a label. */
+    fun address(label: Boolean) {
+        val lx = cols * 16 / 100; val ly = rows * 44 / 100; val lw = cols * 46 / 100; val lh = rows * (if (label) 26 else 32) / 100
+        if (label) { part(lx, ly, lx + lw, ly + lh, ink); part(lx + 1, ly + 1, lx + lw - 1, ly + lh - 1, paper) }
+        for (k in 0 until 3) { val y = ly + lh * (k + 1) / 4; part(lx + 4, y, lx + lw * (if (k == 1) 60 else 85) / 100, y + 1, if (label) mid else ink) }
+        val sw = cols * 15 / 100; val sx = cols * 76 / 100; val sy = rows * 10 / 100
+        part(sx, sy, sx + sw, sy + sw, ink); part(sx + 1, sy + 1, sx + sw - 1, sy + sw - 1, paper); part(sx + 3, sy + 3, sx + sw - 3, sy + sw - 3, mid)
+    }
+    if (front && kind != Bundle.PACKAGE) {
+        val mailer = kind == Bundle.MAILER
+        swollen(by(if (mailer) 0.058f else 0.065f), 0, by(0.045f), if (mailer) light else paper)
+        address(mailer)
+        return
+    }
     when (kind) {
         Bundle.ENVELOPE -> {
             // Like a real one: the back with its flap, what's in it, then a front that dips in a V between the two side folds.
@@ -129,7 +144,7 @@ internal fun DrawScope.drawBundle(kind: Bundle, shades: List<Color>, pos: Offset
             corners(0)
             swollen(side, 0, sag, mid)
             if (open > 0f) inside()
-            front(side, sag, dip, paper, ::gap)
+            mouth(side, sag, dip, paper, ::gap)
             // The bottom fold: from the corners up to the V.
             for (y in dip + 1 until rows) { val x = c2 * (rows - y) / (rows - dip); part(x - 1, y, x + 1, y + 1, light); part(cols - x - 1, y, cols - x + 1, y + 1, light) }
             if (open < 0.5f) {
@@ -151,10 +166,12 @@ internal fun DrawScope.drawBundle(kind: Bundle, shades: List<Color>, pos: Offset
             val side = by(0.052f); val lid = by(0.06f * (1f - open)); val sag = by(0.026f)
             corners(lid)
             swollen(side, lid, sag, light)
-            // An address label, and the tape once it's shut.
+            // An address label on the one side (upside down you see the other), and the tape once it's shut.
             val lx = cols * 5 / 9; val ly = rows * 6 / 10
-            part(lx, ly, cols - 4, rows - 4, ink); part(lx + 1, ly + 1, cols - 5, rows - 5, paper)
-            part(lx + 3, ly + 3, cols - 8, ly + 4, mid); part(lx + 3, ly + 6, cols - 11, ly + 7, mid)
+            if (!down) {
+                part(lx, ly, cols - 4, rows - 4, ink); part(lx + 1, ly + 1, cols - 5, rows - 5, paper)
+                part(lx + 3, ly + 3, cols - 8, ly + 4, mid); part(lx + 3, ly + 6, cols - 11, ly + 7, mid)
+            }
             if (open <= 0f) { val tw = (cols / 7).coerceAtLeast(2); part(c2 - tw / 2 - 1, 1 - lid, c2 + tw / 2 + 1, rows * 4 / 10 + 1, ink); part(c2 - tw / 2, 1 - lid, c2 + tw / 2, rows * 4 / 10, paper)
                 if (full > 0.6f) for (k in 0 until if (full > 0.9f) 2 else 1) { val y = rows * (22 + 22 * k) / 100; val e = swell(y, side, lid, sag) - 1
                     part(c2 - e, y - 1, c2 + e, y + tw / 2 + 1, ink); part(c2 - e, y, c2 + e, y + tw / 2, paper) } }
@@ -167,14 +184,8 @@ internal fun DrawScope.drawBundle(kind: Bundle, shades: List<Color>, pos: Offset
             if (open > 0.5f) flap(true, 0.26f, 0.94f, light, mid, glue = true)
             swollen(side, 0, sag, mid)
             if (open > 0f) inside()
-            front(side, sag, dip, light) { y -> if (y >= dip) 0 else c2 - fold * y / dip }
+            mouth(side, sag, dip, light) { y -> if (y >= dip) 0 else c2 - fold * y / dip }
             for (x in listOf(fold, cols - fold - 1)) part(x, dip + 1, x + 1, rows - 1, mid)
-            // Below the flap: the address, and a stamp.
-            val lx = cols * 17 / 100; val ly = rows * 48 / 100; val lw = cols * 44 / 100; val lh = rows * 24 / 100
-            part(lx, ly, lx + lw, ly + lh, ink); part(lx + 1, ly + 1, lx + lw - 1, ly + lh - 1, paper)
-            for (k in 0 until 3) { val y = ly + lh * (k + 1) / 4; part(lx + 4, y, lx + lw * (if (k == 1) 60 else 85) / 100, y + 1, mid) }
-            val sw = cols * 14 / 100; val sx = cols * 69 / 100
-            part(sx, ly, sx + sw, ly + sw, ink); part(sx + 1, ly + 1, sx + sw - 1, ly + sw - 1, paper); part(sx + 3, ly + 3, sx + sw - 3, ly + sw - 3, mid)
             if (open < 0.5f) flap(false, 0.26f, 0.94f, light, mid)
         }
     }
@@ -198,7 +209,7 @@ internal fun DrawScope.drawFilling(kind: Bundle, shades: List<Color>, pics: List
     val hh = snap(h * pop * (1f - 0.12f * gulp) * abs(cos(PI.toFloat() * turn))).coerceAtLeast(3 * cell)
     val at = Offset(snap(hold.x + (w - ww) / 2f), snap(hold.y + (h - hh) / 2f))
     val mouth = Offset(at.x + ww / 2f, at.y + hh)
-    drawBundle(kind, shades, at, ww, hh, cell, open = 1f - ((gt - BundleTime.CLOSE) / BundleTime.SHUT).coerceIn(0f, 1f), down = turn < 0.5f, full = full * eaten / n) {
+    drawBundle(kind, shades, at, ww, hh, cell, open = 1f - ((gt - BundleTime.CLOSE) / BundleTime.SHUT).coerceIn(0f, 1f), down = turn < 0.5f, full = full * eaten / n, front = turn >= 0.5f) {
         // In an envelope you see them until the flap's over; a box hides them once they're down.
         if (kind != Bundle.PACKAGE || showing(gt) > 0f) for (i in n - 1 downTo 0) {
             val c = hopIn(homes[i], mouth + Offset(fan(i, n, photo.width), 0f), photo.height, ((t - i * BundleTime.STEP) / BundleTime.IN).coerceIn(0f, 1f), peek(i, n, photo.height) * showing(gt))

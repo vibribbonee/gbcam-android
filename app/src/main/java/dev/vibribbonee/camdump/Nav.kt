@@ -104,7 +104,17 @@ fun BarTitle(vm: CamViewModel, text: String, mirror: Boolean = true) {
 /** The top bar's menu button: "MENU" in GB mode, the usual ☰ otherwise; on the side picked in Settings ([CamViewModel.menuRight]). */
 @Composable
 fun NavButton(vm: CamViewModel, onClick: () -> Unit) {
-    if (LocalGbLook.current) TextButton(shape = btnShape(), onClick = onClick) { Text("MENU", color = gbBarInk()) }
+    if (LocalGbLook.current) {
+        // A picture just taken flies in here ([ShotOverlay]): knocked up a few cells, and back.
+        val knock = remember { Animatable(0f) }
+        val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
+        val hit = remember { vm.menuHit }
+        LaunchedEffect(vm.menuHit) { if (vm.menuHit != hit) { knock.snapTo(1f); knock.animateTo(0f, spring(dampingRatio = 0.35f, stiffness = 700f)) } }
+        androidx.compose.runtime.DisposableEffect(Unit) { onDispose { vm.menuButton = null } }
+        TextButton(shape = btnShape(), onClick = onClick, modifier = Modifier
+            .onGloballyPositioned { vm.menuButton = it.localToRoot(Offset(it.size.width / 2f, it.size.height / 2f)) }
+            .graphicsLayer { translationY = -kotlin.math.round(knock.value * 3f) * cell }) { Text("MENU", color = gbBarInk()) }
+    }
     else IconButton(onClick = onClick) { Icon(Icons.Default.Menu, "Menu") }
 }
 
@@ -175,6 +185,7 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
             slide.animateTo(1f, spring(dampingRatio = 0.42f, stiffness = 360f)) {
                 if (!landed && value >= 1f) { landed = true; vm.navHit() }
             }
+        } else if (vm.menuShut) { vm.menuShut = false; slide.snapTo(0f)
         } else if (slide.value > 0f) {
             var landed = false
             // Slides home and knocks against the edge of the screen.
@@ -182,6 +193,12 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
                 if (!landed && value <= 0f) { landed = true; vm.navHit() }
             }
         }
+    }
+    // Another page picked: this one is pushed right off the edge, and the new one slides home in its place.
+    LaunchedEffect(vm.pageSwap) {
+        val s = vm.pageSwap ?: return@LaunchedEffect
+        try { vm.sfx(Sfx.SWISH); slide.animateTo(1.5f, androidx.compose.animation.core.tween(150, easing = androidx.compose.animation.core.FastOutLinearInEasing)) }
+        finally { s.swap(); if (vm.pageSwap === s) vm.pageSwap = null }
     }
     val cell = LocalScreenGrid.current?.cellPx?.toFloat()
     // A landing on Library: knocked away from the page (whole cells), wobbles back; a puff of blocks where it hit.

@@ -25,7 +25,7 @@ import kotlin.math.sin
 
 /**
  * Saving to the phone (GB mode, Look & sound → Saving): an open folder slides up from the bottom edge, what's saved
- * drops into it (a print of the photo, several one after another, or a little cartridge for a backup) and hits: the
+ * drops into it (a print of the photo, several one after another, or a file for a backup) and hits: the
  * folder squashes, dust flies out, the print bounces, the front closes over it and it slides away. Whole grid cells,
  * palette colours; the photo itself is never rotated.
  */
@@ -87,7 +87,7 @@ fun SaveOverlay(vm: CamViewModel) {
         val shape = pic?.let { it.height.toFloat() / it.width } ?: (112f / 128f)
         val iw = snap(minOf(fw * if (shape < 0.6f) 0.8f else 0.62f, fw * 0.75f / shape)).coerceAtLeast(6 * cell); val ih = snap(iw * shape).coerceAtLeast(3 * cell)
         fun item(ix: Float, iy: Float, iw: Float, ih: Float, pic: androidx.compose.ui.graphics.ImageBitmap? = pics.firstOrNull()) = when {
-            s.kind == SaveFx.Kind.BACKUP -> drawCart(Offset(ix + iw * 0.2f, iy), snap(iw * 0.6f), snap(iw * 0.66f), cell, shades)
+            s.kind == SaveFx.Kind.BACKUP -> drawFile(Offset(ix + iw * 0.2f, iy), snap(iw * 0.6f), snap(iw * 0.66f), cell, shades)
             pic != null -> {
                 if (items == 1 && s.photos.size > 1) drawRect(shades[1], Offset(ix + 2 * cell, iy - 2 * cell), Size(iw, ih + 2 * cell))
                 drawRect(shades[0], Offset(ix - cell, iy - cell), Size(iw + 2 * cell, ih + 2 * cell))
@@ -116,7 +116,7 @@ fun SaveOverlay(vm: CamViewModel) {
                     if (f < 1f) item(snap(size.width / 2f - cw / 2f), cy.coerceAtMost(sy), cw, ch)
                     else if (pic != null && s.kind != SaveFx.Kind.BACKUP) drawImage(pic, IntOffset.Zero, IntSize(pic.width, pic.height),
                         IntOffset(sx.toInt(), sy.toInt()), IntSize(sw.toInt(), sh.toInt()), filterQuality = FilterQuality.Low)
-                    else drawCart(Offset(sx + sw * 0.25f, sy + cell), snap(sw * 0.5f), snap(sh - 2 * cell), cell, shades)
+                    else drawFile(Offset(sx + sw * 0.25f, sy + cell), snap(sw * 0.5f), snap(sh - 2 * cell), cell, shades)
                     // The screen blinks once as it lands.
                     if (bt in 0f..120f) drawRect(shades[0].copy(alpha = 0.7f), Offset(sx, sy), Size(sw, sh))
                 }
@@ -187,12 +187,16 @@ fun SaveOverlay(vm: CamViewModel) {
     })
 }
 
-/** A little cartridge: body, label and the notch. */
-private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawCart(at: Offset, w: Float, h: Float, cell: Float, shades: List<Color>) {
-    drawRect(shades[3], at, Size(w, h))
-    drawRect(shades[1], at + Offset(cell, cell), Size(w - 2 * cell, h - 2 * cell))
-    drawRect(shades[0], at + Offset(2 * cell, 3 * cell), Size(w - 4 * cell, h * 0.45f))
-    drawRect(shades[3], at + Offset(w - 3 * cell, 0f), Size(3 * cell, 3 * cell))
+/** A save file: a sheet with its corner folded over and a cartridge on it. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFile(at: Offset, w: Float, h: Float, cell: Float, shades: List<Color>) {
+    val fold = 4 * cell
+    drawRect(shades[3], at, Size(w - fold, h)); drawRect(shades[3], at + Offset(0f, fold), Size(w, h - fold))
+    drawRect(shades[0], at + Offset(cell, cell), Size(w - fold - cell, h - 2 * cell)); drawRect(shades[0], at + Offset(cell, fold), Size(w - 2 * cell, h - fold - cell))
+    // The corner, a step at a time.
+    for (k in 0 until 4) { drawRect(shades[3], at + Offset(w - fold + k * cell, k * cell), Size(cell, cell)); drawRect(shades[1], at + Offset(w - fold, k * cell), Size(k * cell, cell)) }
+    drawRect(shades[3], at + Offset(w - fold, 3 * cell), Size(fold, cell))
+    val cw = round(w * 0.5f / cell) * cell; val ch = round(h * 0.42f / cell) * cell; val c = at + Offset(round((w - cw) / 2f / cell) * cell, round(h * 0.4f / cell) * cell)
+    drawRect(shades[3], c, Size(cw, ch)); drawRect(shades[1], c + Offset(cell, cell), Size(cw - 2 * cell, ch * 0.5f))
 }
 
 private fun ease(x: Float) = 1f - (1f - x.coerceIn(0f, 1f)).let { it * it * it }

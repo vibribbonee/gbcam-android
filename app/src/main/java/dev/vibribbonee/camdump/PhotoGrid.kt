@@ -48,12 +48,15 @@ import kotlinx.coroutines.launch
 // Share all, the selection bar (Save, Share, Print, plus each page's own actions) and sharing itself.
 
 /** Opens the share sheet with [photos] rendered the way they'd be saved. */
-fun sharePhotos(context: Context, scope: CoroutineScope, vm: CamViewModel, photos: List<CameraSave.Photo>) = scope.launch {
+/** Shares [photos]; [posted]: an envelope takes them first (not from a photo opened big, which would hide it). */
+fun sharePhotos(context: Context, scope: CoroutineScope, vm: CamViewModel, photos: List<CameraSave.Photo>, posted: Boolean = true) = scope.launch {
     // One animation: shared as its GIF.
     photos.singleOrNull()?.takeIf { it.frames != null }?.let { a ->
         vm.gifUri(a.stills, a.frameMs)?.let { shareUris(context, arrayListOf(it), "image/gif") }; return@launch
     }
-    shareUris(context, vm.shareAllUris(photos) ?: return@launch)
+    val uris = vm.shareAllUris(photos) ?: return@launch
+    if (posted) vm.playExtra(Extra.Kind.POST, photos)
+    shareUris(context, uris)
 }
 
 /** The one place GBCam opens the share sheet: PNGs already prepared through the FileProvider. */

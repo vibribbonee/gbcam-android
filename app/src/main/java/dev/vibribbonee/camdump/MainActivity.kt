@@ -57,6 +57,7 @@ class MainActivity : ComponentActivity() {
             val gb = vm.gbTheme
             val dens = androidx.compose.ui.platform.LocalDensity.current
             val cell = gridCellPx(dens.density, dens.fontScale).toFloat()
+            vm.gridCell = cell.toInt()
             val screen = androidx.compose.ui.graphics.rememberGraphicsLayer()
             Box(Modifier.fillMaxSize()) {
                 // Recorded so the GB mode switch can break the screen into blocks (ModeSwitchOverlay).
@@ -81,6 +82,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 ModeSwitchOverlay(vm, screen)
+                if (gb) MaterialTheme(colorScheme = gameBoyScheme(vm.palette, dark)) { PageTurnOverlay(vm, screen) }
             }
         }
     }

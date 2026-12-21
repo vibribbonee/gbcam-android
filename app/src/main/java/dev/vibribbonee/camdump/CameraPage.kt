@@ -55,6 +55,8 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
@@ -211,9 +213,14 @@ private fun Viewfinder(vm: CamViewModel) {
     // A quick white flash each time a picture is taken.
     val flash = remember { Animatable(0f) }
     LaunchedEffect(vm.liveShots) { if (vm.liveShots > 0) { flash.snapTo(1f); flash.animateTo(0f, tween(260)) } }
+    // GB mode: turned on, the screen lights up blank, then the picture comes up in steps, like a Game Boy's.
+    val power = remember { Animatable(1f) }
+    val live = vm.liveRunning && frame != null
+    LaunchedEffect(live) { if (live && vm.extrasOn) { power.snapTo(0f); vm.sendTick(0.3f); power.animateTo(1f, tween(480, easing = androidx.compose.animation.core.LinearEasing)) } else power.snapTo(1f) }
     val dark = Color(0xFF000000 or vm.palette.colors[3].toLong())
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { vm.finder = null } }
     Box(
-        Modifier.pictureSize(128f / 112f).noGrid().clip(pxShape(6.dp)).background(dark)
+        Modifier.onGloballyPositioned { vm.finder = it.boundsInRoot() }.pictureSize(128f / 112f).noGrid().clip(pxShape(6.dp)).background(dark)
             .border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp)),
         contentAlignment = Alignment.Center,
     ) {
@@ -226,6 +233,9 @@ private fun Viewfinder(vm: CamViewModel) {
             Image(bmp, "What the camera sees", Modifier.fillMaxSize().graphicsLayer { alpha = if (vm.liveRunning) 1f else 0.5f },
                 contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.Low)
         }
+        // Four steps, as many as it has shades; a flicker in between.
+        if (power.value < 1f) { val k = (power.value * 6f).toInt(); val a = floatArrayOf(1f, 0.85f, 1f, 0.66f, 0.45f, 0.2f)[k.coerceIn(0, 5)]
+            Box(Modifier.fillMaxSize().background(Color(0xFF000000 or vm.palette.colors[0].toLong()).copy(alpha = a))) }
         if (!vm.liveRunning) Text(
             when {
                 vm.liveStarting -> "Waking the camera…"

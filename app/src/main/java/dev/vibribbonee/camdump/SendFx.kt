@@ -210,7 +210,7 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
             if (scooping && gt0 < BundleTime.READY) { if (sc != null) drawScoop(bundle, sc, shades, pics, cell, t, gt0, fat) }
             else if (gt0 < BundleTime.READY) drawFilling(bundle, shades, pics, homes.map { c -> c?.let { it - origin } ?: Offset(size.width / 2f, size.height + h) },
                 photo, at, w, h, cell, t, gt0, fat)
-            else drawPacket(null, shades, gt0, gt0, SendPath(at, at, out, w, h, cell, s.full, s.toCart, s.right, size.width, resultAt, ok, size.height, s.hop, exit, lifts = false), bundle, fat)
+            else drawPacket(null, shades, gt0, gt0, SendPath(at, at, out, w, h, cell, s.full, s.toCart, s.right, size.width, resultAt, ok, size.height, s.hop, exit, lifts = false), bundle, fat, front = !scooping)
         } else shown.forEachIndexed { i, p ->
             val c = homes[i] ?: Offset(origin.x + size.width / 2f, origin.y + size.height + h)
             val from = Offset(c.x - origin.x - w / 2f, c.y - origin.y - h / 2f)
@@ -343,7 +343,7 @@ private class SendPath(val from: Offset, val hold: Offset, val exit: Offset, val
 }
 
 /** One packet at [lt] ms into its own run ([gt] = time since the last photo started): [pic] being wrapped, or a shut [bundle]. */
-private fun DrawScope.drawPacket(pic: ImageBitmap?, shades: List<Color>, lt: Float, gt: Float, path: SendPath, bundle: Bundle? = null, fat: Float = 0f) {
+private fun DrawScope.drawPacket(pic: ImageBitmap?, shades: List<Color>, lt: Float, gt: Float, path: SendPath, bundle: Bundle? = null, fat: Float = 0f, front: Boolean = false) {
     val cell = path.cell
     val place = path.at(lt, gt)
     val a = place.alpha
@@ -371,7 +371,7 @@ private fun DrawScope.drawPacket(pic: ImageBitmap?, shades: List<Color>, lt: Flo
     if (lift > 0f && lt < RISE) drawRect(Color.Black.copy(alpha = 0.18f), Offset(snap(path.from.x, cell) + cell, snap(path.from.y, cell) + cell), Size(w, h))
     // Wrap, 220..620 ms: photo inside, then the sides, the bottom and the flap close over it.
     val inks = listOf(paper, light, mid, ink)
-    if (bundle != null) drawBundle(bundle, inks, pos, w, h, cell, open = 0f, down = false, full = strain(fat, gt))
+    if (bundle != null) drawBundle(bundle, inks, pos, w, h, cell, open = 0f, down = false, full = strain(fat, gt), front = front)
     else if (pic != null) drawWrap(pic, inks, pos, w, h, cell, ((lt - 220f) / 400f).coerceIn(0f, 1f))
 }
 
@@ -567,7 +567,7 @@ private fun DrawScope.drawUnpacking(kind: Bundle, shades: List<Color>, pics: Lis
         if (out != c.y - photo.height / 2f > still.y) continue
         drawPhoto(pics[k], c, photo, cell, shades[3])
     } }
-    if (away < 1f) drawBundle(kind, shades, at, ww, hh, cell, open = ((t - UNPACK_OPEN) / UNPACK_FLAP).coerceIn(0f, 1f), down = turn >= 0.5f, full = fat * (1f - gone / n.toFloat())) { photos(false) }
+    if (away < 1f) drawBundle(kind, shades, at, ww, hh, cell, open = ((t - UNPACK_OPEN) / UNPACK_FLAP).coerceIn(0f, 1f), down = turn >= 0.5f, full = fat * (1f - gone / n.toFloat()), front = turn < 0.5f) { photos(false) }
     else photos(false)
     photos(true)
 }
