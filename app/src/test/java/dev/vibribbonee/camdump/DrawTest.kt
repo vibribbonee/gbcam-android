@@ -1,0 +1,54 @@
+package dev.vibribbonee.camdump
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class DrawTest {
+    private fun blank(w: Int = 8, h: Int = 8) = ByteArray(w * h)
+
+    @Test fun lineHasNoGaps() {
+        val px = Draw.line(blank(), 8, 8, 0, 0, 7, 3, 1, 3)
+        assertEquals(3.toByte(), px[0]); assertEquals(3.toByte(), px[3 * 8 + 7])
+        // One pixel per column on a shallow line.
+        for (x in 0 until 8) assertEquals(1, (0 until 8).count { px[it * 8 + x] == 3.toByte() })
+    }
+
+    @Test fun fillStopsAtOtherShades() {
+        val px = blank()
+        for (y in 0 until 8) px[y * 8 + 4] = 2
+        Draw.fill(px, 8, 8, 0, 0, 3)
+        assertEquals(32, px.count { it == 3.toByte() }); assertEquals(0.toByte(), px[7])
+    }
+
+    @Test fun stampKeepsSeeThroughParts() {
+        val s = Draw.Stamp(2, 1, intArrayOf(-1, 3))
+        val px = Draw.stamp(ByteArray(4) { 1 }, 4, 1, s, 2, 0)
+        assertEquals(listOf<Byte>(1, 1, 3, 1), px.toList())
+    }
+
+    @Test fun mirrorCopiesTheLeftHalf() {
+        val px = byteArrayOf(1, 2, 0, 0)
+        assertEquals(listOf<Byte>(1, 2, 2, 1), Draw.mirror(px, 4, 1, true).toList())
+    }
+
+    @Test fun enclosedLightPartsStay() {
+        // A ring with a light middle: the outside goes see-through, the middle stays.
+        val shades = intArrayOf(0, 0, 0, 0, 0, 0, 3, 3, 3, 0, 0, 3, 0, 3, 0, 0, 3, 3, 3, 0, 0, 0, 0, 0, 0)
+        val out = Draw.seeThrough(5, 5, shades)
+        assertEquals(-1, out[0]); assertEquals(0, out[12]); assertEquals(3, out[6])
+    }
+
+    @Test fun cameraSheetIsCutIntoStamps() {
+        // A made-up sheet: in each of the eight columns two blobs, an empty row between them.
+        val bank = ByteArray(0x4000)
+        fun set(x: Int, y: Int) { val t = y / 8 * 32 + x / 8; val r = y % 8; bank[t * 16 + r * 2] = (bank[t * 16 + r * 2].toInt() or (0x80 shr (x % 8))).toByte() }
+        for (c in 0 until 8) for (y in 0 until 4) for (x in 4 until 12) { set(c * 32 + x, y); set(c * 32 + x, y + 10) }
+        val l = CartStamps.find(bank)
+        assertEquals(16, l.size); assertEquals(8, l[0].w); assertEquals(4, l[0].h)
+        val back = CartStamps.decode(CartStamps.encode(l))
+        assertEquals(l.size, back.size); assertTrue(back[3].px.contentEquals(l[3].px))
+    }
+
+    @Test fun ownStampsAreSquare() { Draw.OWN.forEach { assertEquals(it.w * it.h, it.px.size) } }
+}

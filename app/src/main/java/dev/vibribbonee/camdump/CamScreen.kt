@@ -444,6 +444,7 @@ fun CamScreen(vm: CamViewModel) {
     vm.converting?.let { src -> ConvertDialog(vm, src) }
     combining?.let { job -> CombineDialog(vm, job) { combining = null } }
     vm.merging?.let { MergeDialog(vm, it) { vm.merging = null; vm.mergeEditing = null } }
+    vm.drawing?.let { DrawDialog(vm, it) { vm.drawing = null } }
     // The Camera page's three filter shots open the same dialog.
     // A library photo open in the viewer follows its entry: new colours after an edit, closed once it's gone.
     LaunchedEffect(vm.library) { viewing?.let { v -> if (v.inLibrary) viewing = vm.libraryPhotos.firstOrNull { it.stem == v.stem } } }
@@ -1076,6 +1077,10 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                         GbIcon(Icons.Default.Share); Text("Share")
                     }
                     OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onPrint) { GbIcon(Icons.Default.Print); Text("Print") }
+                    // Drawing and stamps, on a copy: grey photos only.
+                    if (p.color == null && p.parts == null && !p.empty) OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { onDismiss(); vm.sfx(Sfx.OPEN); vm.drawing = p }) {
+                        GbIcon(Icons.Default.Brush); Text("Draw")
+                    }
                     // The library keeps a copy on the phone, safe from erasing the camera.
                     if (p.inLibrary && !p.deleted) {
                         // An animation or merge: back into the photos it's made of.

@@ -217,7 +217,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val around = found.borders.map { keepFrame(if (camera && CartFrames.knownTitle(name)) CartFrames.name(name) else name, Bitmap.createBitmap(it, SgbBorder.W, SgbBorder.H, Bitmap.Config.ARGB_8888), around = true, palettes = found.palettes) }
         val own = when {
             !camera -> emptyList()
-            CartFrames.knownTitle(name) -> keepCartFrames(once(CartFrames.FIRST_BANK) + once(CartFrames.FIRST_BANK + 1), CartFrames.name(name))
+            CartFrames.knownTitle(name) -> { keepStamps(once(CartStamps.BANK)); keepCartFrames(once(CartFrames.FIRST_BANK) + once(CartFrames.FIRST_BANK + 1), CartFrames.name(name)) }
             else -> withContext(Dispatchers.Default) { PhotoFrames.find(h.banks, once) }.map { f -> keepShades(f.name, f.shades, f.height, f.top) }
         }
         if (around.isEmpty() && own.isEmpty()) throw java.io.IOException("Couldn't find frames in $name.")
@@ -667,6 +667,28 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Counts pictures landing in the MENU button: each one knocks it. */
     var menuHit by androidx.compose.runtime.mutableIntStateOf(0); private set
     fun shotLanded(slot: Int? = null, onto: Long? = null) { if (onto != null) arrivals.remove(onto); if (slot != null || onto != null) { sfx(Sfx.LAND); sendTick(0.6f); return }; menuHit++; sfx(Sfx.LAND); sendTick(0.4f) }
+    /** The photo being drawn on ([DrawDialog]), and where its picture is on the screen. */
+    var drawing by mutableStateOf<CameraSave.Photo?>(null)
+    var drawAt: androidx.compose.ui.geometry.Rect? = null
+    /** The camera's own stamps (once read off a cartridge or ROM file, [CartStamps]), then GBCam's own. */
+    private var cameraStamps by mutableStateOf<List<Draw.Stamp>>(emptyList())
+    val stamps: List<Draw.Stamp> get() = cameraStamps + Draw.OWN
+    init { viewModelScope.launch { cameraStamps = withContext(Dispatchers.IO) { CartStamps.load(ctx) } } }
+    private suspend fun keepStamps(bank: ByteArray) {
+        if (cameraStamps.isNotEmpty()) return
+        val l = withContext(Dispatchers.Default) { CartStamps.find(bank) }
+        if (l.isNotEmpty()) { withContext(Dispatchers.IO) { CartStamps.store(ctx, l) }; cameraStamps = l }
+    }
+    /** A drawing kept as a new photo; it flies from the drawing onto its tile (or the menu). */
+    fun keepDrawing(px: ByteArray) = viewModelScope.launch {
+        val src = drawing ?: return@launch
+        val p = CameraSave.Photo(98, -1, src.width, src.height, px, deleted = false, empty = false, label = "Drawing")
+        try {
+            val had = library.mapTo(HashSet()) { it.id }
+            library = withContext(Dispatchers.IO) { Library.add(ctx, p); Library.load(ctx) }
+            sfx(Sfx.SAVED); flyShot(p, drawAt, onto = library.firstOrNull { it.id !in had }?.id); message = "It's in the library."
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
+    }
     /** Where the picture being added is on the screen, while its window is open. */
     var convertAt: androidx.compose.ui.geometry.Rect? = null
     private fun flyShot(p: CameraSave.Photo, from: androidx.compose.ui.geometry.Rect? = finder, slot: Int? = null, onto: Long? = null) {
@@ -1528,7 +1550,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** The first time a camera is read its frames come along: they take about a second. How many. */
     private suspend fun fetchCartFrames(cam: CartIo): Int {
         val title = cam.checkCamera()
-        if (prefs.getBoolean("cameraFrames", false) || !CartFrames.knownTitle(title)) return 0
+        if (!CartFrames.knownTitle(title)) return 0
+        if (cameraStamps.isEmpty()) runCatching { keepStamps(cam.readRomBanks(CartStamps.BANK, 1)) }
+        if (prefs.getBoolean("cameraFrames", false)) return 0
         val had = kept.size
         val l = keepCartFrames(cam.readRomBanks(CartFrames.FIRST_BANK, CartFrames.BANKS), CartFrames.name(title))
         val new = kept.size - had
