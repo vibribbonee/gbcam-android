@@ -49,7 +49,7 @@ private const val V_COUGH = 900f
 internal fun VacuumOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset>) {
     val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
     val pal = vm.palette
-    val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
+    val shades = vm.fxShades
     var origin by remember { mutableStateOf(Offset.Zero) }
     var t by remember(s) { mutableFloatStateOf(0f) }
     var away by remember(s) { mutableStateOf<Float?>(null) }

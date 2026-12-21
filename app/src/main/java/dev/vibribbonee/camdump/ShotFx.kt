@@ -51,7 +51,7 @@ private fun ShotFlight(vm: CamViewModel, s: Shot) {
     val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
     val pal = vm.palette
     val pic = remember(s, pal) { evenPixels(PhotoRenderer.render(s.photo, pal)).asImageBitmap() }
-    val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
+    val shades = vm.fxShades
     var origin by remember { mutableStateOf(Offset.Zero) }
     var t by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(s) {

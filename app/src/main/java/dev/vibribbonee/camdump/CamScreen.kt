@@ -734,15 +734,18 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
             .drawWithContent {
                 drawContent()
                 if (out == DeleteLook.EXPLODE && t >= 0.3f) {
+                    // It breaks into 4 × 4 little glass blocks, each carrying its piece of the photo, thrown out from where
+                    // they were, tumbling, falling and fading.
                     val q = (t - 0.3f) / 0.7f
-                    val c = Offset(size.width / 2, size.height / 2)
-                    shards.forEach { (ang, speed, slot, sz) ->
-                        val d = q * speed * size.width * 0.75f
-                        val pos = c + Offset(kotlin.math.cos(ang) * d, kotlin.math.sin(ang) * d + q * q * size.height * 0.3f)
-                        val s = size.width / 128f * kotlin.math.max(1, kotlin.math.round(8f * sz * (1f - q * 0.5f)).toInt())
-                        // Bits of the photo and of the blue glass.
-                        val col = if (slot.toInt() % 2 == 0) Color(0xFF000000 or palette.colors[slot.toInt()].toLong()) else Color(0xFF6C8CFF)
-                        drawRect(col.copy(alpha = 1f - q), pos - Offset(s / 2, s / 2), androidx.compose.ui.geometry.Size(s, s))
+                    val pw = size.width * 0.72f; val ph = size.height * 0.72f; val o = Offset((size.width - pw) / 2, (size.height - ph) / 2)
+                    val tw = bmp.width / 4; val th = bmp.height / 4
+                    for (k in 0 until 16) { val (ang, speed, _, _) = shards[k]
+                        val tx = k % 4; val ty = k / 4
+                        val home = o + Offset(tx * pw / 4, ty * ph / 4)
+                        val out2 = Offset(tx - 1.5f, ty - 1.5f) * (pw * 0.18f) + Offset(kotlin.math.cos(ang), kotlin.math.sin(ang)) * (pw * 0.25f * speed)
+                        val pos = home + out2 * (1f - (1f - q) * (1f - q)) + Offset(0f, q * q * size.height * 0.6f)
+                        val s = 1f - 0.35f * q
+                        drawGlassBit(bmp, tx * tw, ty * th, tw, th, pos, pw / 4 * s, ph / 4 * s, (1f - q * q), (if (k % 2 == 0) 1f else -1f) * q * speed * 9f)
                     }
                 }
             }

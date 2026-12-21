@@ -282,6 +282,13 @@ abstract class AnimBase {
     did("switch") { try { r.onAllNodes(androidx.compose.ui.test.isToggleable())[0].performClick() } catch (e: Throwable) { println("TAPS no switch $e") } }
     did("back") { back() }
   }
+  /** The Player theme's own sounds, in stereo, one after another (playerSounds.wav), to compare by ear. */
+  fun playerSounds() { val order = listOf(Sfx.CLICK, Sfx.CLICK, Sfx.OPEN, Sfx.CLOSE, Sfx.POP, Sfx.SAVED, Sfx.DELETED, Sfx.DETECTED, Sfx.HEAVENLY, Sfx.SHUTTER, Sfx.PRINT, Sfx.WARNING, Sfx.ERROR, Sfx.STAMP, Sfx.EXPLODE, Sfx.LAND, Sfx.SWISH)
+    val gap = ShortArray(PlayerSounds.RATE / 3 * 2); val pcm = order.flatMap { PlayerSounds.sound(it)!!.toList() + gap.toList() }
+    val b = java.nio.ByteBuffer.allocate(44 + pcm.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    b.put("RIFF".toByteArray()).putInt(36 + pcm.size * 2).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(2).putInt(PlayerSounds.RATE).putInt(PlayerSounds.RATE * 4).putShort(4).putShort(16).put("data".toByteArray()).putInt(pcm.size * 2)
+    pcm.forEach { b.putShort(it) }; File(out, "playerSounds.wav").writeBytes(b.array())
+    order.distinct().forEach { s -> val p = PlayerSounds.sound(s)!!; println("PSND $s ${p.size / 2 * 1000 / PlayerSounds.RATE}ms peak ${p.maxOf { kotlin.math.abs(it.toInt()) }} rms ${kotlin.math.sqrt(p.sumOf { it.toDouble() * it } / p.size).toInt()}") } }
   /** The Player intro's sound as a WAV, to listen to without a phone. */
   fun playerSound() { val pcm = SoundFx().synth(Sfx.BOOT_GBP); val b = java.nio.ByteBuffer.allocate(44 + pcm.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
     b.put("RIFF".toByteArray()).putInt(36 + pcm.size * 2).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(22050).putInt(44100).putShort(2).putShort(16).put("data".toByteArray()).putInt(pcm.size * 2)
@@ -744,6 +751,14 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
   fun surveyGBA() = survey(IntroStyle.GBA)
   fun surveySGB() = survey(IntroStyle.SGB)
   fun surveyGBP() = survey(IntroStyle.GBP)
+  /** Player: photos turning into little glass blocks: sent as Blocks, flying in, and a block breaking. */
+  fun playerBits() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    many(12); r.runOnUiThread { vm.pickTheme(IntroStyle.GBP); vm.pickSendLook(SendLook.BITS) }; step(1200); vm.message = null
+    r.runOnUiThread { vm.previewSend() }; for (k in 1..4) { step(220); snap("send $k") }; step(3000)
+    r.runOnUiThread { vm.deletePhotos(vm.save!!.photos.filter { !it.deleted && !it.empty }.take(1)) }; step(3000); r.runOnUiThread { vm.toggleShowDeleted() }; step(600); vm.message = null
+    r.runOnUiThread { vm.forgetPhotos(vm.save!!.photos.filter { it.deleted && !it.empty }.take(1)) }; for (k in 1..4) { step(130); snap("break $k") }; step(3000)
+    vm.live = null; readIn(LoadEffect.FLY, 6); for (k in 1..4) { step(160); snap("fly $k") }; step(3000)
+    r.runOnUiThread { vm.pickSaveStyle(SaveStyle.FOLDER); vm.previewSave() }; for (k in 1..6) { step(150); snap("copy $k") }; board("playerBits", 3, 6) }
   /** Player: a switch caught mid-roll (seen from above), then frames and borders in their glass blocks. */
   fun playerControls() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     withBorders(); vm.framesCame(fakeRom()); step(4000); r.runOnUiThread { vm.pickTheme(IntroStyle.GBP) }; step(800)

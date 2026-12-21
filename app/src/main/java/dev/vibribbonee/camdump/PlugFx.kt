@@ -65,8 +65,7 @@ fun PlugLight(vm: CamViewModel) {
     }
     if (t < 0f) return
     val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
-    val pal = vm.palette
-    val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
+    val shades = vm.fxShades
     val rnd = remember(n) { java.util.Random(n * 31L + 7) }
     val sparks = remember(n) { List(22) { floatArrayOf(rnd.nextFloat() * 2f - 1f, 0.45f + rnd.nextFloat() * 0.55f, rnd.nextFloat() * 450f, rnd.nextFloat()) } }
     Box(Modifier.fillMaxSize().drawBehind {

@@ -105,7 +105,9 @@ class SoundFx {
         runCatching {
             // The boot chimes play on their own.
             // The boot chimes play on their own; the Player has no channels to share.
-            if (!gbChannels || s in BOOTS || era == IntroStyle.GBP) { start(tracks.getOrPut(s) { build(synth(s)) }); return }
+            // The Player's own sounds, in stereo.
+            if (era == IntroStyle.GBP && s !in BOOTS) { PlayerSounds.sound(s)?.let { pcm -> start(tracks.getOrPut(s) { build(pcm, stereo = true) }) }; return }
+            if (!gbChannels || s in BOOTS) { start(tracks.getOrPut(s) { build(synth(s)) }); return }
             stem(s, noise = false)?.let { claim(if (s == Sfx.HEAVENLY) 2 else pulse(), it); start(it) }
             stem(s, noise = true)?.let { claim(3, it); start(it) }
         }
@@ -118,6 +120,7 @@ class SoundFx {
         runCatching {
             val step = (level.coerceIn(0f, 1f) * (CHARGE_STEPS - 1)).toInt()
             val t = chargeTracks.getOrPut(step) {
+                if (era == IntroStyle.GBP) return@getOrPut build(PlayerSounds.charge(step / (CHARGE_STEPS - 1.0)), stereo = true)
                 val hz = 220.0 * Math.pow(2.0, step * 3.0 / (CHARGE_STEPS - 1)) // three octaves up
                 build(voiced(listOf(Tone(22, hz, hz * 1.06, duty = 0.125, vol = 0.12 + 0.14 * step / (CHARGE_STEPS - 1), fade = 1.0))))
             }
@@ -166,9 +169,10 @@ class SoundFx {
         stems.values.forEach { runCatching { it?.release() } }; stems.clear()
     }
 
-    private fun build(pcm: ShortArray): AudioTrack = AudioTrack.Builder()
+    private fun build(pcm: ShortArray, stereo: Boolean = false): AudioTrack = AudioTrack.Builder()
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-        .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build())
+        .setAudioFormat(AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate)
+            .setChannelMask(if (stereo) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO).build())
         .setTransferMode(AudioTrack.MODE_STATIC)
         .setBufferSizeInBytes(pcm.size * 2)
         .build().also { it.write(pcm, 0, pcm.size) }
@@ -176,7 +180,7 @@ class SoundFx {
     /** One sound part: a square wave (duty 0.125–0.5) or noise, with a frequency sweep and a volume fade. */
     private class Tone(val ms: Int, val hz: Double, val toHz: Double = hz, val duty: Double = 0.5, val vol: Double = 0.5, val fade: Double = 1.0, val noise: Boolean = false)
 
-    internal fun synth(s: Sfx): ShortArray = when (s) { Sfx.BOOT_GBA -> bling(); Sfx.BOOT_SGB -> twinkle(); Sfx.BOOT_GBP -> cube(); else -> voiced(parts(s)) }
+    internal fun synth(s: Sfx): ShortArray = if (era == IntroStyle.GBP && s !in BOOTS) PlayerSounds.sound(s)?.let(PlayerSounds::mono) ?: ShortArray(1) else when (s) { Sfx.BOOT_GBA -> bling(); Sfx.BOOT_SGB -> twinkle(); Sfx.BOOT_GBP -> cube(); else -> voiced(parts(s)) }
     private fun parts(s: Sfx): List<Tone> = when (s) {
         Sfx.CLICK -> listOf(Tone(28, 1760.0, 1320.0, duty = 0.25, vol = 0.35))
         // A photo has landed: a quick upward chirp.

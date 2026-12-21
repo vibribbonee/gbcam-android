@@ -41,7 +41,7 @@ fun PrintOverlay(vm: CamViewModel) {
     val s = vm.printing ?: return
     val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
     val pal = vm.palette
-    val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
+    val shades = vm.fxShades
     var t by remember(s) { mutableFloatStateOf(0f) }
     val pics = remember(s, pal) { s.photos.take(STRIP).map { evenPixels(PhotoRenderer.render(it, pal)).asImageBitmap() } }
     val lines = LINES * pics.size
@@ -76,6 +76,14 @@ fun PrintOverlay(vm: CamViewModel) {
         val top = snap(slot - long * (line / lines) - hop - end * end * (size.height + long))
         val left = snap(size.width / 2f - paper / 2f)
         fun printer() {
+            // The Player look: a glass block with a dark slot and a cyan light that blinks while it prints.
+            if (FxLook.glass) {
+                drawGlassBack(Offset(px, py), pw, ph + cell, 1f); drawGlassFront(Offset(px, py), pw, ph + cell, 1f, false, 1f)
+                drawRoundRect(Color(0xFF060820), Offset(px + pw * 0.14f, slot - cell), Size(pw * 0.72f, 2 * cell), androidx.compose.ui.geometry.CornerRadius(cell))
+                val lit = !busy || (t / 160f).toInt() % 2 == 0
+                drawCircle(if (lit) Color(0xFF34D8F4) else Color(0xFF1A4060), ph * 0.08f, Offset(px + pw * 0.16f, py + ph * 0.5f))
+                return
+            }
             drawRect(shades[3], Offset(px, py), Size(pw, ph + cell)); drawRect(shades[1], Offset(px + cell, py + cell), Size(pw - 2 * cell, ph))
             drawRect(shades[2], Offset(px + cell, py + snap(ph * 0.62f)), Size(pw - 2 * cell, ph))
             // The slot, a button and a light that blinks while it prints.

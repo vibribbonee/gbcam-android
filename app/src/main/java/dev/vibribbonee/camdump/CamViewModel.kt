@@ -358,6 +358,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (c.size == 4) Palette(name, c, name.removePrefix("My palette ").let { "Mine $it" }) else null
     }
     val palette: Palette get() = paletteWith(pickedBorder)
+    /** What effects draw their things in (envelopes, folders, the truck, sparkles): the theme's colours in Retro mode, else the
+     *  photos' palette. Photos themselves stay in [palette]. */
+    val fxPalette: Palette get() = (if (gbMode) SuperColors.accent(theme, gameInks) else null) ?: palette
+    val fxShades: List<androidx.compose.ui.graphics.Color> get() = List(4) { androidx.compose.ui.graphics.Color(fxPalette.argb(it)) }
 
     var autoRead by mutableStateOf(prefs.getBoolean("autoRead", true)); private set
     fun toggleAutoRead() { autoRead = !autoRead; prefs.edit().putBoolean("autoRead", autoRead).apply() }
@@ -814,13 +818,17 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Move all to the library goes by truck ([TruckOverlay]); off, like any other send. */
     var moveTruck by mutableStateOf(prefs.getBoolean("moveTruck", true)); private set
     fun pickMoveTruck(on: Boolean) { moveTruck = on; prefs.edit().putBoolean("moveTruck", on).apply() }
+    /** The truck plays: not in the Player look, where photos travel in glass and a pixel truck has no place. */
+    val truckOn: Boolean get() = moveTruck && !playerLook
     /** What the truck does with the Library sign as it drives off. */
     var truckSign by mutableStateOf(TruckSign.entries.getOrNull(prefs.getInt("truckSign", 0)) ?: TruckSign.BUMP); private set
     fun pickTruckSign(l: TruckSign) { truckSign = l; prefs.edit().putInt("truckSign", l.ordinal).apply() }
     fun previewMove() = viewModelScope.launch {
         val p = effectPhoto
-        playSend(List(4) { CameraSave.Photo(CameraSave.PREVIEW - it, -1, p.width, p.height, p.pixels, deleted = false, empty = false) }, move = false, truck = moveTruck)
+        playSend(List(4) { CameraSave.Photo(CameraSave.PREVIEW - it, -1, p.width, p.height, p.pixels, deleted = false, empty = false) }, move = false, truck = truckOn)
     }
+    /** The look that plays in this look: one it doesn't show plays as Full ([SendLook.shownIn]). */
+    val sendLookNow: SendLook get() = sendLook.takeIf { it in SendLook.shownIn(playerLook) } ?: SendLook.FULL
     fun pickSendLook(l: SendLook) { sendLook = l; prefs.edit().putInt("sendLook", l.ordinal).apply() }
     var combineLook by mutableStateOf(CombineLook.entries.getOrNull(prefs.getInt("combineLook", 0)) ?: CombineLook.COLLIDE); private set
     fun pickCombineLook(l: CombineLook) { combineLook = l; prefs.edit().putInt("combineLook", l.ordinal).apply() }
@@ -870,6 +878,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         ?: if (prefs.getBoolean("saveLook", true)) SaveStyle.FOLDER else SaveStyle.OFF); private set
     fun pickSaveStyle(s: SaveStyle) { saveStyle = s; prefs.edit().putInt("saveStyle", s.ordinal).apply() }
     val saveLook: Boolean get() = saveStyle != SaveStyle.OFF
+    /** The style that plays in this look: one it doesn't show plays as its first ([SaveStyle.shownIn]). */
+    val saveStyleNow: SaveStyle get() = saveStyle.takeIf { it in SaveStyle.shownIn(playerLook) } ?: SaveStyle.FOLDER
     var saving by mutableStateOf<Saving?>(null)
     /** Settings → Effects → Printing ([PrintOverlay]). */
     var printLook by mutableStateOf(prefs.getBoolean("printLook", true)); private set
@@ -1071,7 +1081,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** [plain]: saved without its palette, frame and screen look. With a photo open a copy of its picture goes in, right there. */
     suspend fun playSave(kind: SaveFx.Kind, photos: List<CameraSave.Photo> = emptyList(), plain: Boolean = false) {
         if (!gbMode || !saveLook) return
-        val s = Saving(kind, photos, saveStyle, shown?.takeIf { photoOpen }?.invoke()?.let { if (plain) Shown(it.at, evenPixels(PhotoRenderer.render(photos[0], PRINT_GRAYS)).asImageBitmap()) else it })
+        val s = Saving(kind, photos, saveStyleNow, shown?.takeIf { photoOpen }?.invoke()?.let { if (plain) Shown(it.at, evenPixels(PhotoRenderer.render(photos[0], PRINT_GRAYS)).asImageBitmap()) else it })
         withContext(Dispatchers.Main) {
             saving?.done?.complete(Unit)
             saving = s
@@ -1151,7 +1161,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun previewSend() = viewModelScope.launch { playSend(listOf(effectPhoto), move = false) }
     /** Only the landing: the menu opens and is hit (with sending off there's nothing else to show). */
     fun previewLanding() = viewModelScope.launch {
-        if (sendLook != SendLook.OFF) { playSend(listOf(effectPhoto), move = false); return@launch }
+        if (sendLookNow != SendLook.OFF) { playSend(listOf(effectPhoto), move = false); return@launch }
         landPage = Page.LIBRARY; askPeek(); kotlinx.coroutines.delay(400); sfx(Sfx.LAND); landOnLibrary()
     }
     /** Into the cable and through, after a hop or two (or shoves). */
@@ -1308,13 +1318,13 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun playSend(photos: List<CameraSave.Photo>, move: Boolean, toCart: Boolean = false,
                          result: kotlinx.coroutines.Deferred<Boolean>? = null, count: Int = photos.size, toFile: Boolean = false, truck: Boolean = false,
                          /** Everything has left: their places can go, before the tiles would show again. */ left: () -> Unit = {}) {
-        if (!gbMode || (sendLook == SendLook.OFF && !truck) || photos.isEmpty()) { withContext(Dispatchers.Main) { left() }; return }
+        if (!gbMode || (sendLookNow == SendLook.OFF && !truck) || photos.isEmpty()) { withContext(Dispatchers.Main) { left() }; return }
         // From an open photo: off its picture, with the window staying open.
         if (!toCart && !toFile && photoOpen) shown?.invoke()?.let { playKeep(it); withContext(Dispatchers.Main) { left() }; return }
         // On the Library page they arrive right there ([ArrivalOverlay]).
         if (!toCart && !toFile && onLibraryPage) { withContext(Dispatchers.Main) { left() }; return }
         stillPage()
-        val s = Sending(photos, move, sendLook == SendLook.FULL, toCart, towardRight(), sendHop, result, truck = truck, bits = sendLook == SendLook.BITS, vacuum = sendLook == SendLook.VACUUM, count = count, scoop = bundleLook == BundleLook.SCOOP, upright = bundleLook == BundleLook.HOP, toFile = toFile)
+        val s = Sending(photos, move, sendLookNow == SendLook.FULL, toCart, towardRight(), sendHop, result, truck = truck, bits = sendLookNow == SendLook.BITS, vacuum = sendLookNow == SendLook.VACUUM, count = count, scoop = bundleLook == BundleLook.SCOOP, upright = bundleLook == BundleLook.HOP, toFile = toFile)
         withContext(Dispatchers.Main) {
             sending?.done?.complete(Unit)
             if (toCart) menuPeek = false
@@ -1726,7 +1736,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val room = freeSlots(shown).size
         val toFile = fileCart != null
         val going = if (back) emptyList() else libraryPhotos.filter { lp -> pics.any { it.index == lp.index } }
-        if (room < pics.size && gbMode && sendLook != SendLook.OFF && !toFile && going.isNotEmpty()) {
+        if (room < pics.size && gbMode && sendLookNow != SendLook.OFF && !toFile && going.isNotEmpty()) {
             written.complete(false)
             viewModelScope.launch {
                 playSend(going, move = false, toCart = true, result = written)
@@ -2011,7 +2021,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var library: List<Library.Item>
         get() = libraryState
         private set(v) {
-            if (libraryLoaded && gbMode && sendLook != SendLook.OFF) {
+            if (libraryLoaded && gbMode && sendLookNow != SendLook.OFF) {
                 val old = libraryState.mapTo(HashSet()) { it.id }
                 val now = System.currentTimeMillis()
                 val fresh = v.filter { it.id !in old }.map { it.id }
@@ -2369,7 +2379,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val album = s.albumWithout(keep.map { it.slot }.toSet())
         cam.writeAlbum(album)
         // The photos themselves fly off to the library (their spots empty); without the send, the stamp.
-        if (gbMode && (moveTruck || sendLook != SendLook.OFF)) playSend(keep, move = true, truck = moveTruck) { save = s.withAlbum(album) }
+        if (gbMode && (truckOn || sendLookNow != SendLook.OFF)) playSend(keep, move = true, truck = truckOn) { save = s.withAlbum(album) }
         else explodeThen(keep.map { it.index }.toSet(), s.withAlbum(album), soft = true)
         undoAlbum = s.albumState; undoSlots = keep.map { it.slot }.toSet()
         sfx(Sfx.SAVED)

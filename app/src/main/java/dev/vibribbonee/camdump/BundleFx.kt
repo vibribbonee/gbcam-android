@@ -76,6 +76,8 @@ private const val UNDER = 0.7f
  */
 internal fun DrawScope.drawBundle(kind: Bundle, shades: List<Color>, pos: Offset, w: Float, h: Float, cell: Float,
                                   open: Float, down: Boolean, full: Float, front: Boolean = false, inside: DrawScope.() -> Unit = {}) {
+    // The Player look: a glass box (its size grows a little as it fills).
+    if (FxLook.glass) { val k = 1f + 0.06f * full; drawGlassBox(pos - Offset(w * (k - 1) / 2, h * (k - 1) / 2), w * k, h * k, open, down, shades[0].alpha, inside); return }
     val paper = shades[0]; val light = shades[1]; val mid = shades[2]; val ink = shades[3]
     val cols = (w / cell).roundToInt().coerceAtLeast(4); val rows = (h / cell).roundToInt().coerceAtLeast(3)
     // Drawn with the mouth on top (row 0); mirrored when it's at the bottom. One piece per call: cheap, however big.

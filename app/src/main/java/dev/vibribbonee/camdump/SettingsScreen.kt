@@ -282,11 +282,11 @@ internal fun SettingsScreen(
                             if (vm.gbMode) Text("Sending photos", style = MaterialTheme.typography.titleSmall)
                             // Picking an effect plays it on your photo, starting from the row you tapped.
                             if (vm.gbMode) ChipRow(Modifier.onGloballyPositioned { sendAt = it.boundsInRoot().center }) {
-                                SendLook.shown.forEach { l -> PxChip(vm.sendLook == l, {
+                                SendLook.shownIn(vm.playerLook).forEach { l -> PxChip(vm.sendLookNow == l, {
                                     vm.pickSendLook(l); centers[CameraSave.PREVIEW] = sendAt - androidx.compose.ui.geometry.Offset(vm.pageShift, 0f); vm.previewSend()
-                                }, { Text(l.label) }) }
+                                }, { Text(l.labelIn(vm.playerLook)) }) }
                             }
-                            if (vm.sendLook == SendLook.FULL || vm.sendLook == SendLook.SHORT) {
+                            if (vm.sendLookNow == SendLook.FULL || vm.sendLookNow == SendLook.SHORT) {
                                 Text("Several at once", style = MaterialTheme.typography.titleSmall)
                                 ChipRow {
                                     BundleLook.entries.forEach { l -> PxChip(vm.bundleLook == l, {
@@ -294,14 +294,15 @@ internal fun SettingsScreen(
                                     }, { Text(l.label) }) }
                                 }
                             }
-                            if (vm.gbMode && (vm.sendLook == SendLook.FULL || vm.sendLook == SendLook.SHORT)) SettingRow("Hops into the cartridge", icon = Icons.Default.Mail, subtitle = null) {
+                            if (vm.gbMode && (vm.sendLookNow == SendLook.FULL || vm.sendLookNow == SendLook.SHORT)) SettingRow("Hops into the cartridge", icon = Icons.Default.Mail, subtitle = null) {
                                 PxSwitch(vm.sendHop, { vm.toggleSendHop(); centers[CameraSave.PREVIEW] = sendAt - androidx.compose.ui.geometry.Offset(vm.pageShift, 0f); vm.previewCart() })
                             }
                             fun playMove() {
                                 for (k in 0 until 4) centers[CameraSave.PREVIEW - k] = androidx.compose.ui.geometry.Offset(moveAt.left + moveAt.width * (k * 2 + 1) / 8f, moveAt.top)
                                 vm.previewMove()
                             }
-                            Text("Move all", style = MaterialTheme.typography.titleSmall)
+                            // The Player look has no truck: Move all is sent like the rest.
+                            if (!vm.playerLook) { Text("Move all", style = MaterialTheme.typography.titleSmall)
                             ChipRow(Modifier.onGloballyPositioned { moveAt = it.boundsInRoot() }) {
                                 listOf(true to "Truck", false to "Same as sending").forEach { (on, l) -> PxChip(vm.moveTruck == on, {
                                     vm.sfx(Sfx.CLICK); vm.pickMoveTruck(on)
@@ -313,13 +314,13 @@ internal fun SettingsScreen(
                                 ChipRow(Modifier.onGloballyPositioned { moveAt = it.boundsInRoot() }) {
                                     TruckSign.entries.forEach { l -> PxChip(vm.truckSign == l, { vm.sfx(Sfx.CLICK); vm.pickTruckSign(l); playMove() }, { Text(l.label) }) }
                                 }
-                            }
+                            } }
                             // Sending, combining and merging to the library all open the menu and land on Library (or fly out the side).
                             // With a dock things always land on its button; the side menu's options don't apply.
                             if (vm.gbMode && !vm.docked) SettingRow("Land on Library", icon = Icons.Default.Menu, subtitle = null) {
                                 PxSwitch(vm.peekMenu, { vm.togglePeekMenu(); if (vm.peekMenu) { centers[CameraSave.PREVIEW] = sendAt - androidx.compose.ui.geometry.Offset(vm.pageShift, 0f); vm.previewLanding() } })
                             }
-                            if (vm.gbMode && vm.sendLook != SendLook.OFF) SettingRow("Stay wrapped", icon = Icons.Default.Mail, subtitle = "Until you open the Library") {
+                            if (vm.gbMode && vm.sendLookNow != SendLook.OFF) SettingRow("Stay wrapped", icon = Icons.Default.Mail, subtitle = "Until you open the Library") {
                                 PxSwitch(vm.stayWrapped, { vm.toggleStayWrapped() })
                             }
                             if (vm.gbMode && vm.peekMenu && !vm.docked) Text("Landing", style = MaterialTheme.typography.titleSmall)
@@ -358,7 +359,7 @@ internal fun SettingsScreen(
                             }
                             if (vm.gbMode) Text("Saving", style = MaterialTheme.typography.titleSmall)
                             if (vm.gbMode) ChipRow {
-                                SaveStyle.shown.forEach { l -> PxChip(vm.saveStyle == l, { vm.pickSaveStyle(l); if (vm.saveLook) vm.previewSave() }, { Text(l.label) }) }
+                                SaveStyle.shownIn(vm.playerLook).forEach { l -> PxChip(vm.saveStyleNow == l, { vm.pickSaveStyle(l); if (vm.saveLook) vm.previewSave() }, { Text(l.labelIn(vm.playerLook)) }) }
                             }
                             Text("Printing", style = MaterialTheme.typography.titleSmall)
                             ChipRow {

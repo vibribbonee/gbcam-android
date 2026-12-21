@@ -38,7 +38,12 @@ enum class LibraryHit(val label: String, val knock: Boolean, val poof: Boolean, 
 
 enum class SendLook(val label: String) {
     FULL("Full"), SHORT("Short"), OFF("Off"), BITS("Bits"), VACUUM("Vacuum");
-    companion object { val shown = listOf(FULL, SHORT, BITS, VACUUM, OFF) }
+    companion object {
+        val shown = listOf(FULL, SHORT, BITS, VACUUM, OFF)
+        /** In the Player look photos travel in glass: little blocks first, no vacuum nozzle. */
+        fun shownIn(glass: Boolean) = if (glass) listOf(BITS, FULL, SHORT, OFF) else shown
+    }
+    fun labelIn(glass: Boolean) = if (glass && this == BITS) "Blocks" else label
 }
 
 /**
@@ -155,7 +160,7 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
     if (s.vacuum) { VacuumOverlay(vm, s, centers); return }
     val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
     val pal = vm.palette
-    val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
+    val shades = vm.fxShades
     var origin by remember { mutableStateOf(Offset.Zero) }
     var t by remember(s) { mutableFloatStateOf(0f) }
     // Pushing into the cable: when the write's result is in (in ms after the last packet started), and how it went.
@@ -433,8 +438,7 @@ private fun DrawScope.drawPacket(bundle: Bundle, shades: List<Color>, gt: Float,
 fun ArrivalOverlay(vm: CamViewModel, centers: Map<Int, Offset>, onLibrary: Boolean) {
     if (!vm.gbMode || !onLibrary) return
     val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
-    val pal = vm.palette
-    val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
+    val shades = vm.fxShades
     var origin by remember { mutableStateOf(Offset.Zero) }
     var size by remember { mutableStateOf(IntSize.Zero) }
     var shown by remember { mutableStateOf(emptyList<Pair<Long, CameraSave.Photo>>()) }
@@ -567,7 +571,7 @@ private const val BIT_PHOTO = 260f
 private fun BitsOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset>) {
     val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
     val pal = vm.palette
-    val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
+    val shades = vm.fxShades
     var origin by remember { mutableStateOf(Offset.Zero) }
     var t by remember(s) { mutableFloatStateOf(0f) }
     var failedAt by remember(s) { mutableStateOf<Float?>(null) }
@@ -651,6 +655,8 @@ private fun BitsOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset>)
 }
 
 private fun DrawScope.drawBit(pic: ImageBitmap, sx: Int, sy: Int, sw: Int, sh: Int, at: Offset, w: Float, h: Float, alpha: Float) {
+    // The Player look: each piece a little glass block, tumbling as it goes.
+    if (FxLook.glass) { drawGlassBit(pic, sx, sy, sw, sh, at, w, h, alpha, (at.x + at.y) / (w * 3f)); return }
     drawImage(pic, IntOffset(sx, sy), IntSize(sw, sh), IntOffset(at.x.toInt(), at.y.toInt()), IntSize(w.toInt(), h.toInt()),
         alpha = alpha, filterQuality = FilterQuality.Low)
 }

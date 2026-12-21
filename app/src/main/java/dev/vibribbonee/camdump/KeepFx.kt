@@ -56,8 +56,7 @@ internal fun lifted(from: Rect, w: Float, h: Float, shrink: Float, cell: Float):
 fun KeepOverlay(vm: CamViewModel) {
     val s = vm.keeping ?: return
     val cell = (LocalScreenGrid.current?.cellPx ?: vm.gridCell).toFloat()
-    val pal = vm.palette
-    val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
+    val shades = vm.fxShades
     var t by remember(s) { mutableFloatStateOf(0f) }
     var origin by remember { mutableStateOf(Offset.Zero) }
     val dir = if (vm.towardRight()) 1f else -1f

@@ -93,7 +93,7 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
     val c = vm.combining ?: return
     val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
     val pal = vm.palette
-    val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
+    val shades = vm.fxShades
     var origin by remember { mutableStateOf(Offset.Zero) }
     var t by remember(c) { mutableFloatStateOf(0f) }
     // Where they leave from: their tiles, wherever those are scrolled to by then.
@@ -260,7 +260,7 @@ fun SplitOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
     val s = vm.splitting ?: return
     val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
     val pal = vm.palette
-    val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
+    val shades = vm.fxShades
     var origin by remember { mutableStateOf(Offset.Zero) }
     var t by remember(s) { mutableFloatStateOf(0f) }
     var home by remember(s) { mutableStateOf(emptySet<Int>()) }

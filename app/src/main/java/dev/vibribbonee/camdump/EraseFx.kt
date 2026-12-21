@@ -65,8 +65,7 @@ internal fun Modifier.rubbedOut(vm: CamViewModel, index: Int, paper: Color): Mod
 fun WipeOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
     val wipe = vm.wiping ?: return
     val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
-    val pal = vm.palette
-    val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
+    val shades = vm.fxShades
     var origin by remember { mutableStateOf(Offset.Zero) }
     var t by remember(wipe) { mutableFloatStateOf(0f) }
     // Under the top bar, not over it.

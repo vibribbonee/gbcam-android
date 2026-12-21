@@ -88,6 +88,7 @@ fun FlyInOverlay(vm: CamViewModel) {
                 val u = 1f - e
                 val at = Offset(u * u * port.x + 2 * u * e * ctrl.x + e * e * home.x, u * u * port.y + 2 * u * e * ctrl.y + e * e * home.y)
                 val x0 = snap(at.x).roundToInt(); val y0 = snap(at.y).roundToInt()
+                if (FxLook.glass) drawGlassBit(f.img, tx * sw, ty * sh, sw, sh, Offset(x0.toFloat(), y0.toFloat()), bw, bh, 1f, (1f - e) * 4f) else
                 drawImage(f.img, IntOffset(tx * sw, ty * sh), IntSize(sw, sh), IntOffset(x0, y0),
                     IntSize(bw.roundToInt().coerceAtLeast(1), bh.roundToInt().coerceAtLeast(1)), filterQuality = FilterQuality.Low)
             }

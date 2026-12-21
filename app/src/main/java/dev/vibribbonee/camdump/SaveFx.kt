@@ -42,7 +42,12 @@ object SaveFx {
 /** Look & sound → Saving. Stored by ordinal: add at the end. */
 enum class SaveStyle(val label: String) {
     FOLDER("Folder"), PHONE("Phone"), DROP("Drop"), OFF("Off"), BOOK("Photo book");
-    companion object { val shown = listOf(FOLDER, BOOK, PHONE, DROP, OFF) }
+    companion object {
+        val shown = listOf(FOLDER, BOOK, PHONE, DROP, OFF)
+        /** In the Player look the folder is a copy of the block, and there is no pixel phone or photo book. */
+        fun shownIn(glass: Boolean) = if (glass) listOf(FOLDER, DROP, OFF) else shown
+    }
+    fun labelIn(glass: Boolean) = if (glass && this == FOLDER) "Copy" else label
 }
 
 class Saving(val kind: SaveFx.Kind, val photos: List<CameraSave.Photo>, val style: SaveStyle = SaveStyle.FOLDER,
@@ -76,7 +81,7 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
     val off = if (s.from != null || homes.any { it != null }) OFF else 0f
     val cell = (LocalScreenGrid.current?.cellPx ?: vm.gridCell).toFloat()
     val pal = vm.palette
-    val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
+    val shades = vm.fxShades
     var t by remember(s) { mutableFloatStateOf(-off) }
     val pics = remember(s, pal) { s.from?.let { return@remember listOf(it.pic) }; list.map { evenPixels(PhotoRenderer.render(it, pal)).asImageBitmap() } }
     val pic = pics.firstOrNull()
@@ -141,6 +146,22 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
             if (at != null && up != null) { if (e < begin) { val f = ((t + off) / off).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
                 lifted(at.translate((up - at.center) * f), w, h, f, cell).let { item(it.left, it.top, it.width, it.height, pics.getOrNull(k)) } } }
             else if (at != null && e >= -off && e < begin) lifted(at, w, h, (e + off) / (begin + off), cell).let { item(it.left, it.top, it.width, it.height, pics.getOrNull(k)) } }
+        // The Player look: a copy of each photo's block comes out of it toward you, turns, and drops away down the screen;
+        // the photo stays where it was.
+        if (FxLook.glass && s.style == SaveStyle.FOLDER && s.kind == SaveFx.Kind.PHOTO) {
+            for (k in items - 1 downTo 0) {
+                val e = own(k) + off; if (e <= 0f) continue
+                val home = from(k) ?: Rect(Offset(size.width / 2f - iw / 2f, size.height * 0.3f), Size(iw, ih))
+                val out = (e / (off + UP)).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
+                val fall = ((e - off - UP) / (DROP + BUMP)).coerceIn(0f, 1f)
+                val k2 = 1f + 0.3f * out - 0.45f * fall
+                val c = home.center + Offset(home.width * 0.18f * out, -home.height * 0.35f * out + fall * fall * (size.height - home.center.y + home.height * 2f))
+                val pk = pics.getOrNull(k) ?: continue
+                drawGlassCube(pk, 0, 0, pk.width, pk.height, c, home.width * PlayerLook.PHOTO_K * k2, home.height * PlayerLook.PHOTO_K * k2,
+                    0.35f * out + fall * 2.2f, 0.5f * out + fall * 3f, 1f - fall * fall * 0.3f)
+            }
+            return@drawBehind
+        }
         when (s.style) {
             SaveStyle.PHONE -> {
                 // A pixel phone rises; the item falls in, shrinking onto its screen, which then shows it a beat.
@@ -234,10 +255,12 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
         val close = ease((t - UP - drop - 200f) / 160f)
         val front = y + snap(h * (0.5f - 0.3f * close))
         // Back with its tab, then what falls in, then the front: it goes in between.
+        // The Player look: a glass box instead of a folder, the prints seen through its front.
+        if (FxLook.glass) drawGlassBack(Offset(x, y), w, h, 1f) else {
         drawRect(shades[3], Offset(x, y - 4 * cell), Size(snap(w * 0.4f) + cell, 4 * cell))
         drawRect(shades[2], Offset(x + cell, y - 3 * cell), Size(snap(w * 0.4f) - cell, 3 * cell))
         drawRect(shades[3], Offset(x, y), Size(w, h))
-        drawRect(shades[2], Offset(x + cell, y + cell), Size(w - 2 * cell, h - cell))
+        drawRect(shades[2], Offset(x + cell, y + cell), Size(w - 2 * cell, h - cell)) }
         for (k in 0 until items) {
             val f = fallen(k, UP * 0.6f)
             if (f <= 0f) { lift(k, iw, ih, UP * 0.6f); continue }
@@ -249,11 +272,12 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
             val ix = snap(size.width / 2f - iw / 2f) + (if (k == 0) 0 else if (k % 2 == 1) 2 else -2) * cell
             // Over the opening by the time it gets there: it goes in from the top, not through the side.
             val gate = kotlin.math.sqrt(((y - ih - startY(k, ih)) / (rest - startY(k, ih)).coerceAtLeast(1f)).coerceIn(0.09f, 1f))
-            clipRect(bottom = if (iy + ih > y) front + cell else size.height) { item(startX(k, iw, ix, (f / gate).coerceAtMost(1f)), iy, iw, ih, pics.getOrNull(k)) }
+            clipRect(bottom = if (FxLook.glass) y + h else if (iy + ih > y) front + cell else size.height) { item(startX(k, iw, ix, (f / gate).coerceAtMost(1f)), iy, iw, ih, pics.getOrNull(k)) }
         }
+        if (FxLook.glass) drawGlassFront(Offset(x, y), w, h, 1f - close, false, 1f) else {
         drawRect(shades[3], Offset(x, front), Size(w, y + h - front))
         drawRect(shades[1], Offset(x + cell, front + cell), Size(w - 2 * cell, y + h - front - 2 * cell))
-        drawRect(shades[0], Offset(x + cell, front + cell), Size(w - 2 * cell, cell))
+        drawRect(shades[0], Offset(x + cell, front + cell), Size(w - 2 * cell, cell)) }
         // Dust out of the mouth on both sides, harder for the last one.
         for (k in 0 until items) {
             val f = (own(k) - UP - DROP) / 360f

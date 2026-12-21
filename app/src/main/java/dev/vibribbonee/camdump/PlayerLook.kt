@@ -281,7 +281,7 @@ object PlayerLook {
      * their right sides, and the walls on the near side are seen through the front glass. Scrolling moves them through it.
      */
     private const val CUBE_K = 0.84f      // the block's size in its tile
-    private const val PHOTO_K = 0.86f     // the photo's size in the block
+    internal const val PHOTO_K = 0.86f     // the photo's size in the block
     /** The depth of a block at [at] (-1..1 across and down from the screen's middle), for a block [w] wide. */
     private fun depthShift(at: Offset, w: Float) = Offset(at.x.coerceIn(-1f, 1f), at.y.coerceIn(-1f, 1f)) * (w * 0.17f)
 
