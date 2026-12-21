@@ -463,6 +463,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Song files (.lsdsng) into free slots. */
     fun addSongs(uris: List<Uri>) = viewModelScope.launch {
         val files = try { withContext(Dispatchers.IO) { uris.map { LsdjSave.readFile(bytes(it)) } } } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; return@launch }
+        addSongFiles(files)
+    }
+    private fun addSongFiles(files: List<LsdjSave.SongFile>) {
         changeSongs("Adding songs…", if (files.size == 1) "Added ${files[0].name}." else "Added ${files.size} songs.") { s ->
             var cur = s; val ranges = LinkedHashSet<IntRange>()
             files.forEach { f -> val (n, r) = cur.with(f) ?: throw java.io.IOException("No room for ${f.name}."); cur = n; ranges += r }
@@ -503,7 +506,13 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     // ----- LSDj saves on an SD card (EZ-Flash Junior, EverDrive): found by themselves once the card's folder is allowed -----
     /** LSDj saves found on the allowed folder: where (folder/name) and the file. */
-    var cardSaves by mutableStateOf<List<Pair<String, Uri>>>(emptyList()); private set
+    /**
+     * What LSDj leaves on a flash cart's card: a whole save (128 KB, `.sav` or EverDrive's `.srm`), a save of only the
+     * song being worked on (32 KB: carts or copies of LSDj with less save memory), or a song file (`.lsdsng`, `.lsdprj`).
+     */
+    enum class CardKind { SAVE, WORKING, SONG }
+    data class CardFile(val path: String, val uri: Uri, val kind: CardKind)
+    var cardSaves by mutableStateOf<List<CardFile>>(emptyList()); private set
     var cardTree by mutableStateOf(prefs.getString("lsdjTree", null)?.let(Uri::parse)); private set
 
     /** The folder (an SD card) picked once: kept, then searched. */
@@ -517,7 +526,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun scanCard(said: Boolean = false) = viewModelScope.launch {
         val tree = cardTree ?: return@launch
         val found = withContext(Dispatchers.IO) {
-            val r = ctx.contentResolver; val out = ArrayList<Pair<String, Uri>>(); var seen = 0
+            val r = ctx.contentResolver; val out = ArrayList<CardFile>(); var seen = 0
             fun walk(doc: String, path: String, depth: Int) {
                 val kids = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, doc)
                 val cols = arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID, android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -528,10 +537,19 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                         seen++
                         val id = c.getString(0); val name = c.getString(1) ?: continue
                         if (c.getString(2) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) { if (!name.startsWith(".")) dirs += id to name; continue }
-                        if (!name.endsWith(".sav", true) || c.getLong(3) != LsdjSave.SIZE.toLong()) continue
+                        val ext = name.substringAfterLast('.', "").lowercase(); val size = c.getLong(3)
+                        val kind = when {
+                            ext == "lsdsng" || ext == "lsdprj" -> CardKind.SONG.takeIf { size > LsdjSave.NAME + 1 }
+                            ext != "sav" && ext != "srm" -> null
+                            size == LsdjSave.SIZE.toLong() -> CardKind.SAVE
+                            size == LsdjSave.SONG.toLong() -> CardKind.WORKING
+                            else -> null
+                        } ?: continue
                         val u = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id)
-                        val mark = runCatching { r.openInputStream(u)!!.use { s -> s.skip(LsdjSave.INIT.toLong()); ByteArray(2).also { b -> s.read(b) } } }.getOrNull()
-                        if (mark != null && mark[0] == 'j'.code.toByte() && mark[1] == 'k'.code.toByte()) out += (if (path.isEmpty()) name else "$path/$name") to u
+                        // Saves are checked for LSDj's marks: "jk" in the header, "rb" in the song.
+                        val ok = kind == CardKind.SONG || runCatching { r.openInputStream(u)!!.use { s -> s.readBytes() } }.getOrNull()?.let { b ->
+                            if (kind == CardKind.SAVE) LsdjSave.looksLike(b) else LsdjSave.songLooksRight(b) } == true
+                        if (ok) out += CardFile(if (path.isEmpty()) name else "$path/$name", u, kind)
                     }
                 }
                 if (depth < 4) dirs.forEach { (id, n) -> walk(id, if (path.isEmpty()) n else "$path/$n", depth + 1) }
@@ -547,6 +565,18 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun openCardSave(u: Uri) = viewModelScope.launch {
         try { openSongsFile(u, withContext(Dispatchers.IO) { bytes(u) }) } catch (e: Exception) { sfx(Sfx.ERROR); message = "Couldn't open it. Is the card still in?" }
     }
+
+    /** A one-song file on the card as a song: a 32 KB save is named after its file ("(SAV3)" → SAV3). */
+    suspend fun cardSong(f: CardFile): LsdjSave.SongFile? = try {
+        val b = withContext(Dispatchers.IO) { bytes(f.uri) }
+        if (f.kind == CardKind.WORKING) {
+            val stem = f.path.substringAfterLast('/').substringBeforeLast('.')
+            LsdjSave.SongFile(String(LsdjSave.nameBytes(Regex("\\(([^)]+)\\)").findAll(stem).lastOrNull()?.groupValues?.get(1) ?: stem)).trimEnd('\u0000'), 0, b)
+        } else LsdjSave.readFile(b)
+    } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message ?: "Couldn't open it. Is the card still in?"; null }
+    fun saveCardSong(f: CardFile) = viewModelScope.launch { cardSong(f)?.let { saveSong(it) } }
+    /** Into the save that's open (cartridge, backup or the card's own save). */
+    fun addCardSong(f: CardFile) = viewModelScope.launch { cardSong(f)?.let { addSongFiles(listOf(it)) } }
 
     private fun noCamera(e: Exception) = e.message?.let { "No cartridge found" in it || "Can't read this cartridge" in it || "Flash cart with an SD card" in it || "isn't a Game Boy Camera" in it } == true
 

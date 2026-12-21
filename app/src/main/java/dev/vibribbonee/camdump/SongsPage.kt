@@ -80,7 +80,7 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item(key = "top") {
                 AppCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp, 12.dp)) {
-                    Text(when { s == null -> "Put LSDj in the reader"; vm.songsUri != null && vm.cardSaves.any { it.second == vm.songsUri } -> "From the SD card"; vm.songsUri != null -> "From a backup"; else -> "From the cartridge" },
+                    Text(when { s == null -> "Put LSDj in the reader"; vm.songsUri != null && vm.cardSaves.any { it.uri == vm.songsUri } -> "From the SD card"; vm.songsUri != null -> "From a backup"; else -> "From the cartridge" },
                         style = MaterialTheme.typography.titleSmall)
                     if (s != null) {
                         Text("${s.freeBlocks} of ${LsdjSave.BLOCKS} blocks free", style = MaterialTheme.typography.bodySmall)
@@ -102,15 +102,16 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
             }
             if (vm.cardSaves.isNotEmpty()) {
                 item(key = "cardLabel") { GroupLabel("On the SD card") }
-                items(vm.cardSaves, key = { "card${it.second}" }) { (where, u) ->
-                    val shown = vm.songsUri == u
-                    Column {
+                items(vm.cardSaves, key = { "card${it.uri}" }) { f ->
+                    if (f.kind == CamViewModel.CardKind.SAVE) Column {
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(where, style = MaterialTheme.typography.titleMedium, maxLines = 2, modifier = Modifier.weight(1f))
-                            if (!shown) AppTonalButton(shape = btnShape(), enabled = idle, onClick = { vm.openCardSave(u) }) { Text("Open") }
+                            Text(f.path, style = MaterialTheme.typography.titleMedium, maxLines = 2, modifier = Modifier.weight(1f))
+                            if (vm.songsUri != f.uri) AppTonalButton(shape = btnShape(), enabled = idle, onClick = { vm.openCardSave(f.uri) }) { Text("Open") }
                         }
                         HorizontalDivider()
-                    }
+                    } else SongRow(f.path, if (f.kind == CamViewModel.CardKind.WORKING) "One song (working)" else "Song file",
+                        { vm.saveCardSong(f) }, { scope.launch { vm.cardSong(f)?.let { share(it) } } }, null,
+                        onAdd = if (s != null && idle) ({ vm.addCardSong(f) }) else null)
                 }
             }
             if (s != null) {
@@ -136,7 +137,7 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
 }
 
 @Composable
-private fun SongRow(name: String, sub: String?, onSave: () -> Unit, onShare: () -> Unit, onDelete: (() -> Unit)?) {
+private fun SongRow(name: String, sub: String?, onSave: () -> Unit, onShare: () -> Unit, onDelete: (() -> Unit)?, onAdd: (() -> Unit)? = null) {
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -147,6 +148,7 @@ private fun SongRow(name: String, sub: String?, onSave: () -> Unit, onShare: () 
                 IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = "$label $name" }) { SmallIcon(icon) }
             act("Save", Icons.Default.Download, onSave)
             act("Share", Icons.Default.Share, onShare)
+            if (onAdd != null) act("Add to songs", Icons.Default.Add, onAdd)
             if (onDelete != null) act("Delete", Icons.Default.Delete, onDelete)
         }
         HorizontalDivider()
