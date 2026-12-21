@@ -6,11 +6,23 @@ import kotlin.math.max
 import kotlin.math.min
 
 /** The printers GBCam can talk to. All three listen on raw TCP port 9100 and announce `_pdl-datastream._tcp`. */
+/**
+ * How fast it prints, only for GBCam's own jobs (it goes along with each job; the printer's settings stay as they are).
+ * Slower gives the dots more time: cleaner and a little darker. Stored by ordinal: add at the end.
+ */
+enum class PrintSpeed(val label: String) { NORMAL("Normal"), SLOW("Slow"), FAST("Fast") }
+
 enum class PrinterModel(val label: String, val mdnsTy: String) {
     QL("Brother QL-710W", "ql-710w"),
     PT("Brother PT-E550W", "pt-e550w"),
     EPSON("Epson TM-T70II", "tm-t70ii");
 
+    /** The speeds it can be told, its usual one first. The QL knows quality first or speed first; the PT has no choice. */
+    val speeds: List<PrintSpeed> get() = when (this) {
+        QL -> listOf(PrintSpeed.SLOW, PrintSpeed.FAST)
+        PT -> emptyList()
+        EPSON -> listOf(PrintSpeed.NORMAL, PrintSpeed.SLOW, PrintSpeed.FAST)
+    }
     val media: List<PrintMedia> get() = when (this) {
         QL -> QlMedia.all
         PT -> PtTape.all
@@ -222,10 +234,10 @@ object PrintJobs {
     }
 
     /** The printer's job for [d] on [media]. */
-    fun job(d: Dots, media: PrintMedia): ByteArray = when (media) {
-        is QlMedia -> brotherQl(d, media)
+    fun job(d: Dots, media: PrintMedia, speed: PrintSpeed = PrintSpeed.NORMAL): ByteArray = when (media) {
+        is QlMedia -> brotherQl(d, media, best = speed != PrintSpeed.FAST)
         is PtTape -> brotherPt(d, media)
-        is ReceiptPaper -> escPos(d)
+        is ReceiptPaper -> escPos(d, speed = speed)
     }
 
     /** Places [d] centred on a white canvas of [cw]×[ch]. */
@@ -324,7 +336,7 @@ object PrintJobs {
 
     // ---------------------------------------------------------------- Brother QL raster (port of brother_ql)
 
-    fun brotherQl(d: Dots, media: QlMedia, copies: Int = 1): ByteArray {
+    fun brotherQl(d: Dots, media: QlMedia, copies: Int = 1, best: Boolean = true): ByteArray {
         val rowBytes = 90; val pixelW = rowBytes * 8
         val out = ByteArrayOutputStream()
         out.write(byteArrayOf(0x1B, 0x69, 0x61, 0x01))       // ESC i a 1: raster mode
@@ -333,8 +345,8 @@ object PrintJobs {
         out.write(byteArrayOf(0x1B, 0x69, 0x61, 0x01))
         repeat(copies) { copy ->
             out.write(byteArrayOf(0x1B, 0x69, 0x53))            // ESC i S: status
-            // ESC i z: media type/width/length valid, recover on, high quality
-            out.write(byteArrayOf(0x1B, 0x69, 0x7A, 0xCE.toByte(), if (media.endless) 0x0A else 0x0B, media.widthMm.toByte(), media.lengthMm.toByte()))
+            // ESC i z: media type/width/length valid, recover on, quality before speed (0x40)
+            out.write(byteArrayOf(0x1B, 0x69, 0x7A, (if (best) 0xCE else 0x8E).toByte(), if (media.endless) 0x0A else 0x0B, media.widthMm.toByte(), media.lengthMm.toByte()))
             out.write(le32(d.h)); out.write(byteArrayOf(0, 0))
             out.write(byteArrayOf(0x1B, 0x69, 0x4D, 0x40))      // ESC i M: auto cut
             out.write(byteArrayOf(0x1B, 0x69, 0x41, 0x01))      // ESC i A 1: cut every label
@@ -391,10 +403,12 @@ object PrintJobs {
 
     // ---------------------------------------------------------------- ESC/POS raster (GS v 0)
 
-    fun escPos(d: Dots, cut: Boolean = true): ByteArray {
+    fun escPos(d: Dots, cut: Boolean = true, speed: PrintSpeed = PrintSpeed.NORMAL): ByteArray {
         val out = ByteArrayOutputStream()
         out.write(byteArrayOf(0x1B, 0x40))
         out.write(byteArrayOf(0x1B, 0x61, 0x00))
+        // GS ( K 50: speed level, until the next ESC @. Its length is in the command, so a printer without it skips it.
+        if (speed != PrintSpeed.NORMAL) out.write(byteArrayOf(0x1D, 0x28, 0x4B, 0x02, 0x00, 0x32, if (speed == PrintSpeed.SLOW) 1 else 9))
         val rowBytes = (d.w + 7) / 8
         // Send in bands so printers with small buffers keep up.
         var y0 = 0
@@ -409,6 +423,7 @@ object PrintJobs {
         }
         out.write(byteArrayOf(0x1B, 0x64, 0x04))               // feed 4 lines
         if (cut) out.write(byteArrayOf(0x1D, 0x56, 0x41, 0x32)) // partial cut after feeding
+        if (speed != PrintSpeed.NORMAL) out.write(byteArrayOf(0x1B, 0x40)) // back to the printer's own speed for the next app
         return out.toByteArray()
     }
 

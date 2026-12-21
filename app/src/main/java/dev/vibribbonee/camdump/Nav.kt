@@ -1,7 +1,6 @@
 package dev.vibribbonee.camdump
 
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -25,8 +24,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -205,19 +207,24 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
     BoxWithConstraints(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         val panel = maxWidth * 0.7f
         val panelPx = with(LocalDensity.current) { panel.toPx() }
-        val peekTo = (peekPx / panelPx).coerceIn(0.15f, 0.6f)
+        val right = vm.menuRight
+        // Clear of the system bars and a camera cut-out, on its own side too (a phone on its side).
+        val edge = WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + if (right) WindowInsetsSides.Right else WindowInsetsSides.Left)
+        val inset = with(LocalDensity.current) { val d = androidx.compose.ui.platform.LocalLayoutDirection.current; if (right) edge.getRight(this, d) else edge.getLeft(this, d) }
+        val peekTo = ((peekPx + inset) / panelPx).coerceIn(0.15f, 0.6f)
         peekTarget = peekTo
         val poofColor = MaterialTheme.colorScheme.onBackground
         // In a peek the rows slide in over the peek's own travel, so they're in place once it's open.
         val rowSlide = if (peeking) (slide.value / peekTo).coerceIn(0f, 1f) else slide.value
-        val right = vm.menuRight
         val below = remember { BelowItems() }
         // The menu behind the page, on the side picked (right by default); its rows slide in one after another as the page moves off.
         // The theme's text colour (this sits outside any Surface, so it would otherwise be black, unreadable in dark mode).
         if (slide.value > 0.001f) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onBackground) { Column(
             Modifier.align(if (right) Alignment.CenterEnd else Alignment.CenterStart).width(panel).fillMaxHeight()
-                .graphicsLayer { if (peeking) translationX = ((1f - slide.value) * panelPx).let { d -> (cell?.let { c -> kotlin.math.round(d / c) * c } ?: d) } * (if (right) 1f else -1f) }
-                .statusBarsPadding().navigationBarsPadding()
+                // On the right a peek brings the menu in with the page, so it's the start of the rows that shows. On the
+                // left the rows start at the screen's edge already: the page just moves off them.
+                .graphicsLayer { if (peeking && right) translationX = ((1f - slide.value) * panelPx).let { d -> cell?.let { c -> kotlin.math.round(d / c) * c } ?: d } }
+                .windowInsetsPadding(edge)
                 .closeBelow(below) { vm.sfx(Sfx.CLOSE); onOpenChange(false) }
                 .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 20.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp),
@@ -225,9 +232,10 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
             // No heading: the page's MENU button stays in view beside the menu (tap it, or the page, to slide back).
             Spacer(Modifier.height(44.dp))
             var row = 0
+            var libraryRow by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
             Page.entries.forEach { p ->
-                // The Library item is where photos fly to (its icon end).
-                Box(if (p == Page.LIBRARY) Modifier.onGloballyPositioned { val b = it.boundsInRoot(); vm.libraryRowAt = Offset(b.left + b.height, b.center.y) }
+                // The Library item is where photos fly to (its icon).
+                Box(if (p == Page.LIBRARY) Modifier.onGloballyPositioned { libraryRow = it }
                     .graphicsLayer {
                         val c = cell ?: 1f
                         translationX = kotlin.math.round(knock.value * 5f) * c * (if (right) 1f else -1f)
@@ -237,7 +245,7 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
                         val f = poof.value
                         if (f < 1f) {
                             val c = cell ?: 2f
-                            val at = Offset(size.height, size.height / 2f)
+                            val at = vm.libraryIcon?.takeIf { it.isAttached }?.let { i -> libraryRow?.takeIf { it.isAttached }?.localPositionOf(i, Offset(i.size.width / 2f, i.size.height / 2f)) } ?: Offset(size.height, size.height / 2f)
                             for (k in 0 until 8) {
                                 val a = Math.PI * 2 * k / 8
                                 val d = (2f + f * 9f) * c
@@ -248,7 +256,8 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
                             }
                         }
                     } else Modifier) {
-                    GbMenuRow(right, rowSlide, row++, cell, p.icon, p.label, null, current = p == page, enabled = true) {
+                    GbMenuRow(right, rowSlide, row++, cell, p.icon, p.label, null, current = p == page, enabled = true,
+                        onIcon = if (p == Page.LIBRARY) ({ vm.libraryIcon = it }) else null) {
                         vm.sfx(Sfx.CLICK); onGo(p)
                     }
                 }
@@ -280,7 +289,8 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
 }
 
 @Composable
-private fun GbMenuRow(right: Boolean, slide: Float, row: Int, cell: Float?, icon: ImageVector, label: String, hint: String?, current: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun GbMenuRow(right: Boolean, slide: Float, row: Int, cell: Float?, icon: ImageVector, label: String, hint: String?, current: Boolean, enabled: Boolean,
+                      onIcon: ((androidx.compose.ui.layout.LayoutCoordinates) -> Unit)? = null, onClick: () -> Unit) {
     val density = LocalDensity.current.density
     val alpha = if (enabled) 1f else 0.4f
     Row(
@@ -299,7 +309,8 @@ private fun GbMenuRow(right: Boolean, slide: Float, row: Int, cell: Float?, icon
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(18.dp), contentAlignment = Alignment.CenterStart) { if (current) PixelIcon("Cursor") }
-        GbIcon(icon)
+        Box(if (onIcon != null) Modifier.onGloballyPositioned(onIcon) else Modifier) { GbIcon(icon, gap = false) }
+        Spacer(Modifier.width(6.dp))
         Column {
             Text(label, style = MaterialTheme.typography.bodyLarge)
             if (hint != null) Text(hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

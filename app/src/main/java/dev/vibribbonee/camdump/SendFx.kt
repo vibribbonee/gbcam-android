@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -25,6 +26,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.first
 
 /** How photos look when they're sent between the cartridge and the library (GB mode only). */
 /** Stored by ordinal: new ones go at the end; [shown] is the order in Settings. */
@@ -90,7 +92,10 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
     // Pushing into the cable: when the write's result is in (in ms after the last packet started), and how it went.
     var resultAt by remember(s) { mutableStateOf<Float?>(null) }
     var ok by remember(s) { mutableStateOf(true) }
-    val shown = remember(s) { s.photos.filter { centers[it.index] != null }.take(SHOWN) }
+    // The ones on screen; if none is, a few come up from the bottom edge.
+    val shown = remember(s) { s.photos.filter { centers[it.index] != null }.take(SHOWN).ifEmpty { s.photos.take(3) } }
+    // Where they were at the start: the page may slide aside for the menu meanwhile.
+    val homes = remember(s) { shown.map { centers[it.index] } }
     val pics = remember(s, pal) { shown.map { evenPixels(PhotoRenderer.render(it, pal)).asImageBitmap() } }
     val last = STAGGER * (shown.size - 1).coerceAtLeast(0)
     val total = last + (if (s.full) LAUNCH + FLY_FULL else EXIT + FLY_SHORT) + 50f
@@ -155,13 +160,13 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         val hold = Offset(size.width / 2f - w / 2f, size.height * 0.04f)
         // To the cartridge it stops half into the bottom edge (the cable) and pushes there until the write is done;
         // to the library onto the menu's Library item (peeking open), else out the menu's side.
-        val row = vm.libraryRowAt?.takeIf { vm.menuPeek }
+        val row = vm.libraryAt()
         val exit = if (s.toCart) Offset(size.width / 2f - w / 2f, size.height - h * 0.45f)
             else if (row != null) Offset(row.x - origin.x - w / 2f, row.y - origin.y - h / 2f)
             else Offset(if (s.right) size.width + 2 * cell else -w - 2 * cell, size.height * 0.2f - h / 2f)
         val gt0 = t - last
         shown.forEachIndexed { i, p ->
-            val c = centers[p.index] ?: return@forEachIndexed
+            val c = homes[i] ?: Offset(origin.x + size.width / 2f, origin.y + size.height + h)
             val from = Offset(c.x - origin.x - w / 2f, c.y - origin.y - h / 2f)
             val lt = t - i * STAGGER
             if (lt < 0f) return@forEachIndexed
@@ -305,7 +310,12 @@ private fun DrawScope.drawPacket(pic: ImageBitmap, shades: List<Color>, lt: Floa
     val lift = path.lift(lt)
     if (lift > 0f && lt < RISE) drawRect(Color.Black.copy(alpha = 0.18f), Offset(snap(path.from.x, cell) + cell, snap(path.from.y, cell) + cell), Size(w, h))
     // Wrap, 220..620 ms: photo inside, then the sides, the bottom and the flap close over it.
-    val wrap = ((lt - 220f) / 400f).coerceIn(0f, 1f)
+    drawWrap(pic, listOf(paper, light, mid, ink), pos, w, h, cell, ((lt - 220f) / 400f).coerceIn(0f, 1f))
+}
+
+/** The photo at [pos] wrapped [wrap] of the way into an envelope (0 = just the photo, 1 = sealed); all in whole cells. */
+private fun DrawScope.drawWrap(pic: ImageBitmap, shades: List<Color>, pos: Offset, w: Float, h: Float, cell: Float, wrap: Float) {
+    val paper = shades[0]; val light = shades[1]; val mid = shades[2]; val ink = shades[3]
     if (wrap < 1f) drawImage(pic, IntOffset.Zero, IntSize(pic.width, pic.height), IntOffset(pos.x.toInt(), pos.y.toInt()), IntSize(w.toInt(), h.toInt()), filterQuality = FilterQuality.Low)
     val cols = (w / cell).toInt(); val rows = (h / cell).toInt()
     fun block(x: Int, y: Int, c: Color) = drawRect(c, Offset(pos.x + x * cell, pos.y + y * cell), Size(cell, cell))
@@ -331,6 +341,98 @@ private fun DrawScope.drawPacket(pic: ImageBitmap, shades: List<Color>, lt: Floa
     }
 }
 
+/**
+ * The other side of a trip to the library, on the Library page: each photo that just came in ([CamViewModel.arrivals])
+ * flies in sealed from the menu's side, lands on its spot with a squash and unwraps into its tile. Waits for the send
+ * (or combine) on the other page to finish first; [onLibrary] = the Library page is showing.
+ */
+@Composable
+fun ArrivalOverlay(vm: CamViewModel, centers: Map<Int, Offset>, onLibrary: Boolean) {
+    if (!vm.gbMode || !onLibrary) return
+    val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
+    val pal = vm.palette
+    val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
+    var origin by remember { mutableStateOf(Offset.Zero) }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    var shown by remember { mutableStateOf(emptyList<Pair<Long, CameraSave.Photo>>()) }
+    var pics by remember { mutableStateOf(emptyList<ImageBitmap>()) }
+    var t by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(Unit) {
+        fun ready() = size != IntSize.Zero && vm.arrivals.isNotEmpty() && vm.sending == null && vm.combining == null && !vm.menuPeek
+        while (true) {
+            snapshotFlow { ready() }.first { it }
+            // The page has slid in and nothing else is flying.
+            kotlinx.coroutines.delay(260)
+            if (!ready()) continue
+            // Only the ones on screen fly in (up to SHOWN); the rest are just there.
+            val new = vm.library.withIndex().filter { (_, it) -> it.id in vm.arrivals }.map { (i, it) -> it.id to it.photo(i) }
+            val batch = new.filter { (_, p) -> centers[p.index]?.let { c -> c.y in origin.y..(origin.y + size.height) } == true }.take(SHOWN)
+            val ids = batch.map { it.first }
+            vm.arrivals.keys.filter { it !in ids }.forEach { vm.arrivals.remove(it) }
+            if (batch.isEmpty()) continue
+            vm.arrivalPlaying += ids
+            try {
+                pics = batch.map { (_, p) -> evenPixels(PhotoRenderer.render(p, vm.palette)).asImageBitmap() }
+                t = 0f; shown = batch
+                val start = withFrameNanos { it }
+                var next = 0
+                val total = ARRIVE_STAGGER * (batch.size - 1) + ARRIVE_FLY + ARRIVE_LAND + ARRIVE_OPEN + ARRIVE_OVER
+                while (t < total) {
+                    t = (withFrameNanos { it } - start) / 1e6f
+                    // Each one: a swish as it comes in, a thud as it lands, a pop as it opens; its tile shows then.
+                    // In the order they happen, not one photo at a time.
+                    while (next < batch.size * 3) {
+                        val (at, k, what) = arriveCue(next, batch.size)
+                        if (t < at) break
+                        when (what) {
+                            0 -> vm.sendLaunch()
+                            1 -> { vm.sfx(Sfx.LAND); vm.sendTick(0.6f) }
+                            else -> { vm.sfx(Sfx.POP); vm.arrivals.remove(ids[k]) }
+                        }
+                        next++
+                    }
+                }
+            } finally {
+                shown = emptyList(); ids.forEach { vm.arrivals.remove(it); vm.arrivalPlaying.remove(it) }
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot(); size = it.size }.drawBehind {
+        val side = TileSize.px.toFloat().takeIf { it > 0 } ?: (this.size.width / 3f)
+        val w = snap(side, cell); val h = snap(side * 112f / 128f, cell)
+        shown.forEachIndexed { k, (_, p) ->
+            val lt = t - k * ARRIVE_STAGGER
+            // Stays open a moment longer, until the tile under it has drawn (it blinked off in between).
+            if (lt < 0f || lt > ARRIVE_FLY + ARRIVE_LAND + ARRIVE_OPEN + ARRIVE_OVER) return@forEachIndexed
+            val c = centers[p.index] ?: return@forEachIndexed
+            val to = Offset(c.x - origin.x - w / 2f, c.y - origin.y - h / 2f)
+            // From just past the menu's edge, a little above, arcing down onto the spot.
+            val from = Offset(if (vm.menuRight) this.size.width + cell else -w - cell, to.y - 6 * h / 5f)
+            val f = ease(lt / ARRIVE_FLY)
+            val mid = Offset((from.x + to.x) / 2f, minOf(from.y, to.y) - h / 2f)
+            var at = quad(from, mid, to, f)
+            var ww = w; var hh = h
+            if (lt >= ARRIVE_FLY && lt < ARRIVE_FLY + ARRIVE_LAND) {
+                // The squash: wider and flatter for a moment, bottom on the spot.
+                ww = w + 2 * cell; hh = h - 2 * cell; at = Offset(to.x - cell, to.y + 2 * cell)
+            }
+            val wrap = 1f - ((lt - ARRIVE_FLY - ARRIVE_LAND) / ARRIVE_OPEN).coerceIn(0f, 1f)
+            drawWrap(pics[k], shades, Offset(snap(at.x, cell), snap(at.y, cell)), ww, hh, cell, wrap)
+        }
+    })
+}
+
+/** The [n]th thing that happens when [count] photos arrive: when, which photo, and what (0 comes in, 1 lands, 2 open). */
+private fun arriveCue(n: Int, count: Int): Triple<Float, Int, Int> = (0 until count).flatMap { k ->
+    listOf(Triple(k * ARRIVE_STAGGER, k, 0), Triple(k * ARRIVE_STAGGER + ARRIVE_FLY, k, 1), Triple(k * ARRIVE_STAGGER + ARRIVE_FLY + ARRIVE_LAND + ARRIVE_OPEN, k, 2))
+}.sortedBy { it.first }[n]
+
+private const val ARRIVE_FLY = 420f
+private const val ARRIVE_LAND = 90f
+private const val ARRIVE_OPEN = 420f
+private const val ARRIVE_STAGGER = 140f
+private const val ARRIVE_OVER = 80f
+
 private fun DrawScope.drawOutline(at: Offset, w: Float, h: Float, cell: Float, c: Color) {
     drawRect(c, at, Size(w, cell)); drawRect(c, Offset(at.x, at.y + h - cell), Size(w, cell))
     drawRect(c, at, Size(cell, h)); drawRect(c, Offset(at.x + w - cell, at.y), Size(cell, h))
@@ -355,11 +457,13 @@ private fun BitsOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset>)
     var origin by remember { mutableStateOf(Offset.Zero) }
     var t by remember(s) { mutableFloatStateOf(0f) }
     var failedAt by remember(s) { mutableStateOf<Float?>(null) }
-    val shown = remember(s) { s.photos.filter { centers[it.index] != null }.take(SHOWN) }
+    // The ones on screen; if none is, a few come up from the bottom edge.
+    val shown = remember(s) { s.photos.filter { centers[it.index] != null }.take(SHOWN).ifEmpty { s.photos.take(3) } }
     val pics = remember(s, pal) { shown.map { evenPixels(PhotoRenderer.render(it, pal)).asImageBitmap() } }
     val n = BIT_COLS * BIT_ROWS
     // The order the bits leave in: shuffled, but the same every time for a photo.
     val orders = remember(s) { shown.map { p -> (0 until n).shuffled(java.util.Random(p.index * 7919L + 13)) } }
+    val left = remember(s) { arrayOfNulls<Offset>(shown.size * n) }
     val flyEnd = BIT_PHOTO * (shown.size - 1).coerceAtLeast(0) + BIT_GAP * (n - 1) + BIT_FLY
     LaunchedEffect(s) {
         if (shown.isEmpty()) { s.done.complete(Unit); return@LaunchedEffect }
@@ -389,18 +493,19 @@ private fun BitsOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset>)
         val w = snap(side, cell); val h = snap(side * 112f / 128f, cell)
         val bw = snap(w / BIT_COLS, cell).coerceAtLeast(cell); val bh = snap(h / BIT_ROWS, cell).coerceAtLeast(cell)
         val port = Offset(size.width / 2f - bw / 2f, size.height - bh)
-        val row = vm.libraryRowAt?.takeIf { vm.menuPeek }
+        val row = vm.libraryAt()
         val exit = if (s.toCart) port else if (row != null) Offset(row.x - origin.x - bw / 2f, row.y - origin.y - bh / 2f)
             else Offset(if (s.right) size.width + 2 * cell else -bw - 2 * cell, size.height * 0.2f)
         shown.forEachIndexed { i, p ->
-            val c = centers[p.index] ?: return@forEachIndexed
+            val c = centers[p.index] ?: Offset(origin.x + size.width / 2f, origin.y + size.height + h)
             val from = Offset(c.x - origin.x - w / 2f, c.y - origin.y - h / 2f)
             val pic = pics[i]
             val sw = pic.width / BIT_COLS; val sh = pic.height / BIT_ROWS
             orders[i].forEachIndexed { order, b ->
                 val bx = b % BIT_COLS; val by = b / BIT_COLS
-                val home = from + Offset(bx * bw, by * bh)
                 val lt = t - (i * BIT_PHOTO + order * BIT_GAP)
+                // From where the tile was when it left: the page may still be sliding aside.
+                val home = left[i * n + b] ?: (from + Offset(bx * bw, by * bh)).also { if (lt >= 0f) left[i * n + b] = it }
                 val f = (lt / BIT_FLY).coerceIn(0f, 1f)
                 // A move leaves the tile empty: the bits not yet gone stay where they were.
                 if (lt < 0f) { if (s.move) drawBit(pic, bx * sw, by * sh, sw, sh, home, bw, bh, 1f); return@forEachIndexed }

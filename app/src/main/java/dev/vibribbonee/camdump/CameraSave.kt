@@ -36,7 +36,7 @@ class CameraSave(val data: ByteArray) {
         /** Made from other photos by Merge… (double exposure, HDR, panorama). */
         val merged: Boolean get() = parts != null && frameMs == 0
         /** Frame [i] of an animation as a still photo. */
-        fun frame(i: Int) = Photo(index, slot, width, height, frames?.getOrNull(i) ?: pixels, deleted, empty, label, stem, null, binnedAt)
+        fun frame(i: Int) = Photo(index, slot, width, height, frames?.getOrNull(i) ?: pixels, deleted, empty, label, stem, parts?.getOrNull(i)?.color, binnedAt)
         /** Every frame as a still (one for a still photo). */
         val stills: List<Photo> get() = frames?.indices?.map(::frame) ?: listOf(this)
         val title: String get() = label ?: when (index) {
@@ -53,8 +53,8 @@ class CameraSave(val data: ByteArray) {
         val inLibrary: Boolean get() = index >= LIBRARY_BASE
     }
 
-    /** One of the photos an animation or merge is made of. */
-    class Part(val width: Int, val height: Int, val pixels: ByteArray)
+    /** One of the photos an animation or merge is made of ([color]: a colour picture, [pixels] its grey version). */
+    class Part(val width: Int, val height: Int, val pixels: ByteArray, val color: ColorCombine.Layers? = null)
 
     val photos: List<Photo>
     val gameFace: Photo

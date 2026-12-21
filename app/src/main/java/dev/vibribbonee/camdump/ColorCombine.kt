@@ -59,6 +59,28 @@ object ColorCombine {
         } }
     }
 
+    /**
+     * The same change done to every photo in colour: [each] gets one channel of all of them at a time and gives that
+     * channel of the result (null = can't). A grey photo counts as all three channels alike, so grey and colour mix.
+     * Null when none of them is a colour picture. Photos set to different strengths get theirs worked in first.
+     */
+    fun perChannel(photos: List<CameraSave.Photo>, each: (List<ByteArray>) -> Triple<ByteArray, Int, Int>?): Layers? {
+        val cs = photos.map { p -> p.color?.takeIf { it.complete } }
+        val first = cs.firstNotNullOfOrNull { it } ?: return null
+        val alike = cs.all { it != null && it.gains.contentEquals(first.gains) }
+        fun layer(i: Int, ch: Int): ByteArray {
+            val c = cs[i] ?: return photos[i].pixels
+            val px = c.layers[ch] ?: return photos[i].pixels
+            if (alike || c.gains[ch] == 1f) return px
+            val w = photos[i].width
+            return ByteArray(px.size) { k -> Merge.dither((3f - (3 - px[k]) * c.gains[ch]).coerceIn(0f, 3f), k % w, k / w) }
+        }
+        val bright = cs.any { it?.layers?.get(3) != null }
+        val out = (0..3).map { ch -> if (ch == 3 && !bright) null else each(photos.indices.map { layer(it, ch) }) ?: return null }
+        val (_, w, h) = out[0]!!
+        return Layers(w, h, out.map { it?.first }, if (alike) first.gains else FloatArray(4) { 1f })
+    }
+
     /** A photo pixel (0 lightest .. 3 darkest) as light, 0..255. */
     private fun light(v: Byte) = (3 - (v.toInt() and 3)) * 85
 

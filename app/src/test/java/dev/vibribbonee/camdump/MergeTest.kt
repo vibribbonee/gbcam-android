@@ -50,4 +50,51 @@ class MergeTest {
             assertArrayEquals(frames[k], got)
         }
     }
+
+    private fun photo(px: ByteArray, color: ColorCombine.Layers? = null) = CameraSave.Photo(0, -1, 4, 4, px, deleted = false, empty = false, color = color)
+
+    @Test fun aGreyPhotoAndAColourPictureMergeInColour() {
+        val light = ByteArray(16) { 0 }; val dark = ByteArray(16) { 3 }
+        val red = ColorCombine.Layers(4, 4, listOf(light, dark, dark, null))
+        val out = ColorCombine.perChannel(listOf(photo(red.grey(), red), photo(light))) { l -> Merge.panorama(l.map { Triple(it, 4, 4) }, vertical = false) }!!
+        assertEquals(8, out.width)
+        val argb = out.argb()
+        assertEquals(0xFFFF0000.toInt(), argb[0]); assertEquals(0xFFFFFFFF.toInt(), argb[7])
+        // Nothing in colour: a grey merge.
+        assertEquals(null, ColorCombine.perChannel(listOf(photo(light), photo(dark))) { Triple(it[0], 4, 4) })
+    }
+
+    @Test fun moreThan256ColoursStillMakeAGif() {
+        val frame = IntArray(64 * 64) { (0xFF shl 24) or ((it % 64) * 4 shl 16) or ((it / 64) * 4 shl 8) }
+        val gif = Merge.gif(listOf(frame, frame), 64, 64, 100)
+        assertEquals("GIF89a", String(gif, 0, 6)); assertEquals(0x3B, gif.last().toInt())
+        // The full 256 colours.
+        assertEquals(7, gif[10].toInt() and 7)
+    }
+
+    @Test fun panoramaFindsWhereThePhotosOverlap() {
+        // One long view, photographed twice: the second 40 pixels over the first and 3 lower.
+        val rnd = java.util.Random(5); val vw = 240; val vh = 130
+        val blobs = List(60) { Triple(rnd.nextInt(vw), rnd.nextInt(vh), 4 + rnd.nextInt(14)) }
+        val view = ByteArray(vw * vh) { i -> blobs.count { (bx, by, r) -> val dx = i % vw - bx; val dy = i / vw - by; dx * dx + dy * dy < r * r }.coerceAtMost(3).toByte() }
+        fun cut(x: Int, y: Int) = Triple(pic { px, py -> view[(y + py) * vw + x + px].toInt() }, w, h)
+        val a = cut(0, 4); val b = cut(88, 7)
+        assertEquals(Merge.Join(40, 3), Merge.bestJoin(a, b, vertical = false))
+        // Joined there it's the view itself, seam and all.
+        val (px, pw, ph) = Merge.panorama(listOf(a, b), vertical = false, joins = listOf(Merge.Join(40, 3)))
+        assertEquals(88 + w, pw); assertEquals(h - 3, ph)
+        for (y in 0 until ph) for (x in 0 until pw) assertEquals(view[(7 + y) * vw + x], px[y * pw + x])
+        // Two photos of different things aren't pushed over each other.
+        val other = Triple(pic { x, y -> if ((x / 9 + y / 7) % 2 == 0) 3 else 0 }, w, h)
+        assertEquals(Merge.Join(), Merge.bestJoin(a, other, vertical = false))
+    }
+
+    @Test fun editOpensAsWhatItWas() {
+        val one = 128 to 112
+        assertEquals(Merge.Mode.ANIMATION to false, Merge.modeOf("My name", 250, 128, 112, one))
+        assertEquals(Merge.Mode.PANORAMA to false, Merge.modeOf("My name", 0, 216, 109, one))
+        assertEquals(Merge.Mode.PANORAMA to true, Merge.modeOf("Panorama", 0, 128, 224, one))
+        assertEquals(Merge.Mode.HDR to false, Merge.modeOf("HDR", 0, 128, 112, one))
+        assertEquals(Merge.Mode.DOUBLE to false, Merge.modeOf("Double exposure", 0, 128, 112, one))
+    }
 }

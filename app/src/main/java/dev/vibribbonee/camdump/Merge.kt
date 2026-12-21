@@ -47,36 +47,118 @@ object Merge {
         return ByteArray(w * h) { i -> dither(pics.sumOf { it[i].toInt() }.toFloat() / pics.size, i % w, i / w) }
     }
 
-    /** Side by side ([vertical] = one under the other). Returns the pixels and the new width and height. */
-    fun panorama(pics: List<Triple<ByteArray, Int, Int>>, vertical: Boolean): Triple<ByteArray, Int, Int> {
+    /**
+     * How a panorama's photo joins the one before it: how far it lies over it ([overlap], pixels along the panorama)
+     * and how far it's moved across ([slip]: down when side by side, right when stacked).
+     */
+    data class Join(val overlap: Int = 0, val slip: Int = 0)
+
+    /** Where each photo of a panorama goes, in the result's pixels (a slipped one can stick out: that part is cut off), and the result's size. */
+    class Places(val at: List<Pair<Int, Int>>, val width: Int, val height: Int)
+
+    fun places(sizes: List<Pair<Int, Int>>, vertical: Boolean, joins: List<Join> = emptyList()): Places {
+        // Along = the way the panorama runs, across = the other way.
+        fun along(i: Int) = if (vertical) sizes[i].second else sizes[i].first
+        fun across(i: Int) = if (vertical) sizes[i].first else sizes[i].second
+        val start = IntArray(sizes.size); val side = IntArray(sizes.size)
+        for (i in 1 until sizes.size) {
+            val j = joins.getOrNull(i - 1) ?: Join()
+            start[i] = start[i - 1] + along(i - 1) - j.overlap.coerceIn(0, maxOverlap(minOf(along(i - 1), along(i))))
+            side[i] = side[i - 1] + j.slip
+        }
+        val length = sizes.indices.maxOf { start[it] + along(it) }
+        // Moved photos: only what they all cover stays, so no empty edge. Photos of different sizes keep the largest.
+        val even = sizes.indices.all { across(it) == across(0) }
+        val top = if (even) side.max() else side.min()
+        val bottom = sizes.indices.map { side[it] + across(it) }.let { if (even) it.min() else it.max() }
+        val thick = (bottom - top).coerceAtLeast(1)
+        return Places(sizes.indices.map { if (vertical) side[it] - top to start[it] else start[it] to side[it] - top },
+            if (vertical) thick else length, if (vertical) length else thick)
+    }
+    /** At most this much of a side that's [n] long can lie over the photo before. */
+    fun maxOverlap(n: Int) = n * 3 / 4
+
+    /** Side by side ([vertical] = one under the other), joined as [joins] say; where two overlap one fades into the other. Returns the pixels and the new width and height. */
+    fun panorama(pics: List<Triple<ByteArray, Int, Int>>, vertical: Boolean, joins: List<Join> = emptyList()): Triple<ByteArray, Int, Int> {
         require(pics.isNotEmpty())
-        val w = if (vertical) pics.maxOf { it.second } else pics.sumOf { it.second }
-        val h = if (vertical) pics.sumOf { it.third } else pics.maxOf { it.third }
+        val sizes = pics.map { it.second to it.third }
+        val pl = places(sizes, vertical, joins); val w = pl.width; val h = pl.height
         val out = ByteArray(w * h)
-        var at = 0
-        for ((px, pw, ph) in pics) {
+        pics.forEachIndexed { i, (px, pw, ph) ->
+            val (ox, oy) = pl.at[i]
+            val over = if (i == 0) 0 else sizes[i - 1].let { (bw, bh) -> if (vertical) pl.at[i - 1].second + bh - oy else pl.at[i - 1].first + bw - ox }
             for (y in 0 until ph) for (x in 0 until pw) {
-                val ox = if (vertical) x else at + x; val oy = if (vertical) at + y else y
-                out[oy * w + ox] = px[y * pw + x]
+                val tx = ox + x; val ty = oy + y
+                if (tx !in 0 until w || ty !in 0 until h) continue
+                // The same dots of every channel come from the same photo, so colours stay true.
+                val deep = if (vertical) y else x
+                if (deep < over && (deep + 0.5f) / over < BAYER[(ty and 3) * 4 + (tx and 3)]) continue
+                out[ty * w + tx] = px[y * pw + x]
             }
-            at += if (vertical) ph else pw
         }
         return Triple(out, w, h)
     }
 
     /**
-     * An animated GIF (89a, loops forever) of [frames] (ARGB, all [w] × [h]), [delayMs] per frame. Up to 256
-     * colours: the photos have 4 (or up to 64 in colour), anything past 256 takes the nearest one.
+     * How photo [b] best joins [a]: the overlap and slip where the pixels the two share look most alike (highest
+     * correlation, so a change in exposure doesn't matter). No overlap when nothing really matches.
      */
-    fun gif(frames: List<IntArray>, w: Int, h: Int, delayMs: Int): ByteArray {
-        val colors = LinkedHashMap<Int, Int>()
-        for (f in frames) for (c in f) { val k = c and 0xFFFFFF; if (k !in colors && colors.size < 256) colors[k] = colors.size }
-        val table = colors.keys.toIntArray()
-        var bits = 1; while ((1 shl bits) < table.size.coerceAtLeast(2)) bits++
-        fun index(c: Int): Int = colors[c and 0xFFFFFF] ?: table.indices.minBy { j ->
-            val a = table[j]; val dr = ((a shr 16) and 255) - ((c shr 16) and 255); val dg = ((a shr 8) and 255) - ((c shr 8) and 255); val db = (a and 255) - (c and 255)
+    fun bestJoin(a: Triple<ByteArray, Int, Int>, b: Triple<ByteArray, Int, Int>, vertical: Boolean, slip: Int = 10): Join {
+        val (ap, aw, ah) = a; val (bp, bw, bh) = b
+        val n = if (vertical) minOf(ah, bh) else minOf(aw, bw); val across = if (vertical) minOf(aw, bw) else minOf(ah, bh)
+        fun score(over: Int, s: Int, step: Int): Double {
+            var c = 0; var sa = 0.0; var sb = 0.0; var saa = 0.0; var sbb = 0.0; var sab = 0.0
+            for (d in 0 until over step step) for (k in maxOf(0, s) until minOf(across, across + s) step step) {
+                val va = (if (vertical) ap[(ah - over + d) * aw + k] else ap[k * aw + aw - over + d]).toDouble()
+                val vb = (if (vertical) bp[d * bw + k - s] else bp[(k - s) * bw + d]).toDouble()
+                c++; sa += va; sb += vb; saa += va * va; sbb += vb * vb; sab += va * vb
+            }
+            val va = saa - sa * sa / c; val vb = sbb - sb * sb / c
+            // Flat areas (a wall, the sky) match anything: they don't count.
+            return if (c == 0 || va < c * 0.05 || vb < c * 0.05) 0.0 else (sab - sa * sb / c) / Math.sqrt(va * vb)
+        }
+        var best = Join(); var top = 0.0
+        for (over in 12..maxOverlap(n)) for (s in -slip..slip) { val v = score(over, s, 2); if (v > top) { top = v; best = Join(over, s) } }
+        // Every pixel this time: a match by chance on some of them falls through.
+        return if (score(best.overlap, best.slip, 1) >= 0.6) best else Join()
+    }
+
+    /** What a kept merge was made with, for Edit: its mode, and stacked or not. */
+    fun modeOf(label: String, frameMs: Int, w: Int, h: Int, first: Pair<Int, Int>): Pair<Mode, Boolean> = when {
+        frameMs > 0 -> Mode.ANIMATION to false
+        w > first.first -> Mode.PANORAMA to false
+        h > first.second -> Mode.PANORAMA to true
+        else -> (if (label == Mode.HDR.label) Mode.HDR else Mode.DOUBLE) to false
+    }
+
+    /**
+     * The GIF's colours (at most 256) and which one each picture colour becomes. Photos have 4 (or up to 64 in
+     * colour), so they come out exact; with more (a screen look, strengths) close colours go together and the most
+     * used ones stay.
+     */
+    private fun gifColors(frames: List<IntArray>): Pair<IntArray, HashMap<Int, Int>> {
+        val count = LinkedHashMap<Int, Int>()
+        for (f in frames) for (c in f) { val k = c and 0xFFFFFF; count[k] = (count[k] ?: 0) + 1 }
+        val index = HashMap<Int, Int>()
+        if (count.size <= 256) { count.keys.forEach { index[it] = index.size }; return count.keys.toIntArray() to index }
+        fun bin(c: Int) = ((c shr 19) and 31 shl 10) or ((c shr 11) and 31 shl 5) or ((c shr 3) and 31)
+        // Per bin: how often, and the sums for its average colour.
+        val bins = HashMap<Int, LongArray>()
+        for ((c, n) in count) { val b = bins.getOrPut(bin(c)) { LongArray(4) }; b[0] += n.toLong(); b[1] += n.toLong() * (c shr 16 and 255); b[2] += n.toLong() * (c shr 8 and 255); b[3] += n.toLong() * (c and 255) }
+        val table = bins.values.sortedByDescending { it[0] }.take(256)
+            .map { b -> ((b[1] / b[0]).toInt() shl 16) or ((b[2] / b[0]).toInt() shl 8) or (b[3] / b[0]).toInt() }.toIntArray()
+        for (c in count.keys) index[c] = table.indices.minBy { j ->
+            val a = table[j]; val dr = (a shr 16 and 255) - (c shr 16 and 255); val dg = (a shr 8 and 255) - (c shr 8 and 255); val db = (a and 255) - (c and 255)
             dr * dr + dg * dg + db * db
         }
+        return table to index
+    }
+
+    /** An animated GIF (89a, loops forever) of [frames] (ARGB, all [w] × [h]), [delayMs] per frame. */
+    fun gif(frames: List<IntArray>, w: Int, h: Int, delayMs: Int): ByteArray {
+        val (table, colors) = gifColors(frames)
+        var bits = 1; while ((1 shl bits) < table.size.coerceAtLeast(2)) bits++
+        fun index(c: Int): Int = colors[c and 0xFFFFFF]!!
         val out = java.io.ByteArrayOutputStream()
         fun u16(v: Int) { out.write(v and 255); out.write((v shr 8) and 255) }
         out.write("GIF89a".toByteArray()); u16(w); u16(h)

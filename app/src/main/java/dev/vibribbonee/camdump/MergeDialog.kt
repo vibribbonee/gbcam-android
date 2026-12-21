@@ -1,6 +1,9 @@
 package dev.vibribbonee.camdump
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.padding
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
@@ -33,6 +36,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.material.icons.filled.Share
 import kotlinx.coroutines.delay
@@ -48,34 +53,44 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
     var photos by remember(given) { mutableStateOf(given) }
     val same = photos.all { it.width == photos[0].width && it.height == photos[0].height }
     val modes = Merge.Mode.entries.filter { same || it == Merge.Mode.PANORAMA }
-    var mode by remember { mutableStateOf(modes.first()) }
+    // Editing opens on what it was.
+    val was = remember(given) { vm.mergeItem?.let { Merge.modeOf(it.from, it.frameMs, it.width, it.height, given[0].width to given[0].height) } }
+    var picked by remember { mutableStateOf(was?.first ?: modes.first()) }
+    // A photo of another size only goes into a panorama.
+    val mode = if (picked in modes) picked else modes.first()
     var blend by remember { mutableStateOf(Merge.Blend.DARKEN) }
     var mix by remember { mutableIntStateOf(8) }
-    var vertical by remember { mutableStateOf(false) }
-    var speed by remember { mutableIntStateOf(1) }
+    var vertical by remember { mutableStateOf(was?.second ?: false) }
     val delays = listOf(500, 250, 120)
+    var speed by remember { mutableIntStateOf(vm.mergeItem?.frameMs?.takeIf { it > 0 }?.let { ms -> delays.indices.minBy { kotlin.math.abs(delays[it] - ms) } } ?: 1) }
+    var adding by remember { mutableStateOf(false) }
+    var chosen by remember(given) { mutableIntStateOf(0) }
+    // How the panorama's photos join: matched by itself (null while it looks), until changed by hand. [joint] = the one the buttons change.
+    var matched by remember { mutableStateOf<List<Merge.Join>?>(null) }
+    var byHand by remember { mutableStateOf<List<Merge.Join>?>(null) }
+    var joint by remember { mutableIntStateOf(0) }
+    LaunchedEffect(photos, vertical, mode) {
+        matched = null; byHand = null; joint = joint.coerceIn(0, photos.size - 2)
+        if (mode == Merge.Mode.PANORAMA) matched = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            photos.zipWithNext { a, b -> Merge.bestJoin(Triple(a.pixels, a.width, a.height), Triple(b.pixels, b.width, b.height), vertical) }
+        }
+    }
+    val joins = byHand ?: matched ?: emptyList()
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val w = photos[0].width; val h = photos[0].height
-    // Grey shots only (a colour picture merges as its grey version).
     val pics = photos.map { it.pixels }
     // The same merge on any grey layer list (the photos, or one colour channel of each).
     fun mergeOf(layer: List<ByteArray>, sizes: List<Pair<Int, Int>>): Triple<ByteArray, Int, Int>? = when (mode) {
         Merge.Mode.DOUBLE -> Triple(Merge.doubleExposure(layer, w, h, blend, mix / 16f), w, h)
         Merge.Mode.HDR -> Triple(Merge.hdr(layer, w, h), w, h)
-        Merge.Mode.PANORAMA -> Merge.panorama(layer.mapIndexed { i, px -> Triple(px, sizes[i].first, sizes[i].second) }, vertical)
+        Merge.Mode.PANORAMA -> Merge.panorama(layer.mapIndexed { i, px -> Triple(px, sizes[i].first, sizes[i].second) }, vertical, joins)
         Merge.Mode.ANIMATION -> null
     }
-    val result: Triple<ByteArray, Int, Int>? = remember(photos, mode, blend, mix, vertical) { mergeOf(pics, photos.map { it.width to it.height }) }
-    // All colour pictures: each channel merged on its own, so the result stays in colour.
-    val resultColor: ColorCombine.Layers? = remember(photos, mode, blend, mix, vertical) {
-        val cs = photos.map { it.color }
-        if (mode == Merge.Mode.ANIMATION || cs.any { it == null || !it.complete }) null else {
-            val sizes = photos.map { it.width to it.height }
-            val chans = (0..3).map { ch -> if (cs.all { it!!.layers[ch] != null }) mergeOf(cs.map { it!!.layers[ch]!! }, sizes) else null }
-            val (rw, rh) = chans[0]?.let { it.second to it.third } ?: return@remember null
-            ColorCombine.Layers(rw, rh, chans.map { it?.first }, cs[0]!!.gains)
-        }
+    val result: Triple<ByteArray, Int, Int>? = remember(photos, mode, blend, mix, vertical, joins) { mergeOf(pics, photos.map { it.width to it.height }) }
+    // With a colour picture among them each channel is merged on its own, so the result is in colour.
+    val resultColor: ColorCombine.Layers? = remember(photos, mode, blend, mix, vertical, joins) {
+        if (mode == Merge.Mode.ANIMATION) null else photos.map { it.width to it.height }.let { sizes -> ColorCombine.perChannel(photos) { mergeOf(it, sizes) } }
     }
     // The animation's preview plays the frames at the chosen speed.
     var frame by remember { mutableIntStateOf(0) }
@@ -88,20 +103,35 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
         title = { Text(if (vm.mergeEditing != null) "Edit merge" else "Merge ${photos.size} photos") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ChipRow { modes.forEach { m -> PxChip(mode == m, { vm.sfx(Sfx.CLICK); mode = m }, { Text(m.label) }) } }
-                // The photos in order: ‹ › move one, ✕ takes it out.
+                ChipRow { modes.forEach { m -> PxChip(mode == m, { vm.sfx(Sfx.CLICK); picked = m }, { Text(m.label) }) } }
+                // The photos in order. Tap one, then ‹ › moves it and ✕ takes it out.
                 ScrollRow(gap = 6.dp) {
                     photos.forEachIndexed { i, p ->
-                        Column(horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                        val thumb = remember(p, vm.palette) { evenPixels(PhotoRenderer.render(p, vm.palette)).asImageBitmap() }
+                        Image(thumb, p.title, Modifier.heightIn(max = 56.dp).aspectRatio(p.width.toFloat() / p.height).noGrid()
+                            .border(if (i == chosen) 3.dp else 0.dp, if (i == chosen) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent)
+                            .clickable { vm.sfx(Sfx.CLICK); chosen = i }, filterQuality = FilterQuality.Low)
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    fun move(d: Int) { vm.sfx(Sfx.CLICK); photos = photos.toMutableList().also { l -> val x = l.removeAt(chosen); l.add(chosen + d, x) }; chosen += d }
+                    @Composable fun small(text: String, what: String, on: Boolean, act: () -> Unit) = OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = on, onClick = act,
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp), modifier = Modifier.width(48.dp).semantics { contentDescription = what }) { Text(text) }
+                    small("<", "Move left", chosen > 0) { move(-1) }
+                    small(">", "Move right", chosen < photos.size - 1) { move(1) }
+                    small("✕", "Take out", photos.size > 2) { vm.sfx(Sfx.CLOSE); photos = photos.filterIndexed { k, _ -> k != chosen }; chosen = chosen.coerceAtMost(photos.size - 1) }
+                    OutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); adding = !adding }) { Text(if (adding) "Done" else "Add…") }
+                }
+                // Tap one to put it at the end.
+                if (adding) {
+                    val choices = remember(vm.library, vm.save) { vm.mergeChoices() }
+                    if (choices.isEmpty()) Text("No photos yet.", style = MaterialTheme.typography.bodySmall)
+                    else androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(choices.size) { i ->
+                            val p = choices[i]
                             val thumb = remember(p, vm.palette) { evenPixels(PhotoRenderer.render(p, vm.palette)).asImageBitmap() }
-                            Image(thumb, p.title, Modifier.width(56.dp).aspectRatio(p.width.toFloat() / p.height).noGrid(), filterQuality = FilterQuality.Low)
-                            Row {
-                                fun move(d: Int) { vm.sfx(Sfx.CLICK); photos = photos.toMutableList().also { l -> val x = l.removeAt(i); l.add(i + d, x) } }
-                                TextButton(shape = btnShape(), enabled = i > 0, onClick = { move(-1) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp)) { Text("‹") }
-                                TextButton(shape = btnShape(), enabled = photos.size > 2, onClick = { vm.sfx(Sfx.CLOSE); photos = photos.filterIndexed { k, _ -> k != i } },
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp)) { Text("✕") }
-                                TextButton(shape = btnShape(), enabled = i < photos.size - 1, onClick = { move(1) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp)) { Text("›") }
-                            }
+                            Image(thumb, "Add ${p.title}", Modifier.heightIn(max = 49.dp).aspectRatio(p.width.toFloat() / p.height).noGrid()
+                                .clickable { vm.sfx(Sfx.POP); photos = photos + p; frame = 0 }, filterQuality = FilterQuality.Low)
                         }
                     }
                 }
@@ -116,9 +146,21 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
                         if (blend == Merge.Blend.AVERAGE) Level(mix) { mix = it }
                     }
                     Merge.Mode.HDR -> Text("Same shot, different exposures.", style = MaterialTheme.typography.bodySmall)
-                    Merge.Mode.PANORAMA -> ChipRow {
-                        PxChip(!vertical, { vm.sfx(Sfx.CLICK); vertical = false }, { Text("Side by side") })
-                        PxChip(vertical, { vm.sfx(Sfx.CLICK); vertical = true }, { Text("Stacked") })
+                    Merge.Mode.PANORAMA -> {
+                        ChipRow {
+                            PxChip(!vertical, { vm.sfx(Sfx.CLICK); vertical = false }, { Text("Side by side") })
+                            PxChip(vertical, { vm.sfx(Sfx.CLICK); vertical = true }, { Text("Stacked") })
+                        }
+                        ChipRow {
+                            PxChip(byHand == null, { vm.sfx(Sfx.CLICK); byHand = null }, { Text(if (matched == null) "Matching…" else "Auto match") })
+                            PxChip(byHand?.all { it == Merge.Join() } == true, { vm.sfx(Sfx.CLICK); byHand = List(photos.size - 1) { Merge.Join() } }, { Text("No overlap") })
+                        }
+                        if (photos.size > 2) ChipRow { for (i in 0 until photos.size - 1) PxChip(joint == i, { vm.sfx(Sfx.CLICK); joint = i }, { Text("${i + 1} + ${i + 2}") }) }
+                        val now = joins.getOrNull(joint) ?: Merge.Join()
+                        fun set(j: Merge.Join) { vm.sfx(Sfx.CLICK); byHand = List(photos.size - 1) { if (it == joint) j else joins.getOrNull(it) ?: Merge.Join() } }
+                        val most = photos.getOrNull(joint + 1)?.let { b -> val a = photos[joint]; Merge.maxOverlap(if (vertical) minOf(a.height, b.height) else minOf(a.width, b.width)) } ?: 0
+                        Nudge("Overlap", now.overlap, 0..most) { set(now.copy(overlap = it)) }
+                        Nudge(if (vertical) "Left / right" else "Up / down", now.slip, -24..24) { set(now.copy(slip = it)) }
                     }
                     Merge.Mode.ANIMATION -> ChipRow {
                         listOf("Slow", "Normal", "Fast").forEachIndexed { i, l -> PxChip(speed == i, { vm.sfx(Sfx.CLICK); speed = i }, { Text(l) }) }
@@ -141,11 +183,35 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
                 TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") }
             } else Button(shape = btnShape(), enabled = result != null, onClick = {
                 val (px, rw, rh) = result ?: return@Button
-                onDismiss(); vm.keepMerged(resultColor?.grey() ?: px, rw, rh, mode.label, photos, resultColor)
+                onDismiss(); vm.keepMerged(resultColor?.grey() ?: px, rw, rh, mode.label, photos, resultColor, when (mode) {
+                    Merge.Mode.PANORAMA -> if (vertical) CombineMix.STACKED else CombineMix.BESIDE
+                    Merge.Mode.DOUBLE -> when (blend) { Merge.Blend.DARKEN -> CombineMix.DARKEN; Merge.Blend.LIGHTEN -> CombineMix.LIGHTEN; else -> CombineMix.AVERAGE }
+                    else -> CombineMix.AVERAGE
+                }, if (mode == Merge.Mode.PANORAMA) Merge.places(photos.map { it.width to it.height }, vertical, joins).at else null)
             }) { Text("Keep in library") }
         },
         dismissButton = if (mode == Merge.Mode.ANIMATION) null else ({ TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") } }),
     )
+}
+
+/** A number with − and +; holding one keeps going. */
+@Composable
+private fun Nudge(label: String, value: Int, range: IntRange, onChange: (Int) -> Unit) {
+    val latest by androidx.compose.runtime.rememberUpdatedState(onChange); val at by androidx.compose.runtime.rememberUpdatedState(value)
+    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        @Composable fun step(text: String, d: Int) {
+            val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+            val down by source.collectIsPressedAsState()
+            LaunchedEffect(down) { if (down) { delay(400); while (at + d in range) { latest(at + d); delay(60) } } }
+            OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = value + d in range, interactionSource = source,
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(4.dp), modifier = Modifier.width(48.dp),
+                onClick = { if (at + d in range) latest(at + d) }) { Text(text) }
+        }
+        step("−", -1)
+        Text("$value", Modifier.width(44.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        step("+", 1)
+    }
 }
 
 /** A row of chips that scrolls sideways instead of wrapping onto more lines. */

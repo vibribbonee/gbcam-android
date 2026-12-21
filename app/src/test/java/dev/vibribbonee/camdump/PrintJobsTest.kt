@@ -54,6 +54,20 @@ class PrintJobsTest {
         assertEquals(0x1D.toByte(), job[5]); assertEquals(0x76.toByte(), job[6])
     }
 
+    @Test fun speedGoesAlongWithTheJobOnly() {
+        val receipt = ReceiptPaper.all[0]; val d = PrintJobs.layout(picture(), 160, 144, receipt)
+        val normal = PrintJobs.job(d, receipt); val slow = PrintJobs.job(d, receipt, PrintSpeed.SLOW); val fast = PrintJobs.job(d, receipt, PrintSpeed.FAST)
+        // The command, then the same picture, then a reset so other apps get the printer's own speed.
+        assertEquals(normal.size + 7 + 2, slow.size)
+        assertEquals(listOf<Byte>(0x1D, 0x28, 0x4B, 2, 0, 0x32, 1), slow.slice(5..11)); assertEquals(9.toByte(), fast[11])
+        assertEquals(listOf<Byte>(0x1B, 0x40), slow.takeLast(2))
+        // QL: only the quality bit differs, and quality is what it always was.
+        val label = QlMedia.all[0]; val l = PrintJobs.layout(picture(), 160, 144, label)
+        val best = PrintJobs.job(l, label); val quick = PrintJobs.job(l, label, PrintSpeed.FAST)
+        assertTrue(best.contentEquals(PrintJobs.job(l, label, PrintSpeed.SLOW)))
+        assertEquals(listOf(0x40), best.indices.filter { best[it] != quick[it] }.map { (best[it].toInt() xor quick[it].toInt()) and 255 })
+    }
+
     /** Writes jobs and the dot picture for tools/check_print_jobs.py (compares against brother_ql and ptouch). */
     @Test fun writeReferenceJobs() {
         val out = System.getenv("PRINT_REF_OUT"); assumeTrue(out != null)

@@ -16,6 +16,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.CompletableDeferred
@@ -23,9 +24,10 @@ import kotlin.math.round
 import kotlin.math.sin
 
 /**
- * Saving to the phone (GB mode, Look & sound → Saving): a folder slides up from the bottom edge, what's saved drops
- * into it (a print of the photo, a stack of prints for several, or a little cartridge for a backup), the folder
- * bumps as it lands and slides away. Whole grid cells, palette colours; the photo itself is never rotated.
+ * Saving to the phone (GB mode, Look & sound → Saving): an open folder slides up from the bottom edge, what's saved
+ * drops into it (a print of the photo, several one after another, or a little cartridge for a backup) and hits: the
+ * folder squashes, dust flies out, the print bounces, the front closes over it and it slides away. Whole grid cells,
+ * palette colours; the photo itself is never rotated.
  */
 object SaveFx {
     enum class Kind { PHOTO, BACKUP }
@@ -40,9 +42,11 @@ class Saving(val kind: SaveFx.Kind, val photos: List<CameraSave.Photo>, val styl
 
 private const val UP = 220f
 private const val DROP = 420f
-private const val BUMP = 220f
+private const val BUMP = 420f
+/** Several: up to this many prints fall in, this long after each other. */
+private const val MANY = 3
+private const val NEXT = 150f
 private const val AWAY = 240f
-private const val TOTAL = UP + DROP + BUMP + AWAY
 
 @Composable
 fun SaveOverlay(vm: CamViewModel) {
@@ -51,14 +55,19 @@ fun SaveOverlay(vm: CamViewModel) {
     val pal = vm.palette
     val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
     var t by remember(s) { mutableFloatStateOf(0f) }
-    val pic = remember(s, pal) { s.photos.firstOrNull()?.let { evenPixels(PhotoRenderer.render(it, pal)).asImageBitmap() } }
+    val pics = remember(s, pal) { s.photos.distinctBy { it.pixels.contentHashCode() }.take(MANY).map { evenPixels(PhotoRenderer.render(it, pal)).asImageBitmap() } }
+    val pic = pics.firstOrNull()
+    // Only the folder takes them one by one; the phone and the drop show a stack.
+    val items = if (s.style == SaveStyle.FOLDER && s.kind == SaveFx.Kind.PHOTO) pics.size.coerceAtLeast(1) else 1
+    val drop = DROP + NEXT * (items - 1)
+    val total = UP + drop + BUMP + AWAY
     LaunchedEffect(s) {
         val start = withFrameNanos { it }
-        var dropped = false; var landed = false
-        while (t < TOTAL) {
+        var dropped = false; var landed = 0
+        while (t < total) {
             t = (withFrameNanos { it } - start) / 1_000_000f
             if (!dropped && t >= UP) { dropped = true; vm.sfx(Sfx.SWISH) }
-            if (!landed && t >= UP + DROP) { landed = true; vm.sendHit() }
+            while (landed < items && t >= UP + DROP + NEXT * landed) { landed++; if (landed == items) vm.sendBonkSoft() else vm.sendHit() }
         }
         s.done.complete(Unit)
     }
@@ -68,16 +77,19 @@ fun SaveOverlay(vm: CamViewModel) {
         // The folder: up from below, a bump (squash) when the item lands, then back down.
         val rise = when {
             t < UP -> ease(t / UP)
-            t < UP + DROP + BUMP -> 1f
-            else -> 1f - ease((t - UP - DROP - BUMP) / AWAY)
+            t < UP + drop + BUMP -> 1f
+            // Dips up a little, then drops away.
+            else -> ((t - UP - drop - BUMP) / AWAY).coerceIn(0f, 1f).let { 1f - it * it * (2.2f * it - 1.2f) }
         }
         val bt = t - UP - DROP
-        val squash = if (bt in 0f..BUMP) sin(Math.PI.toFloat() * bt / BUMP) else 0f
-        val iw = snap(fw * 0.62f); val ih = snap(iw * 112f / 128f)
-        fun item(ix: Float, iy: Float, iw: Float, ih: Float) = when {
+        val squash = if (bt in 0f..220f) sin(Math.PI.toFloat() * bt / 220f) else 0f
+        // The picture's own shape (a panorama is wide or tall), no taller than the folder is wide.
+        val shape = pic?.let { it.height.toFloat() / it.width } ?: (112f / 128f)
+        val iw = snap(minOf(fw * if (shape < 0.6f) 0.8f else 0.62f, fw * 0.75f / shape)).coerceAtLeast(6 * cell); val ih = snap(iw * shape).coerceAtLeast(3 * cell)
+        fun item(ix: Float, iy: Float, iw: Float, ih: Float, pic: androidx.compose.ui.graphics.ImageBitmap? = pics.firstOrNull()) = when {
             s.kind == SaveFx.Kind.BACKUP -> drawCart(Offset(ix + iw * 0.2f, iy), snap(iw * 0.6f), snap(iw * 0.66f), cell, shades)
             pic != null -> {
-                if (s.photos.size > 1) drawRect(shades[1], Offset(ix + 2 * cell, iy - 2 * cell), Size(iw, ih + 2 * cell))
+                if (items == 1 && s.photos.size > 1) drawRect(shades[1], Offset(ix + 2 * cell, iy - 2 * cell), Size(iw, ih + 2 * cell))
                 drawRect(shades[0], Offset(ix - cell, iy - cell), Size(iw + 2 * cell, ih + 2 * cell))
                 drawRect(shades[3], Offset(ix - cell, iy - cell), Size(iw + 2 * cell, cell))
                 drawImage(pic, IntOffset.Zero, IntSize(pic.width, pic.height), IntOffset(ix.toInt(), iy.toInt()), IntSize(iw.toInt(), ih.toInt()),
@@ -127,24 +139,51 @@ fun SaveOverlay(vm: CamViewModel) {
             }
             else -> {}
         }
-        val w = snap(fw * (1f + 0.1f * squash)); val h = snap(fh * (1f - 0.14f * squash))
+        // The folder gives at each landing, most at the last: flatter and wider, then a small spring back.
+        var give = 0f
+        for (k in 0 until items) {
+            val e = t - UP - DROP - NEXT * k
+            if (e in 0f..BUMP) give += (if (k == items - 1) 1f else 0.5f) * kotlin.math.exp(-e / 110f) * kotlin.math.cos(e / 45f)
+        }
+        val w = snap(fw * (1f + 0.16f * give)); val h = snap(fh * (1f - 0.24f * give))
         val x = snap(size.width / 2f - w / 2f)
         val y = snap(size.height - rise * (fh + 6 * cell)) + (fh - h)
-        // The item falls from above into the folder's mouth, behind its front.
-        if (t >= UP * 0.6f && t < UP + DROP + 40f) {
-            val f = ((t - UP * 0.6f) / (DROP + UP * 0.4f)).coerceIn(0f, 1f)
-            val iy = snap(-ih + f * f * (y + h * 0.35f + ih))
-            val ix = snap(size.width / 2f - iw / 2f)
-            // A print: white border round the photo; several get one more sheet peeking out behind.
-            item(ix, iy, iw, ih)
+        // The front hangs open until everything's in, then closes over it.
+        val close = ease((t - UP - drop - 200f) / 160f)
+        val front = y + snap(h * (0.5f - 0.3f * close))
+        // Back with its tab, then what falls in, then the front: it goes in between.
+        drawRect(shades[3], Offset(x, y - 4 * cell), Size(snap(w * 0.4f) + cell, 4 * cell))
+        drawRect(shades[2], Offset(x + cell, y - 3 * cell), Size(snap(w * 0.4f) - cell, 3 * cell))
+        drawRect(shades[3], Offset(x, y), Size(w, h))
+        drawRect(shades[2], Offset(x + cell, y + cell), Size(w - 2 * cell, h - cell))
+        for (k in 0 until items) {
+            val f = ((t - UP * 0.6f - NEXT * k) / (DROP + UP * 0.4f)).coerceIn(0f, 1f)
+            if (f <= 0f) continue
+            val e = t - UP - DROP - NEXT * k
+            // It lands on the folder's bottom and hops once; the later ones lie a little aside. All go down as it closes.
+            val hop = if (e in 0f..200f) sin(Math.PI.toFloat() * e / 200f) * 5 * cell else 0f
+            val rest = y + h - ih - 2 * cell - 2 * k * cell + close * ih * 0.35f
+            val iy = if (f < 1f) snap(-ih + f * f * (rest + ih)) else snap(rest - hop)
+            val ix = snap(size.width / 2f - iw / 2f) + (if (k == 0) 0 else if (k % 2 == 1) 2 else -2) * cell
+            clipRect(bottom = if (iy + ih > y) front + cell else size.height) { item(ix, iy, iw, ih, pics.getOrNull(k)) }
         }
-        // Folder: back flap with a tab, then the front.
-        drawRect(shades[2], Offset(x, y - 3 * cell), Size(snap(w * 0.4f), 3 * cell))
-        drawRect(shades[2], Offset(x, y), Size(w, h))
-        drawRect(shades[1], Offset(x, y + snap(h * 0.25f)), Size(w, h - snap(h * 0.25f)))
-        drawRect(shades[3], Offset(x, y + snap(h * 0.25f)), Size(w, cell))
-        drawRect(shades[3], Offset(x, y + h - cell), Size(w, cell))
-        drawRect(shades[3], Offset(x, y), Size(cell, h)); drawRect(shades[3], Offset(x + w - cell, y), Size(cell, h))
+        drawRect(shades[3], Offset(x, front), Size(w, y + h - front))
+        drawRect(shades[1], Offset(x + cell, front + cell), Size(w - 2 * cell, y + h - front - 2 * cell))
+        drawRect(shades[0], Offset(x + cell, front + cell), Size(w - 2 * cell, cell))
+        // Dust out of the mouth on both sides, harder for the last one.
+        for (k in 0 until items) {
+            val f = (t - UP - DROP - NEXT * k) / 360f
+            if (f !in 0f..1f) continue
+            val hard = if (k == items - 1) 1f else 0.6f
+            for (j in 0 until 10) {
+                val side = if (j % 2 == 0) -1f else 1f
+                val a = 0.25f + 0.22f * (j / 2)
+                val d = (1f - (1f - f) * (1f - f)) * (10f + 3f * (j % 3)) * hard * cell
+                val z = if (f < 0.5f && j % 3 != 0) 2 * cell else cell
+                drawRect(shades[if (j % 3 == 0) 2 else 3].copy(alpha = 1f - f * f),
+                    Offset(snap(size.width / 2f + side * (w * 0.42f + kotlin.math.cos(a) * d)), snap(y + h * 0.3f - sin(a) * d * 1.3f + f * f * 6 * cell)), Size(z, z))
+            }
+        }
     })
 }
 

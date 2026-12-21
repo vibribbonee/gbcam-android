@@ -215,7 +215,8 @@ fun paletteAccentScheme(palette: Palette, dark: Boolean): androidx.compose.mater
     fun pick(from: List<Color>) = from.maxBy { c -> minOf(contrast(c, bg), 4.5f) * 10 + saturation(c) }
     val primary = pick(if (dark) shades.take(3) else shades.drop(1))
     val secondary = pick((if (dark) shades.take(3) else shades.drop(1)) - primary).let { if (contrast(it, bg) < 2f) primary else it }
-    val container = if (dark) lerp(shades[3], bg, 0.35f) else lerp(shades[0], bg, 0.35f)
+    // Picked chips and soft buttons: a clear tint of the accent, never lost in the background (the lightest shade often was).
+    val container = lerp(bg, primary, if (dark) 0.36f else 0.24f)
     return if (dark) androidx.compose.material3.darkColorScheme(primary = primary, onPrimary = on(primary), secondary = secondary, onSecondary = on(secondary),
         primaryContainer = container, onPrimaryContainer = on(container), secondaryContainer = container, onSecondaryContainer = on(container))
     else androidx.compose.material3.lightColorScheme(primary = primary, onPrimary = on(primary), secondary = secondary, onSecondary = on(secondary),

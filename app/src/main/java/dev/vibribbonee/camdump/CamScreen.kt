@@ -59,6 +59,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
@@ -194,7 +195,7 @@ fun CamScreen(vm: CamViewModel) {
         BackHandler { vm.sfx(Sfx.CLOSE); go(Page.ALBUM) }
         LibraryScreen(vm, onMenu = { navOpen = true }, onPrint = { printing = it }, onCombine = { combining = Combine(it) }, onRemove = { if (vm.binHours == 0) confirm = ConfirmAction.Forget(it) else vm.removeFromLibrary(it) },
             onRecover = { vm.recoverPhotos(it) }, onForget = { confirm = ConfirmAction.Forget(it) },
-            shove = { i -> shove(centers[i]) }, onPlaced = { i, o -> centers[i] = o },
+            shove = { i -> shove(centers[i]) }, onPlaced = { i, o -> centers.place(i, o) },
             onPut = { vm.forCartridge(it).let { l -> confirm = ConfirmAction.PutOnCamera(l, vm.putOverwrites(l.size), colors = it.any { p -> p.color != null }) } }, onOpen = { viewing = it })
     }
     Page.CAMERA -> {
@@ -318,7 +319,7 @@ fun CamScreen(vm: CamViewModel) {
                 items(shown, key = { it.index }) { p ->
                     // Holding works without the reader (Save, Share, Print, Keep); the cartridge's own actions say if they can't.
                     val canPick = p.slot >= 0 && !p.empty && vm.busy == null
-                    GridThumb(vm, p, picked = p.index in picked, shove = shove(centers[p.index]), onPlaced = { centers[p.index] = it },
+                    GridThumb(vm, p, picked = p.index in picked, shove = shove(centers[p.index]), onPlaced = { centers.place(p.index, it) },
                         onLongClick = if (canPick) ({ vm.sfx(Sfx.CLICK); picked = picked + p.index }) else null) {
                         when {
                             picked.isEmpty() -> { vm.sfx(Sfx.OPEN); viewing = p }
@@ -328,7 +329,7 @@ fun CamScreen(vm: CamViewModel) {
                 }
                 // Written over since the last read: still here (with a "!") until they're kept, put back or time out.
                 if (!vm.partial) items(vm.lost, key = { "lost${it.index}" }) { p ->
-                    GridThumb(vm, p, picked = p.index in picked, shove = shove(centers[p.index]), onPlaced = { centers[p.index] = it },
+                    GridThumb(vm, p, picked = p.index in picked, shove = shove(centers[p.index]), onPlaced = { centers.place(p.index, it) },
                         onLongClick = { vm.sfx(Sfx.CLICK); picked = picked + p.index }) {
                         if (picked.isEmpty()) { vm.sfx(Sfx.OPEN); viewing = p } else { vm.sfx(Sfx.CLICK); picked = picked.toggled(p.index) }
                     }
@@ -344,8 +345,11 @@ fun CamScreen(vm: CamViewModel) {
     }
     }
     vm.saveAsk?.let { list -> SaveAllDialog(vm, list, onChangeLook = { p -> vm.saveAsk = null; viewing = p }) }
+    // Gone to the Library while something was on its way there: the rest plays from that side.
+    LaunchedEffect(page) { vm.libraryPage(page == Page.LIBRARY) }
     SendOverlay(vm, centers)
     CombineOverlay(vm, centers)
+    ArrivalOverlay(vm, centers, onLibrary = page == Page.LIBRARY && !navOpen)
     SaveOverlay(vm)
     FlyInOverlay()
     PlugLight(vm)
@@ -585,6 +589,9 @@ private fun ReaderCard(vm: CamViewModel, onOpenBackup: () -> Unit, onLibrary: ()
     }
 }
 
+/** Where a tile is, or that it's gone (unspecified). */
+private fun MutableMap<Int, Offset>.place(index: Int, at: Offset) { if (at.isSpecified) put(index, at) else remove(index) }
+
 @Composable
 private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = false, stamp: Boolean = false, stayInPlace: Boolean = false,
                   /** Also on the other side: kept in the library (a cartridge photo), or on the cartridge (a library photo). */
@@ -615,8 +622,12 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
         val r = java.util.Random(p.index * 7919L)
         List(28) { floatArrayOf(r.nextFloat() * 6.283f, 0.5f + r.nextFloat(), r.nextInt(4).toFloat(), 0.5f + r.nextFloat()) }
     }
+    // Told where it is (its real middle, also when it's half scrolled away), and when it's gone.
+    val placed = androidx.compose.runtime.rememberUpdatedState(onPlaced)
+    var at by remember { mutableStateOf(Offset.Unspecified) }
+    androidx.compose.runtime.DisposableEffect(p.index) { val tell = placed.value; if (at.isSpecified) tell(at); onDispose { tell(Offset.Unspecified) } }
     Box(Modifier
-        .onGloballyPositioned { onPlaced(it.boundsInRoot().center); TileSize.px = it.size.width }
+        .onGloballyPositioned { at = it.localToRoot(Offset(it.size.width / 2f, it.size.height / 2f)); onPlaced(at); TileSize.px = it.size.width }
         .graphicsLayer {
             translationX = shove.x; translationY = shove.y
             // Recovering: it lifts off, floats with a gentle bob while it heals, then settles back down.
@@ -703,7 +714,8 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                         if (gb) pixelX(light, dark)
                     }
                 },
-            contentScale = ContentScale.FillBounds,
+            // A panorama keeps its shape.
+            contentScale = if (p.width * 112 in p.height * 100..p.height * 156) ContentScale.FillBounds else ContentScale.Fit,
             filterQuality = FilterQuality.Low,
         )
         if (p.deleted && !gb) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).background(Color(0x99000000), pxShape(10.dp)).padding(3.dp)) {
@@ -1179,7 +1191,8 @@ private fun GridThumb(vm: CamViewModel, p: CameraSave.Photo, picked: Boolean, sh
         }
     }
     // Sent away (QuickDump): the photo itself is the one flying off, so its spot is empty meanwhile.
-    val away = vm.sending?.let { it.move && p.index in it.indices } == true
+    // Waiting to arrive (just sent to the library): it shows once its envelope opens on the Library page.
+    val away = vm.sending?.let { it.move && p.index in it.indices } == true || p.index in vm.arrivingIdx
     Box(Modifier.graphicsLayer { alpha = if (away) 0f else if (!playful) fadeAlpha.value else 1f }) {
     val elsewhere = if (p.inLibrary) p.pixels.contentHashCode() in vm.cartHashes else p.pixels.contentHashCode() in vm.libraryHashes
     Thumb(p, vm.palette, exploding = playful && boomAt >= 0, stamp = vm.stamping, stayInPlace = vm.showDeleted, elsewhere = elsewhere, shove = if (playful) shove else Offset.Zero,
@@ -1611,7 +1624,7 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                                 Text(p.model.label)
                                 Text(when {
                                     p.isUsb -> "USB"
-                                    p.serviceName != null -> "Found by name, last at ${p.host}"
+                                    p.serviceName != null -> "Wi-Fi"
                                     else -> "${p.host}:${p.port}"
                                 }, style = MaterialTheme.typography.bodySmall)
                             }
@@ -1689,6 +1702,11 @@ private fun PrinterCalibrate(vm: CamViewModel, p: SavedPrinter) {
     // The strip printed last (its rows' scales), while waiting for a pick.
     var strip by remember(p.id) { mutableStateOf<List<Double>?>(null) }
     val tuned = remember(vm.printScaleTick, p.id, p.mediaId) { vm.printScale(p) != 1.0 }
+    val speed = remember(vm.printScaleTick, p.id) { vm.printSpeed(p) }
+    if (p.model.speeds.isNotEmpty()) Column {
+        Text("Speed (slow is cleaner)", style = MaterialTheme.typography.bodySmall)
+        ChipRow { p.model.speeds.forEach { s -> PxChip(speed == s, { vm.pickPrintSpeed(p, s); strip = null }, { Text(s.label) }) } }
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(if (tuned) "Calibrated" else "Not calibrated", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
         OutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = {
@@ -1696,7 +1714,11 @@ private fun PrinterCalibrate(vm: CamViewModel, p: SavedPrinter) {
         }) { GbIcon(Icons.Default.Print); Text("Calibrate") }
     }
     strip?.let { st ->
-        Text("Pick the row where all 4 boxes look different: light grey not white, dark grey not black.", style = MaterialTheme.typography.bodySmall)
+        Text("Which printed row looks good?", style = MaterialTheme.typography.bodyMedium)
+        // The four boxes as they should come out, and the two ways it goes wrong.
+        ShadeBoxes("Good", listOf(0xFFF4F2EC, 0xFFB4B2AE, 0xFF6C6A6A, 0xFF201E20), good = true)
+        ShadeBoxes("Too light", listOf(0xFFF4F2EC, 0xFFEAE8E2, 0xFFB0AEAA, 0xFF504E50), good = false)
+        ShadeBoxes("Too dark", listOf(0xFFF4F2EC, 0xFF7A7878, 0xFF2C2A2C, 0xFF201E20), good = false)
         ChipRow {
             st.forEachIndexed { i, sc -> PxChip(false, { vm.setPrintScale(p, sc); vm.sfx(Sfx.SAVED); strip = null }, { Text("${i + 1}") }) }
         }
@@ -1705,6 +1727,25 @@ private fun PrinterCalibrate(vm: CamViewModel, p: SavedPrinter) {
             PxChip(false, { PrintJobs.calibrateNext(st, darker = false).let { vm.printCalibration(p, it); strip = it } }, { Text("All too dark") })
             PxChip(false, { vm.sfx(Sfx.CLOSE); strip = null }, { Text("Cancel") })
         }
+    }
+}
+
+/** A calibration row drawn as it comes out of the printer: four boxes on thermal paper, with what it means. */
+@Composable
+private fun ShadeBoxes(label: String, shades: List<Long>, good: Boolean) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        androidx.compose.foundation.Canvas(Modifier.width(112.dp).height(28.dp).noGrid()
+            .border(if (good) 2.dp else 1.dp, if (good) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)) {
+            drawRect(Color(shades[0]))
+            val gap = size.height * 0.16f; val bw = (size.width - gap * 5) / 4; val bh = size.height - gap * 2
+            shades.forEachIndexed { i, c ->
+                val at = Offset(gap + i * (bw + gap), gap)
+                drawRect(Color(c), at, androidx.compose.ui.geometry.Size(bw, bh))
+                // The white box is a line around paper, as on the strip.
+                if (i == 0) drawRect(Color(shades[3]), at, androidx.compose.ui.geometry.Size(bw, bh), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+            }
+        }
+        Text(label, style = MaterialTheme.typography.bodySmall)
     }
 }
 

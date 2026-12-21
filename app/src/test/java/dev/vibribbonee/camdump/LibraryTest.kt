@@ -67,4 +67,21 @@ class LibraryTest {
         assertEquals(1L, Library.hoursLeft(t, t + day - 1, hours = 24))
         assertNull(Library.hoursLeft(t, t, hours = -1))
     }
+
+    @Test fun aLongPanoramaIsStillThere() {
+        val w = 128 * 5; val px = ByteArray(w * 112) { (it % 4).toByte() }
+        val back = Library.decode(Library.encode(Library.Item(3L, 4L, "Panorama", w, 112, px)))!!
+        assertEquals(w, back.width); assertArrayEquals(px, back.pixels)
+    }
+
+    @Test fun animationsAndMergesKeepTheirColours() {
+        val r = ByteArray(128 * 112) { 0 }; val g = ByteArray(128 * 112) { 3 }; val b = pixels
+        val color = ColorCombine.Layers(128, 112, listOf(r, g, b, null), floatArrayOf(1f, 0.5f, 1f, 1f))
+        val parts = listOf(CameraSave.Part(128, 112, color.grey(), color), CameraSave.Part(128, 112, pixels))
+        val back = Library.decode(Library.encode(Library.Item(7L, 8L, "Animation", 128, 112, color.grey(), parts = parts, frameMs = 250)))!!
+        assertArrayEquals(b, back.parts!![0].color!!.layers[2]); assertEquals(0.5f, back.parts!![0].color!!.gains[1], 0f)
+        assertNull(back.parts!![1].color); assertArrayEquals(pixels, back.parts!![1].pixels)
+        val stills = back.photo(0).stills
+        assertTrue(stills[0].color != null); assertNull(stills[1].color)
+    }
 }

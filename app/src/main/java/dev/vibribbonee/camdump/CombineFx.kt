@@ -16,10 +16,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
@@ -33,25 +36,47 @@ import kotlin.math.sin
 
 /**
  * How Combine colors looks (GB mode only). Stored by ordinal: new ones go at the end.
- * Collide: the filter shots fly out of their tiles and smash together. Stack: they line up and slide onto each
- * other like coloured gels. Spin in: they circle each other, closing in, and merge.
+ * Collide: the shots fly out of their tiles, hang close and smash together. Stack: they line up and slide onto
+ * each other one by one. Spin in: they circle each other, closing in, and merge.
  */
 enum class CombineLook(val label: String) { COLLIDE("Collide"), STACK("Stack"), SPIN("Spin in"), OFF("Off") }
 
-/** A combine playing: [shots] are the source photos (each drawn in its filter's colour), [result] the colour picture. */
-class Combining(val shots: List<CameraSave.Photo>, val tints: List<Int>, val result: CameraSave.Photo, val look: CombineLook,
-                val right: Boolean) {
+/**
+ * What the pictures look like where they overlap. LIGHT: colour channels, which add up like light (red over green is
+ * yellow, all three are the colour picture). DARKEN, LIGHTEN and AVERAGE: a double exposure or HDR. BESIDE and
+ * STACKED: a panorama, each picture stops at its own place. FLIP: an animation, one on top of the other.
+ */
+enum class CombineMix { LIGHT, DARKEN, LIGHTEN, AVERAGE, BESIDE, STACKED, FLIP }
+
+/**
+ * A combine playing: [shots] are the source photos, [result] the picture they make. [channels]: each shot's colour
+ * channel for [CombineMix.LIGHT] (0 red, 1 green, 2 blue, 3 brightness). [frameMs]: an animation's time per frame.
+ * [stays]: on the Library page, where the result waits in the middle until it's kept and then lands on its own spot.
+ */
+class Combining(val shots: List<CameraSave.Photo>, val channels: List<Int>, val result: CameraSave.Photo, val look: CombineLook,
+                val right: Boolean, val mix: CombineMix, val frameMs: Int = 0, stays: Boolean = false,
+                /** A panorama: where each photo goes in the result, in its pixels. */
+                val at: List<Pair<Int, Int>>? = null) {
+    var stays by mutableStateOf(stays)
+    /** Already on its way to the menu. */
+    var leaving = false
     val done = CompletableDeferred<Unit>()
+    /** The kept result's library id, once it has one. */
+    var landOn by mutableStateOf<Long?>(null)
+    val landed = CompletableDeferred<Unit>()
 }
 
-private const val GATHER = 700f
+private const val GATHER = 760f
 private const val MERGE = 260f
 private const val SHOW = 420f
 private const val AWAY = 520f
-private const val STACK_STEP = 260f
+private const val STACK_STEP = 300f
 private const val SPIN = 1100f
+private const val HANG = 0.58f
+private const val HOME = 420f
+private const val SQUASH = 110f
 
-/** The merge point (top-left of a tile there) and the total time, per look. */
+/** When they've merged, per look. */
 private fun meetAt(look: CombineLook, n: Int) = when (look) {
     CombineLook.STACK -> GATHER + STACK_STEP * n
     CombineLook.SPIN -> GATHER + SPIN
@@ -59,10 +84,9 @@ private fun meetAt(look: CombineLook, n: Int) = when (look) {
 }
 
 /**
- * Plays [CamViewModel.combining]: the shots lift out of their tiles in their filter's colour (red, green, blue; the
- * brightness one in grey), come together the chosen way, flash into the colour picture, which shows a moment and
- * then flies off to the library (out the menu's side, shrinking in whole cells). Everything moves in whole grid
- * cells; the pictures are never rotated.
+ * Plays [CamViewModel.combining]: the shots lift out of their tiles, come together the chosen way, showing the real
+ * mix wherever they overlap, and flash into the finished picture. That shows a moment, then flies onto the menu's
+ * Library item, or, on the Library page, onto its own spot. Whole grid cells; the pictures are never rotated.
  */
 @Composable
 fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
@@ -72,120 +96,187 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
     val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
     var origin by remember { mutableStateOf(Offset.Zero) }
     var t by remember(c) { mutableFloatStateOf(0f) }
-    val pics = remember(c) { c.shots.mapIndexed { i, p -> evenPixels(tinted(p, c.tints[i])).asImageBitmap() } }
-    val merged = remember(c, pal) { evenPixels(PhotoRenderer.render(c.result, pal)).asImageBitmap() }
+    // Where they came from, as it was: the page may slide aside for the menu meanwhile.
+    val homes = remember(c) { c.shots.map { centers[it.index] } }  // null: not on screen, up from the bottom edge
+    val gains = c.result.color?.gains
+    val pics = remember(c, pal) { c.shots.mapIndexed { i, p ->
+        evenPixels(if (c.mix == CombineMix.LIGHT) channelPicture(p, c.channels[i], gains?.getOrNull(c.channels[i]) ?: 1f) else PhotoRenderer.render(p, pal)).asImageBitmap()
+    } }
+    val merged = remember(c, pal) { if (c.mix == CombineMix.FLIP) pics else listOf(evenPixels(PhotoRenderer.render(c.result, pal)).asImageBitmap()) }
     val meet = meetAt(c.look, c.shots.size)
-    val total = meet + MERGE + SHOW + AWAY
+    // On the Library page: when the kept picture sets off for its spot.
+    var homeFrom by remember(c) { mutableFloatStateOf(-1f) }
     LaunchedEffect(c) {
         val start = withFrameNanos { it }
         val cues = sortedMapOf<Float, () -> Unit>()
         fun cue(at: Float, f: () -> Unit) { var k = at; while (cues.containsKey(k)) k += 0.01f; cues[k] = f }
         c.shots.indices.forEach { i -> cue(i * 60f) { vm.sendTick(0.2f + 0.1f * i) } }
         when (c.look) {
-            CombineLook.STACK -> c.shots.indices.forEach { i -> cue(GATHER + STACK_STEP * (i + 1) - 40f) { vm.sendHit() } }
+            CombineLook.STACK -> c.shots.indices.forEach { i -> cue(GATHER + STACK_STEP * (i + 1) - 20f) { vm.sendHit() } }
             CombineLook.SPIN -> { var a = GATHER; var gap = 160f; while (a < meet) { val lv = (a - GATHER) / SPIN; cue(a) { vm.sendTick(0.3f + 0.7f * lv) }; a += gap; gap = (gap * 0.86f).coerceAtLeast(40f) } }
-            else -> { cue(GATHER * 0.5f) { vm.sfx(Sfx.SWISH) }; cue(GATHER - 160f) { vm.sendSwell(160) } }
+            else -> { cue(GATHER * HANG) { vm.sendSwell((GATHER * (1f - HANG)).toLong()) }; cue(GATHER * 0.8f) { vm.sfx(Sfx.SWISH) } }
         }
         cue(meet) { vm.sendBonkSoft() }
         cue(meet + MERGE) { vm.sfx(Sfx.HEAVENLY) }
         // The same story as every trip to the library: the menu opens and it lands on Library.
-        cue((meet + MERGE + SHOW - 220f).coerceAtLeast(0f)) { vm.askPeek() }
-        cue(meet + MERGE + SHOW) { vm.sendLaunch() }
-        cue(total - 80f) { vm.sfx(Sfx.LAND) }
-        while (t < total) {
+        cue(meet + MERGE + SHOW - 220f) { if (!c.stays) { c.leaving = true; vm.askPeek() } }
+        cue(meet + MERGE + SHOW) { if (!c.stays) vm.sendLaunch() }
+        cue(meet + MERGE + SHOW + AWAY - 80f) { if (!c.stays) vm.sfx(Sfx.LAND) }
+        while (true) {
             val now = withFrameNanos { it }
             t = (now - start) / 1_000_000f
             while (cues.isNotEmpty() && cues.firstKey() <= t) cues.remove(cues.firstKey())!!.invoke()
+            if (t < meet + MERGE + SHOW + if (c.stays) 0f else AWAY) continue
+            c.done.complete(Unit)
+            if (!c.stays) break
+            // Waiting for its place in the library, then onto it: a swish, a thud and a squash.
+            if (homeFrom < 0f && c.landOn != null) { homeFrom = t; vm.sendLaunch(); cue(t + HOME) { vm.sfx(Sfx.LAND); vm.sendHit() } }
+            if (homeFrom >= 0f && t >= homeFrom + HOME + SQUASH) break
         }
-        c.done.complete(Unit)
+        c.landed.complete(Unit)
     }
     Box(Modifier.fillMaxSize().graphicsLayer { translationX = -vm.pageShift }.onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
         fun snap(v: Float) = round(v / cell) * cell
-        fun snapO(o: Offset) = Offset(snap(o.x), snap(o.y))
         val side = TileSize.px.toFloat().takeIf { it > 0 } ?: (size.width / 3f)
         val w = snap(side); val h = snap(side * 112f / 128f)
-        val mid = Offset(size.width / 2f - w / 2f, size.height * 0.38f - h / 2f)
+        // Everything by its middle.
+        val mid = Offset(size.width / 2f, size.height * 0.38f)
         val n = c.shots.size
-        if (t < meet + MERGE * 0.4f) c.shots.forEachIndexed { i, p ->
-            val from = centers[p.index]?.let { Offset(it.x - origin.x - w / 2f, it.y - origin.y - h / 2f) } ?: (mid + Offset(0f, size.height * 0.4f))
-            val lt = (t - i * 60f).coerceAtLeast(0f)
-            val at: Offset
-            var alpha = 1f
-            when (c.look) {
-                CombineLook.STACK -> {
-                    // A row above the middle, then one by one onto the middle, each a little see-through like a gel.
-                    val slot = mid + Offset((i - (n - 1) / 2f) * (w + 4 * cell), -h - 10 * cell)
-                    val g = ease(lt / GATHER)
-                    val land = GATHER + STACK_STEP * (i + 1)
-                    val s = ((t - (land - STACK_STEP)) / STACK_STEP).coerceIn(0f, 1f)
-                    at = if (s <= 0f) lerp(from, slot, g) - Offset(0f, sin(PI.toFloat() * g) * 8 * cell)
-                         else lerp(slot, mid, s * s) - Offset(0f, sin(PI.toFloat() * s) * 6 * cell)
-                    if (s > 0f) alpha = 0.55f + 0.45f / (i + 1)
-                }
-                CombineLook.SPIN -> {
-                    // Out to a ring round the middle, then round and round, closing in faster and faster.
-                    val f = ((t - GATHER) / SPIN).coerceIn(0f, 1f)
-                    val r = (w * 0.9f + 6 * cell) * (1f - f * f)
-                    val a = 2 * PI.toFloat() * (i / n.toFloat() + 1.75f * f * f)
-                    val ring = mid + Offset(r * cos(a), r * sin(a) * 0.8f)
-                    at = if (t < GATHER) lerp(from, ring, ease(lt / GATHER)) else ring
-                }
-                else -> {
-                    // Straight at each other, faster and faster, from all sides.
-                    val g = (lt / GATHER).coerceIn(0f, 1f)
-                    val ctrl = Offset((from.x + mid.x) / 2f, minOf(from.y, mid.y) - 12 * cell)
-                    at = quadTo(from, ctrl, mid, g * g)
+        // A tile's picture and the result keep their own shape; a wide or tall result (a panorama) still fits on screen.
+        fun fit(p: CameraSave.Photo) = minOf(w / p.width, h / p.height).let { Size(p.width * it, p.height * it) }
+        val scale = minOf(w / 128f, size.width * 0.9f / c.result.width, size.height * 0.5f / c.result.height)
+        val whole = Size(c.result.width * scale, c.result.height * scale)
+        val join = c.mix == CombineMix.BESIDE || c.mix == CombineMix.STACKED
+        fun end(p: CameraSave.Photo) = if (join) Size(p.width * scale, p.height * scale) else whole
+        // Where each one ends: all on the middle, or its own part of the panorama.
+        fun target(i: Int): Offset {
+            if (!join) return mid
+            val (x, y) = c.at?.getOrNull(i) ?: Merge.places(c.shots.map { it.width to it.height }, c.mix == CombineMix.STACKED).at[i]
+            val e = end(c.shots[i])
+            return mid - Offset(whole.width / 2f, whole.height / 2f) + Offset(x * scale + e.width / 2f, y * scale + e.height / 2f)
+        }
+        if (t < meet + MERGE * 0.4f) {
+            val places = c.shots.mapIndexed { i, p ->
+                val from = homes[i]?.let { it - origin } ?: Offset(mid.x, size.height + h)
+                val to = target(i)
+                // Each leaves a beat after the one before, and they all get there together.
+                val g = ((t - i * 60f) / (GATHER - i * 60f)).coerceIn(0f, 1f)
+                val small = fit(p); val big = end(p)
+                fun sized(f: Float) = Size(small.width + (big.width - small.width) * f, small.height + (big.height - small.height) * f)
+                when (c.look) {
+                    CombineLook.STACK -> {
+                        // A row above the middle, then one by one onto the middle.
+                        val step = minOf(w + 4 * cell, (size.width - w) / (n - 1).coerceAtLeast(1))
+                        val slot = mid + Offset((i - (n - 1) / 2f) * step, -h - 10 * cell)
+                        val s = ((t - GATHER - STACK_STEP * i) / STACK_STEP).coerceIn(0f, 1f)
+                        if (s <= 0f) (lerp(from, slot, ease(g)) - Offset(0f, sin(PI.toFloat() * ease(g)) * 8 * cell)) to small
+                        else (lerp(slot, to, s * s) - Offset(0f, sin(PI.toFloat() * s) * 6 * cell)) to sized(s)
+                    }
+                    CombineLook.SPIN -> {
+                        // Out to a ring round the middle, then round and round, closing in faster and faster.
+                        val f = ((t - GATHER) / SPIN).coerceIn(0f, 1f)
+                        val r = minOf(w * 0.9f + 6 * cell, (size.width - w) / 2f) * (1f - f * f)
+                        val a = 2 * PI.toFloat() * (i / n.toFloat() + 1.75f * f * f)
+                        val ring = lerp(mid, to, f * f) + Offset(r * cos(a), r * sin(a) * 0.8f)
+                        (if (t < GATHER) lerp(from, ring, ease(g)) else ring) to sized(f * f)
+                    }
+                    else -> {
+                        // Up close first, overlapping at the corners; they pull back a little and smash together.
+                        val a = 2 * PI.toFloat() * i / n - PI.toFloat() / 2f
+                        // Panorama pieces pull apart along the panorama, in their own order.
+                        val out = (i - (n - 1) / 2f) * 0.45f
+                        val near = to + if (join) (if (c.mix == CombineMix.BESIDE) Offset(out * w, (if (i % 2 == 0) -0.1f else 0.1f) * h) else Offset((if (i % 2 == 0) -0.1f else 0.1f) * w, out * h))
+                            else Offset(cos(a) * w * 0.42f, sin(a) * h * 0.42f)
+                        val k = g / HANG
+                        if (k < 1f) quadTo(from, Offset((from.x + near.x) / 2f, minOf(from.y, near.y) - 12 * cell), near, ease(k)) to small
+                        else { val q = (g - HANG) / (1f - HANG); val f = q * q * (2.7f * q - 1.7f); Offset(near.x + (to.x - near.x) * f, near.y + (to.y - near.y) * f) to sized(q * q) }
+                    }
                 }
             }
-            drawShot(pics[i], snapO(at), w, h, alpha)
+            drawMix(c, pics, places.map { (at, sz) ->
+                val sw = snap(sz.width).coerceAtLeast(cell); val sh = snap(sz.height).coerceAtLeast(cell)
+                Offset(snap(at.x - sw / 2f), snap(at.y - sh / 2f)) to Size(sw, sh)
+            }, cell, shades)
         }
         val e = t - meet
-        if (e >= 0f) {
-            // The flash, and blocks bursting out of the meeting point.
-            val centre = mid + Offset(w / 2f, h / 2f)
-            if (e < MERGE) drawRect(shades[0].copy(alpha = 0.9f * (1f - e / MERGE)), snapO(mid - Offset(4 * cell, 4 * cell)), Size(w + 8 * cell, h + 8 * cell))
-            val f = (e / 520f).coerceIn(0f, 1f)
-            if (f < 1f) for (k in 0 until 16) {
-                val a = 2 * PI * k / 16
-                val d = (1f - (1f - f) * (1f - f)) * (w * 0.75f + 18 * cell)
-                val p = snapO(centre + Offset((d * cos(a)).toFloat(), (d * sin(a) * 0.85).toFloat()))
-                val tint = when (k % 3) { 0 -> Color(0xFFE04040); 1 -> Color(0xFF40C040); else -> Color(0xFF4060E0) }
-                drawRect(tint.copy(alpha = 1f - f), p, Size(if (k % 2 == 0) 2 * cell else cell, if (k % 2 == 0) 2 * cell else cell))
+        if (e < 0f) return@drawBehind
+        // The flash, and blocks bursting out of the meeting point.
+        val fw = snap(whole.width) + 8 * cell; val fh = snap(whole.height) + 8 * cell
+        if (e < MERGE) drawRect(shades[0].copy(alpha = 0.9f * (1f - e / MERGE)), Offset(snap(mid.x - fw / 2f), snap(mid.y - fh / 2f)), Size(fw, fh))
+        val f = (e / 520f).coerceIn(0f, 1f)
+        if (f < 1f) for (k in 0 until 16) {
+            val a = 2 * PI * k / 16
+            val d = (1f - (1f - f) * (1f - f)) * (w * 0.75f + 18 * cell)
+            val z = if (k % 2 == 0) 2 * cell else cell
+            val tint = if (c.mix != CombineMix.LIGHT) shades[1 + k % 3] else when (k % 3) { 0 -> Color(0xFFE04040); 1 -> Color(0xFF40C040); else -> Color(0xFF4060E0) }
+            drawRect(tint.copy(alpha = 1f - f), Offset(snap(mid.x + (d * cos(a)).toFloat()), snap(mid.y + (d * sin(a) * 0.85).toFloat())), Size(z, z))
+        }
+        // The finished picture: pops in (a squash in whole cells), shows, then goes to the library.
+        val show = e - MERGE * 0.4f
+        if (show < 0f) return@drawBehind
+        val pop = if (show < 160f) sin(PI.toFloat() * show / 160f) else 0f
+        var at = mid; var kx = 1f + 0.12f * pop; var ky = 1f - 0.12f * pop; var sz = whole; var sink = 0f
+        if (c.stays) {
+            if (homeFrom >= 0f) {
+                // Onto its own spot; if that's scrolled away, up off the top (new ones come first).
+                val spot = vm.library.indexOfFirst { it.id == c.landOn }.takeIf { it >= 0 }?.let { centers[CameraSave.LIBRARY_BASE + it] }?.let { it - origin }
+                    ?.takeIf { it.y > 0f && it.y < size.height }
+                val g = ((t - homeFrom) / HOME).coerceIn(0f, 1f); val gg = g * g
+                val to = spot ?: Offset(mid.x, -h)
+                at = quadTo(mid, Offset((mid.x + to.x) / 2f, minOf(mid.y, to.y) - h * 0.6f), to, gg)
+                val small = fit(c.result); sz = Size(whole.width + (small.width - whole.width) * gg, whole.height + (small.height - whole.height) * gg)
+                val hit = ((t - homeFrom - HOME) / SQUASH)
+                if (hit in 0f..1f) { val q = sin(PI.toFloat() * hit); kx = 1f + 0.12f * q; ky = 1f - 0.16f * q; sink = sz.height * 0.08f * q }
             }
-            // The colour picture: pops in (a squash in whole cells), shows, then flies off to the library, shrinking.
-            val show = e - MERGE * 0.4f
-            if (show >= 0f) {
-                val away = ((e - MERGE - SHOW) / AWAY).coerceIn(0f, 1f)
-                val pop = if (show < 160f) sin(PI.toFloat() * show / 160f) else 0f
-                val k = 1f - 0.55f * away
-                val kx = k * (1f + 0.12f * pop); val ky = k * (1f - 0.12f * pop)
-                val row = vm.libraryRowAt?.takeIf { vm.menuPeek }
-                val exit = if (row != null) Offset(row.x - origin.x - w * 0.225f, row.y - origin.y - h * 0.225f)
-                    else Offset(if (c.right) size.width + 2 * cell else -w - 2 * cell, size.height * 0.2f - h / 2f)
-                val pos = if (away <= 0f) mid else quadTo(mid, Offset(mid.x, mid.y - 18 * cell), exit, away * away)
-                val ww = snap(w * kx).coerceAtLeast(cell); val hh = snap(h * ky).coerceAtLeast(cell)
-                val at = snapO(pos + Offset((w - ww) / 2f, (h - hh) / 2f))
-                drawRect(shades[3].copy(alpha = 0.35f), at + Offset(2 * cell, 2 * cell), Size(ww, hh))
-                drawImage(merged, IntOffset.Zero, IntSize(merged.width, merged.height), IntOffset(at.x.toInt(), at.y.toInt()),
-                    IntSize(ww.toInt(), hh.toInt()), filterQuality = FilterQuality.Low)
+        } else {
+            val away = ((e - MERGE - SHOW) / AWAY).coerceIn(0f, 1f)
+            if (away > 0f) {
+                val exit = vm.libraryAt()?.let { it - origin } ?: Offset(if (c.right) size.width + w else -w, size.height * 0.2f)
+                at = quadTo(mid, Offset(mid.x, minOf(mid.y, exit.y) - 14 * cell), exit, away * away)
+                kx = 1f - 0.8f * away; ky = kx
             }
         }
+        val ww = snap(sz.width * kx).coerceAtLeast(4 * cell); val hh = snap(sz.height * ky).coerceAtLeast(3 * cell)
+        val p = Offset(snap(at.x - ww / 2f), snap(at.y - hh / 2f + sink))
+        val pic = merged[if (merged.size > 1) (show / c.frameMs.coerceAtLeast(60)).toInt() % merged.size else 0]
+        drawRect(shades[3].copy(alpha = 0.35f), p + Offset(2 * cell, 2 * cell), Size(ww, hh))
+        drawPic(pic, p, Size(ww, hh))
     })
 }
 
-private fun DrawScope.drawShot(pic: ImageBitmap, at: Offset, w: Float, h: Float, alpha: Float) {
-    drawImage(pic, IntOffset.Zero, IntSize(pic.width, pic.height), IntOffset(at.x.toInt(), at.y.toInt()), IntSize(w.toInt(), h.toInt()),
-        alpha = alpha, filterQuality = FilterQuality.Low)
+/** The shots where they are now (top-left and size), mixed for real wherever they overlap. */
+private fun DrawScope.drawMix(c: Combining, pics: List<ImageBitmap>, places: List<Pair<Offset, Size>>, cell: Float, shades: List<Color>) {
+    places.forEach { (at, sz) -> drawRect(shades[3].copy(alpha = 0.25f), at + Offset(2 * cell, 2 * cell), sz) }
+    drawIntoCanvas { it.saveLayer(androidx.compose.ui.geometry.Rect(Offset.Zero, size), Paint()) }
+    when (c.mix) {
+        CombineMix.LIGHT -> {
+            // Light adds up on black; the brightness shot then sets how light it is and keeps the colours.
+            places.forEach { (at, sz) -> drawRect(Color.Black, at, sz) }
+            val order = pics.indices.sortedBy { c.channels[it] == 3 }
+            for (i in order) drawPic(pics[i], places[i].first, places[i].second, if (c.channels[i] == 3) BlendMode.Luminosity else BlendMode.Plus)
+        }
+        CombineMix.DARKEN -> pics.forEachIndexed { i, p -> drawPic(p, places[i].first, places[i].second, BlendMode.Darken) }
+        CombineMix.LIGHTEN -> pics.forEachIndexed { i, p -> drawPic(p, places[i].first, places[i].second, BlendMode.Lighten) }
+        CombineMix.AVERAGE -> pics.forEachIndexed { i, p ->
+            // Full where there's nothing yet, its share where there is.
+            drawPic(p, places[i].first, places[i].second, BlendMode.DstOver)
+            if (i > 0) drawPic(p, places[i].first, places[i].second, BlendMode.SrcAtop, 1f / (i + 1))
+        }
+        else -> pics.forEachIndexed { i, p -> drawPic(p, places[i].first, places[i].second) }
+    }
+    drawIntoCanvas { it.restore() }
 }
 
-/** A grey shot as seen through its filter: white stays white, darker shades go towards the filter's colour then black. */
-private fun tinted(p: CameraSave.Photo, rgb: Int): android.graphics.Bitmap {
-    val r = (rgb shr 16) and 0xFF; val g = (rgb shr 8) and 0xFF; val b = rgb and 0xFF
+private fun DrawScope.drawPic(pic: ImageBitmap, at: Offset, sz: Size, blend: BlendMode = BlendMode.SrcOver, alpha: Float = 1f) {
+    drawImage(pic, IntOffset.Zero, IntSize(pic.width, pic.height), IntOffset(at.x.toInt(), at.y.toInt()), IntSize(sz.width.toInt(), sz.height.toInt()),
+        alpha = alpha, filterQuality = FilterQuality.Low, blendMode = blend)
+}
+
+/** A shot as the light its channel gives (0 red, 1 green, 2 blue; 3 = brightness, in grey), the way [ColorCombine.combine] adds it. */
+private fun channelPicture(p: CameraSave.Photo, channel: Int, gain: Float): android.graphics.Bitmap {
     val px = IntArray(p.width * p.height) { i ->
-        val v = p.pixels[i].toInt().coerceIn(0, 3)
-        // 0 = lightest .. 3 = darkest.
-        val (rr, gg, bb) = when (v) { 0 -> Triple(255, 255, 255); 1 -> Triple((r + 255) / 2, (g + 255) / 2, (b + 255) / 2); 2 -> Triple(r, g, b); else -> Triple(r / 4, g / 4, b / 4) }
-        (0xFF shl 24) or (rr shl 16) or (gg shl 8) or bb
+        val v = ((3 - (p.pixels[i].toInt() and 3)) * 85 * gain).toInt().coerceIn(0, 255)
+        (0xFF shl 24) or if (channel == 3) v * 0x010101 else v shl (16 - 8 * channel)
     }
     return android.graphics.Bitmap.createBitmap(px, p.width, p.height, android.graphics.Bitmap.Config.ARGB_8888)
 }

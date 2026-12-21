@@ -166,6 +166,18 @@ Each effect row in Look & sound previews on `vm.effectPhoto` (the photo opened l
 - Camera page: the shot blocks sit on the viewfinder's top-left corner (`ShotBlocks`).
 - Every area and setting name is `titleSmall` (bold in GB mode): Settings group headers, chip-row names, `GroupLabel`.
 
+### 0.2.57
+- **Seeing animations without a phone:** `sh tools/frames.sh <scene>…` draws scenes (`tools/Frames.kt`) as frame sheets. Look at the frames after changing any effect; `…Wide` = phone on its side.
+- Landing on Library: the target is the Library icon's own live position (`vm.libraryIcon`, `libraryAt()`), on either side and past a camera cut-out. With the menu on the left a peek doesn't shift the panel.
+- `libraryPage(on)`: switching to the Library mid-send ends the menu trip; the photos then arrive on the page (`ArrivalOverlay`: fly in sealed, land, unwrap; one loop, cues from `arriveCue`). A combine on the Library page (`stays`) lands its result on its own tile (`landing { save }`).
+- `CombineFx`: overlapping shots show their real mix (`CombineMix`; LIGHT = light adding up on black). Panorama pieces keep their shape and use `Merge.places`.
+- `SaveFx` folder: back, photo, front, in that order, so photos fall in between; up to 3.
+- Panorama: `Merge.Join` (overlap, slip) per seam; `bestJoin` finds it (correlation, at least 0.6, else side by side); the overlap is an ordered-dither fade, the same dots in every channel. Joins aren't stored: Edit matches again.
+- Merge dialog: Edit opens as what it was (`Merge.modeOf`), Add… puts in library or cartridge photos, a name you gave stays.
+- Colour in merges and animations: parts keep their colour layers (library format 4), `ColorCombine.perChannel` mixes grey and colour. `Library.MAX_SIDE` was 256, so panoramas of 3+ photos vanished from the library until now (the files were still there).
+- `PrintSpeed` per printer (pref `printSpeed:<id>`), sent with each job only: Epson `GS ( K` fn 50 (1 slow, 9 fast) and a reset after; the QL's quality bit in `ESC i z`. Each speed has its own calibration. Not tried on the Epson yet.
+- Calibrate shows drawn boxes (`ShadeBoxes`): good, too light, too dark.
+
 ### Overwritten photos
 `updateLost` runs when a full read lands: photos of the previous read (active or deleted) whose pictures are nowhere in the new save of the same camera (same Game Face, or some pictures shared) become `lost` (index `LOST_BASE` 500+, slot -1), shown after the album with a "!" for `lostReads` reads (pref; -1 = until closed, 0 = off), dropped once they're on the camera again (`lost` filters by `cartHashes`). Tiles can be held/selected like the rest (Keep, **Put back** with the revive heal first (`vm.putBack`), Remove = `forgetLost`); the viewer has Keep and Put back. Holding photos no longer needs the reader (`canPick`); the cartridge-only actions check `canEditCart`. In memory only.
 
@@ -195,7 +207,7 @@ A cartridge photo that's also in the library (same pixels, not in the bin) shows
 - Photo viewer: pinch / double-tap zoom, swipe; a pinned ✕ at the top right; groups Picture (palette and frame fold out as sideways rows, the frame row with this photo in every frame and saved border; Edit border on this photo), Size (one sideways row of ×N; the line under the buttons shows the real pixel size and folder) and Game Boy screen. Without GB mode, palette, frame and size are ordinary drop-down menus (`MenuChip`). While a photo plays in, the frame and screen look are drawn around it from the start (a blank-photo export plus `DotGaps`); Print, Save, Share, and Recover / Delete forever for deleted photos. The Palettes & frames settings page only keeps what the viewer doesn't have (palette colour editing, your own frame image).
 
 ### Printing
-- Pipeline in `PrintJobs.kt`: the photo is rendered, scaled to whole dots per pixel, then ordered-dithered (Bayer). Darkness is a gamma step (`[1.9, 1.5, 1.25, 1.0, 0.8]`).
+- Pipeline in `PrintJobs.kt`: the photo is rendered, scaled to whole dots per pixel, then ordered-dithered (Bayer). Darkness is a gamma step (`DARKNESS_GAMMA`).
 - **Fill width:** doesn't stretch (stretching made uneven "mixels"). It trims up to 16 border pixels so each pixel gets one more whole dot (for example 5 dots per pixel → 139 pixels wide on 62 mm).
 - **Print grid** (opt-in, off in Smooth): a dotted line between pixels (every other dot), with a tone boost so the print isn't washed out. Only offered when there are at least 4 dots per pixel.
 - **Smooth prints:** prints the Game Boy screen look at scale 5 with fine dithering. Edge shade is always off for prints (it greyed the border, which shrank the picture and broke the white-side crop). Near-white becomes clean white (`cleanWhites`), and with Fill width the white sides are cropped (`cropWhiteSides`).
@@ -221,7 +233,6 @@ Not yet tested on real hardware: the Game Boy accepting GBCam's album edits, rec
 - **Bluetooth printing (parked by the owner: only after the current feature list is built and on their phone):** Action / Crafts&Co mini printer = LuckPrinter family (service ff00, write ff02, notify ff01/ff03 credit flow, `10 FF F1 03` start, ESC/POS raster `1D 76 30`, 384 dots; MIT reference ChiaraCannolee/thermal-pocket-printer-basic); cat printers (AE30/AE01, `51 78 … CRC8 FF` frames; rbaron/catprinter MIT). 384 dots = 3× a 128-pixel photo.
 - **Printer-emulator adapters:** the Arduino-style serial text is done (`PrinterLog.kt`). The RP2040 pico-gb-printer is a USB Ethernet device with a web page, not serial: not supported.
 
-- **Combine R/G/B:** merge three photos taken through red, green and blue filters into one colour picture (people do this with filter gels on the camera). GBxCAM-Viewer's `rgb_merge.rs` is a reference for the method.
 - **Load-in effects** and **fast reads** shipped in 0.2.21 but the effects haven't been watched on the phone yet: ask how they look and sound.
 - README is user-facing; keep it in sync when features change.
 
