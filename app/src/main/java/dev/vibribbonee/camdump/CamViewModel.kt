@@ -517,7 +517,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var theme by mutableStateOf(IntroStyle.entries.firstOrNull { it.name == prefs.getString("theme", null) }
         ?: (if (prefs.getBoolean("superColors", false)) IntroStyle.entries.firstOrNull { it != IntroStyle.OFF && it.name == prefs.getString("intro", null) } else null)
         ?: IntroStyle.DMG); private set
-    fun pickTheme(t: IntroStyle) { theme = t; prefs.edit().putString("theme", t.name).apply(); sfx(Sfx.CLICK) }
+    fun pickTheme(t: IntroStyle) { theme = t; fx.era = t; prefs.edit().putString("theme", t.name).apply(); sfx(Sfx.CLICK) }
+    // The sounds are in the theme's console's voice (SoundFx.era), however the theme changed.
+    init { viewModelScope.launch { androidx.compose.runtime.snapshotFlow { theme }.collect { fx.era = it } } }
     /** The Settings row pointed out after an unlock ("retro", "theme"), or null. */
     var spotlight by mutableStateOf<String?>(null)
     private val unlocking = kotlinx.coroutines.sync.Mutex()

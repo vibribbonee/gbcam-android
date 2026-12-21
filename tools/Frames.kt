@@ -261,6 +261,12 @@ abstract class AnimBase {
   fun toPage(p: String) { hit("MENU", last = false); step(500); pick(p) }
   /** The menu's own item [p], not a button on the page with the same name: the menu is at the right edge. */
   fun pick(p: String) { try { val all = r.onAllNodes(hasText(p, ignoreCase = true) and hasClickAction()); val n = all.fetchSemanticsNodes(); val k = n.indices.maxByOrNull { n[it].boundsInRoot.left } ?: error("none"); all[k].performClick(); step(700) } catch (e: Throwable) { missed += p } }
+  /** The same app sounds in each console's voice (Game Boy, Advance, Player), as one WAV each. */
+  fun eraSounds() { for (e in listOf(IntroStyle.DMG, IntroStyle.GBA, IntroStyle.GBP)) { val fx = SoundFx().also { it.era = e }
+      val gap = ShortArray(22050 / 4); val pcm = listOf(Sfx.CLICK, Sfx.OPEN, Sfx.CLOSE, Sfx.POP, Sfx.SAVED, Sfx.SHUTTER, Sfx.DELETED, Sfx.PRINT, Sfx.HEAVENLY).flatMap { fx.synth(it).toList() + gap.toList() }
+      val b = java.nio.ByteBuffer.allocate(44 + pcm.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+      b.put("RIFF".toByteArray()).putInt(36 + pcm.size * 2).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(22050).putInt(44100).putShort(2).putShort(16).put("data".toByteArray()).putInt(pcm.size * 2)
+      pcm.forEach { b.putShort(it) }; File(out, "sounds_${e.label}.wav").writeBytes(b.array()) } }
   /** The Player intro's sound as a WAV, to listen to without a phone. */
   fun playerSound() { val pcm = SoundFx().synth(Sfx.BOOT_GBP); val b = java.nio.ByteBuffer.allocate(44 + pcm.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
     b.put("RIFF".toByteArray()).putInt(36 + pcm.size * 2).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(22050).putInt(44100).putShort(2).putShort(16).put("data".toByteArray()).putInt(pcm.size * 2)

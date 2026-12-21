@@ -34,14 +34,75 @@ class SoundFx {
     /** The notes of a sound (without its noise), and the noise alone. */
     private val stems = HashMap<Pair<Sfx, Boolean>, AudioTrack?>()
     private fun stem(s: Sfx, noise: Boolean) = stems.getOrPut(s to noise) {
-        parts(s).takeIf { l -> l.any { it.noise == noise && it.vol > 0 } }?.let { l -> build(render(l.map { if (it.noise == noise) it else Tone(it.ms, 0.0, vol = 0.0) })) }
+        parts(s).takeIf { l -> l.any { it.noise == noise && it.vol > 0 } }?.let { l -> build(voiced(l.map { if (it.noise == noise) it else Tone(it.ms, 0.0, vol = 0.0) })) }
+    }
+
+    /**
+     * Whose sound the app's sounds are in: the theme's console. The Game Boy, Color and Super played the Game Boy's own
+     * sound chip; the Advance had it too plus 8-bit sample channels, so its sounds come out rounder with a little grit;
+     * the Player played through a TV, no channels at all: soft sines and triangles with a room echo.
+     */
+    @Volatile var era: IntroStyle = IntroStyle.DMG
+        set(v) {
+            if (field == v) return
+            field = v
+            // The sounds made in the old voice go; the boot chimes stay.
+            tracks.keys.filter { it !in BOOTS }.forEach { k -> tracks.remove(k)?.let { runCatching { it.release() } } }
+            stems.values.forEach { runCatching { it?.release() } }; stems.clear()
+            chargeTracks.values.forEach { runCatching { it.release() } }; chargeTracks.clear()
+        }
+
+    /** [parts] in [era]'s voice. */
+    private fun voiced(parts: List<Tone>): ShortArray = when (era) {
+        IntroStyle.GBA -> soft(parts, player = false)
+        IntroStyle.GBP -> soft(parts, player = true)
+        else -> render(parts)
+    }
+
+    /**
+     * The same notes as [render] without the Game Boy's limits: smooth volume, no 16 steps. Advance: a rounded pulse
+     * (square through a gentle low-pass, half a sine under it), kept at 8 bits like its sample channels, a short
+     * slap-back. Player: sine and triangle, soft noise, a longer room echo.
+     */
+    private fun soft(parts: List<Tone>, player: Boolean): ShortArray {
+        val total = parts.sumOf { it.ms } + if (player) 420 else 120
+        val out = DoubleArray(total * rate / 1000 + 1)
+        var o = 0; var phase = 0.0; var lp = 0.0; var nlp = 0.0
+        val rnd = java.util.Random(11)
+        for (p in parts) {
+            val n = p.ms * rate / 1000
+            for (i in 0 until n) {
+                val t = i.toDouble() / n
+                // A quick attack so nothing clicks, then the tone's own fade, smooth.
+                val env = p.vol * minOf(1.0, i / (rate * 0.003)) * (1.0 - p.fade * t).coerceIn(0.0, 1.0).let { it * (0.6 + 0.4 * it) }
+                val v = if (p.noise) { nlp += (rnd.nextDouble() * 2 - 1 - nlp) * (if (player) 0.18 else 0.45); nlp * 1.6 }
+                else {
+                    val hz = if (p.hz <= 0.0) 0.0 else p.hz * (p.toHz / p.hz).pow(t)
+                    phase = (phase + hz / rate) % 1.0
+                    if (player) 0.7 * kotlin.math.sin(2 * Math.PI * phase) + 0.3 * (4 * kotlin.math.abs(phase - 0.5) - 1)
+                    else { val sq = if (phase < p.duty) 1.0 else -1.0; lp += (sq - lp) * 0.35; 0.6 * lp + 0.4 * kotlin.math.sin(2 * Math.PI * phase) }
+                }
+                if (o + i < out.size) out[o + i] += v * env
+            }
+            o += n
+        }
+        val d = (if (player) 150 else 55) * rate / 1000; val fb = if (player) 0.3 else 0.18
+        for (i in d until out.size) out[i] += out[i - d] * fb
+        return ShortArray(out.size) { k ->
+            // As loud as the Game Boy voice (matched by ear-level RMS).
+            val x = kotlin.math.tanh(out[k] * (if (player) 2.0 else 1.25)) * 0.6
+            // The Advance's sample channels are 8 bits.
+            val q = if (player) x else Math.round(x * 127) / 127.0
+            (q * 32767).toInt().toShort()
+        }
     }
     private fun start(t: AudioTrack) { if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.stop(); t.reloadStaticData(); t.play() }
 
     fun play(s: Sfx) {
         runCatching {
             // The boot chimes play on their own.
-            if (!gbChannels || s in BOOTS) { start(tracks.getOrPut(s) { build(synth(s)) }); return }
+            // The boot chimes play on their own; the Player has no channels to share.
+            if (!gbChannels || s in BOOTS || era == IntroStyle.GBP) { start(tracks.getOrPut(s) { build(synth(s)) }); return }
             stem(s, noise = false)?.let { claim(if (s == Sfx.HEAVENLY) 2 else pulse(), it); start(it) }
             stem(s, noise = true)?.let { claim(3, it); start(it) }
         }
@@ -55,7 +116,7 @@ class SoundFx {
             val step = (level.coerceIn(0f, 1f) * (CHARGE_STEPS - 1)).toInt()
             val t = chargeTracks.getOrPut(step) {
                 val hz = 220.0 * Math.pow(2.0, step * 3.0 / (CHARGE_STEPS - 1)) // three octaves up
-                build(render(listOf(Tone(22, hz, hz * 1.06, duty = 0.125, vol = 0.12 + 0.14 * step / (CHARGE_STEPS - 1), fade = 1.0))))
+                build(voiced(listOf(Tone(22, hz, hz * 1.06, duty = 0.125, vol = 0.12 + 0.14 * step / (CHARGE_STEPS - 1), fade = 1.0))))
             }
             if (gbChannels) claim(pulse(), t)
             start(t)
@@ -112,7 +173,7 @@ class SoundFx {
     /** One sound part: a square wave (duty 0.125–0.5) or noise, with a frequency sweep and a volume fade. */
     private class Tone(val ms: Int, val hz: Double, val toHz: Double = hz, val duty: Double = 0.5, val vol: Double = 0.5, val fade: Double = 1.0, val noise: Boolean = false)
 
-    internal fun synth(s: Sfx): ShortArray = when (s) { Sfx.BOOT_GBA -> bling(); Sfx.BOOT_SGB -> twinkle(); Sfx.BOOT_GBP -> cube(); else -> render(parts(s)) }
+    internal fun synth(s: Sfx): ShortArray = when (s) { Sfx.BOOT_GBA -> bling(); Sfx.BOOT_SGB -> twinkle(); Sfx.BOOT_GBP -> cube(); else -> voiced(parts(s)) }
     private fun parts(s: Sfx): List<Tone> = when (s) {
         Sfx.CLICK -> listOf(Tone(28, 1760.0, 1320.0, duty = 0.25, vol = 0.35))
         // A photo has landed: a quick upward chirp.
