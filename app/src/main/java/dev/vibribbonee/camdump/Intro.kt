@@ -82,7 +82,7 @@ private class Letters(val text: String) {
 }
 
 /** The console's screen, drawn as a grid of [cell]-sized pixels at ([ox], [oy]). A pixel is always in a cell. */
-private class Screen(val ds: DrawScope, val ox: Float, val oy: Float, val cell: Float, val w: Int, val h: Int, val gap: Color, val shadow: Float) {
+private class Screen(val ds: DrawScope, val ox: Float, val oy: Float, val cell: Float, val w: Int, val h: Int, val gap: Color, val shadow: Float, val tv: Boolean = false) {
     private val g = (cell * 0.12f).coerceAtLeast(1f)
 
     /**
@@ -114,9 +114,17 @@ private class Screen(val ds: DrawScope, val ox: Float, val oy: Float, val cell: 
 
     fun px(cx: Float, cy: Float, c: Color) { val x = round(cx); val y = round(cy); block(x, y, x + 1, y + 1, c) }
 
-    /** The gaps between pixels, over the whole phone screen: it all acts as the console's screen. */
+    /**
+     * The gaps between pixels, over the whole phone screen: it all acts as the console's screen. A console on a TV
+     * ([tv]) gets a CRT's scan lines instead: a dark band under every line, no columns.
+     */
     fun grid() {
         val fw = ds.size.width; val fh = ds.size.height
+        if (tv) {
+            var y = oy - floor(oy / cell) * cell
+            while (y < fh) { ds.drawRect(Color.Black.copy(alpha = 0.38f), Offset(0f, y + cell * 0.62f), Size(fw, cell * 0.38f)); y += cell }
+            return
+        }
         var x = ox - floor(ox / cell) * cell
         while (x < fw) { ds.drawRect(gap, Offset(x, 0f), Size(g, fh)); x += cell }
         var y = oy - floor(oy / cell) * cell
@@ -224,7 +232,7 @@ fun IntroScreen(
                 val ox = floor((size.width - style.w * cell) / 2); val oy = floor((size.height - style.h * cell) * place.share)
                 val shown = if (e == null) t else e
                 val blankNow = e != null && style == IntroStyle.DMG
-                val s = Screen(this, ox, oy, cell, style.w, style.h, colors.gap, if (style == IntroStyle.DMG) 0.10f else 0.05f)
+                val s = Screen(this, ox, oy, cell, style.w, style.h, colors.gap, if (style == IntroStyle.DMG) 0.10f else 0.05f, tv = style == IntroStyle.SGB || style == IntroStyle.GBP)
                 if (!blankNow) when (style) {
                     IntroStyle.DMG -> s.dmg(name, sub, shown, colors)
                     IntroStyle.GBC -> s.gbc(name, sub, shown, colors)
