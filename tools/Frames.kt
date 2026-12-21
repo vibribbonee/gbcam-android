@@ -228,7 +228,7 @@ abstract class AnimBase {
   fun framesTabPlain() { withBorders("gbMode" to false); vm.framesCame(fakeRom()); step(1500); toPage("Frames"); step(900); snap("page"); hit("Camera 1"); step(500); snap("picked"); board("framesTabPlain", 2, 2) }
   /** Asked for: on to the Frames page, where they land. */
   fun framesAsked() { start(); hit("Later"); vm.framesCame(fakeRom(), asked = true); step(60); sheet("framesAsked", 36, 110, 9) }
-  fun themes() { for (i in listOf("GBC", "GBA", "SGB")) { start("superColors" to true, "intro" to i); step(400); snap("$i page"); hit("MENU"); step(900); snap("$i menu"); back(); step(700); hit(photos[0].title, last = false, long = true); step(400); snap("$i picked"); back() }; board("themes", 3, 5) }
+  fun themes() { for (i in listOf("GBC", "GBA", "SGB")) { start("theme" to i, "introOn" to false); step(400); snap("$i page"); hit("MENU"); step(900); snap("$i menu"); back(); step(700); hit(photos[0].title, last = false, long = true); step(400); snap("$i picked"); back() }; board("themes", 3, 5) }
   /** Game colours come back with their border; a border without them shows the palette from before. */
   fun gamePals() { withBorders("palette" to 0); val g = vm.palettes.indexOfFirst { it.name == "Game 1" }; vm.selectPalette(g); val l = arrayListOf(vm.palette.name); vm.pickAround(6L); l += vm.palette.name; vm.pickAround(0L); l += vm.palette.name; vm.pickAround(5L); l += vm.palette.name; File(out, "gamePals.txt").writeText(l.joinToString())
     hit(photos[0].title, last = false); step(600); hit("SGB border"); step(700); snap("strip"); hit("MADE UP GAME 2"); step(600); snap("without"); val c = shots(); board("gamePals", 2, 2) }
@@ -603,14 +603,14 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     val after = CameraSave(f2.readBytes())
     File(System.getProperty("frames.out")!!, "copyToBackup.txt").writeText("before $before after ${after.activeCount} same ${after.photos.filter { !it.deleted }.count { p -> vm.save!!.photos.any { it.pixels.contentEquals(p.pixels) } }} msg ${vm.message}\n")
     snap("after"); board("copyToBackup", 2, 1) }
-  fun playerIntro() { start("nosave" to true, "introOn" to true, "intro" to "GBP"); r.runOnUiThread { vm.playIntro() }; sheet("playerIntro", 50, 100, 10, k = 2) }
+  fun playerIntro() { start("nosave" to true, "introOn" to true, "intro" to "GBP", "theme" to "GBP"); r.runOnUiThread { vm.playIntro() }; sheet("playerIntro", 50, 100, 10, k = 2) }
   /** A made-up Player border: a blue-green gradient with stripes around the black screen. */
   private fun playerBorder(): Bitmap = Bitmap.createBitmap(IntArray(304 * 224) { i -> val x = i % 304; val y = i / 304
     if (x in 32..271 && y in 32..191) 0xFF000000.toInt() else if ((x + y) / 6 % 2 == 0) (0xFF000000.toInt() or ((40 + y / 2) shl 8) or (120 + x / 4)) else 0xFF203060.toInt() }, 304, 224, Bitmap.Config.ARGB_8888)
   fun playerBorders() { val app = RuntimeEnvironment.getApplication(); KeptFrames.write(app, 9L, playerBorder())
     KeptFrames.store(app, listOf(KeptFrame(9, "Player Stripes", true, player = true))); app.getSharedPreferences("settings", 0).edit().putLong("around", 9L).commit(); start(); hit("Later")
     hit(photos[0].title, last = false); step(700); hit("Border"); step(500); snap("viewer"); hit("Stretch"); step(600); snap("stretched"); back(); step(500); toPage("Frames"); step(900); snap("page"); board("playerBorders", 2, 2) }
-  fun superIntro() { start("nosave" to true, "introOn" to true, "intro" to "SGB"); r.runOnUiThread { vm.playIntro() }; sheet("superIntro", 24, 120) }
+  fun superIntro() { start("nosave" to true, "introOn" to true, "intro" to "SGB", "theme" to "SGB"); r.runOnUiThread { vm.playIntro() }; sheet("superIntro", 24, 120) }
   fun intTruck() = interrupted("truck", listOf(500, 1500, 2700)) { kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend(photos.take(4), move = false, truck = true) } }
   /** A made-up Super Game Boy border: stripes and dots around a see-through hole. */
   private fun border(k: Int): Bitmap = Bitmap.createBitmap(IntArray(256 * 224) { i -> val x = i % 256; val y = i / 256

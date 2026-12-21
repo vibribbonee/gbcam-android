@@ -479,7 +479,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** The menu button and the menu on the right (default) or the left, the same in both looks. */
     var menuRight by mutableStateOf(prefs.getBoolean("menuRight", true)); private set
     fun toggleMenuSide() { menuRight = !menuRight; prefs.edit().putBoolean("menuRight", menuRight).apply(); sfx(Sfx.CLICK) }
-    var introStyle by mutableStateOf(IntroStyle.entries.firstOrNull { it.name == prefs.getString("intro", null) } ?: IntroStyle.GBC); private set
+    /** Whether the Retro mode intro plays (the theme's console's); plain mode has its own splash, [plainIntro]. */
+    var introWanted by mutableStateOf(prefs.getBoolean("introOn", prefs.getString("intro", null) != IntroStyle.OFF.name)); private set
+    fun toggleIntro() { introWanted = !introWanted; prefs.edit().putBoolean("introOn", introWanted).apply(); sfx(Sfx.CLICK) }
+    /** The intro that plays: the theme's console, or Off. */
+    val introStyle get() = if (introWanted) theme else IntroStyle.OFF
     var introText by mutableStateOf(prefs.getString("introText", null) ?: "GBCam"); private set
     /** When the showing intro started (uptime ms), or null: set at a cold start, or when played from Settings. */
     var introStartedAt by mutableStateOf<Long?>(null)
@@ -505,15 +509,19 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** Whether Settings shows the Retro mode switch. */
     val retroShown get() = gbMode || unlocked.isNotEmpty()
-    /** A console's colours on the bar, menu and picked bar (Retro mode), or as the accents (plain); Game Boy = the palette. */
+    /**
+     * The console the app looks like: its colours on the bar, menu and picked bar (Retro mode) or as the accents (plain),
+     * and its intro. Game Boy = the palette.
+     */
     var theme by mutableStateOf(IntroStyle.entries.firstOrNull { it.name == prefs.getString("theme", null) }
-        ?: if (prefs.getBoolean("superColors", false)) introStyle else IntroStyle.DMG); private set
+        ?: (if (prefs.getBoolean("superColors", false)) IntroStyle.entries.firstOrNull { it != IntroStyle.OFF && it.name == prefs.getString("intro", null) } else null)
+        ?: IntroStyle.DMG); private set
     fun pickTheme(t: IntroStyle) { theme = t; prefs.edit().putString("theme", t.name).apply(); sfx(Sfx.CLICK) }
     /** The Settings row pointed out after an unlock ("retro", "theme"), or null. */
     var spotlight by mutableStateOf<String?>(null)
     private val unlocking = kotlinx.coroutines.sync.Mutex()
     /**
-     * [g] unlocked: the very first turns Retro mode on. Each one plays its intro, becomes the intro and the theme, and
+     * [g] unlocked: the very first turns Retro mode on. Each one plays its intro, becomes the theme (and so the intro), and
      * Settings opens on Look with the row pointed out, so it's clear where to change it back. One at a time.
      */
     fun unlock(g: IntroStyle) = viewModelScope.launch(Dispatchers.Main) {
@@ -523,7 +531,6 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         unlocking.withLock {
             while (busy != null || live != null || cartBusy || saving != null || modeSwitching) kotlinx.coroutines.delay(100)
             if (first && !gbMode) { switchGbMode(); kotlinx.coroutines.delay(100); while (modeSwitching) kotlinx.coroutines.delay(50) }
-            introStyle = g; prefs.edit().putString("intro", g.name).apply()
             theme = g; prefs.edit().putString("theme", g.name).apply()
             if (gbMode) {
                 introOnce = g; playIntro(); kotlinx.coroutines.delay(50)
@@ -549,7 +556,6 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** How high up it plays: the middle of the phone, or up where a Game Boy's screen is. */
     var introPlace by mutableStateOf(IntroPlace.entries.getOrNull(prefs.getInt("introPlace", 0)) ?: IntroPlace.MIDDLE); private set
     fun pickIntroPlace(p: IntroPlace) { introPlace = p; prefs.edit().putInt("introPlace", p.ordinal).apply(); playIntro() }
-    fun pickIntro(s: IntroStyle) { introStyle = s; prefs.edit().putString("intro", s.name).apply(); sfx(Sfx.CLICK) }
     var introSub by mutableStateOf(prefs.getString("introSub", null) ?: "vibribbonee"); private set
     fun updateIntroSub(t: String) { introSub = t.take(24); prefs.edit().putString("introSub", introSub).apply() }
     fun updateIntroText(t: String) { introText = t.take(16); prefs.edit().putString("introText", introText).apply() }

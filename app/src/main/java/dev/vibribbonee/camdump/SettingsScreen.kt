@@ -174,22 +174,19 @@ internal fun SettingsScreen(
                                 Column {
                                     SettingRow("Theme", icon = Icons.Default.Palette, subtitle = null) {}
                                     ChipRow { (listOf(IntroStyle.DMG) + vm.unlocked.filter { it != IntroStyle.DMG }.sortedBy { it.ordinal }).forEach { t ->
-                                        PxChip(vm.theme == t, { vm.pickTheme(t) }, label = { Text(if (t == IntroStyle.DMG) "Palette" else t.label) }, modifier = Modifier.chosen(vm.theme == t)) } }
+                                        PxChip(vm.theme == t, { vm.pickTheme(t) }, label = { Text(t.label) }, modifier = Modifier.chosen(vm.theme == t)) } }
                                 }
                             }
                             if (vm.gbMode) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = null) { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
                             SettingRow("Menu on the right", icon = Icons.Default.Menu, subtitle = null) { PxSwitch(vm.menuRight, { vm.toggleMenuSide() }) }
                         }
                         Group("Intro") {
-                            // One Intro setting in both modes: plain mode has its one sleek splash (Off / On), GB mode the styles.
-                            val introOn = if (vm.gbMode) vm.introStyle != IntroStyle.OFF else vm.plainIntro
-                            SettingRow("Intro", icon = Icons.Default.Movie, subtitle = null) {
-                                if (introOn) TextButton(shape = btnShape(), onClick = { vm.playIntro() }) { Text("Play") }
-                            }
-                            ChipRow {
-                                if (vm.gbMode) IntroStyle.entries.filter { it == IntroStyle.OFF || it in vm.unlocked || vm.introStyle == it }.forEach { st -> PxChip(vm.introStyle == st, { vm.pickIntro(st) }, label = { Text(st.label) }) }
-                                else listOf(false, true).forEach { on ->
-                                    PxChip(vm.plainIntro == on, { if (vm.plainIntro != on) vm.togglePlainIntro() }, label = { Text(if (on) "On" else "Off") })
+                            // One switch in both modes: Retro mode plays the theme's console's intro, plain mode its own splash.
+                            val introOn = if (vm.gbMode) vm.introWanted else vm.plainIntro
+                            SettingRow("Intro", icon = Icons.Default.Movie, subtitle = if (vm.gbMode) vm.theme.label else null) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (introOn) TextButton(shape = btnShape(), onClick = { vm.playIntro() }) { Text("Play") }
+                                    PxSwitch(introOn, { if (vm.gbMode) vm.toggleIntro() else vm.togglePlainIntro() })
                                 }
                             }
                             if (vm.gbMode && vm.introStyle != IntroStyle.OFF) SettingRow("Height", icon = Icons.Default.UnfoldMore, subtitle = null) {}

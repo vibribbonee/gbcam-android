@@ -54,7 +54,7 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 - Only the QL-710W has been tried so far
 
 **And**
-- **Retro mode**: the whole app in Game Boy style, with sounds, effects and boot intros (Settings → Look). It unlocks with your first camera read; each console unlocks its own intro and theme when you load its games (Game Boy, Color, Advance, Super Game Boy borders, Game Boy Player disc). Themes also give the plain look its accents
+- **Retro mode**: the whole app in Game Boy style, with sounds, effects and boot intros (Settings → Look). It unlocks with your first camera read; each console unlocks its own intro and theme when you load its games (Game Boy, Color, Advance, Super Game Boy borders, Game Boy Player disc). Pick a console under Theme: its colours, and its intro if Intro is on. Themes also give the plain look its accents
 - **Copy photos to another backup**, or from an open backup onto the cartridge
 - `.sav` backups: save, open, edit and write back
 - Reads Game Boy Printer emulators and Photo! rolls
