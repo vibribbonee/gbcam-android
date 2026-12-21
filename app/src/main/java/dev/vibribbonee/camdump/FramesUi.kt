@@ -1,5 +1,6 @@
 package dev.vibribbonee.camdump
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
@@ -79,15 +80,16 @@ internal fun frameChoices(vm: CamViewModel): List<FrameChoice> = buildList {
 @Composable
 internal fun FrameTile(label: String, sel: Boolean, picture: ImageBitmap?, ratio: Float, onClick: () -> Unit, modifier: Modifier = Modifier,
                        size: Modifier = Modifier.width(88.dp), onHold: (() -> Unit)? = null) = Column(
-    Modifier.clip(pxShape(10.dp))
-        .border(if (sel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), pxShape(10.dp))
+    // Player: no outline; the picture sits in a glass block like the photos, the chosen one named in gold.
+    (if (LocalPlayerLook.current) Modifier else Modifier.clip(pxShape(10.dp))
+        .border(if (sel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), pxShape(10.dp)))
         .combinedClickable(onLongClick = onHold, onClick = onClick).padding(6.dp).then(size),
     horizontalAlignment = Alignment.CenterHorizontally,
 ) {
-    Box(Modifier.fillMaxWidth().aspectRatio(ratio).then(modifier), contentAlignment = Alignment.Center) {
+    Box(Modifier.fillMaxWidth().aspectRatio(ratio).then(with(PlayerLook) { Modifier.cube(LocalPlayerLook.current, label.hashCode()) }).then(modifier), contentAlignment = Alignment.Center) {
         picture?.let { Image(it, null, (it.width.toFloat() / it.height).let { r -> if (r < ratio * 0.9f) Modifier.fillMaxHeight().aspectRatio(r, matchHeightConstraintsFirst = true) else Modifier.fillMaxWidth().aspectRatio(r) }.noGrid(), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.Low) }
     }
-    Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 2, minLines = 2, softWrap = ' ' in label, overflow = TextOverflow.Visible,
+    Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 2, minLines = 2, color = if (sel && LocalPlayerLook.current) Color(0xFFF0D030) else Color.Unspecified, softWrap = ' ' in label, overflow = TextOverflow.Visible,
         textAlign = TextAlign.Center, modifier = Modifier.padding(top = 2.dp))
 }
 
@@ -167,7 +169,7 @@ internal fun FrameImageControls(vm: CamViewModel, given: KeptFrame? = null) {
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Zoom ×${"%.1f".format(f.zoom)}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(120.dp))
-            Slider(f.zoom, { vm.placeMyFrame(f.copy(zoom = it)) }, valueRange = 1f..4f, modifier = Modifier.weight(1f))
+            AppSlider(f.zoom, { vm.placeMyFrame(f.copy(zoom = it)) }, valueRange = 1f..4f, modifier = Modifier.weight(1f))
         }
         val far = -KeptFrames.MOVE..KeptFrames.MOVE
         Nudge("Left / right", f.x, far) { x -> vm.kept.firstOrNull { it.id == f.id }?.let { vm.placeMyFrame(it.copy(x = x)) } }

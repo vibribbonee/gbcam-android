@@ -60,7 +60,7 @@ fun KeepOverlay(vm: CamViewModel) {
     val shades = remember(pal) { List(4) { Color(pal.argb(it)) } }
     var t by remember(s) { mutableFloatStateOf(0f) }
     var origin by remember { mutableStateOf(Offset.Zero) }
-    val dir = if (vm.menuRight) 1f else -1f
+    val dir = if (vm.towardRight()) 1f else -1f
     val spins = vm.truckSign == TruckSign.SPIN
     LaunchedEffect(s) {
         val start = withFrameNanos { it }; var cue = 0

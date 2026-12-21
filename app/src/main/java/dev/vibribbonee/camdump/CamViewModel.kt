@@ -1,5 +1,6 @@
 package dev.vibribbonee.camdump
 
+import androidx.compose.ui.layout.findRootCoordinates
 import android.app.Application
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -750,7 +751,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun playCombine(shots: List<CameraSave.Photo>, channels: List<Int>, result: CameraSave.Photo, mix: CombineMix, frameMs: Int = 0,
                                     at: List<Pair<Int, Int>>? = null): Combining? {
         if (!gbMode || combineLook == CombineLook.OFF || shots.isEmpty()) return null
-        val c = Combining(shots.take(MANY), channels.take(MANY), result, combineLook, menuRight, mix, frameMs, stays = onLibraryPage, at = at?.take(MANY))
+        val c = Combining(shots.take(MANY), channels.take(MANY), result, combineLook, towardRight(), mix, frameMs, stays = onLibraryPage, at = at?.take(MANY))
         if (!onLibraryPage) stillPage()
         return withContext(Dispatchers.Main) {
             combining?.done?.complete(Unit)
@@ -821,9 +822,18 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Where the viewfinder and the MENU button (its middle) are, in root coordinates; null while they aren't there. */
     var finder: androidx.compose.ui.geometry.Rect? = null
     var menuButton: androidx.compose.ui.geometry.Offset? = null
+    /** Counts things landing on the dock (Super and Player), on [landPage]'s button or, for pictures, Library's. */
+    var dockHit by androidx.compose.runtime.mutableIntStateOf(0); private set
+    var dockHitPage by mutableStateOf(Page.LIBRARY); private set
+    /** Which side things leave by for the library: the menu's side, or with a dock the side its button is on. */
+    fun towardRight(): Boolean = if (!docked) menuRight else dockIcons[landPage]?.takeIf { it.isAttached }?.let {
+        it.localToRoot(androidx.compose.ui.geometry.Offset(it.size.width / 2f, 0f)).x > it.findRootCoordinates().size.width / 2f } ?: menuRight
+    /** Where a dock button is (its middle, root coordinates), in the themes that have a dock. */
+    fun dockAt(p: Page): androidx.compose.ui.geometry.Offset? = dockIcons[p]?.takeIf { docked && it.isAttached }
+        ?.let { it.localToRoot(androidx.compose.ui.geometry.Offset(it.size.width / 2f, it.size.height / 2f)) }
     /** Counts pictures landing in the MENU button: each one knocks it. */
     var menuHit by androidx.compose.runtime.mutableIntStateOf(0); private set
-    fun shotLanded(slot: Int? = null, onto: Long? = null) { if (onto != null) arrivals.remove(onto); if (slot != null || onto != null) { sfx(Sfx.LAND); sendTick(0.6f); return }; menuHit++; sfx(Sfx.LAND); sendTick(0.4f) }
+    fun shotLanded(slot: Int? = null, onto: Long? = null) { if (onto != null) arrivals.remove(onto); if (slot != null || onto != null) { sfx(Sfx.LAND); sendTick(0.6f); return }; if (docked) { dockHitPage = Page.LIBRARY; dockHit++ } else menuHit++; sfx(Sfx.LAND); sendTick(0.4f) }
     /** What's being drawn on ([DrawDialog]), and where its picture is on the screen. */
     var drawing by mutableStateOf<Draw.Job?>(null)
     fun drawPhoto(p: CameraSave.Photo) { drawing = Draw.Job(p.width, p.height, p.pixels, "Draw", "Keep in library") { keepDrawing(p, it) } }
@@ -1204,7 +1214,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         // On the Library page they arrive right there ([ArrivalOverlay]).
         if (!toCart && !toFile && onLibraryPage) { withContext(Dispatchers.Main) { left() }; return }
         stillPage()
-        val s = Sending(photos, move, sendLook == SendLook.FULL, toCart, menuRight, sendHop, result, truck = truck, bits = sendLook == SendLook.BITS, vacuum = sendLook == SendLook.VACUUM, count = count, scoop = bundleLook == BundleLook.SCOOP, upright = bundleLook == BundleLook.HOP, toFile = toFile)
+        val s = Sending(photos, move, sendLook == SendLook.FULL, toCart, towardRight(), sendHop, result, truck = truck, bits = sendLook == SendLook.BITS, vacuum = sendLook == SendLook.VACUUM, count = count, scoop = bundleLook == BundleLook.SCOOP, upright = bundleLook == BundleLook.HOP, toFile = toFile)
         withContext(Dispatchers.Main) {
             sending?.done?.complete(Unit)
             if (toCart) menuPeek = false
@@ -1232,6 +1242,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var hitLook by mutableStateOf(LibraryHit.entries.getOrNull(prefs.getInt("hitLook", 0)) ?: LibraryHit.WIGGLE); private set
     fun pickHitLook(l: LibraryHit) { hitLook = l; prefs.edit().putInt("hitLook", l.ordinal).apply() }
     private suspend fun landOnLibrary() {
+        // Super and Player: it lands on the dock's button, which always bumps.
+        if (docked) { dockHitPage = landPage; dockHit++; if (haptics) buzz.hit(); return }
         if (!menuPeek) return
         if (hitLook != LibraryHit.OFF) { libraryHit++; if (haptics) buzz.hit() }
         peekUntil = android.os.SystemClock.uptimeMillis() + 520

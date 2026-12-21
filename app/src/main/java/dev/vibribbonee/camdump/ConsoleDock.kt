@@ -57,8 +57,10 @@ import androidx.compose.ui.unit.dp
 fun dockFor(kind: IntroStyle?, gbMode: Boolean): Boolean = gbMode && (kind == IntroStyle.SGB || kind == IntroStyle.GBP)
 
 @Composable
-fun ConsoleDock(kind: IntroStyle, page: Page, onGo: (Page) -> Unit, placed: (Page, androidx.compose.ui.layout.LayoutCoordinates) -> Unit = { _, _ -> }, onMenu: () -> Unit) {
-    if (kind == IntroStyle.GBP) PlayerDock(page, onGo, placed, onMenu) else SuperDock(page, onGo, placed, onMenu)
+fun ConsoleDock(kind: IntroStyle, page: Page, onGo: (Page) -> Unit, placed: (Page, androidx.compose.ui.layout.LayoutCoordinates) -> Unit = { _, _ -> }, bump: Pair<Page, Int> = Page.LIBRARY to 0, onMenu: () -> Unit) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalDockBump provides bump) {
+        if (kind == IntroStyle.GBP) PlayerDock(page, onGo, placed, onMenu) else SuperDock(page, onGo, placed, onMenu)
+    }
 }
 
 private fun Modifier.tap(label: String, picked: Boolean, onClick: () -> Unit) = this
@@ -110,7 +112,7 @@ private fun SuperDock(page: Page, onGo: (Page) -> Unit, placed: (Page, androidx.
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
     ) {
         SuperTile("Menu", "Menu", null, false, cell, cellPx) { onMenu() }
-        MenuPages.shown.forEach { p -> Box(Modifier.onGloballyPositioned { placed(p, it) }) { SuperTile(p.name, p.label, superTint(p), p == page, cell, cellPx) { onGo(p) } } }
+        MenuPages.shown.forEach { p -> Box(Modifier.onGloballyPositioned { placed(p, it) }.knocked(p)) { SuperTile(p.name, p.label, superTint(p), p == page, cell, cellPx) { onGo(p) } } }
     }
 }
 
@@ -166,7 +168,7 @@ private fun PlayerDock(page: Page, onGo: (Page) -> Unit, placed: (Page, androidx
     }.windowInsetsPadding(WindowInsets.navigationBars).padding(top = 4.dp, bottom = 8.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Bottom) {
             PlayerButton(Icons.Default.Menu, "Menu", false, cyan, onMenu)
-            MenuPages.shown.forEach { p -> Box(Modifier.onGloballyPositioned { placed(p, it) }) { PlayerButton(p.icon, p.label, p == page, cyan) { onGo(p) } } }
+            MenuPages.shown.forEach { p -> Box(Modifier.onGloballyPositioned { placed(p, it) }.knocked(p)) { PlayerButton(p.icon, p.label, p == page, cyan) { onGo(p) } } }
         }
     }
 }
@@ -198,4 +200,20 @@ private fun PlayerButton(icon: ImageVector, label: String, picked: Boolean, cyan
             PlayerLook.Icon(icon, 20.dp + 6.dp * grow, Color.White)
     }
     }
+}
+
+/** Which dock button something just landed on, and a count that goes up with each landing. */
+private val LocalDockBump = androidx.compose.runtime.compositionLocalOf { Page.LIBRARY to 0 }
+
+/** The button a photo lands on is knocked down into the dock and springs back. */
+@Composable
+private fun Modifier.knocked(p: Page): Modifier {
+    val (page, n) = LocalDockBump.current
+    val knock = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+    val seen = androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(n) }
+    androidx.compose.runtime.LaunchedEffect(n) {
+        if (n != seen.intValue && page == p) { knock.snapTo(1f); knock.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.3f, stiffness = 600f)) }
+        seen.intValue = n
+    }
+    return graphicsLayer { translationY = knock.value * 6.dp.toPx(); val s = 1f - 0.12f * knock.value; scaleX = 1f + 0.12f * knock.value; scaleY = s }
 }

@@ -64,8 +64,14 @@ class MiniGb(private val bankCount: Int, private val type: Int, private val bank
         a < 0xFFFF -> hram[a - 0xFF80].toInt() and 0xFF
         else -> ie
     }
+    /** The sound chip, when wanted (LSDj songs to audio); without it sound registers just hold what's written. */
+    var apu: GbApu? = null
+    /** The cartridge's save RAM (128 KB), to put a save in before starting. */
+    internal val saveRam get() = sram
+
     private fun readIo(r: Int): Int = when (r) {
         0x00 -> joypad()
+        in 0x10..0x3F -> apu?.read(r) ?: io[r]
         0x04 -> (div shr 8) and 0xFF
         0x0F -> iff or 0xE0
         0x41 -> (io[0x41] and 0x78) or 0x80 or (if (line == io[0x45]) 4 else 0) or lcdMode()
@@ -96,6 +102,7 @@ class MiniGb(private val bankCount: Int, private val type: Int, private val bank
             0x0F -> iff = v and 0x1F
             0x40 -> { val was = io[0x40]; io[0x40] = v; if (was and 0x80 != 0 && v and 0x80 == 0) { line = 0; dot = 0 } }
             0x44 -> {}
+            in 0x10..0x3F -> { io[r] = v; apu?.write(r, v) }
             0x46 -> { io[0x46] = v; val from = v shl 8; for (i in 0 until 0xA0) oam[i] = read((from + i) and 0xFFFF).toByte() }
             else -> io[r] = v
         }
@@ -156,6 +163,7 @@ class MiniGb(private val bankCount: Int, private val type: Int, private val bank
     private fun lcdMode() = if (io[0x40] and 0x80 == 0) 0 else if (line >= 144) 1 else if (dot < 80) 2 else if (dot < 252) 3 else 0
     private fun tick(cycles: Int) {
         clock += cycles
+        apu?.tick(cycles)
         val was = div; div = (div + cycles) and 0xFFFF
         if (io[7] and 4 != 0) {
             val shift = intArrayOf(10, 4, 6, 8)[io[7] and 3]

@@ -481,7 +481,7 @@ fun ArrivalOverlay(vm: CamViewModel, centers: Map<Int, Offset>, onLibrary: Boole
         val w = snap(side, cell); val h = snap(side * 112f / 128f, cell)
         val b = bundle
         if (b != null && shown.isNotEmpty())
-            drawUnpacking(b, shades, pics, shown.map { (_, p) -> centers[p.index]?.let { it - origin } }, Size(w, h), vm.menuRight, cell, t, fat)
+            drawUnpacking(b, shades, pics, shown.map { (_, p) -> centers[p.index]?.let { it - origin } }, Size(w, h), vm.towardRight(), cell, t, fat)
     })
 }
 

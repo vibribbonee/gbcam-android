@@ -283,6 +283,26 @@ abstract class AnimBase {
       r.runOnUiThread { vm.openSongsFile(android.net.Uri.parse("content://example/lsdj.sav"), sav.bytes) }; step(1500); snap("songs $gb")
       r.onAllNodes(androidx.compose.ui.test.hasContentDescription("Delete 01  FIRST")).onFirst().performClick(); step(800); snap("delete $gb"); back() }
     board("songs", 2, 4) }
+  /**
+   * LSDj songs to audio, with the owner's own ROM and songs (lsdj.gb and prj/ next to the output folder, never in the
+   * repo): each played as the working song, written as lsdj_<file>.wav.
+   */
+  fun lsdjRender() {
+    val f = File(out, "../lsdj.gb"); if (!f.exists()) { println("no lsdj.gb"); return }
+    val romBytes = f.readBytes(); val h = SgbBorder.Header(romBytes)
+    val p = LsdjPlayer(romBytes.size / 0x4000, h.type) { n -> romBytes.copyOfRange(n * 0x4000, n * 0x4000 + 0x4000) }
+    val fresh = LsdjSave.empty().bytes
+    // Real songs (.lsdsng / .lsdprj next to the output folder, in prj/), each as the working song.
+    File(out, "../prj").listFiles()?.sortedBy { it.name }?.forEach { sf ->
+      val song = runCatching { LsdjSave.readFile(sf.readBytes()) }.getOrElse { e -> println("${sf.name}: ${e.message}"); return@forEach }
+      println("${sf.name}: ${song.name} v${song.version}")
+      val sav = fresh.copyOf(); song.song.copyInto(sav, 0)
+      val t0 = System.nanoTime()
+      val pc = p.render(sav, maxSeconds = 45)
+      println("  ${pc.size / 2 / p.rate} s audio in ${(System.nanoTime() - t0) / 1_000_000} ms, peak ${pc.maxOfOrNull { kotlin.math.abs(it.toInt()) }}")
+      File(out, "lsdj_${sf.nameWithoutExtension}.wav").writeBytes(GbApu.wav(pc, p.rate))
+    }
+  }
   fun epson() = vm.addPrinter(SavedPrinter(PrinterModel.EPSON, "Receipt printer", "192.0.2.10", 9100, PrinterModel.EPSON.media.first().id))
   fun settings() { start("phoneCamera" to true); hit("Later"); toPage("SETTINGS"); for (n in listOf("Look", "Sound & feel", "Effects", "Palettes", "Cartridge", "Updates & about")) { hit(n); snap(n); back() }; board("settings", 3, 6) }
   fun popups() { start(); hit("Later"); epson(); step(200); hit(photos[0].title, last = false); snap("viewer"); hit("Frame"); snap("frames"); hit("My border"); hit("Edit border"); snap("border"); back(); hit("Palette"); snap("palettes")
@@ -670,6 +690,23 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     listOf(IntroStyle.GBC, IntroStyle.GBA, IntroStyle.SGB, IntroStyle.GBP).forEach { t -> r.runOnUiThread { vm.pickTheme(t) }; step(600); snap(t.label)
       hit(photos[0].title, last = false); step(1000); snap(t.label + " photo"); back(); step(700) }
     board("consoleWindows", 2, 4) }
+  /** Player cubes while the album scrolls, a little at a time: their sides should turn slowly. Then the dock's Menu. */
+  fun cubeScroll() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    many(30); r.runOnUiThread { vm.pickTheme(IntroStyle.GBP) }; step(800); snap("top")
+    for (k in 1..4) { drag(160f); step(700); snap("down $k") }
+    r.runOnUiThread { vm.pickTheme(IntroStyle.SGB) }; step(600); hit("Menu", last = false); step(900); snap("Super menu")
+    r.runOnUiThread { vm.pickTheme(IntroStyle.GBP) }; step(600); hit("Menu", last = false); step(900); snap("Player menu"); board("cubeScroll", 1, 7) }
+  /** Player: a switch caught mid-roll (seen from above), then frames and borders in their glass blocks. */
+  fun playerControls() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    withBorders(); vm.framesCame(fakeRom()); step(4000); r.runOnUiThread { vm.pickTheme(IntroStyle.GBP) }; step(800)
+    hit("Settings"); step(900); hit("Look"); step(900); snap("rest")
+    r.runOnUiThread { vm.toggleGbGrid() }
+    for (k in 1..4) { step(60); snap("roll $k") }
+    step(600); snap("done"); hit("Frames"); step(1500); snap("Frames"); hit("Menu", last = false); step(900); snap("menu"); back(); step(500)
+    r.runOnUiThread { vm.message = "Couldn't read the cartridge." }; step(1200); snap("error")
+    r.runOnUiThread { vm.message = null }; step(5000); r.runOnUiThread { vm.message = "Saved 9 photos." }; step(1000); snap("message")
+    r.runOnUiThread { vm.pickTheme(IntroStyle.SGB) }; step(600); r.runOnUiThread { vm.message = "Couldn't read the cartridge." }; step(1200); snap("Super error")
+    board("playerControls", 2, 6) }
   fun consoleDocks() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     start(); hit("Later"); r.runOnUiThread { vm.pickTheme(IntroStyle.SGB) }; step(500); snap("Super")
     r.runOnUiThread { vm.pickTheme(IntroStyle.GBP) }; step(500); snap("Player"); hit("Settings"); step(900); snap("Player settings"); hit("Look"); step(700); snap("Player look"); board("consoleDocks", 2, 4) }

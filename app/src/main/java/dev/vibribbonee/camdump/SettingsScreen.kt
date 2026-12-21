@@ -180,7 +180,8 @@ internal fun SettingsScreen(
                             if (vm.gbMode) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = null) { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
                             // The camera's own lettering, once read off a cartridge or ROM file.
                             if (vm.gbMode && vm.cameraFontData != null) SettingRow("Camera font", icon = Icons.Default.TextFields, subtitle = "Experimental") { PxSwitch(vm.cameraFont, { vm.toggleCameraFont() }) }
-                            SettingRow("Menu on the right", icon = Icons.Default.Menu, subtitle = null) { PxSwitch(vm.menuRight, { vm.toggleMenuSide() }) }
+                            // Super and Player have their menu along the bottom: no side to pick.
+                            if (!vm.docked) SettingRow("Menu on the right", icon = Icons.Default.Menu, subtitle = null) { PxSwitch(vm.menuRight, { vm.toggleMenuSide() }) }
                         }
                         Group("Intro") {
                             // One switch in both modes: Retro mode plays the theme's console's intro, plain mode its own splash.
@@ -314,14 +315,15 @@ internal fun SettingsScreen(
                                 }
                             }
                             // Sending, combining and merging to the library all open the menu and land on Library (or fly out the side).
-                            if (vm.gbMode) SettingRow("Land on Library", icon = Icons.Default.Menu, subtitle = null) {
+                            // With a dock things always land on its button; the side menu's options don't apply.
+                            if (vm.gbMode && !vm.docked) SettingRow("Land on Library", icon = Icons.Default.Menu, subtitle = null) {
                                 PxSwitch(vm.peekMenu, { vm.togglePeekMenu(); if (vm.peekMenu) { centers[CameraSave.PREVIEW] = sendAt - androidx.compose.ui.geometry.Offset(vm.pageShift, 0f); vm.previewLanding() } })
                             }
                             if (vm.gbMode && vm.sendLook != SendLook.OFF) SettingRow("Stay wrapped", icon = Icons.Default.Mail, subtitle = "Until you open the Library") {
                                 PxSwitch(vm.stayWrapped, { vm.toggleStayWrapped() })
                             }
-                            if (vm.gbMode && vm.peekMenu) Text("Landing", style = MaterialTheme.typography.titleSmall)
-                            if (vm.gbMode && vm.peekMenu) ChipRow {
+                            if (vm.gbMode && vm.peekMenu && !vm.docked) Text("Landing", style = MaterialTheme.typography.titleSmall)
+                            if (vm.gbMode && vm.peekMenu && !vm.docked) ChipRow {
                                 LibraryHit.entries.forEach { l -> PxChip(vm.hitLook == l, {
                                     vm.pickHitLook(l); centers[CameraSave.PREVIEW] = sendAt - androidx.compose.ui.geometry.Offset(vm.pageShift, 0f); vm.previewLanding()
                                 }, { Text(l.label) }) }
@@ -339,8 +341,9 @@ internal fun SettingsScreen(
                             }
                         }
                         if (vm.gbMode) Group("Phone") {
-                            Text("Switching pages", style = MaterialTheme.typography.titleSmall)
-                            ChipRow { PageLook.entries.forEach { l -> PxChip(vm.pageLook == l, { if (l == PageLook.OFF) vm.sfx(Sfx.CLICK); vm.pickPageLook(l) }, { Text(l.label) }) } }
+                            // Player moves between pages with its dock only, as on the console.
+                            if (!vm.playerLook) Text("Switching pages", style = MaterialTheme.typography.titleSmall)
+                            if (!vm.playerLook) ChipRow { PageLook.entries.forEach { l -> PxChip(vm.pageLook == l, { if (l == PageLook.OFF) vm.sfx(Sfx.CLICK); vm.pickPageLook(l) }, { Text(l.label) }) } }
                             Text("Taking a picture", style = MaterialTheme.typography.titleSmall)
                             var shotAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
                             ChipRow(Modifier.onGloballyPositioned { shotAt = it.boundsInRoot().let { r -> androidx.compose.ui.geometry.Rect(r.center, r.width / 6f) } }) {

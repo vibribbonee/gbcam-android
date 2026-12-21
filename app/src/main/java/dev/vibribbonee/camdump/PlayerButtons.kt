@@ -91,3 +91,10 @@ private fun Modifier.metal(gold: Boolean, enabled: Boolean): Modifier = drawBehi
     var y = i + step
     while (y < h - i) { drawRect(Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = 0.08f * a)), i, w - i), Offset(i, y), Size(inner.width, line)); y += step }
 }
+
+/** Every slider goes through here: a cube rolling over a path of squares in the Player look ([PlayerLook.CubeSlider]), Material's otherwise. */
+@Composable
+fun AppSlider(value: Float, onValueChange: (Float) -> Unit, modifier: Modifier = Modifier, valueRange: ClosedFloatingPointRange<Float> = 0f..1f, steps: Int = 0) {
+    if (LocalPlayerLook.current) PlayerLook.CubeSlider(value, onValueChange, valueRange, steps, modifier)
+    else androidx.compose.material3.Slider(value, onValueChange, modifier, valueRange = valueRange, steps = steps)
+}

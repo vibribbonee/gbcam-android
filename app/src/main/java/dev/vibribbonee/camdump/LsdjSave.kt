@@ -98,7 +98,7 @@ class LsdjSave(bytes: ByteArray) {
         const val BLOCK = 0x200
         const val BLOCKS = 191
         const val SLOTS = 32
-        private const val MAX_FILE_BLOCKS = 64
+        private const val MAX_FILE_BLOCKS = BLOCKS
         private const val RLE = 0xC0
         private const val SPECIAL = 0xE0
         private const val WAVE = 0xF0

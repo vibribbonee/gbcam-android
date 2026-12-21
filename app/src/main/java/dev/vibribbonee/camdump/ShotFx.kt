@@ -69,7 +69,7 @@ private fun ShotFlight(vm: CamViewModel, s: Shot) {
         fun snap(v: Float) = round(v / cell) * cell
         val slot = s.slot?.let { vm.slotSpots[it] }
         val tile = s.onto?.let { id -> vm.library.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let { vm.tileAt(CameraSave.LIBRARY_BASE + it) } }
-        val to = (slot?.center ?: tile ?: vm.menuButton ?: Offset(if (vm.menuRight) origin.x + size.width - 8 * cell else origin.x + 8 * cell, origin.y + 12 * cell)) - origin
+        val to = (slot?.center ?: tile ?: vm.dockAt(Page.LIBRARY) ?: vm.menuButton ?: Offset(if (vm.menuRight) origin.x + size.width - 8 * cell else origin.x + 8 * cell, origin.y + 12 * cell)) - origin
         val a = s.from.center - origin
         // Up off the glass a little, then away, smaller and smaller.
         val up = ((t - SHUT) / LIFT).coerceIn(0f, 1f).let { it * (2f - it) }

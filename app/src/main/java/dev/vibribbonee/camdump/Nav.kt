@@ -100,11 +100,14 @@ fun NavShell(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Unit, p
         if (LocalGbLook.current) GbNav(vm, open, onOpenChange, page, onGo, actions, content)
         else PlainNav(vm.menuRight, open, onOpenChange, page, onGo, actions, content)
     }
-    // Super and Player keep their menu at the bottom (ConsoleDock); the side menu stays for what isn't a page.
+    // Super and Player keep their menu at the bottom (ConsoleDock): no side menu; what isn't a page rises out of
+    // the dock's Menu button (DockMenu).
     if (kind != null && dockFor(kind, vm.gbMode)) Column(Modifier.fillMaxSize()) {
-        // Clipped: the Game Boy menu's page slides past its own box and would cover the dock.
-        Box(Modifier.weight(1f).clipToBounds().consumeWindowInsets(WindowInsets.navigationBars)) { shell() }
-        ConsoleDock(kind, page, onGo, placed = { p, c -> vm.dockIcons[p] = c }) { onOpenChange(true) }
+        Box(Modifier.weight(1f).clipToBounds().consumeWindowInsets(WindowInsets.navigationBars)) {
+            content()
+            DockMenu(kind, open, actions) { onOpenChange(false) }
+        }
+        ConsoleDock(kind, page, onGo, placed = { p, c -> vm.dockIcons[p] = c }, bump = vm.dockHitPage to vm.dockHit) { onOpenChange(true) }
     } else shell()
 }
 
@@ -122,6 +125,8 @@ fun BarTitle(vm: CamViewModel, text: String, mirror: Boolean = true) {
 /** The top bar's menu button: "MENU" in GB mode, the usual ☰ otherwise; on the side picked in Settings ([CamViewModel.menuRight]). */
 @Composable
 fun NavButton(vm: CamViewModel, onClick: () -> Unit) {
+    // Super and Player: the dock has the Menu button.
+    if (vm.docked) return
     if (LocalGbLook.current) {
         // A picture just taken flies in here ([ShotOverlay]): knocked up a few cells, and back.
         val knock = remember { Animatable(0f) }

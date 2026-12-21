@@ -182,7 +182,7 @@ private fun Float.roundToInt() = kotlin.math.round(this).toInt()
 @Composable
 internal fun Level(value: Int, onChange: (Int) -> Unit) {
     if (!LocalGbLook.current) {
-        Slider(value.toFloat(), { onChange(it.roundToInt()) }, valueRange = 1f..16f, steps = 14)
+        AppSlider(value.toFloat(), { onChange(it.roundToInt()) }, valueRange = 1f..16f, steps = 14)
         return
     }
     val on = MaterialTheme.colorScheme.primary

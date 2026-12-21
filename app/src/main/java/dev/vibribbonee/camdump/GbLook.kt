@@ -132,7 +132,8 @@ fun Modifier.onHold(action: () -> Unit): Modifier = pointerInput(action) {
 
 /** Thick outline for buttons in the Game Boy look. */
 @Composable fun pxBorder(): BorderStroke? =
-    if (LocalGbLook.current) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else null
+    if (LocalGbLook.current) BorderStroke(LocalScreenGrid.current?.cellPx?.let { with(androidx.compose.ui.platform.LocalDensity.current) { it.toDp() } } ?: 2.dp,
+        MaterialTheme.colorScheme.primary) else null
 
 @Composable fun AppCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     if (LocalPlayerLook.current) Column(with(PlayerLook) { modifier.panel() }, content = content)
@@ -178,7 +179,7 @@ fun Modifier.stepsSemantics(value: Int, max: Int, onChange: (Int) -> Unit): Modi
     val spec = LocalScreenGrid.current
     val cell = with(androidx.compose.ui.platform.LocalDensity.current) { (spec?.cellPx ?: 4).toDp() }
     Box(
-        Modifier.padding(12.dp).size(cell * 11).border(cell, ink)
+        Modifier.padding(12.dp).size(cell * 11 * (if (spec?.fine == true) 2 else 1)).border(cell, ink)
             .toggleable(checked, enabled = enabled, role = androidx.compose.ui.semantics.Role.Checkbox, onValueChange = onChange),
         contentAlignment = Alignment.Center,
     ) { if (checked) CheckMark(ink) }
@@ -189,7 +190,7 @@ fun Modifier.stepsSemantics(value: Int, max: Int, onChange: (Int) -> Unit): Modi
     val click = LocalClick.current
     val onChange: (Int) -> Unit = { if (it != value) { click(); onChanged(it) } }
     if (!LocalGbLook.current) {
-        Slider(value.toFloat(), { onChange(it.toInt()) }, valueRange = 1f..max.toFloat(), steps = max - 2)
+        AppSlider(value.toFloat(), { onChange(it.toInt()) }, valueRange = 1f..max.toFloat(), steps = max - 2)
         return
     }
     val c = MaterialTheme.colorScheme
@@ -259,7 +260,10 @@ fun gridCellPx(density: Float, fontScale: Float): Int = kotlin.math.max(2, kotli
  * GB mode's pixel size: one cell is one font pixel, in whole screen pixels, and everything pixel-drawn (text, icons, the
  * menu's movement) uses it, so no two pixel sizes ever mix. [show]: whether the screen grid is drawn over it.
  */
-data class GridSpec(val cellPx: Int, val dark: Boolean, val show: Boolean = true)
+data class GridSpec(val cellPx: Int, val dark: Boolean, val show: Boolean = true, val fine: Boolean = false) {
+    /** One font pixel of the 5×7 drawings: two cells on Advance's finer screen ([fine]), where those are drawn Scale2x. */
+    val unit get() = if (fine) cellPx * 2 else cellPx
+}
 val LocalScreenGrid = androidx.compose.runtime.staticCompositionLocalOf<GridSpec?> { null }
 
 /** Photos on screen, by window: the grid leaves them alone so pictures always show exactly as they'll be saved. */

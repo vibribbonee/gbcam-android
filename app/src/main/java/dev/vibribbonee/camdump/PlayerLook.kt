@@ -1,5 +1,10 @@
 package dev.vibribbonee.camdump
 
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.progressSemantics
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -157,49 +162,98 @@ object PlayerLook {
      * one big cube that rolls over it, tipping over its bottom edge face by face (it rocks a little as it lands). On,
      * the small cubes it has rolled over light up lime; off they stay dark green.
      */
+    /**
+     * A cube seen from straight above, resting on the ground over x0..x0+s, y0..y0+s, tipped [theta] (0..90°, radians) over
+     * its right bottom edge toward the next spot. At rest only its top shows, a flat square; while it tips, that edge
+     * stays down, the rest rises toward the viewer (perspective from just above its middle) and the left side comes up.
+     */
+    internal fun DrawScope.topCube(x0: Float, y0: Float, s: Float, theta: Float, face: Color) {
+        val cs = kotlin.math.cos(theta); val sn = kotlin.math.sin(theta); val pivot = x0 + s
+        val d = 4f * s                                 // the eye's height above the ground
+        fun rot(x: Float, z: Float): Pair<Float, Float> { val dx = x - pivot; return (pivot + dx * cs + z * sn) to (-dx * sn + z * cs) }
+        val (cx, cz) = rot(x0 + s / 2f, s / 2f); val cy = y0 + s / 2f
+        // Scaled so the top at rest is exactly the cube's size.
+        fun at(x: Float, y: Float, z: Float): Offset { val (rx, rz) = rot(x, z); val k = (d - s) / (d - rz); return Offset(cx + (rx - cx) * k, cy + (y - cy) * k) }
+        val faces = listOf(
+            floatArrayOf(0f, 0f, 1f) to listOf(Triple(x0, y0, s), Triple(x0 + s, y0, s), Triple(x0 + s, y0 + s, s), Triple(x0, y0 + s, s)),
+            floatArrayOf(-1f, 0f, 0f) to listOf(Triple(x0, y0, 0f), Triple(x0, y0, s), Triple(x0, y0 + s, s), Triple(x0, y0 + s, 0f)),
+            floatArrayOf(1f, 0f, 0f) to listOf(Triple(x0 + s, y0, 0f), Triple(x0 + s, y0, s), Triple(x0 + s, y0 + s, s), Triple(x0 + s, y0 + s, 0f)),
+            floatArrayOf(0f, -1f, 0f) to listOf(Triple(x0, y0, 0f), Triple(x0 + s, y0, 0f), Triple(x0 + s, y0, s), Triple(x0, y0, s)),
+            floatArrayOf(0f, 1f, 0f) to listOf(Triple(x0, y0 + s, 0f), Triple(x0 + s, y0 + s, 0f), Triple(x0 + s, y0 + s, s), Triple(x0, y0 + s, s)),
+        )
+        val line = 1.dp.toPx()
+        // Back to front: faces turned up most are drawn last.
+        faces.map { (n, q) -> (-n[0] * sn + n[2] * cs) to (n to q) }.filter { it.first > 0.02f }.sortedBy { it.first }.forEach { (up, f) ->
+            val (n, q) = f
+            val pts = q.map { (x, y, z) -> at(x, y, z) }
+            val nx = n[0] * cs + n[2] * sn
+            val light = (0.55f + 0.45f * up - 0.12f * nx - 0.1f * n[1]).coerceIn(0.3f, 1.05f)
+            val col = if (light > 1f) lerpColor(face, Color.White, (light - 1f) * 4f) else lerpColor(Color.Black, face, light)
+            val path = androidx.compose.ui.graphics.Path().apply { moveTo(pts[0].x, pts[0].y); pts.drop(1).forEach { lineTo(it.x, it.y) }; close() }
+            drawPath(path, col)
+            drawPath(path, Color.White.copy(alpha = 0.3f), style = Stroke(line))
+        }
+    }
+
+    /** The field of small lit / unlit squares the cubes roll over: [rows] high, lit up to x = [litTo]. */
+    private fun DrawScope.cubeField(left: Float, top: Float, c: Float, gap: Float, cols: Int, rows: Int, litTo: Float) {
+        val lime = Color(0xFFB4F034); val dim = Color(0xFF1C4414)
+        for (r in 0 until rows) for (k in 0 until cols) {
+            val o = Offset(left + k * (c + gap), top + r * (c + gap))
+            drawRect(if (o.x + c / 2 < litTo) lerpColor(dim, lime, 0.6f) else dim, o, Size(c, c))
+            drawRect(Color.White.copy(alpha = 0.16f), o, Size(c, c * 0.3f))
+        }
+    }
+
     @androidx.compose.runtime.Composable
     fun CubeSwitch(checked: Boolean, onChange: (Boolean) -> Unit) {
         val p by androidx.compose.animation.core.animateFloatAsState(if (checked) 2f else 0f,
             androidx.compose.animation.core.tween(520, easing = androidx.compose.animation.core.LinearEasing), label = "roll")
         androidx.compose.foundation.Canvas(Modifier.size(58.dp, 24.dp)
             .toggleable(checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange)) {
-            // Flat at rest, like the console's lit blocks: a 9 × 3 field of small squares and one big square at an end.
-            // Only while it rolls over to the other side does it show its depth, tumbling face by face over its edge.
+            // Seen from above: a 9 × 3 path of small squares and a cube over three of them, rolling face by face to the
+            // other end, lighting the squares it passes. Flat at rest.
             val gap = 1.dp.toPx(); val c = (size.height - 2 * gap) / 3; val s = 3 * c + 2 * gap
-            val left = (size.width - 9 * c - 8 * gap) / 2; val base = size.height
-            val lime = Color(0xFFB4F034); val dim = Color(0xFF1C4414)
-            val lit = kotlin.math.round(p * 3f).toInt()
-            for (r in 0 until 3) for (k in 0 until 9) {
-                val o = Offset(left + k * (c + gap), base - s + r * (c + gap))
-                drawRect(if (k < lit) lerpColor(dim, lime, 0.6f) else dim, o, Size(c, c))
-                drawRect(Color.White.copy(alpha = 0.16f), o, Size(c, c * 0.3f))
-            }
+            val left = (size.width - 9 * c - 8 * gap) / 2; val top = size.height - s
             val k = kotlin.math.floor(p).coerceIn(0f, 1f); val raw = (p - k).coerceIn(0f, 1f)
-            val f = raw - kotlin.math.sin(2 * Math.PI.toFloat() * raw) / (2 * Math.PI.toFloat())
-            val depth = kotlin.math.sin(Math.PI.toFloat() * raw)   // 0 at rest: seen straight on
-            val th = Math.PI.toFloat() / 2 * f; val cs = kotlin.math.cos(th); val sn = kotlin.math.sin(th)
-            val x0 = left + k * (s + gap) + f * gap; val pivot = x0 + s
-            fun at(x: Float, y: Float, z: Float) = Offset(x + 0.35f * depth * z, base - y - 0.45f * depth * z)
-            fun corner(i: Int): Offset {
-                val x = x0 + if (i and 1 != 0) s else 0f; val y = if (i and 2 != 0) s else 0f; val z = if (i and 4 != 0) s else 0f
-                val dx = x - pivot
-                return at(pivot + dx * cs + y * sn, -dx * sn + y * cs, z)
+            val f = raw - kotlin.math.sin(2 * Math.PI.toFloat() * raw) / (2 * Math.PI.toFloat())   // rests a moment on each face
+            val x0 = left + k * (s + gap)
+            cubeField(left, top, c, gap, 9, 3, x0 + s * f)
+            topCube(x0, top, s, Math.PI.toFloat() / 2 * f, if (p > 1f) Color(0xFFB4F034) else Color(0xFFB0BCCC))
+        }
+    }
+
+    /**
+     * The Player look's slider: the same path of squares and a cube on it. Dragging rolls the cube along (face by face,
+     * so its sides show while it moves); let go and it settles flat where it is. [steps] as in Material's Slider.
+     */
+    @androidx.compose.runtime.Composable
+    fun CubeSlider(value: Float, onChange: (Float) -> Unit, range: ClosedFloatingPointRange<Float>, steps: Int, modifier: Modifier = Modifier) {
+        val dragging = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+        val roll by androidx.compose.animation.core.animateFloatAsState(if (dragging.value) 1f else 0f, label = "settle")
+        val span = (range.endInclusive - range.start).takeIf { it > 0f } ?: 1f
+        fun pick(x: Float, w: Float, s: Float) {
+            var t = ((x - s / 2) / (w - s)).coerceIn(0f, 1f)
+            if (steps > 0) t = kotlin.math.round(t * (steps + 1)) / (steps + 1)
+            onChange(range.start + t * span)
+        }
+        androidx.compose.foundation.Canvas(modifier.fillMaxWidth().height(32.dp)
+            .progressSemantics(value, range, steps)
+            .pointerInput(range, steps) {
+                detectTapGestures { pick(it.x, size.width.toFloat(), size.height * 0.75f) }
             }
-            val faces = listOf(intArrayOf(0, 1, 3, 2) to floatArrayOf(0f, 0f, -1f), intArrayOf(5, 4, 6, 7) to floatArrayOf(0f, 0f, 1f),
-                intArrayOf(2, 3, 7, 6) to floatArrayOf(0f, 1f, 0f), intArrayOf(4, 5, 1, 0) to floatArrayOf(0f, -1f, 0f),
-                intArrayOf(1, 5, 7, 3) to floatArrayOf(1f, 0f, 0f), intArrayOf(4, 0, 2, 6) to floatArrayOf(-1f, 0f, 0f))
-            val face = if (p > 1f) lime else Color(0xFFB0BCCC)
-            for ((idx, n) in faces) {
-                val pts = idx.map { corner(it) }
-                val area = (0 until 4).sumOf { val a = pts[it]; val b = pts[(it + 1) % 4]; (a.x * b.y - b.x * a.y).toDouble() }
-                if (area >= -0.5) continue   // facing away, or edge-on
-                val ny = -n[0] * sn + n[1] * cs; val nx = n[0] * cs + n[1] * sn
-                val light = (0.8f + 0.3f * ny - 0.15f * nx - 0.1f * n[2]).coerceIn(0.3f, 1.1f)
-                val col = if (light > 1f) lerpColor(face, Color.White, light - 1f) else lerpColor(Color.Black, face, light)
-                val path = androidx.compose.ui.graphics.Path().apply { moveTo(pts[0].x, pts[0].y); pts.drop(1).forEach { lineTo(it.x, it.y) }; close() }
-                drawPath(path, col)
-                drawPath(path, Color.White.copy(alpha = 0.3f), style = Stroke(1.dp.toPx()))
-            }
+            .pointerInput(range, steps) {
+                detectHorizontalDragGestures(onDragStart = { dragging.value = true; pick(it.x, size.width.toFloat(), size.height * 0.75f) },
+                    onDragEnd = { dragging.value = false }, onDragCancel = { dragging.value = false }) { ch, _ -> pick(ch.position.x, size.width.toFloat(), size.height * 0.75f) }
+            }) {
+            val gap = 1.dp.toPx(); val s = size.height * 0.75f; val c = (s - 2 * gap) / 3
+            val cols = ((size.width + gap) / (c + gap)).toInt(); val left = (size.width - cols * c - (cols - 1) * gap) / 2
+            val top = (size.height - s) / 2
+            val x = left + ((value - range.start) / span).coerceIn(0f, 1f) * (size.width - 2 * left - s)
+            cubeField(left, top, c, gap, cols, 3, x + s / 2)
+            // While dragged it rolls: a quarter turn per cube width travelled; let go, it lies flat.
+            val f = ((x - left) / s).let { it - kotlin.math.floor(it) } * roll
+            topCube(x - f * s, top, s, Math.PI.toFloat() / 2 * f, Color(0xFFB4F034))
         }
     }
 
@@ -234,24 +288,24 @@ object PlayerLook {
         // Each block turns a little on its own, slowly, out of step with its neighbours.
         val t by androidx.compose.animation.core.rememberInfiniteTransition(label = "tilt").animateFloat(0f, 1f,
             androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(7000, easing = androidx.compose.animation.core.LinearEasing)), label = "tilt")
-        // Where the vanishing point is, from the tile's own middle (layout pixels); read only while drawing.
+        // Where the tile is on screen: -1..1 across and down from the middle; read only while drawing.
         val toCentre = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(Offset.Zero) }
         val k = 0.72f
         return this.onGloballyPositioned { c ->
             val root = c.findRootCoordinates().size
             val mid = c.positionInRoot() + Offset(c.size.width / 2f, c.size.height / 2f)
-            toCentre.value = Offset(root.width / 2f, root.height / 2f) - mid
+            toCentre.value = Offset((root.width / 2f - mid.x) / (root.width / 2f), (root.height / 2f - mid.y) / (root.height / 2f))
         }.graphicsLayer {
             scaleX = k; scaleY = k
             val a = (t + (seed * 0.37f) % 1f) * 2f * Math.PI.toFloat()
             rotationY = 9f * kotlin.math.sin(a); rotationX = 5f * kotlin.math.sin(a * 2f + seed); cameraDistance = 9f * density
         }.drawWithContent {
             val w = size.width; val h = size.height
-            val vp = Offset(w / 2, h / 2) + toCentre.value / k
-            // The back is the front shrunk a little and shifted toward the vanishing point, the shift capped so blocks far
-            // from it stay as deep as the console's (about a sixth of their width).
-            val c0 = Offset(w / 2, h / 2); val pull = (vp - c0) * 0.2f
-            val shift = if (pull.getDistance() > w * 0.17f) pull * (w * 0.17f / pull.getDistance()) else pull
+            // The back is the front shrunk a little and shifted toward the screen's middle: evenly more the further the
+            // block is from it, as deep as the console's (about a sixth of its width) only at the screen's edges, so the
+            // sides turn slowly and steadily while scrolling instead of flipping near the middle.
+            val c0 = Offset(w / 2, h / 2); val at = toCentre.value
+            val shift = Offset(at.x.coerceIn(-1f, 1f), at.y.coerceIn(-1f, 1f)) * (w * 0.17f)
             fun back(p: Offset, d: Float = 1f) = p + ((c0 + (p - c0) * 0.9f + shift) - p) * d
             val tl = Offset(0f, 0f); val tr = Offset(w, 0f); val br = Offset(w, h); val bl = Offset(0f, h)
             fun quad(a: Offset, b: Offset, c: Offset, d: Offset) = androidx.compose.ui.graphics.Path().apply { moveTo(a.x, a.y); lineTo(b.x, b.y); lineTo(c.x, c.y); lineTo(d.x, d.y); close() }

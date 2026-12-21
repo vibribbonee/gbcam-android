@@ -63,7 +63,10 @@ class MainActivity : ComponentActivity() {
             val family = androidx.compose.runtime.remember(console, vm.cameraFont, vm.cameraFontData) {
                 runCatching { ConsoleFonts.family(ctx, console, vm.cameraFontData.takeIf { vm.cameraFont }) }.getOrDefault(PixelFamily) }
             val dens = androidx.compose.ui.platform.LocalDensity.current
-            val cell = gridCellPx(dens.density, dens.fontScale).toFloat()
+            // Advance has a sharper screen: cells half the size, its letters and icons drawn with twice the pixels.
+            val fine = pixels && console == IntroStyle.GBA
+            val unitPx = gridCellPx(dens.density, dens.fontScale).let { if (fine) maxOf(1, it / 2) * 2 else it }
+            val cell = (if (fine) unitPx / 2 else unitPx).toFloat()
             vm.gridCell = cell.toInt()
             val screen = androidx.compose.ui.graphics.rememberGraphicsLayer()
             Box(Modifier.fillMaxSize()) {
@@ -80,10 +83,10 @@ class MainActivity : ComponentActivity() {
                                 gb -> gameBoyScheme(vm.palette, dark)
                                 else -> paletteAccentScheme(SuperColors.accent(vm.theme, vm.gameInks) ?: vm.palette, dark)
                             },
-                            typography = if (pixels) pixelTypography(cell / (dens.density * dens.fontScale), family) else if (player) PlayerLook.typography() else Typography(),
+                            typography = if (pixels) pixelTypography(unitPx / (dens.density * dens.fontScale), family) else if (player) PlayerLook.typography() else Typography(),
                             shapes = if (pixels) SquareShapes else if (player) PlayerLook.shapes else Shapes(),
                         ) {
-                            CompositionLocalProvider(LocalScreenGrid provides if (gb) GridSpec(cell.toInt(), dark || player, show = vm.gbGrid && pixels) else null,
+                            CompositionLocalProvider(LocalScreenGrid provides if (gb) GridSpec(cell.toInt(), dark || player, show = vm.gbGrid && pixels, fine = fine) else null,
                                 LocalSuper provides if (gb) SuperColors.of(console, vm.gameInks, dark || player) else null) {
                                 Box(Modifier.fillMaxSize().then(if (player) with(PlayerLook) { Modifier.backdrop() } else Modifier).screenGrid()) { CamScreen(vm) }
                             }

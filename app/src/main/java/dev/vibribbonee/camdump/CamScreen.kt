@@ -1157,7 +1157,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
 private fun FontGlyph(c: String) {
     val ink = LocalContentColor.current
     val w = PixelFont.width(c, 1).coerceAtLeast(1)
-    val cell = LocalScreenGrid.current?.cellPx ?: 5
+    val cell = LocalScreenGrid.current?.unit ?: 5
     val d = androidx.compose.ui.platform.LocalDensity.current
     androidx.compose.foundation.Canvas(Modifier.size(with(d) { (w * cell).toDp() }, with(d) { (7 * cell).toDp() }).semantics { contentDescription = c }) {
         val p = size.height / 7f
@@ -1452,7 +1452,7 @@ private fun ColorDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Un
                     .forEach { (label, value, set) ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(label, Modifier.width(20.dp))
-                            Slider(value, set, valueRange = 0f..255f, modifier = Modifier.weight(1f))
+                            AppSlider(value, set, valueRange = 0f..255f, modifier = Modifier.weight(1f))
                         }
                     }
                 Text("Saved as your Custom palette.", style = MaterialTheme.typography.bodySmall)
@@ -1605,7 +1605,7 @@ private fun PixelTitle(text: String, palette: Palette) {
         android.graphics.Bitmap.createBitmap(px, w, 9, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
     }
     // One grid cell per font pixel, like all the other text.
-    val cell = LocalScreenGrid.current?.cellPx ?: 6
+    val cell = LocalScreenGrid.current?.unit ?: 6
     val h = with(androidx.compose.ui.platform.LocalDensity.current) { (9 * cell).toDp() }
     Image(bmp, text, Modifier.height(h).aspectRatio(bmp.width / 9f), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.None)
 }
@@ -2376,6 +2376,7 @@ private fun CombineDialog(vm: CamViewModel, job: Combine, onDismiss: () -> Unit)
 /** The app's messages: the regular snackbar, with the pixel ✕ in GB mode instead of the smooth one. */
 @Composable
 private fun AppSnackbar(data: SnackbarData) {
+    if (hasConsoleMessage()) { ConsoleMessage(data); return }
     Snackbar(
         modifier = Modifier.padding(12.dp).gridCover(),
         shape = if (LocalGbLook.current) androidx.compose.ui.graphics.RectangleShape else androidx.compose.material3.SnackbarDefaults.shape,
