@@ -37,6 +37,7 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 - **Move all to the library** does both in one go
 - Puts photos back on the cartridge, and turns any picture into a Game Boy Camera photo
 - Removed photos stay in the bin for 24 hours
+- Photos deleted off the SD card go to the same bin: they stay marked deleted, with **Recover** (back onto the card) and **Delete forever**, even after the card comes out. The bin time is one setting for everything (Settings → **Bin**).
 
 **Combine**
 - **Color**: three shots through red, green and blue filters become one color picture

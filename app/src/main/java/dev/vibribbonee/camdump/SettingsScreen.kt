@@ -456,7 +456,7 @@ internal fun SettingsScreen(
                                     PxChip(vm.lostReads == n, { vm.pickLostReads(n) }, label = { Text(l) })
                                 }
                             }
-                            SettingRow("Library bin", icon = Icons.Default.Delete, subtitle = null) {}
+                            SettingRow("Bin", icon = Icons.Default.Delete, subtitle = null) {}
                             ChipRow {
                                 Library.BIN_HOURS.forEach { h -> PxChip(vm.binHours == h, { vm.pickBinHours(h) }, label = { Text(binLabel(h)) }) }
                             }

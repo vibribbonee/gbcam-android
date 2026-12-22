@@ -518,6 +518,32 @@ abstract class AnimBase {
       var at = 0; for (t in listOf(100, 250, 450)) { while (at < t) { Thread.sleep(15); step(25); at += 25 }; Thread.sleep(120); got += "$n $t" to front() }
       repeat(40) { Thread.sleep(40); step(60) }; snap("$n in"); r.runOnUiThread { vm.sdOpen = false } }
     board("cardLoad", 3, 4) }
+  /** The SD card's bin: a deleted card photo kept in GBCam (as a delete leaves it), shown marked with Show deleted photos, open with Recover; then the Delete question for a card photo. */
+  fun cardBin() { val app = RuntimeEnvironment.getApplication()
+    fun eye(dx: Int, k: Int) = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888).also { b -> val c = android.graphics.Canvas(b); c.drawColor(0xFF88AACC.toInt() + k * 0x203010); val p = Paint()
+      for (i in 0 until 40) { p.color = 0xFF000000.toInt() or ((i + k) * 0x5A3C71 and 0xFFFFFF); c.drawRect((i * 53 % 300 + dx).toFloat(), (i * 37 % 220).toFloat(), (i * 53 % 300 + dx + 22).toFloat(), (i * 37 % 220 + 16).toFloat(), p) } }
+    val files = (1..4).map { k -> File(app.cacheDir, "HNI_020$k.MPO").apply { writeBytes(Stereo.mpo(jpeg(eye(0, k)), jpeg(eye(5, k)))) } }
+    val setCard = CamViewModel::class.java.getDeclaredMethod("setCardStereo", List::class.java).apply { isAccessible = true }
+    app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    for ((n, look) in listOf("plain" to null, "gb" to "DMG", "3ds" to "CTR")) {
+      // One deleted an hour ago (between the card's own in age), as deleteCardStereo leaves it.
+      val bin = app.filesDir.resolve("card-bin").apply { deleteRecursively() }
+      val at = System.currentTimeMillis() - 3_600_000L; val data = Stereo.mpo(jpeg(eye(0, 9)), jpeg(eye(5, 9)))
+      bin.resolve("$at-HNI_0205.MPO").apply { mkdirs(); resolve("0").writeBytes(data)
+        resolve("meta.txt").writeText("HNI_0205.MPO\tcontent://example/HNI_0205.MPO\t${files[1].lastModified() + 1}\t${data.size}\t0\t$at\nDCIM/100NIN03\tHNI_0205.MPO") }
+      start("gbMode" to (look != null), "intro" to (look ?: "OFF"), "theme" to (look ?: "DMG"), "stereoOpen" to true, "showDeleted" to true); hit("Later")
+      r.runOnUiThread { vm.sdOpen = true; vm.wantPage = Page.ALBUM }; step(1500)
+      r.runOnUiThread { setCard.invoke(vm, files.map { StereoFile(it.name, android.net.Uri.fromFile(it), it.lastModified(), size = it.length()) }) }
+      repeat(20) { Thread.sleep(50); step(60) }; snap("card bin $n")
+      hit("HNI_0205"); repeat(30) { Thread.sleep(60); step(80) }; snap("binned open $n"); back(); step(800)
+      hit("HNI_0202", long = true); step(300); hit("Delete"); step(500); snap("delete asks $n"); hit("Cancel"); step(400) }
+    // With the bin on Instant: the careful question, Cancel the big button.
+    for ((n, look) in listOf("instant plain" to null, "instant gb" to "DMG", "instant 3ds" to "CTR")) {
+      start("gbMode" to (look != null), "intro" to (look ?: "OFF"), "theme" to (look ?: "DMG"), "stereoOpen" to true, "binHours" to 0); hit("Later")
+      r.runOnUiThread { vm.sdOpen = true; vm.wantPage = Page.ALBUM }; step(1500)
+      r.runOnUiThread { setCard.invoke(vm, files.map { StereoFile(it.name, android.net.Uri.fromFile(it), it.lastModified(), size = it.length()) }) }
+      repeat(10) { Thread.sleep(50); step(60) }; hit("HNI_0202", long = true); step(300); hit("Delete"); step(500); snap("delete asks $n"); back(); step(400) }
+    board("cardBin", 3, 4) }
   /** The SD card opened on the Cartridge page (one photo there already kept), picking on it, then 3D photos in the Library and one open, in three looks. */
   fun sdCard() { val app = RuntimeEnvironment.getApplication()
     fun eye(dx: Int, k: Int) = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888).also { b -> val c = android.graphics.Canvas(b); c.drawColor(0xFF88AACC.toInt() + k * 0x203010); val p = android.graphics.Paint()

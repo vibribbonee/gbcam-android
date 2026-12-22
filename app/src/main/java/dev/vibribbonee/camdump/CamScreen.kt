@@ -531,6 +531,17 @@ fun CamScreen(vm: CamViewModel) {
     confirm?.let { action ->
         // Its own warning tone, so a confirmation that changes the camera never sounds like an ordinary tap.
         LaunchedEffect(action) { vm.sfx(Sfx.WARNING) }
+            val take: () -> Unit = {
+                confirm = null
+                when (action) {
+                    is ConfirmAction.DeleteOne -> { viewing = null; vm.deletePhoto(action.photo) }
+                    is ConfirmAction.DeleteMany -> { picked = emptySet(); vm.deletePhotos(action.photos) }
+                    ConfirmAction.EraseAll -> vm.eraseEverything(eraseBackup)
+                    is ConfirmAction.Forget -> { picked = emptySet(); vm.selectionDone++; vm.forgetPhotos(action.photos) }
+                    is ConfirmAction.Restore -> vm.restoreSave(action.uri)
+                    is ConfirmAction.PutOnCamera -> { viewing = null; vm.selectionDone++; vm.putOnCamera(action.photos) }
+                }
+            }
         AlertDialog(
             modifier = Modifier.popOpen().screenGrid(),
             onDismissRequest = { confirm = null },
@@ -543,33 +554,42 @@ fun CamScreen(vm: CamViewModel) {
                 }
             },
             confirmButton = {
-                AppButton(shape = btnShape(), onClick = {
-                    confirm = null
-                    when (action) {
-                        is ConfirmAction.DeleteOne -> { viewing = null; vm.deletePhoto(action.photo) }
-                        is ConfirmAction.DeleteMany -> { picked = emptySet(); vm.deletePhotos(action.photos) }
-                        ConfirmAction.EraseAll -> vm.eraseEverything(eraseBackup)
-                        is ConfirmAction.Forget -> { picked = emptySet(); vm.selectionDone++; vm.forgetPhotos(action.photos) }
-                        is ConfirmAction.Restore -> vm.restoreSave(action.uri)
-                        is ConfirmAction.PutOnCamera -> { viewing = null; vm.selectionDone++; vm.putOnCamera(action.photos) }
-                    }
-                }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text(action.button) }
+                // A careful one swaps them: the big button keeps you safe, the step is the small red one.
+                if (action.careful) AppButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); confirm = null }) { Text("Cancel") }
+                else AppButton(shape = btnShape(), onClick = take, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text(action.button) }
             },
-            dismissButton = { AppTextButton(shape = btnShape(), onClick = { confirm = null }) { Text("Cancel") } },
+            dismissButton = {
+                if (action.careful) AppTextButton(shape = btnShape(), onClick = take,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text(action.button) }
+                else AppTextButton(shape = btnShape(), onClick = { confirm = null }) { Text("Cancel") }
+            },
         )
     }
 }
 
-internal sealed class ConfirmAction(val title: String, val text: String, val button: String) {
+/**
+ * A step that asks first. [careful]: one that can't be taken back later, unlike its look-alikes (an SD card's photos
+ * go at once, while a cartridge's are only marked deleted; owner): Cancel is the big button and the step the small one.
+ */
+/** Photos on the SD card (not kept in GBCam): deleting them takes them off the card at once. */
+private fun List<CameraSave.Photo>.onCard() = any { it.stereo != null && !it.inLibrary }
+/** What deleting off the card does: into the bin for its time (Settings), or gone at once with the bin on Instant. */
+private val CARD_GONE get() = when (Library.binHours) {
+    0 -> "Unlike the cartridge, the SD card doesn't mark them as deleted: they're gone at once. Undo only works right after."
+    -1 -> "Off the card now. GBCam keeps them in the bin to recover."
+    else -> "Off the card now. GBCam keeps them for ${binLabel(Library.binHours)} to recover."
+}
+
+internal sealed class ConfirmAction(val title: String, val text: String, val button: String, val careful: Boolean = false) {
     class DeleteMany(val photos: List<CameraSave.Photo>) : ConfirmAction(
-        if (photos.size == 1) "Delete ${photos[0].title}?" else "Delete ${photos.size} photos?",
-        "You can undo it right after.",
-        "Delete",
+        (if (photos.size == 1) "Delete ${photos[0].title}" else "Delete ${photos.size} photos") + (if (photos.onCard()) " from the SD card?" else "?"),
+        if (photos.onCard()) CARD_GONE else "You can undo it right after.",
+        "Delete", careful = photos.onCard() && Library.binHours == 0,
     )
     class DeleteOne(val photo: CameraSave.Photo) : ConfirmAction(
-        "Delete ${photo.title}?",
-        if (photo.stereo != null) "Removed from the SD card. You can undo it right after." else "Removed from the cartridge.",
-        "Delete",
+        "Delete ${photo.title}" + (if (listOf(photo).onCard()) " from the SD card?" else "?"),
+        if (listOf(photo).onCard()) CARD_GONE else "Removed from the cartridge.",
+        "Delete", careful = listOf(photo).onCard() && Library.binHours == 0,
     )
     data object EraseAll : ConfirmAction(
         "Erase all save data?",
@@ -1332,8 +1352,8 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                         AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { onForget(binned); picked = emptySet() },
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete forever…") }
                     }
-                    if (shelf == Shelf.CARD) AppButton(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
-                        onClick = { onDelete(pickedPhotos) }) { GbIcon(Icons.Default.Delete); Text("Delete") }
+                    if (shelf == Shelf.CARD) { if (kept.isNotEmpty()) AppButton(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        onClick = { onDelete(kept) }) { GbIcon(Icons.Default.Delete); Text("Delete") } }
                     else if (kept.isNotEmpty()) {
                         AppButton(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                             onClick = { onRemove(kept); picked = emptySet() }) { GbIcon(Icons.Default.Delete); Text("Remove") }
@@ -1377,7 +1397,7 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                             onSaveAll = if (ready) ({ vm.saveStereoFiles(live) }) else null,
                             onShareAll = if (ready) ({ scope.launch { vm.stereoShareUris(live).takeIf { it.isNotEmpty() }?.let { shareUris(context, it, vm.stereoShareMime(it)) } }; Unit }) else null,
                             showAll = live.isNotEmpty(), hint = if (photos.isEmpty()) "" else null,
-                            showDeleted = if (shelf == Shelf.THREE_D && vm.stereoBin.isNotEmpty()) vm.showDeletedOn else null, onShowDeleted = { vm.toggleShowDeleted() },
+                            showDeleted = if (shelf == Shelf.THREE_D && vm.stereoBin.isNotEmpty() || shelf == Shelf.CARD && vm.cardBin.isNotEmpty() && vm.binHours != 0) vm.showDeletedOn else null, onShowDeleted = { vm.toggleShowDeleted() },
                             more = { StereoShelfButtons(vm, card = shelf == Shelf.CARD) })
                     } else
                     PhotosHeader(null,
@@ -1450,12 +1470,11 @@ internal fun pickKey(p: CameraSave.Photo) = p.stereo?.uri?.toString() ?: p.fileS
 /** Runs of photos from the same day (local time), in the order given, keyed by that day (epoch day). */
 internal fun <T> List<T>.groupByDay(at: (T) -> Long): List<Pair<Long, List<T>>> {
     val zone = java.time.ZoneId.systemDefault()
-    val out = mutableListOf<Pair<Long, MutableList<T>>>()
-    for (x in this) {
-        val day = java.time.Instant.ofEpochMilli(at(x)).atZone(zone).toLocalDate().toEpochDay()
-        if (out.lastOrNull()?.first == day) out.last().second += x else out += day to mutableListOf(x)
-    }
-    return out
+    // One header per day, in the order its first photo comes: a list in name order (an SD card's) can have a day's
+    // photos apart, and two headers for one day share a key and crash the grid (owner's phone, 0.4.9).
+    val out = LinkedHashMap<Long, MutableList<T>>()
+    for (x in this) out.getOrPut(java.time.Instant.ofEpochMilli(at(x)).atZone(zone).toLocalDate().toEpochDay()) { mutableListOf() } += x
+    return out.map { (d, l) -> d to l }
 }
 
 /** "Today", "Yesterday", or the date (with the year when it isn't this year). */

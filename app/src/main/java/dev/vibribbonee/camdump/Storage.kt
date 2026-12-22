@@ -78,6 +78,9 @@ object Storage {
                 if (n.endsWith(".mpo", true)) add(Taken(n, android.content.ContentUris.withAppendedId(c, q.getLong(0)), q.getLong(2) * 1000, q.getLong(3))) } } }
     }.getOrNull().orEmpty()
 
+    /** A file of GBCam's as a link another app can read (the share sheet's): the one place it's made. */
+    fun uriOf(context: Context, f: File): android.net.Uri = androidx.core.content.FileProvider.getUriForFile(context, context.packageName + ".files", f)
+
     /** The one folder share sheets read from, emptied first: what was shared before goes. */
     fun shareDir(context: Context): File = File(context.cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
 

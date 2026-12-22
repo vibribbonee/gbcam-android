@@ -545,7 +545,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     suspend fun songUri(f: LsdjSave.SongFile): Uri? = try {
-        withContext(Dispatchers.IO) { androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", Storage.shareBytes(ctx, f.fileName, f.bytes())) }
+        withContext(Dispatchers.IO) { Storage.uriOf(ctx, Storage.shareBytes(ctx, f.fileName, f.bytes())) }
     } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; null }
 
     fun backUpSongs() = viewModelScope.launch {
@@ -785,12 +785,19 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun cardChanged(mounted: Boolean) = viewModelScope.launch {
         val tree = stereoTree ?: return@launch
         if (!mounted) { if (sdOpen) scanStereo(); return@launch }
-        // The phone lists a card a moment after it mounts.
-        kotlinx.coroutines.delay(1500)
-        val there = withContext(Dispatchers.IO) { runCatching {
-            ctx.contentResolver.query(android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, android.provider.DocumentsContract.getTreeDocumentId(tree)),
-                arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { true } }.getOrNull() == true }
-        if (!there || !autoRead || busy != null) return@launch
+        if (!autoRead) return@launch
+        // The phone lists a card a while after it says it's in (a big card is checked first), and a reader on a hub
+        // wakes the USB side at the same moment: try for a while, once it lists and nothing else is busy (owner's phone).
+        var there = false; var waited = 0
+        while (waited < 20_000) {
+            kotlinx.coroutines.delay(1000); waited += 1000
+            there = withContext(Dispatchers.IO) { runCatching {
+                ctx.contentResolver.query(android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, android.provider.DocumentsContract.getTreeDocumentId(tree)),
+                    arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { true } }.getOrNull() == true }
+            if (there && busy == null) break
+        }
+        android.util.Log.i("GBCam", "SD card in: listed=$there busy=${busy != null} after ${waited} ms")
+        if (!there || busy != null) return@launch
         cardStereo = emptyList(); openCard()
     }
     /** The card's LSDj: the Songs page, unlocked by the LSDj game file on the card if it isn't yet. */
@@ -924,9 +931,16 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** The 3D photos tab: GBCam's own, numbered by their place (the bin included, as the Library's). */
     val stereoPhotos: List<CameraSave.Photo> get() = ownStereoFiles.mapIndexed { i, f -> stereoPhoto(f, CameraSave.STEREO_BASE + i) }
     /** The SD card's photos, on the Cartridge page. */
-    val cardPhotos: List<CameraSave.Photo> get() = cardStereo.mapIndexed { i, f -> stereoPhoto(f, CameraSave.CARD3D_BASE + i) }
-    private fun stereoPhoto(f: StereoFile, index: Int): CameraSave.Photo {
-        val at = if (index >= CameraSave.CARD3D_BASE) null else stereoBin[f.uri.toString()]; val stem = f.name.substringBeforeLast('.')
+    val cardPhotos: List<CameraSave.Photo> get() {
+        // The card's bin among them (marked deleted, with "Show deleted photos" on), in the card's own order.
+        val binned = if (showDeletedOn && binHours != 0) cardBin.filter { b -> cardStereo.none { it.name.equals(b.f.name, true) } } else emptyList()
+        val at = binned.associate { it.f.uri.toString() to it.at }
+        // Newest first, as the card is read; the list as it is when nothing's binned.
+        return (if (binned.isEmpty()) cardStereo else (cardStereo + binned.map { it.f }).sortedByDescending { it.date })
+            .mapIndexed { i, f -> stereoPhoto(f, CameraSave.CARD3D_BASE + i, at[f.uri.toString()]) }
+    }
+    private fun stereoPhoto(f: StereoFile, index: Int, cardBinned: Long? = null): CameraSave.Photo {
+        val at = if (index >= CameraSave.CARD3D_BASE) cardBinned else stereoBin[f.uri.toString()]; val stem = f.name.substringBeforeLast('.')
         return CameraSave.Photo(index, -1, 0, 0, ByteArray(0), deleted = at != null, empty = false, label = stem, stem = stem, binnedAt = at, stereo = f)
     }
     /** A 3D photo opened by itself (just taken, or opened as a file), as a photo for the viewer. */
@@ -935,7 +949,6 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun stereoKept(p: CameraSave.Photo): Boolean = p.stereo?.let(::stereoKept) == true
     private var stereoUndo: List<String>? = null
     /** Card photos (with the flat copy beside each) as they were before a delete: folder, name, bytes, for Undo. */
-    private var cardUndo: List<Triple<String, String, ByteArray>>? = null
     private fun forgetUndos() { libUndo = null; stereoUndo = null; cardUndo = null }
 
     /** Own 3D photos into the bin (with no bin: gone at once), as Remove does in the Library. */
@@ -952,14 +965,18 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         undoOffer = if (binHours < 0) (if (t.size == 1) "In the bin." else "${t.size} photos in the bin.")
             else if (t.size == 1) "In the bin for $how." else "${t.size} photos in the bin for $how."
     }
-    fun recoverStereo(photos: List<CameraSave.Photo>) = unbinStereo(photos.mapNotNull { it.stereo?.uri?.toString() })
+    fun recoverStereo(photos: List<CameraSave.Photo>) {
+        cardBinOf(photos).takeIf { it.isNotEmpty() }?.let { recoverCard(it) }
+        unbinStereo(photos.filter { it.inLibrary }.mapNotNull { it.stereo?.uri?.toString() })
+    }
     private fun unbinStereo(keys: List<String>) = viewModelScope.launch {
         putStereoBin(stereoBin - keys.toSet())
         revive(stereoPhotos.filter { it.stereo!!.uri.toString() in keys }.map { it.index }.toSet())
     }
     /** Delete forever: own ones off the phone, out of the bin. */
     fun forgetStereo(photos: List<CameraSave.Photo>) = viewModelScope.launch {
-        val t = photos.filter { it.stereo != null }; if (t.isEmpty()) return@launch
+        photos.filter { !it.inLibrary && it.deleted }.takeIf { it.isNotEmpty() }?.let { forgetCard(it) }
+        val t = photos.filter { it.stereo != null && (it.inLibrary || !it.deleted) }; if (t.isEmpty()) return@launch
         dropStereo(t) { i, then -> eraseOut(i, then) }
     }
     /**
@@ -977,32 +994,82 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             else "Couldn't delete ${files.size - gone.size}. Pick the SD card again to allow it." }
         return gone
     }
-    /** Off the SD card, as a delete on the cartridge: Undo writes them back (they're held until the next delete). */
+    // ----- The SD card's bin: a deleted card photo's files (the 3DS's flat .JPG beside it too) are kept in GBCam for the
+    // bin's time (Settings → Library bin, the same for everything), shown marked deleted with Recover, as the cartridge's
+    // and the Library's are (owner); Recover writes them back onto the card. With the bin on Instant only Undo, right after. -----
+    class CardBinned(val dir: java.io.File, val f: StereoFile, val at: Long)
+    private val cardBinDir get() = java.io.File(ctx.filesDir, "card-bin").apply { mkdirs() }
+    var cardBin by mutableStateOf(readCardBin()); private set
+    private fun readCardBin(): List<CardBinned> = cardBinDir.listFiles()?.mapNotNull { d -> runCatching {
+        val m = java.io.File(d, "meta.txt").readLines()[0].split('\t')
+        CardBinned(d, StereoFile(m[0], Uri.parse(m[1]), m[2].toLong(), m[4] == "1", m[3].toLong()), m[5].toLong())
+    }.getOrNull() }.orEmpty().sortedByDescending { it.at }
+    /** A binned photo's files as they were on the card: (folder, name, bytes). */
+    private fun heldOf(b: CardBinned) = java.io.File(b.dir, "meta.txt").readLines().drop(1).mapIndexed { k, l ->
+        val (folder, n) = l.split('\t'); Triple(folder, n, java.io.File(b.dir, "$k").readBytes()) }
+    private fun binFile(f: StereoFile) = cardBin.firstOrNull { it.f.uri == f.uri }?.let { java.io.File(it.dir, "0") }?.takeIf { it.exists() }
+    /** Gone for good once the bin's time is up; with the bin on Instant, all but [keep] (the last delete, for Undo). */
+    private fun purgeCardBin(keep: Set<java.io.File> = emptySet()) {
+        val now = System.currentTimeMillis()
+        for (b in readCardBin()) if (b.dir !in keep && (binHours == 0 || binHours > 0 && now - b.at > binHours * 3_600_000L)) b.dir.deleteRecursively()
+        cardBin = readCardBin()
+    }
+    init { runCatching { purgeCardBin() } }
+    /** The card's binned photos (the last delete's, for Undo). */
+    private var cardUndo: List<java.io.File>? = null
+
+    /** Off the SD card, as a delete on the cartridge: into the card's bin first (Recover, Undo), then off the card. */
     fun deleteCardStereo(photos: List<CameraSave.Photo>) = viewModelScope.launch {
-        val t = photos.mapNotNull { it.stereo }; val tree = stereoTree
+        val t = photos.filter { it.stereo != null && !it.deleted }; val tree = stereoTree
         if (t.isEmpty() || tree == null) return@launch
-        val held = withContext(Dispatchers.IO) { t.flatMap { f -> runCatching {
+        val now = System.currentTimeMillis()
+        // Each file kept before it goes (from the card, or the copy read off it).
+        val dirs = withContext(Dispatchers.IO) { t.mapNotNull { it.stereo }.associateWith { f -> runCatching {
             val id = android.provider.DocumentsContract.getDocumentId(f.uri); val folder = id.substringBeforeLast('/')
             val flatName = id.substringAfterLast('/').substringBeforeLast('.') + ".JPG"
-            listOfNotNull(Triple(folder, f.name, bytes(f.uri)), if (f.flat) null else runCatching {
-                Triple(folder, flatName, bytes(android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, "$folder/$flatName"))) }.getOrNull())
-        }.getOrDefault(emptyList()) } }
-        val gone = dropStereo(photos) { i, then -> animateOut(i, soft = false, then = then) }
+            val files = listOfNotNull(folder to f.name to (stereoData(f, hold = false, swap = false) ?: bytes(f.uri)), if (f.flat) null else runCatching {
+                folder to flatName to bytes(android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, "$folder/$flatName")) }.getOrNull())
+            val d = java.io.File(cardBinDir, "${now}-${f.name}").apply { deleteRecursively(); mkdirs() }
+            files.forEachIndexed { k, (fn, data) -> java.io.File(d, "$k").writeBytes(data) }
+            java.io.File(d, "meta.txt").writeText((listOf(listOf(f.name, f.uri, f.date, f.size, if (f.flat) 1 else 0, now).joinToString("\t")) +
+                files.map { (fn, _) -> "${fn.first}\t${fn.second}" }).joinToString("\n"))
+            d
+        }.getOrNull() } }
+        val gone = dropStereo(t) { i, then -> animateOut(i, soft = binHours != 0, then = then) }
+        withContext(Dispatchers.IO) { dirs.filterKeys { it !in gone }.values.filterNotNull().forEach { it.deleteRecursively() } }
+        val kept = gone.mapNotNull { dirs[it] }.toSet()
+        purgeCardBin(keep = kept)
         if (gone.isEmpty()) return@launch
-        // Undo puts back only what really went.
-        val names = gone.map { it.name }.toSet()
-        forgetUndos(); cardUndo = held.filter { (_, n, _) -> n in names || n.substringBeforeLast('.') in names.map { it.substringBeforeLast('.') } }
-        undoOffer = if (gone.size == 1) "Deleted from the SD card." else "${gone.size} deleted from the SD card."
+        forgetUndos(); cardUndo = kept.toList()
+        val n = gone.size
+        undoOffer = when { binHours == 0 -> if (n == 1) "Deleted from the SD card." else "$n deleted from the SD card."
+            binHours < 0 -> if (n == 1) "Off the card, in the bin." else "$n off the card, in the bin."
+            else -> (if (n == 1) "Off the card, in the bin for " else "$n off the card, in the bin for ") + binLabel(binHours).lowercase() + "." }
     }
-    private fun uncardStereo(held: List<Triple<String, String, ByteArray>>) = viewModelScope.launch {
-        val tree = stereoTree ?: return@launch; val r = ctx.contentResolver
-        val ok = withContext(Dispatchers.IO) { held.count { (folder, name, data) -> runCatching {
-            val out = android.provider.DocumentsContract.createDocument(r, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, folder), "application/octet-stream", name)!!
-            r.openFileDescriptor(out, "w")!!.use { fd -> java.io.FileOutputStream(fd.fileDescriptor).run { write(data); flush() }; fd.fileDescriptor.sync() }; true
-        }.getOrDefault(false) } }
+    /** Writes binned card photos back onto the card (it has to be in); the ones put back leave the bin. */
+    private fun recoverCard(dirs: List<java.io.File>) = viewModelScope.launch {
+        val tree = stereoTree; val r = ctx.contentResolver
+        val bins = cardBin.filter { it.dir in dirs }
+        if (tree == null || bins.isEmpty()) return@launch
+        var failed = 0
+        withContext(Dispatchers.IO) { for (b in bins) {
+            val ok = runCatching { heldOf(b) }.getOrDefault(emptyList()).count { (folder, name, data) -> runCatching {
+                val out = android.provider.DocumentsContract.createDocument(r, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, folder), "application/octet-stream", name)!!
+                r.openFileDescriptor(out, "w")!!.use { fd -> java.io.FileOutputStream(fd.fileDescriptor).run { write(data); flush() }; fd.fileDescriptor.sync() }; true
+            }.getOrDefault(false) }
+            if (ok > 0) b.dir.deleteRecursively() else failed++
+        } }
+        cardBin = readCardBin()
         scanStereo()
-        if (ok < held.size) { sfx(Sfx.ERROR); message = "Couldn't put ${held.size - ok} back." } else sfx(Sfx.HEAVENLY)
+        if (failed > 0) { sfx(Sfx.ERROR); message = if (failed == bins.size) "Put the SD card in to recover them." else "Couldn't put $failed back. Is the SD card in?" } else sfx(Sfx.HEAVENLY)
     }
+    /** Binned card photos gone for good. */
+    private fun forgetCard(photos: List<CameraSave.Photo>) = viewModelScope.launch {
+        val bins = cardBin.filter { b -> photos.any { it.stereo?.uri == b.f.uri } }
+        eraseOut(photos.map { it.index }.toSet()) { withContext(Dispatchers.IO) { bins.forEach { it.dir.deleteRecursively() } }; cardBin = readCardBin() }
+    }
+    private fun cardBinOf(photos: List<CameraSave.Photo>) = cardBin.filter { b -> photos.any { it.stereo?.uri == b.f.uri } }.map { it.dir }
+
     /** To Download/GBCam/3D, where other apps find them (the ones GBCam took are there already). */
     fun saveStereoFiles(photos: List<CameraSave.Photo>) = viewModelScope.launch {
         val t = photos.mapNotNull { it.stereo }.filter { f -> Storage.taken3d(ctx).none { it.uri == f.uri } }
@@ -1016,7 +1083,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun stereoShareUris(photos: List<CameraSave.Photo>): ArrayList<Uri> = withContext(Dispatchers.IO) {
         val dir = Storage.shareDir(ctx)
         val files = photos.mapNotNull { it.stereo }
-        fun uri(f: java.io.File) = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+        fun uri(f: java.io.File) = Storage.uriOf(ctx, f)
         if (files.size > 1) return@withContext runCatching {
             val zip = java.io.File(dir, "3D photos.zip"); val names = HashSet<String>()
             java.util.zip.ZipOutputStream(zip.outputStream().buffered()).use { z ->
@@ -1305,7 +1372,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 else java.io.File(dir, Stereo.fileName(kind, stem, glasses, "mp4")).also { StereoVideo.mp4(b, a, kind, glasses, dx, it, crossDots) { p -> progress = p } } to "video/mp4"
         } }.onFailure { sfx(Sfx.ERROR); message = "Couldn't make it." } }
         val (file, mime) = made ?: return@launch
-        if (share) { shareFile = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file) to mime; return@launch }
+        if (share) { shareFile = Storage.uriOf(ctx, file) to mime; return@launch }
         runCatching { withContext(Dispatchers.IO) { Storage.saveImage(ctx, file.readBytes(), file.name, mime, "3D") } }
             .onSuccess { sfx(Sfx.SAVED); message = "Saved to ${if (mime.startsWith("video")) "Movies" else "Pictures"}/GBCam/3D." }
             .onFailure { sfx(Sfx.ERROR); message = "Couldn't save it." }
@@ -1332,7 +1399,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun stereoData(f: StereoFile, hold: Boolean = true, swap: Boolean = true): ByteArray? {
         val turn = swap && !f.flat && stereoSwapped(f); val key = f.uri.toString() + if (turn) "|swap" else ""
         return stereoHeld.get(key) ?: withContext(Dispatchers.IO) {
-            (cardCopy(f).takeIf { it.exists() }?.let { c -> runCatching { c.readBytes() }.getOrNull() }
+            ((binFile(f) ?: cardCopy(f).takeIf { it.exists() })?.let { c -> runCatching { c.readBytes() }.getOrNull() }
                 ?: runCatching { ctx.contentResolver.openInputStream(f.uri)!!.use { it.readBytes() } }.getOrNull())
                 ?.let { if (turn) Stereo.swapped(it) ?: it else it }?.also { if (hold) stereoHeld.put(key, it) } }
     }
@@ -1390,7 +1457,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
     }
     suspend fun stereoShareUri(data: ByteArray, fileName: String): Uri? = try {
-        withContext(Dispatchers.IO) { androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", Storage.shareBytes(ctx, fileName, data)) }
+        withContext(Dispatchers.IO) { Storage.uriOf(ctx, Storage.shareBytes(ctx, fileName, data)) }
     } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; null }
 
     /** The folder (an SD card) picked once: kept, then searched. */
@@ -1607,7 +1674,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             else java.io.File(ctx.cacheDir, "song.m4a").let { out -> SongAudio.m4a(pcm, rate, out) { audioProgress = from + it * (1 - from) }; out.readBytes().also { out.delete() } }
         }
         if (onShare != null) {
-            val u = withContext(Dispatchers.IO) { androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", Storage.shareBytes(ctx, name, data)) }
+            val u = withContext(Dispatchers.IO) { Storage.uriOf(ctx, Storage.shareBytes(ctx, name, data)) }
             onShare(u)
         } else {
             withContext(Dispatchers.IO) { Storage.saveDownload(ctx, data, name, "LSDj", if (wav) "audio/x-wav" else "audio/mp4") }
@@ -2578,7 +2645,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun gifUri(photos: List<CameraSave.Photo>, delayMs: Int): Uri? = try {
         withContext(Dispatchers.IO) {
             val f = Storage.shareBytes(ctx, "GBCam-animation.gif", gifOf(photos, delayMs))
-            androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+            Storage.uriOf(ctx, f)
         }
     } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; null
     } catch (_: OutOfMemoryError) { sfx(Sfx.ERROR); message = "Too big for this phone. Pick a smaller size."; null }
@@ -3303,7 +3370,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         busy = "Preparing photos…"
         try {
             val files = withContext(Dispatchers.IO) { Storage.shareFiles(ctx, list.map { it.fileStem to exportBitmap(it) }) }
-            return ArrayList(files.map { androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", it) })
+            return ArrayList(files.map { Storage.uriOf(ctx, it) })
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; return null } finally { busy = null }
     }
 
@@ -3793,7 +3860,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         goneFrames?.let { l -> goneFrames = null; sfx(Sfx.OPEN); storeKept((kept + l).sortedBy { it.id }); return }
         libUndo?.let { ids -> libUndo = null; unbinLibrary(ids); return }
         stereoUndo?.let { k -> stereoUndo = null; unbinStereo(k); return }
-        cardUndo?.let { h -> cardUndo = null; uncardStereo(h); return }
+        cardUndo?.let { d -> cardUndo = null; recoverCard(d); return }
         val shown = save ?: return
         val old = undoAlbum ?: return
         undoAlbum = null
