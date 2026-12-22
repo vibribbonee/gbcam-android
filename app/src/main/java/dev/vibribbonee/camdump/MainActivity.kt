@@ -31,6 +31,10 @@ class MainActivity : ComponentActivity() {
     private val usbEvents = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) = vm.refreshReader()
     }
+    // An SD card or card reader going in or out, for the 3D photos' card ([CamViewModel.cardChanged]).
+    private val cardEvents = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) { vm.cardChanged(intent.action == Intent.ACTION_MEDIA_MOUNTED) }
+    }
 
     // Volume up/down take a picture while the Camera page is open and running; otherwise they change the volume.
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent): Boolean {
@@ -47,6 +51,14 @@ class MainActivity : ComponentActivity() {
             IntentFilter().apply {
                 addAction(UsbManager.ACTION_USB_DEVICE_ATTACHED)
                 addAction(UsbManager.ACTION_USB_DEVICE_DETACHED)
+            },
+            ContextCompat.RECEIVER_EXPORTED,
+        )
+        ContextCompat.registerReceiver(
+            this, cardEvents,
+            IntentFilter().apply {
+                addAction(Intent.ACTION_MEDIA_MOUNTED); addAction(Intent.ACTION_MEDIA_UNMOUNTED); addAction(Intent.ACTION_MEDIA_REMOVED); addAction(Intent.ACTION_MEDIA_EJECT)
+                addDataScheme("file")
             },
             ContextCompat.RECEIVER_EXPORTED,
         )
@@ -153,7 +165,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        unregisterReceiver(usbEvents)
+        unregisterReceiver(usbEvents); unregisterReceiver(cardEvents)
         super.onDestroy()
     }
 }

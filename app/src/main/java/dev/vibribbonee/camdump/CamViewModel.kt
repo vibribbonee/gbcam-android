@@ -685,7 +685,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             // No cartridge to write to: the work isn't lost.
             try { withContext(Dispatchers.IO) { Storage.saveDownload(ctx, now, "LSDj-${Storage.stamp()}.sav", "LSDj") }; sfx(Sfx.WARNING); message = "No cartridge in. Saved a backup to Download/GBCam/LSDj." }
             catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
-        } else changeSongs("Writing songs…", if (songsUri != null) "Saved to the backup." else "Saved to the cartridge.") { old ->
+        } else changeSongs("Writing songs…", if (songsUri != null) "Put on the backup." else "Put on the cartridge.") { old ->
             // Only the parts that changed (512 bytes at a time).
             val ranges = (0 until LsdjSave.SIZE step 0x200).filter { o -> (o until o + 0x200).any { now[it] != old.bytes[it] } }.map { it until it + 0x200 }
             edited to ranges
@@ -777,6 +777,22 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     private fun showStereo(go: Boolean = true) { findStereo(); if (go) wantPage = Page.STEREO }
     /** The picked SD card, opened on the Cartridge page: what's on it for GBCam (3D photos, games, LSDj). */
     fun openCard() { sdOpen = true; wantPage = Page.ALBUM; scanStereo(); scanCard() }
+    /**
+     * A card reader or SD card put in or taken out (MainActivity watches the phone's storage, as it does USB): the card
+     * picked before opens by itself and its photos come in with the load-in, as a cartridge is read when plugged in
+     * (**Read when plugged in**). Taken out, the open card is looked at again, so it shows as out.
+     */
+    fun cardChanged(mounted: Boolean) = viewModelScope.launch {
+        val tree = stereoTree ?: return@launch
+        if (!mounted) { if (sdOpen) scanStereo(); return@launch }
+        // The phone lists a card a moment after it mounts.
+        kotlinx.coroutines.delay(1500)
+        val there = withContext(Dispatchers.IO) { runCatching {
+            ctx.contentResolver.query(android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, android.provider.DocumentsContract.getTreeDocumentId(tree)),
+                arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { true } }.getOrNull() == true }
+        if (!there || !autoRead || busy != null) return@launch
+        cardStereo = emptyList(); openCard()
+    }
     /** The card's LSDj: the Songs page, unlocked by the LSDj game file on the card if it isn't yet. */
     fun cardLsdj() = viewModelScope.launch {
         if (MenuPages.songs) { wantPage = Page.SONGS; return@launch }
@@ -1025,7 +1041,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var crossDots by mutableStateOf(prefs.getBoolean("crossDots", false)); private set
     fun turnCrossDots(on: Boolean) { crossDots = on; prefs.edit().putBoolean("crossDots", on).apply(); sfx(Sfx.CLICK) }
     /** The 3D viewer shows its still point as a small cross (on by default; it draws the eye, so it can be turned off). */
-    var stereoPoint by mutableStateOf(prefs.getBoolean("stereoPoint", true)); private set
+    var stereoPoint by mutableStateOf(prefs.getBoolean("stereoPoint", false)); private set
     fun turnStereoPoint(on: Boolean) { stereoPoint = on; prefs.edit().putBoolean("stereoPoint", on).apply(); sfx(Sfx.CLICK) }
     fun turnStereoPlay(on: Boolean) { stereoPlay = on; prefs.edit().putBoolean("stereoPlay", on).apply(); sfx(Sfx.CLICK) }
     /** How long each eye shows when they take turns (viewer, tiles, GIFs): the speed slider. */
@@ -1313,10 +1329,27 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** The card's photos are shown from the last read: the card isn't there now. */
     var cardOut by mutableStateOf(false); private set
     /** Reads the photos not read yet; they come onto the grid one by one as they're in, each with the cartridge's landing pop. */
-    private suspend fun readCardPhotos(found: List<StereoFile>) {
+    /**
+     * The card's photos coming in (keys: their uri), drawn by the shelf through [LiveThumb] with the load-in effect, as a
+     * cartridge read's and an opened backup's are (owner: one system). Cleared once they've all landed.
+     */
+    val cardLanding = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
+    /** A card photo's load-in: the read's effect (a plain fade outside Retro mode); Package needs a read's package, so Fly in. */
+    fun cardEffectFor(index: Int): LoadEffect = if (!gbMode) LoadEffect.SMOOTH else effectFor(index).let { if (it == LoadEffect.PARCEL) LoadEffect.FLY else it }
+    internal suspend fun readCardPhotos(found: List<StereoFile>) {
         val todo = found.filter { !cardCopy(it).exists() }
-        if (todo.isEmpty() || busy != null) { cardStereo = found; return }
-        cardStereo = found.filter { it !in todo }
+        // A card just opened or put in plays all its photos in; a look again only the new ones.
+        val fresh = cardStereo.isEmpty()
+        if ((todo.isEmpty() && !fresh) || busy != null) { cardStereo = found; return }
+        readSeed = System.nanoTime()
+        fun land(f: StereoFile) { cardLanding[f.uri.toString()] = true }
+        val ready = found.filter { it !in todo }
+        if (fresh) { cardStereo = emptyList()
+            // Ones copied before: in one after another, quicker the more there are.
+            val gap = (2400L / ready.size.coerceAtLeast(1)).coerceIn(30L, 90L)
+            for (f in ready) { land(f); cardStereo = cardStereo + f; kotlinx.coroutines.delay(gap) }
+        } else cardStereo = ready
+        if (todo.isEmpty()) { settleCard(); return }
         val bar = onProgress()
         try { job("Reading the SD card…") {
             todo.forEachIndexed { i, f ->
@@ -1325,11 +1358,13 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                     ctx.contentResolver.openInputStream(f.uri)!!.use { s -> part.outputStream().use { s.copyTo(it) } }
                     part.renameTo(cardCopy(f))
                 }.getOrDefault(false) }
-                if (ok) { cardStereo = found.filter { cardCopy(it).exists() }; sfx(Sfx.POP) }
+                if (ok) { land(f); cardStereo = found.filter { cardCopy(it).exists() } }
                 bar.update(i + 1, todo.size)
             }
         } } finally { cardStereo = found }
+        settleCard()
     }
+    private suspend fun settleCard() { kotlinx.coroutines.delay(loadFxWait + 400); cardLanding.clear() }
     /** A made 3D file to Pictures/GBCam/3D, with the save effect. */
     fun saveStereo(data: ByteArray, fileName: String, mime: String, what: String) = viewModelScope.launch {
         try {

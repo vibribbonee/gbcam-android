@@ -231,7 +231,7 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
         if (f.flat) value = vm.stereoData(f)?.let { b -> withContext(Dispatchers.Default) { android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() } }
     }
     // The still point (the depth) is kept per photo; Undo goes back to the one saved before.
-    // A tap moves the point here at once but keeps it only on **Save point** (owner: closing by accident lost one);
+    // A tap moves the point here at once but keeps it only on **Set point** (owner: closing by accident lost one);
     // closing without saving drops it. [Moved.at] null = the middle.
     var moved by remember(f.uri) { mutableStateOf<Moved?>(null) }
     val point = moved?.let { it.at } ?: if (moved == null) vm.stereoDepth(f) else null
@@ -311,7 +311,7 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
     var saveAs by remember(f.uri) { mutableStateOf<Stereo.Layout?>(null) }
     val laid: ImageBitmap? = remember(saveAs, vm.glasses, vm.crossDots, crops, pair, now) { saveAs?.let { lay ->
         // Glasses use the lined-up crops (the still point on the screen); the rest the whole eyes.
-        val (l, r) = (if (lay == Stereo.Layout.GLASSES) crops else (now ?: pair)) ?: return@remember null
+        val (l, r) = (if (Stereo.lined(lay)) crops else (now ?: pair)) ?: return@remember null
         layOut(l, r, lay, vm.glasses, dots = vm.crossDots).asImageBitmap() } }
     val shown = if (f.flat) flat else laid ?: frames?.getOrNull(eye)
 
@@ -334,7 +334,7 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
                 .drawWithContent {
                     drawContent()
                     // A small cross on the still point (the middle until one is tapped), while **Point** is on: it draws the eye, so it can go.
-                    if (!vm.stereoPoint) return@drawWithContent
+                    if (!vm.stereoPoint && moved == null) return@drawWithContent
                     val (l, _) = pair ?: return@drawWithContent; val (dx, dy) = shift ?: return@drawWithContent
                     val (x0, y0, cw, ch) = Stereo.overlap(l.width, l.height, dx, dy).toList()
                     val at = point?.let { pt -> Offset((pt.x * l.width - x0) / cw * size.width, (pt.y * l.height - y0) / ch * size.height) } ?: center
@@ -352,17 +352,20 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
                 icon = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow)
             PxChip(vm.stereoPoint, { vm.turnStereoPoint(!vm.stereoPoint) }, { Text("Point") }, icon = Icons.Default.Add)
             moved?.let { m ->
-                PxChip(true, { vm.sfx(Sfx.SAVED); vm.setStereoDepth(f, m.at, m.frame); moved = null }, { Text("Save point") }, icon = Icons.Default.Check)
+                PxChip(true, { vm.sfx(Sfx.SAVED); vm.setStereoDepth(f, m.at, m.frame); moved = null }, { Text("Set point") }, icon = Icons.Default.Check)
                 PxChip(false, { vm.sfx(Sfx.CLICK); moved = null }, { Text("Cancel") })
             }
             if (point != null) PxChip(false, { vm.sfx(Sfx.CLICK); moved = Moved(null, 0) }, { Text("Middle") })
             if (moved == null && vm.canUndoDepth(f)) PxChip(false, { vm.undoDepth(f) }, { Text("Undo") }, icon = Icons.Default.Restore)
         }
-        // How fast the eyes take turns: further right is quicker (each eye 400 ms down to 40).
-        Text("Speed", style = MaterialTheme.typography.titleSmall)
-        // Three steps to start from (owner), the slider for anything between.
-        ChipRow { for ((l, ms) in WIGGLE_PRESETS) PxChip(vm.wiggleMs == ms, { vm.sfx(Sfx.CLICK); vm.setWiggle(ms) }, { Text(l) }) }
-        AppSlider(1f - (vm.wiggleMs - 40) / 360f, { vm.setWiggle((40 + (1f - it) * 360).toInt()) }, Modifier.fillMaxWidth())
+        // How fast the eyes take turns: further right is quicker (each eye 400 ms down to 40). Only while they do: a
+        // picked export other than the wiggle shows still (owner).
+        if (saveAs == null) {
+            Text("Speed", style = MaterialTheme.typography.titleSmall)
+            // Three steps to start from (owner), the slider for anything between.
+            ChipRow { for ((l, ms) in WIGGLE_PRESETS) PxChip(vm.wiggleMs == ms, { vm.sfx(Sfx.CLICK); vm.setWiggle(ms) }, { Text(l) }) }
+            AppSlider(1f - (vm.wiggleMs - 40) / 360f, { vm.setWiggle((40 + (1f - it) * 360).toInt()) }, Modifier.fillMaxWidth())
+        }
     }
     if (p.deleted) {
         Text(p.binnedAt?.let { Library.hoursLeft(it) }?.let { "In the bin: gone in $it h." } ?: "In the bin.", style = MaterialTheme.typography.bodySmall)
@@ -406,7 +409,7 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
         busy {
             val (data, name, mime) = withContext(Dispatchers.Default) {
                 if (lay == null) Triple(photoGif(), "$stem-wiggle.gif", "image/gif")
-                else { val (l, r) = (if (lay == Stereo.Layout.GLASSES) crops else pair) ?: return@withContext null
+                else { val (l, r) = (if (Stereo.lined(lay)) crops else pair) ?: return@withContext null
                     Triple(jpeg(layOut(l, r, lay, vm.glasses, dots = vm.crossDots)), Stereo.fileName(lay, stem, vm.glasses, "jpg"), "image/jpeg") }
             } ?: return@busy
             if (share) vm.stereoShareUri(data, name)?.let { shareUris(context, arrayListOf(it), mime) }
@@ -437,12 +440,14 @@ internal fun anaglyph(a: Bitmap, b: Bitmap, g: Stereo.Glasses = Stereo.Glasses.R
 
 /**
  * Both eyes laid out as [layout] ([Stereo.Layout]), into [into] when given (a video's pictures reuse one). For
- * glasses the right eye is moved left by [dx] so the still point sits on the screen.
+ * the layouts lined up on the still point ([Stereo.lined]) the right eye is moved left by [dx] so it sits on the screen.
  */
 internal fun layOut(l: Bitmap, r: Bitmap, layout: Stereo.Layout, g: Stereo.Glasses, dx: Int = 0, into: Bitmap? = null, dots: Boolean = false): Bitmap {
-    val (w, h) = Stereo.size(layout, l.width, l.height)
+    val (w, h) = Stereo.size(layout, l.width, l.height, dots)
     val out = into ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
     val c = android.graphics.Canvas(out); val p = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+    // A video's whole eyes: the right one moved by [dx] for the layouts lined up on the still point.
+    @Suppress("NAME_SHADOWING") val r = if (dx == 0 || !Stereo.lined(layout)) r else Bitmap.createBitmap(r.width, r.height, Bitmap.Config.ARGB_8888).also { m -> android.graphics.Canvas(m).drawBitmap(r, -dx.toFloat(), 0f, null) }
     c.drawColor(android.graphics.Color.BLACK)
     fun put(b: Bitmap, x: Int, y: Int, ww: Int, hh: Int) = c.drawBitmap(b, null, android.graphics.Rect(x, y, x + ww, y + hh), p)
     when (layout) {
@@ -450,14 +455,14 @@ internal fun layOut(l: Bitmap, r: Bitmap, layout: Stereo.Layout, g: Stereo.Glass
         Stereo.Layout.TV_SIDE -> { put(l, 0, 0, w / 2, h); put(r, w / 2, 0, w - w / 2, h) }
         Stereo.Layout.TV_TOP -> { put(l, 0, 0, w, h / 2); put(r, 0, h / 2, w, h - h / 2) }
         Stereo.Layout.FLAT -> put(l, 0, 0, w, h)
-        Stereo.Layout.CROSS -> { put(r, 0, 0, l.width, h); put(l, l.width, 0, l.width, h)
-            // A dot over the middle of each half: cross until there are three, and look at the middle one.
-            if (dots) { val rad = maxOf(4f, h / 40f); val p2 = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-                for (cx in listOf(l.width / 2f, l.width * 1.5f)) { p2.color = android.graphics.Color.BLACK; c.drawCircle(cx, rad * 3, rad * 1.5f, p2)
-                    p2.color = android.graphics.Color.WHITE; c.drawCircle(cx, rad * 3, rad, p2) } } }
+        Stereo.Layout.CROSS -> {
+            // With dots, a black strip above holds one over the middle of each half: cross until there are three, look at the middle one.
+            val top = if (dots) Stereo.dotStrip(l.height) else 0
+            put(r, 0, top, l.width, l.height); put(l, l.width, top, l.width, l.height)
+            if (dots) { val p2 = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE }
+                for (cx in listOf(l.width / 2f, l.width * 1.5f)) c.drawCircle(cx, top / 2f, top / 4f, p2) } }
         Stereo.Layout.GLASSES -> {
-            val moved = if (dx == 0) r else Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { m -> android.graphics.Canvas(m).drawBitmap(r, -dx.toFloat(), 0f, null) }
-            put(anaglyph(l, moved, g), 0, 0, w, h)
+            put(anaglyph(l, r, g), 0, 0, w, h)
         }
     }
     return out

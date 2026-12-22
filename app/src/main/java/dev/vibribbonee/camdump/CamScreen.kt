@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -1421,7 +1422,11 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                     }
                 }
                 items(list, key = { pickKey(it) }) { p ->
-                    GridThumb(vm, p, picked = pickKey(p) in picked, shove = { shove(p.index) }, onPlaced = { onPlaced(p.index, it) },
+                    // Coming in off the SD card: the same load-in as a cartridge read, on the 3D photo's own picture.
+                    if (p.stereo?.let { vm.cardLanding[it.uri.toString()] } == true) {
+                        val pic = rememberStereoThumb(vm, p.stereo!!)?.firstOrNull()
+                        LiveThumb(p.index, if (pic != null) p else null, vm.palette, vm.cardEffectFor(p.index), vm::loadSound, picture = pic, number = false)
+                    } else GridThumb(vm, p, picked = pickKey(p) in picked, shove = { shove(p.index) }, onPlaced = { onPlaced(p.index, it) },
                         onLongClick = { vm.sfx(Sfx.CLICK); held.value = pickKey(p); picked = picked + pickKey(p) }) {
                         if (picked.isEmpty()) { vm.sfx(Sfx.OPEN); onOpen(p) }
                         else { vm.sfx(Sfx.CLICK); picked = picked.toggled(pickKey(p)) }
@@ -1672,7 +1677,7 @@ private fun BorderEditor(vm: CamViewModel, photo: CameraSave.Photo? = null, onDi
                 val same = vm.savedBorders.firstOrNull { it.spec == spec }
                 ChipRow(Modifier.padding(bottom = 8.dp)) {
                     vm.savedBorders.forEach { b -> PxChip(b === same, { vm.sfx(Sfx.CLICK); spec = b.spec }, { Text(b.name) }) }
-                    if (same == null) PxChip(false, { vm.saveBorder(spec) }, { Text("Save as new") })
+                    if (same == null) PxChip(false, { vm.saveBorder(spec) }, { Text("Keep as new") })
                     else PxChip(false, { vm.deleteBorder(same.name) }, { Text("Remove ${same.name}") })
                 }
                 Column(Modifier.weight(1f).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -2131,9 +2136,20 @@ private const val WAVE_SPEED_DP = 2200f
  * chosen entrance. Pixels lays the tiles down in the order the data arrived, Tetris drops the tile rows onto a
  * stack from the bottom up, Shuffle slides scattered tiles home, Pop springs the whole photo in.
  */
+/** [b] washed toward white by [white] (0..1), or with its colours turned over: the load-in's Fade and Pop for a picture that isn't four shades. */
+private fun tinted(b: android.graphics.Bitmap, white: Float = 0f, invert: Boolean = false): ImageBitmap {
+    val out = android.graphics.Bitmap.createBitmap(b.width, b.height, android.graphics.Bitmap.Config.ARGB_8888)
+    val m = if (invert) floatArrayOf(-1f, 0f, 0f, 0f, 255f, 0f, -1f, 0f, 0f, 255f, 0f, 0f, -1f, 0f, 255f, 0f, 0f, 0f, 1f, 0f)
+        else { val k = 1f - white; floatArrayOf(k, 0f, 0f, 0f, 255f * white, 0f, k, 0f, 0f, 255f * white, 0f, 0f, k, 0f, 255f * white, 0f, 0f, 0f, 1f, 0f) }
+    android.graphics.Canvas(out).drawBitmap(b, 0f, 0f, android.graphics.Paint().apply { colorFilter = android.graphics.ColorMatrixColorFilter(m) })
+    return out.asImageBitmap()
+}
+
 @Composable
 internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effect: LoadEffect, sound: (Sfx?, Float) -> Unit,
-                      picked: Boolean = false, bare: Boolean = false, onLongClick: (() -> Unit)? = null, onClick: (() -> Unit)? = null) {
+                      picked: Boolean = false, bare: Boolean = false, onLongClick: (() -> Unit)? = null,
+                      /** Any other picture (a 3D photo's tile) coming in the same way, instead of [p]'s Game Boy pixels. */
+                      picture: ImageBitmap? = null, number: Boolean = true, onClick: (() -> Unit)? = null) {
     // Opened big it's in a window over everything: nothing can fall into that.
     @Suppress("NAME_SHADOWING") val effect = if (bare && effect == LoadEffect.PARCEL) LoadEffect.PIXELS else effect
     val gb = LocalGbLook.current
@@ -2158,26 +2174,28 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
         if (p != null) {
             // Every frame of every effect draws from ×3 pictures with smoothing, like the album: even pixels at any size.
             // Once in, the same even-pixel picture the album shows, so nothing changes when the album takes over.
-            val even = remember(p, palette) { evenPixels(PhotoRenderer.render(p, palette)).asImageBitmap() }
+            // A picture of its own is laid on the same ×3 grid (384 × 336), so every effect cuts it the same way.
+            val pic = remember(picture) { picture?.asAndroidBitmap()?.let { android.graphics.Bitmap.createScaledBitmap(it.copy(android.graphics.Bitmap.Config.ARGB_8888, false), 128 * 3, 112 * 3, true) } }
+            val even = remember(p, palette, pic) { pic?.asImageBitmap() ?: evenPixels(PhotoRenderer.render(p, palette)).asImageBitmap() }
             // Mosaic: the photo in ever smaller blocks. Fade: the camera's own fade-in, one shade step at a time.
             val mosaic = remember(p, palette, effect) {
                 if (effect != LoadEffect.MOSAIC) emptyList() else {
-                    val full = PhotoRenderer.render(p, palette)
+                    val full = pic ?: PhotoRenderer.render(p, palette)
                     listOf(16, 8, 4, 2).map { b ->
                         val small = android.graphics.Bitmap.createScaledBitmap(full, 128 / b, 112 / b, true)
                         android.graphics.Bitmap.createScaledBitmap(small, 128 * 3, 112 * 3, false).asImageBitmap()
                     }
                 }
             }
-            val fades = remember(p, palette, effect) {
-                if (effect != LoadEffect.FADE) emptyList() else (0..2).map { k ->
+            val fades = remember(p, palette, effect, pic) {
+                if (effect != LoadEffect.FADE) emptyList() else if (pic != null) (0..2).map { k -> tinted(pic, white = 1f - (k + 1) / 4f) } else (0..2).map { k ->
                     PhotoRenderer.render(CameraSave.Photo(p.index, p.slot, p.width, p.height,
                         ByteArray(p.pixels.size) { i -> minOf(p.pixels[i].toInt(), k).toByte() }, p.deleted, p.empty), palette).let { evenPixels(it) }.asImageBitmap()
                 }
             }
             // Pop blinks the photo in with its shades swapped, like a Game Boy screen flashing.
             val inverted = remember(p, palette, effect) {
-                if (effect != LoadEffect.OFF) null else evenPixels(PhotoRenderer.render(p, palette.copy(colors = palette.colors.reversed()))).asImageBitmap()
+                if (effect != LoadEffect.OFF) null else pic?.let { tinted(it, invert = true) } ?: evenPixels(PhotoRenderer.render(p, palette.copy(colors = palette.colors.reversed()))).asImageBitmap()
             }
             val a = remember(index) { androidx.compose.animation.core.Animatable(0f) }
             val scatter = remember(index) {
@@ -2354,7 +2372,8 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
                 }
             }
         }
-        Text("%02d".format(index + 1), color = Color.White, style = MaterialTheme.typography.labelSmall,
+        // An album place's number; the card's 3D photos have none (as their finished tiles).
+        if (number) Text("%02d".format(index + 1), color = Color.White, style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.align(Alignment.BottomEnd).background(Color(0x99000000)).padding(horizontal = 4.dp))
     }
 }

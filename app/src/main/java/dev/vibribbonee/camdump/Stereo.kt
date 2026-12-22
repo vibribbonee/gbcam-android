@@ -282,7 +282,18 @@ object Stereo {
      * side by side swapped for looking at cross-eyed (the right eye's picture on the left, so crossed eyes each find theirs).
      */
     enum class Layout(val label: String) { VR("For VR"), TV_SIDE("TV side by side"), TV_TOP("TV top and bottom"), GLASSES("3D glasses"), FLAT("2D"), CROSS("Cross-eyed") }
-    fun size(l: Layout, w: Int, h: Int) = if (l == Layout.VR || l == Layout.CROSS) (w * 2) to h else w to h
+    /**
+     * Layouts lined up on the still point (the crops), so it sits at the screen's depth: glasses, cross-eyed (level with
+     * the dots: easier to see) and 3D TVs. VR keeps the whole eyes (the headset's viewer sets the depth); 2D is one eye.
+     */
+    fun lined(l: Layout) = l == Layout.GLASSES || l == Layout.CROSS || l == Layout.TV_SIDE || l == Layout.TV_TOP
+    fun size(l: Layout, w: Int, h: Int, dots: Boolean = false) = when {
+        l == Layout.CROSS && dots -> (w * 2) to (h + dotStrip(h))
+        l == Layout.VR || l == Layout.CROSS -> (w * 2) to h
+        else -> w to h
+    }
+    /** The black strip above a cross-eyed picture that holds its dots (owner: not on the photo); whole 16s, as videos are cut to them. */
+    fun dotStrip(h: Int) = (h / 10 + 15) / 16 * 16
     /** The file name each makes (3D TVs and players go by ".3D.HSBS" / ".3D.HTAB"; VR ones by "_SBS_LR"). */
     fun fileName(l: Layout, stem: String, g: Glasses, ext: String) = when (l) {
         Layout.VR -> "${stem}_SBS_LR.$ext"; Layout.TV_SIDE -> "$stem.3D.HSBS.$ext"; Layout.TV_TOP -> "$stem.3D.HTAB.$ext"

@@ -503,6 +503,20 @@ abstract class AnimBase {
       for (fl in files) { r.runOnUiThread { vm.openShared(listOf(android.net.Uri.fromFile(fl))) }; repeat(10) { Thread.sleep(60); step(60) }
         snap("${fl.name} $n"); r.runOnUiThread { vm.importAsk = null }; step(400) } }
     board("importAsk", 3, 3) }
+  /** SD card photos coming in with the read's load-in effect (Pixels, Fly in, Fade), on the Cartridge page, in GB and 3DS looks. */
+  fun cardLoad() { val app = RuntimeEnvironment.getApplication()
+    fun eye(dx: Int, k: Int) = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888).also { b -> val c = android.graphics.Canvas(b); c.drawColor(0xFF88AACC.toInt() + k * 0x203010); val p = Paint()
+      for (i in 0 until 40) { p.color = 0xFF000000.toInt() or ((i + k) * 0x5A3C71 and 0xFFFFFF); c.drawRect((i * 53 % 300 + dx).toFloat(), (i * 37 % 220).toFloat(), (i * 53 % 300 + dx + 22).toFloat(), (i * 37 % 220 + 16).toFloat(), p) } }
+    val files = (1..6).map { k -> File(app.cacheDir, "HNI_010$k.MPO").apply { writeBytes(Stereo.mpo(jpeg(eye(0, k)), jpeg(eye(5, k)))) } }
+    app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    for ((n, look, fx) in listOf(Triple("gb pixels", "DMG", "PIXELS"), Triple("gb fly", "DMG", "FLY"), Triple("3ds fade", "CTR", "FADE"))) {
+      start("gbMode" to true, "intro" to look, "theme" to look, "stereoOpen" to true, "loadEffect" to LoadEffect.valueOf(fx).ordinal); hit("Later")
+      app.filesDir.resolve("card").deleteRecursively()
+      r.runOnUiThread { vm.sdOpen = true; vm.wantPage = Page.ALBUM }; step(1500)
+      r.runOnUiThread { kotlinx.coroutines.MainScope().launch { vm.readCardPhotos(files.map { StereoFile(it.name, android.net.Uri.fromFile(it), it.lastModified(), size = it.length()) }) } }
+      var at = 0; for (t in listOf(100, 250, 450)) { while (at < t) { Thread.sleep(15); step(25); at += 25 }; Thread.sleep(120); got += "$n $t" to front() }
+      repeat(40) { Thread.sleep(40); step(60) }; snap("$n in"); r.runOnUiThread { vm.sdOpen = false } }
+    board("cardLoad", 3, 4) }
   /** The SD card opened on the Cartridge page (one photo there already kept), picking on it, then 3D photos in the Library and one open, in three looks. */
   fun sdCard() { val app = RuntimeEnvironment.getApplication()
     fun eye(dx: Int, k: Int) = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888).also { b -> val c = android.graphics.Canvas(b); c.drawColor(0xFF88AACC.toInt() + k * 0x203010); val p = android.graphics.Paint()

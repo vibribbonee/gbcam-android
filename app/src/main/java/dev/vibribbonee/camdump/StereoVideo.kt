@@ -119,7 +119,7 @@ internal object StereoVideo {
      * left by it, so the still point sits on the screen). [progress] 0..1.
      */
     fun mp4(b: ByteArray, a: Avi, layout: Stereo.Layout, glasses: Stereo.Glasses, dx: Int, out: File, dots: Boolean = false, progress: (Float) -> Unit = {}) {
-        val (lw, lh) = Stereo.size(layout, a.w, a.h); val w = lw and 15.inv(); val h = lh and 15.inv()
+        val (lw, lh) = Stereo.size(layout, a.w, a.h, dots); val w = lw and 15.inv(); val h = lh and 15.inv()
         val sound = pcm(b, a)
         // The sound first, kept until the picture's track is known: a muxer takes no track after it starts.
         val audio = if (sound.isEmpty() || a.rate <= 0) null else aac(sound, a.rate)
