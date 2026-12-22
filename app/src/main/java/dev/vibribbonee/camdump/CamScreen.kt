@@ -865,9 +865,9 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
             listOf(Color(0xFFE53935), Color(0xFF43A047), Color(0xFF1E88E5)).forEach { Box(Modifier.size(dot).background(it)) }
         }
     }
-    // Picked: a ring and a check badge in the theme's colours, so it shows in every palette.
+    // Picked: a ring and a check badge in the theme's colours, so it shows in every palette. A block's cyan glass is its ring.
     if (picked) {
-        Box(Modifier.matchParentSize().border(3.dp, MaterialTheme.colorScheme.primary, pxShape(6.dp)))
+        if (!cubed) Box(Modifier.matchParentSize().border(3.dp, MaterialTheme.colorScheme.primary, pxShape(6.dp)))
         Box(Modifier.align(Alignment.TopStart).padding(4.dp).size(22.dp).clip(pxShape(11.dp))
             .background(MaterialTheme.colorScheme.primary).border(2.dp, MaterialTheme.colorScheme.onPrimary, pxShape(11.dp)),
             contentAlignment = Alignment.Center) {

@@ -32,6 +32,8 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -281,7 +283,9 @@ object PlayerLook {
      * their right sides, and the walls on the near side are seen through the front glass. Scrolling moves them through it.
      */
     internal const val CUBE_K = 0.84f      // the block's size in its tile
-    internal const val PHOTO_K = 0.86f     // the photo's size in the block
+    /** How far back in its block the photo sits: 0 at the front glass .. 1 at the back. In the middle, as on the console. */
+    internal const val PHOTO_DEPTH = 0.5f
+    internal const val PHOTO_K = 0.78f     // the photo's size in the block
     /** The depth of a block at [at] (-1..1 across and down from the screen's middle), for a block [w] wide. */
     private fun depthShift(at: Offset, w: Float) = Offset(at.x.coerceIn(-1f, 1f), at.y.coerceIn(-1f, 1f)) * (w * 0.17f)
 
@@ -292,8 +296,8 @@ object PlayerLook {
     fun photoSpot(tile: androidx.compose.ui.geometry.Rect, root: androidx.compose.ui.geometry.Size): androidx.compose.ui.geometry.Rect {
         val c = tile.center
         val at = Offset((root.width / 2f - c.x) / (root.width / 2f), (root.height / 2f - c.y) / (root.height / 2f))
-        val s = depthShift(at, tile.width) * (0.2f * CUBE_K)
-        val k = CUBE_K * PHOTO_K
+        val s = depthShift(at, tile.width) * (PHOTO_DEPTH * CUBE_K)
+        val k = CUBE_K * PHOTO_K * (1f - 0.1f * PHOTO_DEPTH)
         return androidx.compose.ui.geometry.Rect(c + s - Offset(tile.width * k / 2f, tile.height * k / 2f), androidx.compose.ui.geometry.Size(tile.width * k, tile.height * k))
     }
 
@@ -326,54 +330,75 @@ object PlayerLook {
             // block is from it, as deep as the console's (about a sixth of its width) only at the screen's edges, so the
             // sides turn slowly and steadily while scrolling instead of flipping near the middle.
             val c0 = Offset(w / 2, h / 2); val at = toCentre.value
-            val shift = depthShift(at, w)
+            // Picked, it comes toward you turned: its back further up and to the right, swaying, so its top and right walls show.
+            val n0 = near(); val sway = (t + (seed * 0.37f) % 1f) * 2f * Math.PI.toFloat() * 4.7f
+            val shift = depthShift(at, w) + Offset(w * (0.1f + 0.05f * kotlin.math.sin(sway)), -h * (0.1f + 0.04f * kotlin.math.sin(sway + 1.6f))) * n0
             fun back(p: Offset, d: Float = 1f) = p + ((c0 + (p - c0) * 0.9f + shift) - p) * d
             val tl = Offset(0f, 0f); val tr = Offset(w, 0f); val br = Offset(w, h); val bl = Offset(0f, h)
             fun quad(a: Offset, b: Offset, c: Offset, d: Offset) = androidx.compose.ui.graphics.Path().apply { moveTo(a.x, a.y); lineTo(b.x, b.y); lineTo(c.x, c.y); lineTo(d.x, d.y); close() }
             val line = 1.dp.toPx()
-            // The back of the block, then its four walls, all see-through blue.
+            // A soft blue glow round the block, as the console's glass gives off.
+            for (g in 3 downTo 1) drawRoundRect(Color(0xFF2458FF).copy(alpha = 0.07f * (4 - g)), Offset(-g * line * 2.5f, -g * line * 2.5f),
+                Size(w + g * line * 5f, h + g * line * 5f), CornerRadius(3.dp.toPx() + g * line * 2.5f))
+            // The back of the block, then its four walls: saturated blue glass.
             drawPath(quad(back(tl), back(tr), back(br), back(bl)), Brush.linearGradient(
-                listOf(Color(0xFF1A34D0).copy(alpha = 0.55f), Color(0xFF060E70).copy(alpha = 0.7f)), back(tl), back(br)))
+                listOf(Color(0xFF1C40F0).copy(alpha = 0.8f), Color(0xFF0A18A0).copy(alpha = 0.9f)), back(tl), back(br)))
             // Each wall glass: light where it meets the front, deep blue at the back; lit from the top left.
+            // Picked, the glass (not the photo) turns light cyan.
             fun wall(a: Offset, b: Offset, light: Color) = quad(a, b, back(b), back(a)) to Brush.linearGradient(
-                listOf(light.copy(alpha = 0.62f), Color(0xFF1430E0).copy(alpha = 0.5f), Color(0xFF040A60).copy(alpha = 0.7f)),
+                listOf(androidx.compose.ui.graphics.lerp(light, Color(0xFFB8F0FF), n0).copy(alpha = 0.85f),
+                    androidx.compose.ui.graphics.lerp(Color(0xFF2048FF), Color(0xFF48B8F0), n0).copy(alpha = 0.75f), Color(0xFF0C1CB0).copy(alpha = 0.85f)),
                 (a + b) / 2f, (back(a) + back(b)) / 2f)
             val walls = listOf(
-                wall(tl, tr, Color(0xFFA8C0FF)),   // top
-                wall(bl, br, Color(0xFF3050E8)),   // bottom
-                wall(tl, bl, Color(0xFF7C9CFF)),   // left
-                wall(tr, br, Color(0xFF4868F0)),   // right
+                wall(tl, tr, Color(0xFF8CB0FF)),   // top
+                wall(bl, br, Color(0xFF2448F8)),   // bottom
+                wall(tl, bl, Color(0xFF5C84FF)),   // left
+                wall(tr, br, Color(0xFF3860FF)),   // right
             )
             for ((path, brush) in walls) drawPath(path, brush)
-            // The photo, just behind the front glass, filling most of it.
-            withTransform({ translate(shift.x * 0.2f, shift.y * 0.2f); scale(PHOTO_K, PHOTO_K, c0) }) {
+            // The photo, in the middle of the block (shrunk and shifted halfway to the back), filling most of it.
+            // Picked, it comes up near the front glass and fills more of it, as on the console.
+            val pk = (PHOTO_K + (0.9f - PHOTO_K) * n0) * (1f - 0.1f * PHOTO_DEPTH * (1f - n0))
+            withTransform({ translate(shift.x * PHOTO_DEPTH * (1f - n0), shift.y * PHOTO_DEPTH * (1f - n0)); scale(pk, pk, c0) }) {
                 this@drawWithContent.drawContent()
             }
             // The edges where the walls meet, catching the light.
-            for ((path, _) in walls) drawPath(path, Color(0xFF8CA8FF).copy(alpha = 0.55f), style = Stroke(line))
+            for ((path, _) in walls) drawPath(path, Color(0xFFA8C4FF).copy(alpha = 0.7f), style = Stroke(line))
             // The front glass: a faint blue, a reflection across its top left, a bright rim.
             drawRect(Color(0xFF2848FF).copy(alpha = 0.04f))
             drawPath(androidx.compose.ui.graphics.Path().apply { moveTo(0f, 0f); lineTo(w * 0.62f, 0f); lineTo(0f, h * 0.62f); close() },
                 Brush.linearGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.02f)), Offset.Zero, Offset(w * 0.31f, h * 0.31f)))
-            // A soft band of light sweeping across the whole block.
-            drawRect(Brush.linearGradient(0f to Color.Transparent, 0.42f to Color.Transparent, 0.5f to Color.White.copy(alpha = 0.10f), 0.58f to Color.Transparent,
-                start = Offset(0f, 0f), end = Offset(w, h)))
-            drawRoundRect(Brush.linearGradient(listOf(Color(0xFFC8D8FF), Color(0xFF5878FF), Color(0xFF2840E0)), Offset.Zero, Offset(w, h)),
-                cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(line * 2.5f))
-            // Near: lit up, light blue glass and a bright rim.
-            val n = near()
-            if (n > 0.01f) {
-                drawRect(Color(0xFF8CE0FF).copy(alpha = 0.28f * n))
-                drawRoundRect(Color(0xFFB8F0FF).copy(alpha = n), cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(line * 3f))
+            // The glass shimmers: a soft band of light with a bright line in it sweeps across now and then, each block in its own time.
+            shimmer(((t + seed * 0.37f) % 1f) * 2.2f - 0.6f, Offset.Zero, Offset(w, h))
+            // The rim: a soft wide blue glow inside a bright edge.
+            drawRoundRect(Color(0xFF4878FF).copy(alpha = 0.45f), cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(line * 5f))
+            drawRoundRect(Brush.linearGradient(listOf(Color(0xFFD8E6FF), Color(0xFF6C90FF), Color(0xFF3058FF)), Offset.Zero, Offset(w, h)),
+                cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(line * 2f))
+            // Picked: a light cyan rim and a faint cyan front, the photo still clear through it.
+            if (n0 > 0.01f) {
+                drawRect(Color(0xFF8CE0FF).copy(alpha = 0.06f * n0))
+                drawRoundRect(Brush.linearGradient(listOf(Color(0xFFE8FCFF), Color(0xFF8CE0FF), Color(0xFF48A8E8)), Offset.Zero, Offset(w, h)), alpha = n0,
+                    cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(line * 2.5f))
             }
         }
+    }
+
+    /** The glass's shimmer: a soft band of light with a bright line in it, at [at] (0..1) of the way from [from] to [to]; outside 0..1 none shows. */
+    fun androidx.compose.ui.graphics.drawscope.DrawScope.shimmer(at: Float, from: Offset, to: Offset, path: androidx.compose.ui.graphics.Path? = null, alpha: Float = 1f) {
+        if (at < -0.2f || at > 1.2f) return
+        fun c(k: Float) = (at + k).coerceIn(0f, 1f)
+        val b = Brush.linearGradient(0f to Color.Transparent, c(-0.14f) to Color.Transparent, c(-0.02f) to Color.White.copy(alpha = 0.12f * alpha), c(0f) to Color(0xFFE4F0FF).copy(alpha = 0.3f * alpha),
+            c(0.02f) to Color.White.copy(alpha = 0.12f * alpha), c(0.14f) to Color.Transparent, 1f to Color.Transparent, start = from, end = to)
+        if (path != null) drawPath(path, b) else drawRect(b)
     }
 
     /** A free slot: an empty, dimmer glass block, as on the console's card screen. */
     @androidx.compose.runtime.Composable
     fun EmptyCube(seed: Int) = androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().aspectRatio(128f / 112f), contentAlignment = androidx.compose.ui.Alignment.Center) {
-        // About two thirds of a full one, dark navy.
-        androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.66f).aspectRatio(128f / 112f).graphicsLayer { alpha = 0.5f }.cube(true, seed))
+        // About two thirds of a full one: a solid blue glass cube, nothing in it.
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.66f).aspectRatio(128f / 112f).graphicsLayer { alpha = 0.8f }.cube(true, seed)) {
+            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF2040D8), Color(0xFF0C22A8)))))
+        }
     }
 
     /** A window (dialog, message): a glass panel that tips up into place from lying back. */

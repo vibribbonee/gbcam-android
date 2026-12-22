@@ -2,6 +2,7 @@ package dev.vibribbonee.camdump
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -189,11 +190,16 @@ private fun PlayerDock(page: Page, go: (Page) -> Unit, placed: (Page, androidx.c
     }
 }
 
-/** A round button: a dark glassy ball in a thick cyan rim with layered glow. The picked one is a big ball with its name in it. */
+/**
+ * A round button: a dark glassy ball with a soft cyan glow round its rim. The picked one is a big ball with its name
+ * above it, sending cyan rings out that spread and fade, its halo blinking a little dimmer about every half second.
+ */
 @Composable
 private fun PlayerButton(icon: ImageVector, label: String, picked: Boolean, cyan: Color, onClick: () -> Unit) {
     val grow by animateFloatAsState(if (picked) 1f else 0f, spring(dampingRatio = 0.55f, stiffness = 420f), label = "button")
     val side = 42.dp + 30.dp * grow
+    val beat = androidx.compose.animation.core.rememberInfiniteTransition(label = "rings")
+    val spread by beat.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1500, easing = androidx.compose.animation.core.LinearEasing)), label = "spread")
     // The picked one's name sits above its ball, as on the console.
     androidx.compose.foundation.layout.Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.tap(label, picked, onClick)) {
     if (grow > 0.05f) Text(label, color = Color.White, maxLines = 1, softWrap = false,
@@ -201,17 +207,22 @@ private fun PlayerButton(icon: ImageVector, label: String, picked: Boolean, cyan
         modifier = Modifier.graphicsLayer { alpha = grow }.wrapContentWidth(unbounded = true))
     Box(Modifier.size(side), contentAlignment = Alignment.Center) {
         Canvas(Modifier.size(side)) {
-            val r = size.minDimension / 2; val ring = (3.dp + 1.5.dp * grow).toPx()
-            // Glow spreading out, then a second fainter ring just outside the rim.
-            drawCircle(Brush.radialGradient(listOf(cyan.copy(alpha = 0.55f), cyan.copy(alpha = 0.18f), Color.Transparent), center, r * 1.15f), r * 1.15f)
-            drawCircle(cyan.copy(alpha = 0.35f), r - ring * 0.2f, style = Stroke(ring * 0.6f))
-            // The ball: dark navy glass, lit at the top.
-            drawCircle(Brush.verticalGradient(listOf(Color(0xFF1C2C3C), Color(0xFF060A10)), center.y - r, center.y + r), r - ring)
-            drawCircle(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.Transparent), center.y - r, center.y), r * 0.62f, Offset(center.x, center.y - r * 0.3f))
-            // The rim: bright cyan with a white core.
-            drawCircle(cyan, r - ring * 1.2f, style = Stroke(ring))
-            drawCircle(Color.White.copy(alpha = 0.55f), r - ring * 1.2f, style = Stroke(ring * 0.3f))
-            drawCircle(Color(0xFF0C6A80), r - ring * 2f, style = Stroke(1.dp.toPx()))
+            val r = size.minDimension / 2
+            // The picked one: rings spreading out from its rim and fading, three at a time; the halo blinks dimmer twice a beat.
+            if (grow > 0.01f) {
+                val blink = if ((spread * 3f).toInt() % 2 == 0) 1f else 0.72f
+                drawCircle(Brush.radialGradient(listOf(cyan.copy(alpha = 0.5f * grow * blink), cyan.copy(alpha = 0.16f * grow * blink), Color.Transparent), center, r * 1.5f), r * 1.5f)
+                for (k in 0 until 3) {
+                    val f = (spread + k / 3f) % 1f
+                    drawCircle(cyan.copy(alpha = (1f - f) * 0.7f * grow * blink), r * (1f + 0.6f * f), style = Stroke((2.5.dp - 1.5.dp * f).toPx()))
+                }
+            }
+            // The others: only a soft glow round the rim.
+            drawCircle(Brush.radialGradient(0.7f to Color.Transparent, 0.86f to cyan.copy(alpha = 0.45f * (1f - grow)), 1f to Color.Transparent, center = center, radius = r * 1.12f), r * 1.12f)
+            // The ball: dark navy glass, lit at the top, a thin cyan rim.
+            drawCircle(Brush.verticalGradient(listOf(Color(0xFF1C2C3C), Color(0xFF060A10)), center.y - r, center.y + r), r * 0.9f)
+            drawCircle(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.16f), Color.Transparent), center.y - r, center.y), r * 0.56f, Offset(center.x, center.y - r * 0.3f))
+            drawCircle(cyan.copy(alpha = 0.85f), r * 0.9f, style = Stroke(1.5.dp.toPx()))
         }
             PlayerLook.Icon(icon, 20.dp + 6.dp * grow, Color.White)
     }
