@@ -1317,7 +1317,9 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
     var albumOpen by remember { mutableStateOf(false) }
     // Your own picture: picked here, turned into a camera photo in the convert dialog, kept in the library.
     val pickPicture = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(vm::startConvert) }
+    // Each photo once: the grid crashes on a key used twice (owner's phone).
     val photos = when (shelf) { Shelf.PHOTOS -> vm.libraryPhotos; Shelf.THREE_D -> vm.stereoShown; Shelf.CARD -> vm.cardPhotos }
+        .distinctBy { it.stereo?.uri?.toString() ?: "#${it.index}" }
     val three = shelf != Shelf.PHOTOS
     val toCard = rememberToCard(vm)
     val scope = rememberCoroutineScope()

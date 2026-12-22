@@ -782,7 +782,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      * picked before opens by itself and its photos come in with the load-in, as a cartridge is read when plugged in
      * (**Read when plugged in**). Taken out, the open card is looked at again, so it shows as out.
      */
-    fun cardChanged(mounted: Boolean) = viewModelScope.launch {
+    private var cardWatch: kotlinx.coroutines.Job? = null
+    fun cardChanged(mounted: Boolean) { cardWatch?.cancel(); cardWatch = cardEvent(mounted) }
+    /** The phone can say a card is in more than once: only the last word counts ([cardWatch]). */
+    private fun cardEvent(mounted: Boolean) = viewModelScope.launch {
         val tree = stereoTree ?: return@launch
         if (!mounted) { if (sdOpen) scanStereo(); return@launch }
         if (!autoRead) return@launch
@@ -937,7 +940,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val at = binned.associate { it.f.uri.toString() to it.at }
         // Newest first, as the card is read; the list as it is when nothing's binned.
         return (if (binned.isEmpty()) cardStereo else (cardStereo + binned.map { it.f }).sortedByDescending { it.date })
-            .mapIndexed { i, f -> stereoPhoto(f, CameraSave.CARD3D_BASE + i, at[f.uri.toString()]) }
+            .distinctBy { it.uri }.mapIndexed { i, f -> stereoPhoto(f, CameraSave.CARD3D_BASE + i, at[f.uri.toString()]) }
     }
     private fun stereoPhoto(f: StereoFile, index: Int, cardBinned: Long? = null): CameraSave.Photo {
         val at = if (index >= CameraSave.CARD3D_BASE) cardBinned else stereoBin[f.uri.toString()]; val stem = f.name.substringBeforeLast('.')
@@ -1419,7 +1422,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     val cardLanding = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
     /** A card photo's load-in: the read's effect (a plain fade outside Retro mode); Package needs a read's package, so Fly in. */
     fun cardEffectFor(index: Int): LoadEffect = if (!gbMode) LoadEffect.SMOOTH else effectFor(index).let { if (it == LoadEffect.PARCEL) LoadEffect.FLY else it }
-    internal suspend fun readCardPhotos(found: List<StereoFile>) {
+    /** One card read at a time: the auto-open, a tap on SD card and a second "card in" from the phone can all start one
+     *  (two at once each added the card's photos: the same photo twice crashed the grid, owner's phone 0.4.10). */
+    private val cardReading = kotlinx.coroutines.sync.Mutex()
+    internal suspend fun readCardPhotos(found: List<StereoFile>) = cardReading.withLock { readCardPhotosNow(found.distinctBy { it.uri }) }
+    private suspend fun readCardPhotosNow(found: List<StereoFile>) {
         val todo = found.filter { !cardCopy(it).exists() }
         // A card just opened or put in plays all its photos in; a look again only the new ones.
         val fresh = cardStereo.isEmpty()
@@ -1430,7 +1437,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (fresh) { cardStereo = emptyList()
             // Ones copied before: in one after another, quicker the more there are.
             val gap = (2400L / ready.size.coerceAtLeast(1)).coerceIn(30L, 90L)
-            for (f in ready) { land(f); cardStereo = cardStereo + f; kotlinx.coroutines.delay(gap) }
+            for (f in ready) { land(f); if (cardStereo.none { it.uri == f.uri }) cardStereo = cardStereo + f; kotlinx.coroutines.delay(gap) }
         } else cardStereo = ready
         if (todo.isEmpty()) { settleCard(); return }
         val bar = onProgress()
