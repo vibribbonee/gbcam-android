@@ -57,6 +57,12 @@ class StereoVideoTest {
         assertEquals(11, q[1].toInt()); assertEquals(true, q[2] > q[1]); assertEquals(true, q.last() > 10000)
     }
 
+    @Test fun swapTradesTheEyes() {
+        val b = avi(2, Le().u16(0).u16(0).bytes(ByteArray(252)).done()); val a = StereoVideo.parse(StereoVideo.swapped(b)!!)!!
+        // What was the right eye is now read as the left, and the other way round; the sound stays.
+        assertEquals(3, a.left[0].size); assertEquals(2, a.right[0].size); assertEquals(2, a.sound.size)
+    }
+
     @Test fun notAVideo() {
         assertNull(StereoVideo.parse(ByteArray(64)))
         assertEquals(false, StereoVideo.isAvi("RIFF0000WAVE".toByteArray()))

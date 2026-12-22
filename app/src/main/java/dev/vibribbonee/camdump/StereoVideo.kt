@@ -70,6 +70,29 @@ internal object StereoVideo {
             blockAlign = a?.let { it[12] or (it[13] shl 8) } ?: 0, sound = auds?.let { chunks[it] }.orEmpty())
     }.getOrNull()
 
+    /**
+     * The same video with its eyes the other way round (**Swap**): the two picture streams trade chunk tags, in the
+     * pictures and in the index, so every player reads them swapped. Null if it isn't a two-eyed AVI.
+     */
+    fun swapped(b: ByteArray): ByteArray? {
+        val a = parse(b) ?: return null
+        val l0 = a.left.firstOrNull() ?: return null; val r0 = a.right.firstOrNull() ?: return null
+        val lt = id(b, l0.at - 8).take(2); val rt = id(b, r0.at - 8).take(2)
+        val out = b.copyOf()
+        fun tag(o: Int, t: String) { out[o] = t[0].code.toByte(); out[o + 1] = t[1].code.toByte() }
+        for (c in a.left) tag(c.at - 8, rt)
+        for (c in a.right) tag(c.at - 8, lt)
+        // idx1: 16 bytes an entry, its chunk's tag first.
+        var i = 12
+        while (i + 8 <= b.size) {
+            val cid = id(b, i); val n = u32(b, i + 4); if (n < 0 || i + 8 + n > b.size) break
+            if (cid == "idx1") { var e = i + 8; while (e + 16 <= i + 8 + n) { val t = id(b, e).take(2)
+                if (t == lt) tag(e, rt) else if (t == rt) tag(e, lt); e += 16 } }
+            i += 8 + n + (n and 1)
+        }
+        return out
+    }
+
     /** One eye's picture [i] (0 = left), decoded. */
     fun frame(b: ByteArray, a: Avi, i: Int, eye: Int, opts: BitmapFactory.Options? = null): Bitmap? =
         (if (eye == 0) a.left else a.right).getOrNull(i)?.let { BitmapFactory.decodeByteArray(b, it.at, it.size, opts) }

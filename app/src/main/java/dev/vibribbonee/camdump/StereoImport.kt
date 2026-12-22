@@ -125,7 +125,6 @@ internal object StereoImport {
     fun photo(data: ByteArray, s: Split): ByteArray? {
         val b = BitmapFactory.decodeByteArray(data, 0, data.size) ?: return null
         val (l, r) = eyes(b, s)
-        fun jpeg(x: Bitmap) = java.io.ByteArrayOutputStream().also { x.compress(Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
         return Stereo.mpo(jpeg(l), jpeg(r))
     }
 
@@ -164,7 +163,7 @@ internal object StereoImport {
                     val first = want.first(); val got = mmr.getFramesAtIndex(first, want.last() - first + 1)
                     for (i in want.indices) {
                         val (l, r) = eyes(got[want[i] - first], s)
-                        fun jpeg(x: Bitmap) = java.io.ByteArrayOutputStream().also { fit(x).compress(Bitmap.CompressFormat.JPEG, 85, it) }.toByteArray()
+                        fun small(x: Bitmap) = jpeg(fit(x), 85)
                         while (sent < blocks.size && sent.toLong() * StereoVideo.PER_BLOCK < (next + i + 1).toLong() * RATE * FRAME_US / 1_000_000 + 3 * StereoVideo.PER_BLOCK)
                             avi.sound(blocks[sent++])
                         avi.frame(jpeg(l), jpeg(r))

@@ -4,6 +4,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Tv
@@ -114,10 +115,10 @@ internal object StereoThumbs {
         override fun sizeOf(key: String, value: List<ImageBitmap>) = value.sumOf { it.width * it.height * 4 / 1024 }.coerceAtLeast(1)
     }
     /** [at] = the still point (`stereoDepth`) and [atFrame] the video picture it was set on: tiles line up as the viewer does. */
-    private fun key(f: StereoFile, both: Boolean, play: Boolean, at: Offset?, atFrame: Int) = "${f.uri}|$both|${play && f.video}|$at|$atFrame"
-    fun cached(f: StereoFile, both: Boolean, play: Boolean = false, at: Offset? = null, atFrame: Int = 0): List<ImageBitmap>? = cache.get(key(f, both, play, at, atFrame))
-    fun load(data: ByteArray, f: StereoFile, both: Boolean, play: Boolean = false, at: Offset? = null, atFrame: Int = 0): List<ImageBitmap>? {
-        cached(f, both, play, at, atFrame)?.let { return it }
+    private fun key(f: StereoFile, both: Boolean, play: Boolean, at: Offset?, atFrame: Int, swap: Boolean) = "${f.uri}|$both|${play && f.video}|$at|$atFrame|$swap"
+    fun cached(f: StereoFile, both: Boolean, play: Boolean = false, at: Offset? = null, atFrame: Int = 0, swap: Boolean = false): List<ImageBitmap>? = cache.get(key(f, both, play, at, atFrame, swap))
+    fun load(data: ByteArray, f: StereoFile, both: Boolean, play: Boolean = false, at: Offset? = null, atFrame: Int = 0, swap: Boolean = false): List<ImageBitmap>? {
+        cached(f, both, play, at, atFrame, swap)?.let { return it }
         fun scale(w: Int): Int { var s = 1; while (w / (s * 2) >= 240) s *= 2; return s }
         fun small(b: ByteArray): Bitmap? {
             val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
@@ -144,7 +145,7 @@ internal object StereoThumbs {
                 cut(fl, if (r != null) StereoVideo.frame(data, a, at, 1, opts)?.takeIf { it.width == l.width && it.height == l.height } else null) }
                 .takeIf { it.size > 1 }
         } else null
-        return (out ?: cut(l, r)).map { it.asImageBitmap() }.also { cache.put(key(f, both, play, at, atFrame), it) }
+        return (out ?: cut(l, r)).map { it.asImageBitmap() }.also { cache.put(key(f, both, play, at, atFrame, swap), it) }
     }
 }
 
@@ -153,8 +154,9 @@ internal object StereoThumbs {
 internal fun rememberStereoThumb(vm: CamViewModel, f: StereoFile): List<ImageBitmap>? {
     val both = vm.stereoWiggle && !f.flat; val play = vm.stereoPlay && f.video
     val at = vm.stereoDepth(f); val atFrame = vm.stereoDepthFrame(f)
-    val pics by produceState(StereoThumbs.cached(f, both, play, at, atFrame), f.uri, both, play, at, atFrame) {
-        (StereoThumbs.cached(f, both, play, at, atFrame) ?: vm.stereoData(f, hold = false)?.let { b -> withContext(Dispatchers.Default) { StereoThumbs.load(b, f, both, play, at, atFrame) } })?.let { value = it } }
+    val swap = vm.stereoSwapped(f)
+    val pics by produceState(StereoThumbs.cached(f, both, play, at, atFrame, swap), f.uri, both, play, at, atFrame, swap) {
+        (StereoThumbs.cached(f, both, play, at, atFrame, swap) ?: vm.stereoData(f, hold = false)?.let { b -> withContext(Dispatchers.Default) { StereoThumbs.load(b, f, both, play, at, atFrame, swap) } })?.let { value = it } }
     return pics
 }
 
@@ -226,7 +228,8 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val toCard = rememberToCard(vm)
-    val pair by produceState<Pair<Bitmap, Bitmap>?>(null, f.uri) { if (!f.flat) value = vm.stereoPair(f) }
+    val swap = vm.stereoSwapped(f)
+    val pair by produceState<Pair<Bitmap, Bitmap>?>(null, f.uri, swap) { if (!f.flat) value = vm.stereoPair(f) }
     val flat by produceState<ImageBitmap?>(null, f.uri) {
         if (f.flat) value = vm.stereoData(f)?.let { b -> withContext(Dispatchers.Default) { android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() } }
     }
@@ -239,7 +242,7 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
     // Brightness of each eye, once; the shift whenever the point changes.
     // A video's point is measured on the picture it was tapped on (pause, tap), not always the first.
     val pointFrame = moved?.frame ?: vm.stereoDepthFrame(f)
-    val video by produceState<Pair<ByteArray, StereoVideo.Avi>?>(null, f.uri) {
+    val video by produceState<Pair<ByteArray, StereoVideo.Avi>?>(null, f.uri, swap) {
         if (f.video) value = vm.stereoData(f)?.let { b -> withContext(Dispatchers.Default) { StereoVideo.parse(b)?.let { b to it } } } }
     val base by produceState<Pair<Bitmap, Bitmap>?>(null, pair, video, pointFrame) {
         val v = video; value = if (v == null || pointFrame == 0) pair else withContext(Dispatchers.Default) {
@@ -351,6 +354,8 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
             if (f.video) PxChip(playing, { vm.sfx(Sfx.CLICK); playing = !playing }, { Text(if (playing) "Pause" else "Play") },
                 icon = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow)
             PxChip(vm.stereoPoint, { vm.turnStereoPoint(!vm.stereoPoint) }, { Text("Point") }, icon = Icons.Default.Add)
+            // Left and right the other way round, for a pair made elsewhere that comes in reversed (owner).
+            PxChip(swap, { vm.turnStereoSwap(f) }, { Text("Swap") }, icon = Icons.Default.SwapHoriz)
             moved?.let { m ->
                 PxChip(true, { vm.sfx(Sfx.SAVED); vm.setStereoDepth(f, m.at, m.frame); moved = null }, { Text("Set point") }, icon = Icons.Default.Check)
                 PxChip(false, { vm.sfx(Sfx.CLICK); moved = null }, { Text("Cancel") })
@@ -468,7 +473,8 @@ internal fun layOut(l: Bitmap, r: Bitmap, layout: Stereo.Layout, g: Stereo.Glass
     return out
 }
 
-internal fun jpeg(b: Bitmap): ByteArray = java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 95, it) }.toByteArray()
+/** A picture as JPEG: the one helper for every 3D file GBCam writes. */
+internal fun jpeg(b: Bitmap, q: Int = 95): ByteArray = java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, q, it) }.toByteArray()
 
 /**
  * The 3DS camera (Camera page → 3D): the phone's back camera, held upright or sideways. Shoot (after an optional 3-2-1)

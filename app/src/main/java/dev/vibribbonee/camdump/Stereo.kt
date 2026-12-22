@@ -324,6 +324,9 @@ object Stereo {
     }
     fun samePicture(a: Long, b: Long) = java.lang.Long.bitCount(a xor b) <= 8
 
+    /** A 3D photo or video with its eyes the other way round (**Swap**), or null if it hasn't two. */
+    fun swapped(data: ByteArray): ByteArray? = if (StereoVideo.isAvi(data)) StereoVideo.swapped(data) else split(data)?.let { (l, r) -> mpo(r, l) }
+
     /** The two eyes' JPEGs: an MPO's two pictures, or a 3DS video's first picture of each eye. */
     fun eyes(data: ByteArray): Pair<ByteArray, ByteArray>? = if (StereoVideo.isAvi(data)) StereoVideo.parse(data)?.let { a ->
         val l = a.left.firstOrNull() ?: return null; val r = a.right.firstOrNull() ?: return null

@@ -1,6 +1,5 @@
 package dev.vibribbonee.camdump
 
-import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -112,8 +111,7 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
     fun share(f: LsdjSave.SongFile) = scope.launch {
         vm.songUri(f)?.let { u ->
             vm.sfx(Sfx.CLICK)
-            context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("application/octet-stream")
-                .putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+            shareUris(context, arrayListOf(u), "application/octet-stream")
         }
     }
     // What every song can do from its ⋮ menu; [get] hands over the song when it's there.
@@ -195,12 +193,15 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
     androidx.compose.runtime.LaunchedEffect(vm.playingSong, vm.recording) {
         if (vm.playingSong == null && vm.recording) { kotlinx.coroutines.delay(1500); if (vm.playingSong == null && vm.recording) vm.toggleRecord() }
     }
-    vm.take?.let { t -> TakeDialog(vm, t.size / 2 / 44100, onShare = { u ->
-        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(context.contentResolver.getType(u) ?: "audio/*")
-            .putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)) }) }
-    audioOf?.let { f -> SongAudioDialog(vm, f, onShare = { u ->
-        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(context.contentResolver.getType(u) ?: "audio/*")
-            .putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)); audioOf = null }, onDone = { audioOf = null }) }
+    fun shareAudio(u: android.net.Uri) = shareUris(context, arrayListOf(u), context.contentResolver.getType(u) ?: "audio/*")
+    // A finished recording: share, save or throw away.
+    vm.take?.let { t -> val secs = t.size / 2 / 44100
+        AudioDialog(vm, "Recording %d:%02d".format(secs / 60, secs % 60), lengths = false, drop = "Delete",
+            make = { wav, _, share -> vm.keepTake(wav, if (share) ::shareAudio else null) }, onDrop = { vm.dropTake() }) }
+    // A song as an audio file.
+    audioOf?.let { f -> AudioDialog(vm, "${f.name.ifBlank { "Song" }} as audio", lengths = true, drop = "Cancel",
+        make = { wav, minutes, share -> if (share) vm.songAudio(f, wav, minutes * 60) { u -> shareAudio(u); audioOf = null } else { vm.songAudio(f, wav, minutes * 60); audioOf = null } },
+        onDrop = { audioOf = null }) }
     forgetting?.let { k ->
         AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { forgetting = null },
             title = { Text("Remove ${k.song.name.ifBlank { "this song" }}?") },
@@ -220,47 +221,33 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
     }
 }
 
-/** A song as an audio file: length, M4A or WAV, share or save. */
+/**
+ * Sound as a file, one dialog for a song and a recording: its length (a song's: once round or a few minutes), M4A or
+ * WAV, then Share or Save ([make] with the length in minutes, 0 = once); [drop] ends it ([onDrop]), or cancels while making.
+ */
 @Composable
-private fun SongAudioDialog(vm: CamViewModel, f: LsdjSave.SongFile, onShare: (android.net.Uri) -> Unit, onDone: () -> Unit) {
-    // 0: once round.
+private fun AudioDialog(vm: CamViewModel, title: String, lengths: Boolean, drop: String, make: (wav: Boolean, minutes: Int, share: Boolean) -> Unit, onDrop: () -> Unit) {
     var minutes by remember { mutableStateOf(0) }
     var wav by remember { mutableStateOf(false) }
     val making = vm.audioProgress
-    AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { if (making == null) { vm.sfx(Sfx.CLOSE); onDone() } },
-        title = { Text("${f.name.ifBlank { "Song" }} as audio") },
+    AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { if (making == null && lengths) { vm.sfx(Sfx.CLOSE); onDrop() } },
+        title = { Text(title) },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (making != null) { Text("Making it…", style = MaterialTheme.typography.bodyMedium); PxProgress(making) }
             else {
-                Text("Length", style = MaterialTheme.typography.titleSmall)
-                ChipRow { listOf(0, 1, 3, 5, 10).forEach { m -> PxChip(minutes == m, { vm.sfx(Sfx.CLICK); minutes = m }, { Text(if (m == 0) "Once" else "$m min") }) } }
-                Text("Format", style = MaterialTheme.typography.titleSmall)
+                if (lengths) {
+                    Text("Length", style = MaterialTheme.typography.titleSmall)
+                    ChipRow { listOf(0, 1, 3, 5, 10).forEach { m -> PxChip(minutes == m, { vm.sfx(Sfx.CLICK); minutes = m }, { Text(if (m == 0) "Once" else "$m min") }) } }
+                    Text("Format", style = MaterialTheme.typography.titleSmall)
+                }
                 ChipRow { PxChip(!wav, { vm.sfx(Sfx.CLICK); wav = false }, { Text("M4A") }); PxChip(wav, { vm.sfx(Sfx.CLICK); wav = true }, { Text("WAV") }) }
             }
         } },
         confirmButton = { if (making == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.songAudio(f, wav, minutes * 60, onShare) }) { Text("Share") }
-            AppButton(shape = btnShape(), onClick = { vm.songAudio(f, wav, minutes * 60); onDone() }) { Text("Save") }
+            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { make(wav, minutes, true) }) { Text("Share") }
+            AppButton(shape = btnShape(), onClick = { make(wav, minutes, false) }) { Text("Save") }
         } },
-        dismissButton = { AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); if (making != null) vm.cancelSongAudio(); onDone() }) { Text("Cancel") } })
-}
-
-/** A finished recording: M4A or WAV, share, save or throw away. */
-@Composable
-private fun TakeDialog(vm: CamViewModel, seconds: Int, onShare: (android.net.Uri) -> Unit) {
-    var wav by remember { mutableStateOf(false) }
-    val making = vm.audioProgress
-    AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = {},
-        title = { Text("Recording %d:%02d".format(seconds / 60, seconds % 60)) },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (making != null) { Text("Making it…", style = MaterialTheme.typography.bodyMedium); PxProgress(making) }
-            else ChipRow { PxChip(!wav, { vm.sfx(Sfx.CLICK); wav = false }, { Text("M4A") }); PxChip(wav, { vm.sfx(Sfx.CLICK); wav = true }, { Text("WAV") }) }
-        } },
-        confirmButton = { if (making == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.keepTake(wav, onShare) }) { Text("Share") }
-            AppButton(shape = btnShape(), onClick = { vm.keepTake(wav) }) { Text("Save") }
-        } },
-        dismissButton = { AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); if (making != null) vm.cancelSongAudio() else vm.dropTake() }) { Text(if (making != null) "Cancel" else "Delete") } })
+        dismissButton = { AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); if (making != null) vm.cancelSongAudio() else onDrop() }) { Text(if (making != null) "Cancel" else drop) } })
 }
 
 /** What's playing: name, time, previous / stop / next and the Game Boy hum. */

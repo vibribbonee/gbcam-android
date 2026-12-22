@@ -730,7 +730,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val todo = files.filter { !printOf.containsKey("${it.uri}|${it.size}") }
         if (todo.isNotEmpty()) withContext(Dispatchers.IO) { for (f in todo) runCatching {
             // The left eye (an MPO decodes as its first picture), small.
-            val d = stereoData(f, hold = false)!!
+            val d = stereoData(f, hold = false, swap = false)!!
             val e = if (f.video) Stereo.eyes(d)?.first ?: d else d
             val b = android.graphics.BitmapFactory.decodeByteArray(e, 0, e.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = if (f.video) 2 else 8 })!!
             val g = android.graphics.Bitmap.createScaledBitmap(b, 9, 8, true)
@@ -1013,7 +1013,6 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         sfx(Sfx.SAVED); message = if (n < t.size) "Couldn't save ${t.size - n}." else "In Download/GBCam/3D."
         ownStereoFiles = withContext(Dispatchers.IO) { ownStereo() }
     }
-    /** The files themselves, for a share sheet (as JPEG: an MPO opens as its left eye where 3D isn't known). */
     /** 3D photos and videos to share: one as itself, several as one `.zip` (GBCam opens it back into 3D photos). */
     suspend fun stereoShareUris(photos: List<CameraSave.Photo>): ArrayList<Uri> = withContext(Dispatchers.IO) {
         val dir = java.io.File(ctx.cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
@@ -1032,7 +1031,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** What [stereoShareUris] made is, for the share sheet. */
     fun stereoShareMime(uris: List<Uri>) = uris.singleOrNull()?.lastPathSegment.orEmpty().let { n ->
-        when { n.endsWith(".zip", true) -> "application/zip"; n.endsWith(".avi", true) -> "video/x-msvideo"; else -> "image/jpeg" } }
+        // A 3D photo goes as a file, not a picture: chat apps squeeze pictures into a plain JPEG and the second eye is
+        // lost (owner, Telegram). Export as makes ones to look at.
+        when { n.endsWith(".zip", true) -> "application/zip"; n.endsWith(".avi", true) -> "video/x-msvideo"; else -> "application/octet-stream" } }
     /** Turns the 3D photos' moving tiles on or off (on by default: the owner found the depth reads better that way). */
     var stereoWiggle by mutableStateOf(prefs.getBoolean("stereoWiggle", true)); private set
     /** 3D video tiles play a few moments of the video (on by default). */
@@ -1067,6 +1068,12 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (depths[k] == v) return
         depthBefore = depthBefore + (k to depths[k])
         depths = if (v == null) depths - k else depths + (k to v)
+        runCatching { StereoBin.write(depthFile, depths) }
+    }
+    /** Its eyes are the wrong way round (a pair made elsewhere): **Swap**, kept with its point. */
+    fun stereoSwapped(f: StereoFile) = depths[depthKey(f) + "|swap"] == 1L
+    fun turnStereoSwap(f: StereoFile) {
+        val k = depthKey(f) + "|swap"; depths = if (k in depths) depths - k else depths + (k to 1L); sfx(Sfx.CLICK)
         runCatching { StereoBin.write(depthFile, depths) }
     }
     fun canUndoDepth(f: StereoFile) = depthKey(f) in depthBefore
@@ -1222,7 +1229,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 var t = (if (f.date > 0) f.date else System.currentTimeMillis()) / 1000
                 while (!used.add(t)) t++
                 if (next > 9999) break
-                val bytes = r.openInputStream(f.uri)?.use { it.readBytes() } ?: continue
+                val bytes = stereoData(f, hold = false) ?: continue
                 // A 3DS video goes as it is: it's the 3DS's own file.
                 if (f.video) { if (StereoVideo.isAvi(bytes) && put("HNI_%04d.AVI".format(next++), "video/avi", bytes)) done++; continue }
                 val depth = stereoDepth(f)
@@ -1258,7 +1265,6 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 drawBitmap(b, null, android.graphics.RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)) }
             return out
         }
-        fun jpeg(b: android.graphics.Bitmap, q: Int) = java.io.ByteArrayOutputStream().also { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, q, it) }.toByteArray()
         // Upright ones stay upright at 480 × 640: a 3DS shows those too. Full size keeps the photo's own pixels in the
         // same shape, at most 3024 tall (taller didn't show on a 3DS) and 4032 wide.
         val up = left.height > left.width
@@ -1317,9 +1323,17 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      * keeps working when the SD card comes out. Null when it can't be read.
      */
     private val stereoHeld = object : android.util.LruCache<String, ByteArray>(32 * 1024 * 1024) { override fun sizeOf(key: String, value: ByteArray) = value.size }
-    suspend fun stereoData(f: StereoFile, hold: Boolean = true): ByteArray? = stereoHeld.get(f.uri.toString()) ?: withContext(Dispatchers.IO) {
-        (cardCopy(f).takeIf { it.exists() }?.let { c -> runCatching { c.readBytes() }.getOrNull() }
-            ?: runCatching { ctx.contentResolver.openInputStream(f.uri)!!.use { it.readBytes() } }.getOrNull())?.also { if (hold) stereoHeld.put(f.uri.toString(), it) } }
+    /**
+     * A 3D file's bytes, as everything reads it: viewer, tiles, exports, save, share, keep, the SD card. With **Swap**
+     * on ([stereoSwapped]) its eyes come the other way round, so all of those follow ([swap] false: the file as it is).
+     */
+    suspend fun stereoData(f: StereoFile, hold: Boolean = true, swap: Boolean = true): ByteArray? {
+        val turn = swap && !f.flat && stereoSwapped(f); val key = f.uri.toString() + if (turn) "|swap" else ""
+        return stereoHeld.get(key) ?: withContext(Dispatchers.IO) {
+            (cardCopy(f).takeIf { it.exists() }?.let { c -> runCatching { c.readBytes() }.getOrNull() }
+                ?: runCatching { ctx.contentResolver.openInputStream(f.uri)!!.use { it.readBytes() } }.getOrNull())
+                ?.let { if (turn) Stereo.swapped(it) ?: it else it }?.also { if (hold) stereoHeld.put(key, it) } }
+    }
 
     // ----- The SD card read like the cartridge: once, every photo, with the same busy line and progress bar; kept here,
     // so its photos can still be looked at, kept, saved and shared once it's out -----
