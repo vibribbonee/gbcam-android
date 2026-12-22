@@ -114,9 +114,14 @@ fun CamScreen(vm: CamViewModel) {
     var navOpen by remember { mutableStateOf(false) }
     // The pages you came through: back to the one before goes backwards, anywhere else is a step forward.
     var trail by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(arrayListOf<Page>()) }
-    fun go(want: Page) {
-        // With the SD card open, Library opens on its 3D photos (the tab still switches to Photos).
-        val to = if (want == Page.LIBRARY && page != Page.STEREO && vm.sdOpen && MenuPages.stereo) Page.STEREO else want
+    fun go(want: Page, tapped: Boolean = false) {
+        // With the SD card open, Library opens on its 3D photos (the tab still switches to Photos). Library tapped again
+        // in the bar flips between Photos and 3D photos (owner); from the menu it only closes it, as any page does.
+        val to = when {
+            tapped && want == Page.LIBRARY && page == Page.LIBRARY && !navOpen && MenuPages.stereo -> Page.STEREO
+            want == Page.LIBRARY && page != Page.STEREO && vm.sdOpen && MenuPages.stereo -> Page.STEREO
+            else -> want
+        }
         // The page you're on again (dock or menu): back to its top, e.g. from a Settings page to the list.
         if (to == page) { navOpen = false; vm.settingsPage = null; return }
         val back = trail.lastOrNull() == to || (trail.isEmpty() && to == Page.ALBUM)
@@ -243,7 +248,7 @@ fun CamScreen(vm: CamViewModel) {
         NavAction(if (vm.sdOpen) "Close SD card" else "Open SD card…", Icons.Default.SdCard) {
             when { vm.sdOpen -> vm.sdOpen = false; vm.stereoTree == null -> pickCard.launch(null); else -> vm.openCard() } },
     )
-    NavShell(vm, navOpen, { navOpen = it }, page, ::go, navActions) {
+    NavShell(vm, navOpen, { navOpen = it }, page, { go(it, tapped = true) }, navActions) {
     Box(Modifier.fillMaxSize()) {
     // The Library, its 3D photos and an SD card: one screen.
     val shelfScreen: @Composable (Shelf) -> Unit = { s ->
