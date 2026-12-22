@@ -1923,6 +1923,7 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
     DisposableEffect(Unit) { vm.startDiscovery(); onDispose { vm.stopDiscovery() } }
     var manualHost by remember { mutableStateOf("") }
     var manualModel by remember { mutableStateOf(PrinterModel.QL) }
+    var byAddress by remember { mutableStateOf(false) }
     val focus = LocalFocusManager.current
     AppDialog(
         onDismissRequest = { vm.sfx(Sfx.CLOSE); onDismiss() },
@@ -1968,9 +1969,13 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                 }
                 Text("On this Wi-Fi", style = MaterialTheme.typography.titleSmall)
                 val fresh = vm.found.filter { f -> vm.printers.none { it.serviceName == f.serviceName || !it.isUsb && it.host == f.host && it.port == f.port } }
-                if (fresh.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Looking (20 s), then what it found, or none and a way to look again.
+                if (vm.discovering) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.width(80.dp)) { PxProgress(null) }
                     Text("Looking for printers…", style = MaterialTheme.typography.bodySmall)
+                } else if (fresh.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (vm.found.isEmpty()) "None found." else "No other printers.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+                    AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); vm.startDiscovery() }) { Text("Look again") }
                 }
                 fresh.forEach { f ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1984,6 +1989,9 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                     }
                 }
                 HorizontalDivider()
+                // Rarely needed (a printer the Wi-Fi search can't see): one button until asked for.
+                if (!byAddress) AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); byAddress = true }) { Text("Add by address…") }
+                else {
                 Text("Add by address", style = MaterialTheme.typography.titleSmall)
                 ChipRow {
                     PrinterModel.entries.forEach { m -> PxChip(manualModel == m, { manualModel = m }, { Text(m.short) }) }
@@ -1996,8 +2004,9 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                 )
                 AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = manualHost.isNotBlank(), onClick = {
                     val (h, port) = manualHost.split(":").let { it[0] to (it.getOrNull(1)?.toIntOrNull() ?: 9100) }
-                    vm.addPrinter(SavedPrinter(manualModel, null, h, port, manualModel.media.first().id)); manualHost = ""
+                    vm.addPrinter(SavedPrinter(manualModel, null, h, port, manualModel.media.first().id)); manualHost = ""; byAddress = false
                 }) { Text("Add printer") }
+                }
             }
         },
         confirmButton = { AppButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); onDismiss() }) { Text("Done") } },

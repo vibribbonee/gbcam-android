@@ -388,9 +388,8 @@ abstract class AnimBase {
       start("gbMode" to (look != "OFF"), "intro" to look, "theme" to (if (look == "OFF") "DMG" else look)); hit("Later"); epson()
       vm.addPrinter(SavedPrinter(PrinterModel.QL, "Label printer", "192.0.2.11", 9100, PrinterModel.QL.media.first().id)); step(200)
       hit(photos[0].title, last = false); step(300); hit("Print"); Thread.sleep(500); step(600); snap("print $look")
-      hit("Printers…"); Thread.sleep(400); step(600); snap("printers $look"); scen.close(); step(200)
-      start("gbMode" to (look != "OFF"), "intro" to look, "theme" to (if (look == "OFF") "DMG" else look)); hit("Later"); epson(); step(200)
-      toPage("SETTINGS"); step(500); hit("Printers"); Thread.sleep(400); step(900); snap("settings $look"); scen.close(); step(200) }
+      hit("Printers…"); Thread.sleep(400); step(600); snap("printers $look")
+      r.runOnUiThread { vm.stopDiscovery() }; step(300); hit("Add by address…"); step(500); snap("search over $look"); scen.close(); step(200) }
     board("printLooks", 3, 7) }
   /** The Player look's photo cubes: with the old ring halfway back, and without. */
   fun cubeRing() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
@@ -1157,13 +1156,14 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
       "erase" to { vm.previewErase(ps[6].index, ps[7].index) }, "plug in" to { vm.pickPlugLook(PlugLook.entries.first { it.overlay }) },
       "fly in" to { readIn(LoadEffect.FLY, 6) }, "package in" to { readIn(LoadEffect.PARCEL, 6) })
     for ((n, f) in list) { r.runOnUiThread { f() }; step(200); got += "$n 200" to front(); step(300); got += "$n 500" to front(); step(400); got += "$n 900" to front(); step(600); got += "$n 1500" to front(); step(3000); vm.message = null; vm.undoOffer = null; step(300) }
-    board("survey${t.name}", 3, 12) }
+    board("survey${t.name}" + (if (vm.ctrDark == CtrDark.DARK) "dark" else ""), 3, 12) }
   fun surveyDMG() = survey(IntroStyle.DMG)
   fun surveyGBC() = survey(IntroStyle.GBC)
   fun surveyGBA() = survey(IntroStyle.GBA)
   fun surveySGB() = survey(IntroStyle.SGB)
   fun surveyGBP() = survey(IntroStyle.GBP)
   fun surveyCTR() = survey(IntroStyle.CTR)
+  fun surveyCTRdark() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putString("ctrDark", "DARK").commit(); survey(IntroStyle.CTR) }
   fun bitsShred(t: IntroStyle) { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     many(12); r.runOnUiThread { vm.pickTheme(t); vm.pickSendLook(SendLook.BITS); vm.pickDeleteLook(DeleteLook.SHRED) }; step(1200); vm.message = null; step(200)
     val ps = vm.save!!.photos.filter { !it.deleted && !it.empty }

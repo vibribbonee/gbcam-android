@@ -4324,11 +4324,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Adding a printer by hand (not the quiet updates when it moves or its roll is detected). */
     fun addPrinter(p: SavedPrinter) { sfx(Sfx.SAVED); storePrinters(printers.filter { it.id != p.id && !it.samePlace(p) } + p) }
 
+    /** Looking for printers on the Wi-Fi right now (20 s each time). */
+    var discovering by mutableStateOf(false); private set
     fun startDiscovery() {
         if (discoverJob?.isActive == true) return
         found.clear()
+        discovering = true
         discoverJob = viewModelScope.launch {
-            runCatching {
+            try { runCatching {
                 kotlinx.coroutines.withTimeoutOrNull(20_000) {
                     PrinterNet.discover(ctx).collect { f ->
                         if (found.none { it.serviceName == f.serviceName }) found.add(f)
@@ -4337,11 +4340,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                             ?.let { savePrinter(it.copy(host = f.host, port = f.port)) }
                     }
                 }
-            }
+            } } finally { discovering = false }
         }
     }
 
-    fun stopDiscovery() { discoverJob?.cancel(); discoverJob = null }
+    fun stopDiscovery() { discoverJob?.cancel(); discoverJob = null; discovering = false }
 
     companion object {
         /** [frameInk], [aroundInk]: in the photo's palette. */
