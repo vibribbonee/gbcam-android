@@ -40,8 +40,8 @@ enum class SendLook(val label: String) {
     FULL("Full"), SHORT("Short"), OFF("Off"), BITS("Bits"), VACUUM("Vacuum");
     companion object {
         val shown = listOf(FULL, SHORT, BITS, VACUUM, OFF)
-        /** In the Player look photos travel in glass: little blocks first, no vacuum nozzle. */
-        fun shownIn(glass: Boolean) = if (glass) listOf(BITS, FULL, SHORT, OFF) else shown
+        /** In the Player look photos travel as glass blocks, never in a box: Blocks or Off. */
+        fun shownIn(glass: Boolean) = if (glass) listOf(BITS, OFF) else shown
     }
     fun labelIn(glass: Boolean) = if (glass && this == BITS) "Blocks" else label
 }
@@ -156,6 +156,8 @@ internal const val PICKED_UP = 30
 fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
     val s = vm.sending ?: return
     if (s.truck) { TruckOverlay(vm, s, centers); return }
+    // The Player look: always glass blocks, never a box.
+    if (FxLook.glass) { GlassSendOverlay(vm, s, centers); return }
     if (s.bits) { BitsOverlay(vm, s, centers); return }
     if (s.vacuum) { VacuumOverlay(vm, s, centers); return }
     val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()

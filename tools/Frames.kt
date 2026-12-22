@@ -766,6 +766,9 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     val after = CameraSave(f2.readBytes())
     File(System.getProperty("frames.out")!!, "copyToBackup.txt").writeText("before $before after ${after.activeCount} same ${after.photos.filter { !it.deleted }.count { p -> vm.save!!.photos.any { it.pixels.contentEquals(p.pixels) } }} msg ${vm.message}\n")
     snap("after"); board("copyToBackup", 2, 1) }
+  /** Player intro: the hesitation, caught every 90 ms: up onto its edge, hanging there, back down, twice. */
+  fun playerRock() { start("nosave" to true, "introOn" to true, "intro" to "GBP", "theme" to "GBP"); r.runOnUiThread { vm.playIntro() }
+    step(GBP_HOP / 2 - 20); for (k in 0 until 15) { step(40); got += "${k * 80}" to front() }; board("playerRock", 3, 5) }
   fun playerIntro() { start("nosave" to true, "introOn" to true, "intro" to "GBP", "theme" to "GBP"); r.runOnUiThread { vm.playIntro() }; sheet("playerIntro", 50, 100, 10, k = 2) }
   /** A made-up Player border: a blue-green gradient with stripes around the black screen. */
   private fun playerBorder(): Bitmap = Bitmap.createBitmap(IntArray(304 * 224) { i -> val x = i % 304; val y = i / 304
@@ -859,6 +862,11 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
   fun surveySGB() = survey(IntroStyle.SGB)
   fun surveyGBP() = survey(IntroStyle.GBP)
   /** Player: glass cubes at set turns (a photo on the front), then photos turning into them: sent as Blocks, broken, flying in, copied. */
+  /** Player: the slider's cube rolling square by square to a value far off (as when the finger lands there). */
+  fun playerSlider() { start(); val v = androidx.compose.runtime.mutableFloatStateOf(0f)
+    r.runOnUiThread { act.setContent { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF050818)).padding(24.dp)) {
+      with(PlayerLook) { CubeSlider(v.floatValue, { v.floatValue = it }, 0f..1f, 0) } } } }
+    step(300); r.runOnUiThread { v.floatValue = 0.8f }; for (k in 0 until 8) { step(35); got += "roll ${k + 1}" to front() }; step(1500); got += "still" to front(); board("playerSlider", 3, 3) }
   fun glassCubes() { start(); val pic = PhotoRenderer.render(photos[0], vm.palette).asImageBitmap()
     r.runOnUiThread { act.setContent { androidx.compose.foundation.Canvas(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF050818))) {
       val turns = listOf(0f to 0f, 0f to 0.5f, 0.4f to 0.6f, 0.9f to 1.2f, 1.6f to 2.2f, -0.5f to -0.8f, 2.5f to 0.3f, 0.2f to 3.1f, 3f to 3f)
@@ -873,6 +881,16 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     r.runOnUiThread { kotlinx.coroutines.MainScope().launch { vm.playSend(vm.save!!.photos.filter { !it.deleted && !it.empty }.take(1), move = false) } }; for (k in 1..4) peek("send $k", 200); step(3000)
     r.runOnUiThread { kotlinx.coroutines.MainScope().launch { vm.playSave(SaveFx.Kind.PHOTO, vm.save!!.photos.filter { !it.deleted && !it.empty }.drop(2).take(2)) } }; for (k in 1..6) peek("copy $k", 140); step(3000)
     vm.live = null; readIn(LoadEffect.FLY, 6); for (k in 1..4) peek("fly $k", 160); board("playerBits", 3, 6) }
+  /** Player: a send (copy, split, blocks one by one to the dock), a deleted block's cross, a save and a print. */
+  fun playerSend() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    fun peek(name: String, ms: Long) { step(ms); got += name to front() }
+    many(12); r.runOnUiThread { vm.pickTheme(IntroStyle.GBP); vm.pickSendLook(SendLook.BITS); vm.pickSaveStyle(SaveStyle.FOLDER) }; step(1200); vm.message = null
+    r.runOnUiThread { kotlinx.coroutines.MainScope().launch { vm.playSend(vm.save!!.photos.filter { !it.deleted && !it.empty }.take(1), move = false) } }
+    for ((k, ms) in listOf(150L, 250L, 200L, 300L, 300L, 300L).withIndex()) peek("send ${k + 1}", ms); step(3000)
+    r.runOnUiThread { vm.deletePhotos(vm.save!!.photos.filter { !it.empty }.drop(4).take(1)) }; peek("stamp", 260); step(3000); r.runOnUiThread { vm.toggleShowDeleted() }; step(800); vm.message = null; snap("deleted")
+    r.runOnUiThread { vm.previewPrint() }
+    for (k in 1..4) peek("print $k", 260); step(3000)
+    board("playerSend", 3, 4) }
   /** Player: a switch caught mid-roll (seen from above), then frames and borders in their glass blocks. */
   fun playerControls() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     withBorders(); vm.framesCame(fakeRom()); step(4000); r.runOnUiThread { vm.pickTheme(IntroStyle.GBP) }; step(800)

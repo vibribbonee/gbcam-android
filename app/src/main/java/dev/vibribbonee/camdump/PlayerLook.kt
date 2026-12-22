@@ -1,5 +1,7 @@
 package dev.vibribbonee.camdump
 
+import kotlinx.coroutines.flow.collectLatest
+
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.height
@@ -219,14 +221,29 @@ object PlayerLook {
     }
 
     /**
-     * The Player look's slider: the same path of squares and a cube on it. Dragging rolls the cube along (face by face,
-     * so its sides show while it moves); let go and it settles flat where it is. [steps] as in Material's Slider.
+     * The Player look's slider: the same path of squares and a cube on it. The cube rolls toward the finger square by
+     * square (a quarter turn per cube width, [ROLL_MS] each), never jumping; it settles flat where it stops. [steps] as
+     * in Material's Slider.
      */
     @androidx.compose.runtime.Composable
     fun CubeSlider(value: Float, onChange: (Float) -> Unit, range: ClosedFloatingPointRange<Float>, steps: Int, modifier: Modifier = Modifier) {
         val dragging = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-        val roll by androidx.compose.animation.core.animateFloatAsState(if (dragging.value) 1f else 0f, label = "settle")
         val span = (range.endInclusive - range.start).takeIf { it > 0f } ?: 1f
+        // Where the cube is (0..1 of the track) and how many cube widths the track is: it rolls one at a time to the value.
+        val pos = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(((value - range.start) / span).coerceIn(0f, 1f)) }
+        val widths = androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(8f) }
+        val wanted = androidx.compose.runtime.rememberUpdatedState(((value - range.start) / span).coerceIn(0f, 1f))
+        androidx.compose.runtime.LaunchedEffect(Unit) {
+            androidx.compose.runtime.snapshotFlow { wanted.value to widths.floatValue }.collectLatest { (target, n) ->
+                val step = 1f / n.coerceAtLeast(1f)
+                while (kotlin.math.abs(target - pos.value) > 1e-4f) {
+                    val k = pos.value / step
+                    val next = if (target > pos.value) minOf(target, (kotlin.math.floor(k + 1e-3f) + 1f) * step) else maxOf(target, (kotlin.math.ceil(k - 1e-3f) - 1f) * step)
+                    pos.animateTo(next, androidx.compose.animation.core.tween((kotlin.math.abs(next - pos.value) / step * ROLL_MS).toInt().coerceAtLeast(16), easing = androidx.compose.animation.core.LinearEasing))
+                }
+            }
+        }
+        val roll by androidx.compose.animation.core.animateFloatAsState(if (pos.isRunning) 1f else 0f, label = "settle")
         val click = LocalClick.current
         val last = androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(value) }
         fun pick(x: Float, w: Float, s: Float) {
@@ -249,13 +266,16 @@ object PlayerLook {
             val gap = 1.dp.toPx(); val s = size.height * 0.75f; val c = (s - 2 * gap) / 3
             val cols = ((size.width + gap) / (c + gap)).toInt(); val left = (size.width - cols * c - (cols - 1) * gap) / 2
             val top = (size.height - s) / 2
-            val x = left + ((value - range.start) / span).coerceIn(0f, 1f) * (size.width - 2 * left - s)
+            widths.floatValue = ((size.width - 2 * left - s) / s).coerceAtLeast(1f)
+            val x = left + pos.value * (size.width - 2 * left - s)
             cubeField(left, top, c, gap, cols, 3, x + s / 2)
-            // While dragged it rolls: a quarter turn per cube width travelled; let go, it lies flat.
+            // While it moves it rolls: a quarter turn per cube width travelled; stopped, it lies flat.
             val f = ((x - left) / s).let { it - kotlin.math.floor(it) } * roll
             topCube(x - f * s, top, s, Math.PI.toFloat() / 2 * f, Color(0xFFB4F034))
         }
     }
+
+    private const val ROLL_MS = 70f
 
     private fun lerpColor(a: Color, b: Color, t: Float) = androidx.compose.ui.graphics.lerp(a, b, t)
 
@@ -323,15 +343,17 @@ object PlayerLook {
         }.graphicsLayer {
             val n = near()
             scaleX = k * (1f + 0.5f * n); scaleY = scaleX
-            // Still, as on the console, until picked: then it tilts, sways and drifts, all picked ones together on one shared
-            // clock, each a beat behind the one before it, so the motion flows through them as a wave.
+            // Still, as on the console, until picked: then it rocks as the console's picked save does, about ±7° in its own
+            // plane while turning a little on its upright, once every 1.6 s; all picked ones on one shared clock, each a
+            // beat behind the one before it, so the motion flows through them as a wave.
             if (n > 0.01f) {
                 t
-                val a = (flow() - seed * 0.06f) * 2f * Math.PI.toFloat()
-                rotationY = n * (9f * kotlin.math.sin(a) + 9f * kotlin.math.sin(a * 2f))
-                rotationX = n * (5f * kotlin.math.sin(a * 2f + 1f) + 6f * kotlin.math.sin(a * 2f + 1.6f)); cameraDistance = 9f * density
-                translationX = n * size.width * 0.03f * kotlin.math.sin(a * 1.3f)
-                translationY = n * size.height * 0.032f * kotlin.math.sin(a * 0.9f + 0.7f)
+                val a = rock(seed)
+                rotationZ = n * 7f * kotlin.math.sin(a)
+                rotationY = n * 12f * kotlin.math.sin(a + 1.2f)
+                rotationX = n * 4f * kotlin.math.sin(a * 2f); cameraDistance = 12f * density
+                translationX = n * size.width * 0.015f * kotlin.math.sin(a + 0.5f)
+                translationY = n * size.height * 0.02f * kotlin.math.sin(a * 2f + 0.7f)
             }
         }.drawWithContent {
             val w = size.width; val h = size.height
@@ -339,9 +361,9 @@ object PlayerLook {
             // block is from it, as deep as the console's (about a sixth of its width) only at the screen's edges, so the
             // sides turn slowly and steadily while scrolling instead of flipping near the middle.
             val c0 = Offset(w / 2, h / 2); val at = toCentre.value
-            // Picked, it comes toward you turned, its back swinging with the shared sway, so its walls show in turn.
-            val n0 = near(); val sway = if (n0 > 0.01f) { t; (flow() - seed * 0.06f) * 2f * Math.PI.toFloat() * 2f } else 0f
-            val shift = depthShift(at, w) + Offset(w * 0.1f * kotlin.math.sin(sway), h * 0.08f * kotlin.math.sin(sway + 1.6f)) * n0
+            // Picked, the grid's perspective lets go of it: its walls show only as it turns itself.
+            val n0 = near(); val turn = if (n0 > 0.01f) { t; rock(seed) } else 0f
+            val shift = depthShift(at, w) * (1f - n0) + Offset(-w * 0.16f * kotlin.math.sin(turn + 1.2f), h * 0.06f * kotlin.math.sin(turn * 2f)) * n0
             fun back(p: Offset, d: Float = 1f) = p + ((c0 + (p - c0) * 0.9f + shift) - p) * d
             val tl = Offset(0f, 0f); val tr = Offset(w, 0f); val br = Offset(w, h); val bl = Offset(0f, h)
             fun quad(a: Offset, b: Offset, c: Offset, d: Offset) = androidx.compose.ui.graphics.Path().apply { moveTo(a.x, a.y); lineTo(b.x, b.y); lineTo(c.x, c.y); lineTo(d.x, d.y); close() }
@@ -351,12 +373,12 @@ object PlayerLook {
                 Size(w + g * line * 5f, h + g * line * 5f), CornerRadius(3.dp.toPx() + g * line * 2.5f))
             // The back of the block, then its four walls: saturated blue glass.
             drawPath(quad(back(tl), back(tr), back(br), back(bl)), Brush.linearGradient(
-                listOf(androidx.compose.ui.graphics.lerp(Color(0xFF1C40F0), Color(0xFF7CD8FF), n0).copy(alpha = 0.8f - 0.5f * n0), androidx.compose.ui.graphics.lerp(Color(0xFF0A18A0), Color(0xFF3CA8E8), n0).copy(alpha = 0.9f - 0.55f * n0)), back(tl), back(br)))
+                listOf(androidx.compose.ui.graphics.lerp(Color(0xFF1C40F0), Color(0xFF7CD8FF), n0).copy(alpha = 0.42f - 0.22f * n0), androidx.compose.ui.graphics.lerp(Color(0xFF0A18A0), Color(0xFF3CA8E8), n0).copy(alpha = 0.55f - 0.3f * n0)), back(tl), back(br)))
             // Each wall glass: light where it meets the front, deep blue at the back; lit from the top left.
             // Picked, the glass (not the photo) turns light cyan.
             fun wall(a: Offset, b: Offset, light: Color) = Triple(quad(a, b, back(b, 0.5f), back(a, 0.5f)), quad(back(a, 0.5f), back(b, 0.5f), back(b), back(a)), Brush.linearGradient(
-                listOf(androidx.compose.ui.graphics.lerp(light, Color(0xFFC8F4FF), n0).copy(alpha = 0.85f - 0.3f * n0),
-                    androidx.compose.ui.graphics.lerp(Color(0xFF2048FF), Color(0xFF6CD0F8), n0).copy(alpha = 0.75f - 0.3f * n0), androidx.compose.ui.graphics.lerp(Color(0xFF0C1CB0), Color(0xFF3CA8E8), n0).copy(alpha = 0.85f - 0.4f * n0)),
+                listOf(androidx.compose.ui.graphics.lerp(light, Color(0xFFC8F4FF), n0).copy(alpha = 0.5f - 0.15f * n0),
+                    androidx.compose.ui.graphics.lerp(Color(0xFF2048FF), Color(0xFF6CD0F8), n0).copy(alpha = 0.32f - 0.12f * n0), androidx.compose.ui.graphics.lerp(Color(0xFF0C1CB0), Color(0xFF3CA8E8), n0).copy(alpha = 0.45f - 0.2f * n0)),
                 (a + b) / 2f, (back(a) + back(b)) / 2f))
             val walls = listOf(
                 wall(tl, tr, Color(0xFF8CB0FF)),   // top
@@ -372,11 +394,17 @@ object PlayerLook {
                 this@drawWithContent.drawContent()
             }
             // The walls' front halves, over the photo's edges and see-through: it sits inside the glass, not on it.
-            for ((front, _, brush) in walls) drawPath(front, brush, alpha = 0.55f)
+            for ((front, _, brush) in walls) drawPath(front, brush, alpha = 0.4f)
             // The edges where the walls meet, catching the light.
             for ((front, rear, _) in walls) { drawPath(front, Color(0xFFA8C4FF).copy(alpha = 0.7f), style = Stroke(line)); drawPath(rear, Color(0xFFA8C4FF).copy(alpha = 0.5f), style = Stroke(line)) }
-            // The front glass: a faint blue and a bright rim.
-            drawRect(Color(0xFF2848FF).copy(alpha = 0.1f))
+            // The front glass: a faint blue pane with its thickness showing as a lighter band round its edge, so the block
+            // has a front you can see, then a bright rim.
+            drawRect(Color(0xFF2848FF).copy(alpha = 0.06f))
+            val slab = minOf(w, h) * 0.06f
+            drawPath(androidx.compose.ui.graphics.Path().apply { fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
+                addRect(androidx.compose.ui.geometry.Rect(0f, 0f, w, h)); addRect(androidx.compose.ui.geometry.Rect(slab, slab, w - slab, h - slab)) },
+                androidx.compose.ui.graphics.lerp(Color(0xFF8CB4FF), Color(0xFFC8F4FF), n0).copy(alpha = 0.28f))
+            drawRect(androidx.compose.ui.graphics.lerp(Color(0xFFB8D0FF), Color(0xFFE8FCFF), n0).copy(alpha = 0.55f), Offset(slab, slab), Size(w - 2 * slab, h - 2 * slab), style = Stroke(line))
             // The rim: a soft wide blue glow inside a bright edge.
             drawRoundRect(Color(0xFF4878FF).copy(alpha = 0.45f), cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(line * 5f))
             drawRoundRect(Brush.linearGradient(listOf(Color(0xFFD8E6FF), Color(0xFF6C90FF), Color(0xFF3058FF)), Offset.Zero, Offset(w, h)),
@@ -390,15 +418,15 @@ object PlayerLook {
         }
     }
 
-    /** The clock picked blocks share (one turn every 7 s): the same for all of them, so they move in step. */
-    private fun flow() = (android.os.SystemClock.uptimeMillis() % 7000L) / 7000f
+    /** Where a picked block is in its rocking (radians): one shared clock, once every 1.6 s, block [seed] a beat behind the one before. */
+    private fun rock(seed: Int) = ((android.os.SystemClock.uptimeMillis() % 1600L) / 1600f - seed * 0.08f) * 2f * Math.PI.toFloat()
 
     /** A free slot: an empty, dimmer glass block, as on the console's card screen. */
     @androidx.compose.runtime.Composable
     fun EmptyCube(seed: Int) = androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().aspectRatio(128f / 112f), contentAlignment = androidx.compose.ui.Alignment.Center) {
         // About two thirds of a full one: a solid blue glass cube, nothing in it.
-        androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.66f).aspectRatio(128f / 112f).graphicsLayer { alpha = 0.8f }.cube(true, seed)) {
-            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF2040D8), Color(0xFF0C22A8)))))
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.66f).aspectRatio(128f / 112f).graphicsLayer { alpha = 0.75f }.cube(true, seed)) {
+            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF14288C), Color(0xFF08145C)))))
         }
     }
 

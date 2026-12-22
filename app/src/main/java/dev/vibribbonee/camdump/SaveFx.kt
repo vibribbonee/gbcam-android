@@ -45,7 +45,7 @@ enum class SaveStyle(val label: String) {
     companion object {
         val shown = listOf(FOLDER, BOOK, PHONE, DROP, OFF)
         /** In the Player look the folder is a copy of the block, and there is no pixel phone or photo book. */
-        fun shownIn(glass: Boolean) = if (glass) listOf(FOLDER, DROP, OFF) else shown
+        fun shownIn(glass: Boolean) = if (glass) listOf(FOLDER, OFF) else shown
     }
     fun labelIn(glass: Boolean) = if (glass && this == FOLDER) "Copy" else label
 }
@@ -148,7 +148,7 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
             else if (at != null && e >= -off && e < begin) lifted(at, w, h, (e + off) / (begin + off), cell).let { item(it.left, it.top, it.width, it.height, pics.getOrNull(k)) } }
         // The Player look: a copy of each photo's block comes out of it toward you, turns, and drops away down the screen;
         // the photo stays where it was.
-        if (FxLook.glass && s.style == SaveStyle.FOLDER && s.kind == SaveFx.Kind.PHOTO) {
+        if (FxLook.glass && s.style != SaveStyle.OFF) {
             for (k in items - 1 downTo 0) {
                 val e = own(k) + off; if (e <= 0f) continue
                 val home = from(k) ?: Rect(Offset(size.width / 2f - iw / 2f, size.height * 0.3f), Size(iw, ih))
@@ -156,8 +156,9 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
                 val fall = ((e - off - UP) / (DROP + BUMP)).coerceIn(0f, 1f)
                 val k2 = (1f + 0.12f * out - 0.4f * fall) * PlayerLook.CUBE_K
                 val c = home.center + Offset(home.width * 0.12f * out, -home.height * 0.25f * out + fall * fall * (size.height - home.center.y + home.height * 2f))
-                val pk = pics.getOrNull(k) ?: continue
-                drawGlassCube(pk, 0, 0, pk.width, pk.height, c, home.width * PlayerLook.PHOTO_K * k2, home.height * PlayerLook.PHOTO_K * k2,
+                // A backup has no picture: an empty glass block goes instead.
+                val pk = pics.getOrNull(k)
+                drawGlassCube(pk, 0, 0, pk?.width ?: 1, pk?.height ?: 1, c, home.width * PlayerLook.PHOTO_K * k2, home.height * PlayerLook.PHOTO_K * k2,
                     0.35f * out + fall * 2.2f, 0.5f * out + fall * 3f, 1f - fall * fall * 0.3f)
             }
             return@drawBehind

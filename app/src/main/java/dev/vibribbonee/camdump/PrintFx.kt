@@ -58,6 +58,32 @@ fun PrintOverlay(vm: CamViewModel) {
         s.done.complete(Unit)
     }
     Box(Modifier.fillMaxSize().drawBehind {
+        // The Player look: no printer box. A glass copy of each photo rises from the bottom edge, splits into 4 × 4
+        // blocks and they go up and off the top one by one while the printer works.
+        if (FxLook.glass) {
+            val w = minOf(size.width, size.height) * 0.42f; val h = w * 112f / 128f
+            val n = BlockPace.SIDE; val per = n * n; val bw = w / n; val bh = h / n
+            pics.forEachIndexed { i, pic ->
+                val own = t - i * FEED
+                val c = Offset(size.width / 2f + (i - (pics.size - 1) / 2f) * w * 0.18f, size.height * 0.62f)
+                val rise = ((t - i * 90f) / UP).coerceIn(0f, 1f).let { 1f - (1f - it) * (1f - it) }
+                val at = c + Offset(0f, (1f - rise) * (size.height - c.y + h))
+                val tw = pic.width / n; val th = pic.height / n
+                if (own < 0f) { drawGlassCube(pic, 0, 0, pic.width, pic.height, at, w, h, 0f, 0f, rise); return@forEachIndexed }
+                for (b in 0 until per) {
+                    val bx = b % n; val by = b / n
+                    // Top rows first, as a printer takes a picture line by line.
+                    val lt = own - UP - (by * n + bx) * (FEED - 300f) / per
+                    val home = at + Offset((bx - (n - 1) / 2f) * bw * 1.1f, (by - (n - 1) / 2f) * bh * 1.1f)
+                    if (lt < 0f) { drawGlassCube(pic, bx * tw, by * th, tw, th, home, bw * 0.96f, bh * 0.96f, 0f, 0f, 1f); continue }
+                    val f = (lt / 420f).coerceIn(0f, 1f); if (f >= 1f) continue
+                    val e = f * f
+                    val spin = e * 1.2f * (if (b % 2 == 0) 1f else -1f)
+                    drawGlassCube(pic, bx * tw, by * th, tw, th, home + Offset(0f, -e * (home.y + bh * 2f)), bw * (1f - 0.3f * e), bh * (1f - 0.3f * e), spin * 0.6f, spin, 1f)
+                }
+            }
+            return@drawBehind
+        }
         fun snap(v: Float) = round(v / cell) * cell
         val small = minOf(size.width, size.height)
         val pw = snap(small * 0.46f); val ph = snap(pw * 0.42f)

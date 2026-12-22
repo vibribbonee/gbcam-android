@@ -425,18 +425,31 @@ internal const val GBP_LAND = 520L
 internal const val GBP_ROLL = 190L
 internal const val GBP_ROLLS = 14
 internal const val GBP_HOP = GBP_LAND + GBP_ROLLS * GBP_ROLL
-/** It rocks towards climbing on and back, twice, before it jumps instead. */
-internal const val GBP_WIG = 760L
+/** It rocks towards climbing on and back, twice, balancing on its edge the second time, before it jumps instead. */
+internal const val GBP_WIG = 1150L
 internal const val GBP_SNAP = GBP_HOP + GBP_WIG + GBP_ROLL + 200
 internal const val GBP_GLOW = GBP_SNAP + 380
 /** When the rocking tips back down (for the taps). */
-internal val GBP_ROCKS = listOf(GBP_HOP + GBP_WIG * 35 / 100, GBP_HOP + GBP_WIG * 85 / 100)
+internal val GBP_ROCKS = listOf(GBP_HOP + GBP_WIG * 36 / 100, GBP_HOP + GBP_WIG * 90 / 100)
 
-/** How far it leans while it hesitates (degrees), [u] = 0..1 of [GBP_WIG]. */
-private fun gbpRock(u: Float): Float = when {
-    u < 0.35f -> 14f * kotlin.math.sin(PI.toFloat() * u / 0.35f)
-    u in 0.45f..0.85f -> 24f * kotlin.math.sin(PI.toFloat() * (u - 0.45f) / 0.4f)
-    else -> 0f
+/**
+ * How far it leans while it hesitates (degrees), [u] = 0..1 of [GBP_WIG]: up onto its edge, hanging there a moment
+ * with a little wobble, then falling back flat (faster and faster) with a small bounce. The second lean goes almost
+ * to 45°, where it balances right on the edge, before it drops back.
+ */
+private fun gbpRock(u: Float): Float {
+    fun lean(u: Float, from: Float, top: Float, hang: Float, down: Float, peak: Float): Float {
+        val pi = PI.toFloat()
+        return when {
+            u < from -> 0f
+            u < top -> peak * (1f - (1f - (u - from) / (top - from)).let { it * it })                                   // up, slowing
+            u < hang -> peak + 1.5f * kotlin.math.sin(2f * pi * (u - top) / (hang - top) * 1.5f) * (peak / 43f)       // balancing
+            u < down -> peak * (1f - ((u - hang) / (down - hang)).let { it * it })                                       // falls back
+            u < down + 0.05f -> -3f * kotlin.math.sin(pi * (u - down) / 0.05f) * (peak / 43f)                            // bounce
+            else -> 0f
+        }
+    }
+    return if (u < 0.41f) lean(u, 0f, 0.18f, 0.26f, 0.36f, 30f) else lean(u, 0.41f, 0.6f, 0.78f, 0.9f, 43f)
 }
 
 /**

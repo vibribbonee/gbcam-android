@@ -162,3 +162,21 @@ internal fun androidx.compose.ui.Modifier.paintInk(on: Boolean, cell: Float, ink
         }
         drawContent()
     })
+
+/**
+ * Player: the mark on a deleted photo, a cross in the style of the console's clock digits: a 7 × 7 grid of square
+ * cells, dark ones and lit amber ones with a soft glow, [rows] cells down from its place (for the drop as it lands).
+ */
+internal fun DrawScope.amberCross(rows: Float = 0f, alpha: Float = 1f) {
+    val n = 7; val cell = minOf(size.width, size.height) * 0.62f / n; val gap = cell * 0.16f
+    val o = Offset((size.width - cell * n) / 2f, (size.height - cell * n) / 2f + rows * cell)
+    drawRect(Color(0xFF0C0804).copy(alpha = 0.55f * alpha), o - Offset(gap, gap), Size(cell * n + 2 * gap, cell * n + 2 * gap))
+    for (y in 0 until n) for (x in 0 until n) {
+        val lit = x == y || x == n - 1 - y
+        val at = o + Offset(x * cell + gap / 2, y * cell + gap / 2); val s = cell - gap
+        if (lit) {
+            drawRect(Color(0xFFFFB020).copy(alpha = 0.28f * alpha), at - Offset(gap, gap), Size(s + 2 * gap, s + 2 * gap))
+            drawRect(Brush.verticalGradient(listOf(Color(0xFFFFE680), Color(0xFFFFB828), Color(0xFFE88A10)), at.y, at.y + s), at, Size(s, s), alpha = alpha)
+        } else drawRect(Color(0xFF2A1E0C).copy(alpha = 0.85f * alpha), at, Size(s, s))
+    }
+}

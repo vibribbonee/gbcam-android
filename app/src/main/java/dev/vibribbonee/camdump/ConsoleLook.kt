@@ -3,6 +3,7 @@ package dev.vibribbonee.camdump
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -19,7 +20,8 @@ import kotlin.math.round
 /**
  * The screen's grid for [kind], over a surface whose window position is [o]:
  * Game Boy = gaps all round; Color = finer, fainter gaps (a sharper screen); Advance = columns with faint red, green and
- * blue stripes in each cell (its LCD's subpixels); Super and Player = dark scan lines (a TV).
+ * blue stripes in each cell (its LCD's subpixels); Super = dark scan lines (a TV); Player = a TV's slot mask (red,
+ * green and blue phosphor stripes in each cell, the slots staggered from one cell to the next), faint.
  */
 internal fun DrawScope.consoleGrid(kind: IntroStyle, o: Offset, cell: Float, dark: Boolean, gap: Color, g: Float) {
     val x0 = -(((o.x % cell) + cell) % cell)
@@ -40,7 +42,14 @@ internal fun DrawScope.consoleGrid(kind: IntroStyle, o: Offset, cell: Float, dar
             }
             columns(gap, g); rows(gap.copy(alpha = gap.alpha * 0.8f), g)
         }
-        IntroStyle.SGB, IntroStyle.GBP -> {
+        IntroStyle.GBP -> {
+            val tile = Phosphor.tile(cell.toInt().coerceAtLeast(3), dark)
+            drawContext.canvas.save(); drawContext.canvas.translate(x0, y0)
+            drawRect(androidx.compose.ui.graphics.ShaderBrush(androidx.compose.ui.graphics.ImageShader(tile, androidx.compose.ui.graphics.TileMode.Repeated, androidx.compose.ui.graphics.TileMode.Repeated)),
+                Offset.Zero, Size(size.width - x0 + cell, size.height - y0 + cell))
+            drawContext.canvas.restore()
+        }
+        IntroStyle.SGB -> {
             val t = max(1f, round(cell * 0.3f))
             rows(Color.Black.copy(alpha = if (dark) 0.30f else 0.13f), t, cell - t)
         }
@@ -162,4 +171,33 @@ internal fun consoleWindows(base: androidx.compose.material3.ColorScheme, accent
     val high = lerp(bg, accent, if (bg.luminance() > 0.5f) 0.10f else 0.22f); val higher = lerp(bg, accent, if (bg.luminance() > 0.5f) 0.18f else 0.32f)
     return base.copy(surfaceContainerHigh = high, surfaceContainerHighest = higher, surfaceVariant = high,
         secondaryContainer = lerp(bg, accent, if (bg.luminance() > 0.5f) 0.32f else 0.45f))
+}
+
+/**
+ * The Player's slot mask as one small repeating picture (two cells wide, three tall), made once per cell size: each
+ * cell a red, a green and a blue stripe with a dark line between cells, and a dark slot break across it, the second
+ * cell's break halfway down from the first's, as on a TV's mask. Faint: it's felt more than seen.
+ */
+internal object Phosphor {
+    private val made = HashMap<Pair<Int, Boolean>, androidx.compose.ui.graphics.ImageBitmap>()
+    fun tile(cell: Int, dark: Boolean): androidx.compose.ui.graphics.ImageBitmap = made.getOrPut(cell to dark) {
+        val px = pixels(cell, dark)
+        android.graphics.Bitmap.createBitmap(px, 2 * cell, 3 * cell, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
+    }
+    /** The tile's ARGB pixels, row by row. */
+    fun pixels(cell: Int, dark: Boolean): IntArray {
+        val w = 2 * cell; val h = 3 * cell
+        val stripe = if (dark) 0x24 else 0x14; val line = if (dark) 0x58 else 0x30
+        val brk = maxOf(1, cell / 4)
+        return IntArray(w * h) { i ->
+            val x = i % w; val y = i / w
+            val col = x / cell; val inCell = x % cell
+            val slotAt = if (col == 0) 0 else h / 2
+            when {
+                inCell == cell - 1 -> line shl 24
+                (y - slotAt + h) % h < brk -> line shl 24
+                else -> (stripe shl 24) or when (inCell * 3 / (cell - 1)) { 0 -> 0xFF3030; 1 -> 0x30FF50; else -> 0x4050FF }
+            }
+        }
+    }
 }
