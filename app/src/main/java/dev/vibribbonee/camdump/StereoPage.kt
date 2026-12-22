@@ -5,6 +5,10 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.GifBox
+import androidx.compose.material.icons.filled.Vrpano
+import androidx.compose.material.icons.filled.RemoveRedEye
+import androidx.compose.material.icons.filled.Contrast
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Tv
@@ -430,9 +434,9 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
     // then Export or Share makes the file. Keep / Save at the top are for the 3D photo itself.
     GroupLabel("Export as")
     ChipRow {
-        PxChip(saveAs == null, { vm.sfx(Sfx.CLICK); vm.pickStereoExport(null) }, { Text("Wiggle GIF") })
+        PxChip(saveAs == null, { vm.sfx(Sfx.CLICK); vm.pickStereoExport(null) }, { Text("Wiggle GIF") }, icon = Icons.Default.GifBox)
         for (l in listOf(Stereo.Layout.VR, Stereo.Layout.CROSS, Stereo.Layout.TV_SIDE, Stereo.Layout.TV_TOP, Stereo.Layout.GLASSES, Stereo.Layout.FLAT))
-            PxChip(saveAs == l, { vm.sfx(Sfx.CLICK); vm.pickStereoExport(l) }, { Text(l.label) })
+            PxChip(saveAs == l, { vm.sfx(Sfx.CLICK); vm.pickStereoExport(l) }, { Text(l.label) }, icon = layoutIcon(l))
     }
     if (saveAs == Stereo.Layout.GLASSES) ChipRow { for (g in Stereo.Glasses.entries) PxChip(vm.glasses == g, { vm.sfx(Sfx.CLICK); vm.pickGlasses(g) }, { Text(g.label) }) }
     if (saveAs == Stereo.Layout.CROSS) ChipRow { PxChip(vm.crossDots, { vm.turnCrossDots(!vm.crossDots) }, { Text("Dots") }) }
@@ -501,6 +505,15 @@ internal fun layOut(l: Bitmap, r: Bitmap, layout: Stereo.Layout, g: Stereo.Glass
         }
     }
     return out
+}
+
+/** Each export's chip icon: what it's looked at with (owner: the Export as chips had none). */
+private fun layoutIcon(l: Stereo.Layout) = when (l) {
+    Stereo.Layout.VR -> Icons.Default.Vrpano
+    Stereo.Layout.CROSS -> Icons.Default.RemoveRedEye
+    Stereo.Layout.TV_SIDE, Stereo.Layout.TV_TOP -> Icons.Default.Tv
+    Stereo.Layout.GLASSES -> Icons.Default.Contrast
+    Stereo.Layout.FLAT -> Icons.Default.Image
 }
 
 /** A picture as JPEG: the one helper for every 3D file GBCam writes. */
