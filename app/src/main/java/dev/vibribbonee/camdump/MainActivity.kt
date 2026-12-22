@@ -113,7 +113,7 @@ class MainActivity : ComponentActivity() {
                                 Box(Modifier.fillMaxSize().then(if (player) with(PlayerLook) { Modifier.backdrop() } else Modifier).screenGrid()) { CamScreen(vm) }
                             }
                             if (!gb) vm.introStartedAt?.let { PlainIntro(APP_NAME, it) { vm.introStartedAt = null } }
-                            else if ((vm.introOnce ?: vm.introStyle) == IntroStyle.CTR) vm.introStartedAt?.let { CtrIntro(vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }, onBuild = { vm.buildT = 0L; vm.buildAt = android.os.SystemClock.uptimeMillis() }) { vm.introStartedAt = null } }
+                            else if ((vm.introOnce ?: vm.introStyle) == IntroStyle.CTR) vm.introStartedAt?.let { CtrIntro(vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }, onReady = vm::readyBuild, onBuild = vm::startBuild) { vm.introStartedAt = null } }
                             else vm.introStartedAt?.let { IntroScreen(vm.introOnce ?: vm.introStyle, vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }, ladder = vm::introLadder, place = vm.introPlace,
                                 palette = if (vm.introPalette) List(4) { i -> androidx.compose.ui.graphics.Color(vm.palette.argb(i)) } else null) { vm.introStartedAt = null } }
                         }

@@ -117,6 +117,33 @@ class SoundFx {
         }
     }
 
+    @Volatile private var buildTrack: Pair<Int, AudioTrack>? = null
+    /** The 3DS build-up's sound for [tiles] ([CtrSounds.build]), made ahead of time off the main thread. */
+    @Synchronized fun readyBuild(tiles: Int) { runCatching {
+        if (buildTrack?.first == tiles) return
+        buildTrack?.second?.release(); buildTrack = tiles to build(CtrSounds.build(tiles), stereo = true) } }
+    /** Plays it from [late] ms on: made too late (the intro was tapped away at once), it joins in where the picture is. */
+    fun playBuild(tiles: Int, late: () -> Long) { runCatching { readyBuild(tiles); val t = buildTrack?.second ?: return
+        if (t.playState == AudioTrack.PLAYSTATE_PLAYING) t.stop(); t.reloadStaticData()
+        t.setPlaybackHeadPosition((late().coerceIn(0, 2000) * rate / 1000).toInt()); t.play() } }
+
+    /**
+     * Volumes stay above a 15th: the Game Boy voice has 16 steps and rounds anything under one to silence.
+     * A page change of [ms]: down to nothing and back up in the steps it's drawn in. [mosaic]: the blocks grow, so the
+     * noise crunches coarser and coarser (its clock drops), a low note sinking with it, then the way back. A fade:
+     * [steps] soft notes down to white and up again (4 on the Color, 16 on the Advance, where they run together).
+     */
+    private fun turnParts(mosaic: Boolean, steps: Int, ms: Int): List<List<Tone>> {
+        val n = if (mosaic) 15 else steps.coerceIn(1, 16); val each = maxOf(1, ms / 2 / n)
+        val levels = (0 until n).toList().let { it + it.reversed() }
+        return if (mosaic) listOf(levels.map { k -> Tone(each, 9000.0 * 0.8.pow(k), noise = true, vol = 0.14) },
+                levels.map { k -> Tone(each, 330.0 * 0.93.pow(k), duty = 0.5, vol = 0.14) })
+            else listOf(levels.map { k -> Tone(each, (if (steps > 4) 880.0 else 784.0) * 2.0.pow(-k.toDouble() / n), duty = 0.25, vol = 0.22 - 0.08 * k / n, fade = if (steps > 4) 0.2 else 0.8) })
+    }
+    private val turnTracks = HashMap<Triple<IntroStyle, Boolean, Int>, AudioTrack>()
+    internal fun turnPcm(mosaic: Boolean, steps: Int, ms: Int): ShortArray = mix(turnParts(mosaic, steps, ms).map { 0 to voiced(it) })
+    fun turn(mosaic: Boolean, steps: Int, ms: Int) { runCatching { start(turnTracks.getOrPut(Triple(era, mosaic, steps)) { build(turnPcm(mosaic, steps, ms)) }) } }
+
     private val chargeTracks = HashMap<Int, AudioTrack>()
 
     /** One blip of the charge-up while loading: [level] 0..1 climbs from a low tick to a high one. */
@@ -168,7 +195,7 @@ class SoundFx {
     }
 
     fun release() {
-        ladderTrack?.let { runCatching { it.release() } }; ladderTrack = null
+        ladderTrack?.let { runCatching { it.release() } }; ladderTrack = null; buildTrack?.second?.let { runCatching { it.release() } }; buildTrack = null; turnTracks.values.forEach { runCatching { it.release() } }; turnTracks.clear()
         chargeTracks.values.forEach { runCatching { it.release() } }; chargeTracks.clear(); tracks.values.forEach { runCatching { it.release() } }; tracks.clear()
         stems.values.forEach { runCatching { it?.release() } }; stems.clear()
     }

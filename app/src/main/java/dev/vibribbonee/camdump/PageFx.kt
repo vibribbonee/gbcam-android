@@ -78,8 +78,7 @@ fun PageTurnOverlay(vm: CamViewModel, layer: GraphicsLayer) {
             old = kotlinx.coroutines.withTimeoutOrNull(300) { runCatching { layer.toImageBitmap().soft() }.getOrNull() }
             turn.swap()
             if (old == null) return@LaunchedEffect
-            // Fades and mosaics were silent on the consoles.
-            if (turn.look != PageLook.MOSAIC && turn.look != PageLook.FADE) vm.sfx(Sfx.SWISH)
+            if (turn.look == PageLook.MOSAIC || turn.look == PageLook.FADE) vm.turnSound(turn) else vm.sfx(Sfx.SWISH)
             suspend fun play() { val start = withFrameNanos { it }; while (t < 1f) t = ((withFrameNanos { it } - start) / 1e6f / turn.look.ms).coerceAtMost(1f) }
             // The new page draws once under the picture first.
             withFrameNanos { }

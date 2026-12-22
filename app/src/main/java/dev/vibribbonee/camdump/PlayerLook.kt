@@ -229,21 +229,19 @@ object PlayerLook {
     fun CubeSlider(value: Float, onChange: (Float) -> Unit, range: ClosedFloatingPointRange<Float>, steps: Int, modifier: Modifier = Modifier) {
         val dragging = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
         val span = (range.endInclusive - range.start).takeIf { it > 0f } ?: 1f
-        // Where the cube is (0..1 of the track) and how many cube widths the track is: it rolls one at a time to the value.
-        val pos = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(((value - range.start) / span).coerceIn(0f, 1f)) }
+        val cube = androidx.compose.runtime.remember { CubeRoll(((value - range.start) / span).coerceIn(0f, 1f)) }
         val widths = androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(8f) }
         val wanted = androidx.compose.runtime.rememberUpdatedState(((value - range.start) / span).coerceIn(0f, 1f))
+        // Redrawn every frame while it rolls.
+        val drawn = androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(0L) }
         androidx.compose.runtime.LaunchedEffect(Unit) {
-            androidx.compose.runtime.snapshotFlow { wanted.value to widths.floatValue }.collectLatest { (target, n) ->
-                val step = 1f / n.coerceAtLeast(1f)
-                while (kotlin.math.abs(target - pos.value) > 1e-4f) {
-                    val k = pos.value / step
-                    val next = if (target > pos.value) minOf(target, (kotlin.math.floor(k + 1e-3f) + 1f) * step) else maxOf(target, (kotlin.math.ceil(k - 1e-3f) - 1f) * step)
-                    pos.animateTo(next, androidx.compose.animation.core.tween((kotlin.math.abs(next - pos.value) / step * ROLL_MS).toInt().coerceAtLeast(16), easing = androidx.compose.animation.core.LinearEasing))
-                }
+            androidx.compose.runtime.snapshotFlow { Triple(wanted.value, widths.floatValue, dragging.value) }.collectLatest {
+                var was = androidx.compose.runtime.withFrameNanos { it }
+                while (true) { val now = androidx.compose.runtime.withFrameNanos { it }
+                    val more = cube.step(wanted.value, widths.floatValue, ((now - was) / 1e6f).coerceIn(1f, 50f), dragging.value); was = now; drawn.longValue++
+                    if (!more) break }
             }
         }
-        val roll by androidx.compose.animation.core.animateFloatAsState(if (pos.isRunning) 1f else 0f, label = "settle")
         val click = LocalClick.current
         val last = androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(value) }
         fun pick(x: Float, w: Float, s: Float) {
@@ -267,12 +265,39 @@ object PlayerLook {
             val cols = ((size.width + gap) / (c + gap)).toInt(); val left = (size.width - cols * c - (cols - 1) * gap) / 2
             val top = (size.height - s) / 2
             widths.floatValue = ((size.width - 2 * left - s) / s).coerceAtLeast(1f)
-            val x = left + pos.value * (size.width - 2 * left - s)
+            drawn.longValue
+            val x = left + cube.pos * (size.width - 2 * left - s)
             cubeField(left, top, c, gap, cols, 3, x + s / 2)
-            // While it moves it rolls: a quarter turn per cube width travelled; stopped, it lies flat.
-            val f = ((x - left) / s).let { it - kotlin.math.floor(it) } * roll
+            val f = cube.turn - kotlin.math.floor(cube.turn)
             topCube(x - f * s, top, s, Math.PI.toFloat() / 2 * f, Color(0xFFB4F034))
         }
+    }
+
+    /**
+     * A cube rolling along a track: [pos] is where it is (0..1), [turn] how many quarter turns it has made (whole = it
+     * lies flat). It rolls without slipping, a quarter turn per cube width, always the way it's going: also the last
+     * bit to lie flat again (until 0.3.18 it rolled back to flat, so every stop looked like a roll to the left).
+     */
+    internal class CubeRoll(var pos: Float) {
+        var turn = 0f; private set
+        private var dir = 1f
+        /** [ms] on toward [target], on a track [widths] cubes long; [held] = under a finger, so it may stop on an edge. False once it's there and still. */
+        fun step(target: Float, widths: Float, ms: Float, held: Boolean): Boolean {
+            val left = (target - pos) * widths; val far = kotlin.math.abs(left); val go = ms / ROLL_MS
+            if (far > 1e-3f) {
+                dir = if (left > 0) 1f else -1f
+                // Not under a finger: turned just fast enough to arrive flat.
+                val rate = if (held || far < 0.3f) 1f else rest(far) / far
+                val d = minOf(go, far); pos = if (d >= far) target else pos + dir * d / widths; turn += dir * d * rate
+                snap(); return true
+            }
+            pos = target
+            val r = rest(0f); if (held || r < 1e-3f) { if (!held) snap(); return false }
+            turn += dir * minOf(go, r); snap(); return true
+        }
+        /** Quarter turns from here to lying flat, going [dir], at least [least]. */
+        private fun rest(least: Float): Float { val to = if (dir > 0) kotlin.math.ceil(turn + least - 1e-3f) else kotlin.math.floor(turn - least + 1e-3f); return kotlin.math.abs(to - turn) }
+        private fun snap() { val w = kotlin.math.round(turn); if (kotlin.math.abs(turn - w) < 1e-3f) turn = w }
     }
 
     private const val ROLL_MS = 70f

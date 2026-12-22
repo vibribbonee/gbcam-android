@@ -376,6 +376,36 @@ abstract class AnimBase {
     toPage("SETTINGS"); hit("Printers"); Thread.sleep(400); snap("printers $gb"); back(); back() }; board("printPanel", 2, 4) }
   /** The Songs page with a made-up LSDj save, in each look. */
   /** 3D photos: the owner's own .MPO files next to the output folder (3ds/, never in the repo): the page, the dialog, every output. */
+  /** The 3DS Back tab: coming up as a page opens; held and let go on it; held, slid off and let go (stays); then the way out. */
+  fun ctrBack() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    start(); hit("Later"); r.runOnUiThread { vm.pickTheme(IntroStyle.CTR) }; step(1200); vm.message = null; hit("Settings"); step(900)
+    val said = mutableListOf<String>(); vm.heard = { said += it.name }
+    fun shot(n: String) { val b = front(); val h = b.height; got += n to Bitmap.createBitmap(b, 0, h * 74 / 100, b.width * 6 / 10, h - h * 74 / 100) }
+    r.runOnUiThread { vm.openSettings("LOOK") }; for (k in 1..7) { step(64); shot("in ${k * 64}") }; step(900); shot("rest")
+    val tab = r.onNode(hasText("Back") and hasClickAction(), useUnmergedTree = false)
+    tab.performTouchInput { down(center) }; for (k in 1..4) { step(64); shot("held ${k * 64}") }
+    tab.performTouchInput { moveTo(center + androidx.compose.ui.geometry.Offset(width * 2f, -height * 2f)) }; step(300); shot("slid off")
+    tab.performTouchInput { up() }; for (k in 1..6) { step(64); shot("dropped ${k * 64}") }; step(900); shot("still here ${vm.settingsPage}")
+    tab.performTouchInput { down(center) }; step(200); tab.performTouchInput { up() }; for (k in 1..5) { step(48); shot("out ${k * 48}") }; step(600); shot("gone ${vm.settingsPage}")
+    println("HEARD $said"); File(out, "ctrBack.txt").writeText("$said\n"); board("ctrBack", 2, 7) }
+  /** Settings → Extras: hiding Songs and 3D, then deleting what they keep. */
+  fun extras() { val app = RuntimeEnvironment.getApplication(); val p = app.getSharedPreferences("settings", 0); val log = StringBuilder()
+    fun put() { File(app.filesDir, "songs").mkdirs(); for (n in listOf("ONE", "TWO")) File(app.filesDir, "songs/$n.lsdsng").writeBytes(LsdjSave.SongFile(n, 1, LsdjSave.empty(ByteArray(LsdjSave.SONG)).bytes.copyOf(LsdjSave.SONG)).bytes()); File(app.filesDir, "stereo").mkdirs(); File(app.filesDir, "stereo/HNI_0001.MPO").writeBytes(ByteArray(9)) }
+    fun say(n: String) { log.append("$n: pages ${MenuPages.shown} ds ${MenuPages.stereo} 3d ${vm.has3d} files ${app.filesDir.walk().filter { it.isFile }.map { it.name }.filter { it.endsWith("sng") || it.endsWith("MPO") || it.startsWith("lsdj") }.toList()}\n") }
+    for ((n, look) in listOf("gb" to "DMG", "plain" to null, "3ds" to "CTR")) { put(); File(app.filesDir, "lsdj.gb").writeBytes(ByteArray(64))
+      p.edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).putBoolean("songsUnlocked", true).putBoolean("stereoOpen", true).commit()
+      start("gbMode" to (look != null), "theme" to (look ?: "DMG")); hit("Later"); hit("Settings"); if (missed.lastOrNull() == "Settings") { hit("Menu"); hit("Settings") }; step(600); snap("$n settings")
+      r.runOnUiThread { vm.openSettings("EXTRAS") }; step(1500); snap("$n extras"); say("$n start")
+      if (n == "gb") { r.runOnUiThread { vm.turnSongs(false); vm.turnStereo(false) }; step(400); say("off"); r.runOnUiThread { vm.turnSongs(true); vm.turnStereo(true) }; step(400); say("on again") }
+      hit("Delete data…", last = false); step(500); snap("$n delete songs"); hit("Delete"); repeat(10) { Thread.sleep(50); step(50) }; say("songs deleted")
+      hit("Delete data…"); step(500); snap("$n delete 3d"); hit("Delete"); repeat(10) { Thread.sleep(50); step(50) }; say("3d deleted"); snap("$n after"); scen.close() }
+    File(out, "extras.txt").writeText(log.toString()); board("extras", 3, 5) }
+  /** The build-up's sound and the start-up's as WAVs. */
+  fun ctrBuildSound() { fun wide(m: ShortArray) = ShortArray(m.size * 2) { m[it / 2] }
+    val sgb = SoundFx().also { it.era = IntroStyle.SGB }; val gbc = SoundFx().also { it.era = IntroStyle.GBC }; val gba = SoundFx().also { it.era = IntroStyle.GBA }
+    for ((n, pcm) in listOf("ctrBuild" to CtrSounds.build(1 + 6), "ctrBoot" to CtrSounds.boot(), "turnMosaic" to wide(sgb.turnPcm(true, 4, 620)), "turnFadeColor" to wide(gbc.turnPcm(false, 4, 440)), "turnFadeAdvance" to wide(gba.turnPcm(false, 16, 440)))) { val b = java.nio.ByteBuffer.allocate(44 + pcm.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    b.put("RIFF".toByteArray()).putInt(36 + pcm.size * 2).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(2).putInt(PlayerSounds.RATE).putInt(PlayerSounds.RATE * 4).putShort(4).putShort(16).put("data".toByteArray()).putInt(pcm.size * 2)
+    pcm.forEach { b.putShort(it) }; File(out, "$n.wav").writeBytes(b.array()) } }
   /** The Camera page's 3D in every look (and not before a 3DS photo was opened), then its guide held upright and sideways both ways. */
   fun stereoCam() { val all = IntroStyle.entries.drop(1).map { it.name }.toSet(); val prefs = RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0)
     for ((n, look) in listOf("locked" to "OFF", "gb" to "DMG", "plain" to null, "color" to "GBC", "player" to "GBP", "3ds" to "CTR")) {
@@ -967,7 +997,9 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
   fun playerSlider() { start(); val v = androidx.compose.runtime.mutableFloatStateOf(0f)
     r.runOnUiThread { act.setContent { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF050818)).padding(24.dp)) {
       with(PlayerLook) { CubeSlider(v.floatValue, { v.floatValue = it }, 0f..1f, 0) } } } }
-    step(300); r.runOnUiThread { v.floatValue = 0.8f }; for (k in 0 until 8) { step(35); got += "roll ${k + 1}" to front() }; step(1500); got += "still" to front(); board("playerSlider", 3, 3) }
+    step(300); r.runOnUiThread { v.floatValue = 0.8f }; for (k in 0 until 8) { step(35); got += "roll ${k + 1}" to front() }; step(1500); got += "still" to front()
+    r.runOnUiThread { v.floatValue = 0.45f }; for (k in 0 until 5) { step(32); got += "back ${k + 1}" to front() }; step(1500); got += "still 2" to front()
+    got.replaceAll { (n, b) -> n to Bitmap.createBitmap(b, 0, 0, b.width, b.height / 12) }; board("playerSlider", 2, 3) }
   fun glassCubes() { start(); val pic = PhotoRenderer.render(photos[0], vm.palette).asImageBitmap()
     r.runOnUiThread { act.setContent { androidx.compose.foundation.Canvas(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF050818))) {
       val turns = listOf(0f to 0f, 0f to 0.5f, 0.4f to 0.6f, 0.9f to 1.2f, 1.6f to 2.2f, -0.5f to -0.8f, 2.5f to 0.3f, 0.2f to 3.1f, 3f to 3f)
@@ -1036,6 +1068,10 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     r.runOnUiThread { vm.message = null }; step(5000); r.runOnUiThread { vm.message = "Saved 9 photos." }; step(1000); snap("message")
     r.runOnUiThread { vm.pickTheme(IntroStyle.SGB) }; step(600); r.runOnUiThread { vm.message = "Couldn't read the cartridge." }; step(1200); snap("Super error")
     board("playerControls", 2, 6) }
+  /** 3DS: picked prints on the Cartridge, a picked frame in the frame row. */
+  fun ctrPick() { many(9); r.runOnUiThread { vm.pickTheme(IntroStyle.CTR) }; step(1500); vm.message = null; step(300)
+    val ps = vm.save!!.photos.filter { !it.deleted && !it.empty }; hit(ps[1].title, long = true); hit(ps[2].title); step(900); snap("picked"); hit("Cancel"); step(400)
+    withBorders(); vm.framesCame(fakeRom()); step(5000); vm.message = null; hit("Frames"); step(1500); snap("frames"); r.runOnUiThread { vm.pickCtrDark(CtrDark.DARK) }; step(900); snap("frames dark"); board("ctrPick", 1, 3) }
   /** The 3DS theme: Cartridge, Library, a photo, the dock's menu, Settings, DS photos. */
   fun ctrTheme() = ctrPages("ctrTheme", CtrDark.LIGHT)
   fun ctrDark() = ctrPages("ctrDark", CtrDark.DARK)

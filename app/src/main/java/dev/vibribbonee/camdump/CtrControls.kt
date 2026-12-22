@@ -1,6 +1,11 @@
 package dev.vibribbonee.camdump
 
 import androidx.compose.foundation.Canvas
+import kotlinx.coroutines.launch
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.ui.composed
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -140,21 +145,16 @@ object CtrControls {
     }
 
     /**
-     * A photo tile as a print, as its album shows them: a white frame round the picture with a soft shadow; [picked]
-     * puts a red rounded frame round it; [film] (an animation) gets black sprocket strips down both sides instead.
+     * A photo tile as a print, as its album shows them: a square white frame round the picture with a soft shadow;
+     * [picked] turns that frame blue; [film] (an animation) gets black sprocket strips down both sides instead.
      */
     fun Modifier.print(picked: Boolean, film: Boolean): Modifier = drawBehind {
         val m = 4.dp.toPx()
-        if (picked) {
-            val o = 3.dp.toPx(); val r = CornerRadius(7.dp.toPx())
-            drawRoundRect(Color(0xFFD8343C), Offset(-o, -o), Size(size.width + 2 * o, size.height + 2 * o), r)
-            drawRect(Color.White, Offset(-o + 3.dp.toPx(), -o + 3.dp.toPx()), Size(size.width + 2 * o - 6.dp.toPx(), size.height + 2 * o - 6.dp.toPx()))
-        } else {
-            // Square, like a print.
-            drawRect(Color.Black.copy(alpha = 0.14f), Offset(0f, 1.5.dp.toPx()), size)
-            drawRect(Color.White, size = size)
-            drawRect(Color(0xFFD6D6D6), size = size, style = androidx.compose.ui.graphics.drawscope.Stroke(1f))
-        }
+        // Picked: the frame itself turns blue and the print comes forward a little; never a second outline (owner).
+        val o = if (picked) 1.dp.toPx() else 0f
+        drawRect(Color.Black.copy(alpha = if (picked) 0.22f else 0.14f), Offset(-o, (if (picked) 3.dp else 1.5.dp).toPx()), Size(size.width + 2 * o, size.height))
+        drawRect(if (picked) CtrLook.blue else Color.White, Offset(-o, -o), Size(size.width + 2 * o, size.height + 2 * o))
+        if (!picked) drawRect(Color(0xFFD6D6D6), size = size, style = androidx.compose.ui.graphics.drawscope.Stroke(1f))
         if (film) {
             val band = m * 2.2f
             for (x in listOf(-band + m, size.width - m)) {
@@ -181,18 +181,67 @@ object CtrControls {
         }
     }
 
-    /** The grey Back tab in the bottom-left corner, rounded on its top right, as on its settings screens. */
+    /**
+     * The grey Back tab in the bottom-left corner, rounded on its top right, as on its settings screens. It bounces
+     * up from behind the dock when a page opens ([shown]) and ducks away as it closes. Held, it lifts
+     * up; let go on it = back; slid off it first = it drops back, bounces still and nothing happens. Straight up and
+     * down only: nothing in this look tilts (owner).
+     */
     @Composable
-    fun BackTab(modifier: Modifier, onBack: () -> Unit) {
-        Box(modifier.drawBehind {
-            val r = 22.dp.toPx()
-            drawRoundRect(Color.Black.copy(alpha = 0.12f), Offset(0f, -2.dp.toPx()), Size(size.width + 1.dp.toPx(), size.height + r), CornerRadius(r))
-            drawRoundRect(Brush.verticalGradient(if (CtrLook.dark) listOf(Color(0xFF3C3E41), Color(0xFF26272A)) else listOf(Color(0xFF9C9C9C), Color(0xFF7A7A7A))), Offset(-r, 0f), Size(size.width + r, size.height + r), CornerRadius(r))
-            drawRect(Color.White.copy(alpha = 0.25f), Offset(0f, 1.dp.toPx()), Size(size.width - r / 2, 1.dp.toPx()))
-        }.clickable(onClick = onBack).padding(start = 18.dp, end = 26.dp, top = 12.dp, bottom = 12.dp)) {
+    fun BackTab(shown: Boolean, sfx: (Sfx) -> Unit, onBack: () -> Unit) {
+        val up = remember { androidx.compose.animation.core.Animatable(0f) }
+        val lift = remember { androidx.compose.animation.core.Animatable(0f) }
+        val scope = androidx.compose.runtime.rememberCoroutineScope()
+        val back by androidx.compose.runtime.rememberUpdatedState(onBack); val sound by androidx.compose.runtime.rememberUpdatedState(sfx)
+        fun spring(damping: Float, stiff: Float) = androidx.compose.animation.core.spring<Float>(damping, stiff)
+        androidx.compose.runtime.LaunchedEffect(shown) {
+            if (shown) { kotlinx.coroutines.delay(90); up.animateTo(1f, spring(0.42f, 380f)) }
+            // A small hop first, then down behind the dock.
+            else if (up.value > 0f) { up.animateTo(1.12f, androidx.compose.animation.core.tween(70)); up.animateTo(0f, androidx.compose.animation.core.tween(150, easing = androidx.compose.animation.core.FastOutLinearInEasing)) }
+        }
+        val there by remember { androidx.compose.runtime.derivedStateOf { up.value > 0f } }
+        if (!there && !shown) return
+        Box(Modifier.layout { m, c -> val p = m.measure(c.copy(minWidth = 0, minHeight = 0)); val h = if (shown) p.height else 0
+                // On its way out the page has the room already; the tab is only drawn over it.
+                layout(p.width, h) { p.place(0, h - p.height) } }
+            .semantics(mergeDescendants = true) { role = Role.Button; onClick("Back") { back(); true } }
+            .pointerInput(Unit) { awaitEachGesture {
+                val d = awaitFirstDown(); d.consume(); sound(Sfx.CLICK)
+                scope.launch { lift.animateTo(1f, spring(0.45f, 700f)) }
+                val slop = 14.dp.toPx(); var on = true; var left = false
+                while (true) {
+                    val e = awaitPointerEvent(); val c = e.changes.firstOrNull { it.id == d.id } ?: break
+                    val q = c.position; val now = q.x < size.width + slop && q.y > -slop - LIFT.toPx() && q.y < size.height + slop
+                    // Slid off: it hangs lower, still held; back on, it's up again.
+                    if (now != on) { on = now; scope.launch { lift.animateTo(if (on) 1f else 0.35f, spring(0.4f, 600f)) } }
+                    if (!c.pressed) { left = true; c.consume(); break }
+                    c.consume()
+                }
+                val go = left && on
+                if (go) { sound(Sfx.CLOSE); back() } else sound(Sfx.LAND)
+                scope.launch { lift.animateTo(0f, spring(if (go) 0.6f else 0.24f, 420f)) }
+            } }
+            .graphicsLayer {
+                val l = lift.value; val u = up.value
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 1f)
+                translationY = (1f - u) * size.height - l * LIFT.toPx()
+                // Stretched on the way up, squashed as it drops back past its place.
+                scaleY = 1f + 0.07f * l + (u - 1f).coerceIn(-0.2f, 0.2f) * 0.35f; scaleX = 1f + 0.05f * l
+            }
+            .drawBehind {
+                val l = lift.value.coerceAtLeast(0f); val r = 22.dp.toPx(); val deep = LIFT.toPx() * 2
+                // Its shadow grows softer and further away as it lifts.
+                drawRoundRect(Color.Black.copy(alpha = 0.12f + 0.06f * l), Offset(-r, (-2f + 9f * l).dp.toPx()), Size(size.width + r + (1f + 5f * l).dp.toPx(), size.height + r + deep), CornerRadius(r))
+                val hi = if (CtrLook.dark) Color(0xFF3C3E41) else Color(0xFF9C9C9C); val lo = if (CtrLook.dark) Color(0xFF26272A) else Color(0xFF7A7A7A)
+                fun lit(c: Color) = androidx.compose.ui.graphics.lerp(c, Color.White, 0.12f * l)
+                // Longer than what shows, so lifting never uncovers its lower edge.
+                drawRoundRect(Brush.verticalGradient(listOf(lit(hi), lit(lo)), endY = size.height), Offset(-r, 0f), Size(size.width + r, size.height + r + deep), CornerRadius(r))
+                drawRect(Color.White.copy(alpha = 0.25f), Offset(-r, 1.dp.toPx()), Size(size.width + r / 2, 1.dp.toPx()))
+            }.padding(start = 18.dp, end = 26.dp, top = 12.dp, bottom = 12.dp)) {
             Text("Back", style = MaterialTheme.typography.titleMedium, color = Color.White)
         }
     }
+    private val LIFT = 12.dp
 
     /**
      * The page behind it all: a set of big soft rounded squares scrolling slowly up and to the left over the page's
@@ -288,22 +337,34 @@ fun ShowingPicture(vm: CamViewModel) {
  */
 val LocalBuild = androidx.compose.runtime.staticCompositionLocalOf<() -> Long> { { -1L } }
 const val BUILD_MS = 2300L
-private const val BUILD_PAGE = 900f
+/** When things move and land in the build-up (ms), shared with its sound ([CtrSounds.build]) so the two stay together. */
+internal object BuildTimes {
+    const val DOCK = 420f
+    const val TILES = 300f; const val TILE_GAP = 90f; const val TILE = 440f
+    const val PAGE = 900f; const val BOUNCE = 560f; const val FALL = 0.3f
+    /** The part of [backOut] after which it's first in its place (it goes a little past, then back). */
+    const val REACH = 0.357f
+    fun tileLeaves(i: Int) = (TILES + i * TILE_GAP).toInt()
+    fun tileLands(i: Int) = (TILES + i * TILE_GAP + TILE * REACH).toInt()
+    /** When a panel [dp] down the page touches down. */
+    fun rowLands(dp: Float) = (PAGE + dp / 4f + BOUNCE * FALL).toInt()
+}
+private const val BUILD_PAGE = BuildTimes.PAGE
 
 /** Overshoots a little past 1 and comes back: a pop. */
 private fun backOut(q: Float): Float { val c = 1.8f; val x = q - 1f; return 1f + (c + 1f) * x * x * x + c * x * x }
 
 fun Modifier.buildDock(): Modifier = composed {
     val b = LocalBuild.current
-    graphicsLayer { val e = b(); if (e >= 0) translationY = (1f - backOut((e / 420f).coerceIn(0f, 1f))) * size.height }
+    graphicsLayer { val e = b(); if (e >= 0) translationY = (1f - backOut((e / BuildTimes.DOCK).coerceIn(0f, 1f))) * size.height }
 }
 
 fun Modifier.buildTile(i: Int): Modifier = composed {
     val b = LocalBuild.current
     graphicsLayer { val e = b(); if (e >= 0) {
-        val q = ((e - 300f - i * 90f) / 440f).coerceIn(0f, 1f)
+        val q = ((e - BuildTimes.tileLeaves(i)) / BuildTimes.TILE).coerceIn(0f, 1f)
         alpha = if (q <= 0f) 0f else 1f
-        translationX = (1f - backOut(q)) * 360.dp.toPx(); rotationZ = (1f - q) * 18f
+        translationX = (1f - backOut(q)) * 360.dp.toPx()
     } }
 }
 
@@ -318,11 +379,11 @@ fun Modifier.buildBounce(): Modifier = composed {
     var y by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
     onGloballyPositioned { y = it.positionInRoot().y }.graphicsLayer {
         val e = b(); if (e < 0) return@graphicsLayer
-        val u = (e - BUILD_PAGE - y / density / 4f) / 560f
+        val u = (e - BUILD_PAGE - y / density / 4f) / BuildTimes.BOUNCE
         if (u >= 1f) return@graphicsLayer
         if (u <= 0f) { alpha = 0f; return@graphicsLayer }
         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
-        if (u < 0.3f) { val f = u / 0.3f
+        if (u < BuildTimes.FALL) { val f = u / BuildTimes.FALL
             translationY = -(1f - f * f) * 36.dp.toPx(); scaleY = 1.1f; scaleX = 0.93f; alpha = minOf(1f, f * 2.5f)
         } else { val f = (u - 0.3f) / 0.7f; val d = (1f - f) * (1f - f) * kotlin.math.cos(f * 3f * kotlin.math.PI.toFloat())
             scaleY = 1f - 0.16f * d; scaleX = 1f + 0.11f * d }

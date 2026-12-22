@@ -81,11 +81,13 @@ private enum class SettingsPage(val title: String, val summary: String, val icon
     /** Not a page: opens printer setup straight away. */
     PRINTERS("Printers", "Set up printers", Icons.Default.Print),
     CARTRIDGE("Cartridge", "Reading and backups", Icons.Default.Usb),
+    /** Pages that show up once found: only listed when there is one. */
+    EXTRAS("Extras", "Songs and 3D", Icons.Default.ViewInAr),
     ABOUT("Updates & about", "Version and credits", Icons.Default.Info);
     /** Its colour in the 3DS theme: the list's icons and the page's rows, as its settings screens colour each part. */
     val ctrTint get() = when (this) {
         LOOK -> Color(0xFFF59A23); SOUND -> Color(0xFFD45AB0); EFFECTS -> Color(0xFF8AC43A); PICTURES -> Color(0xFFE8504A)
-        PRINTERS -> Color(0xFF2AA6E0); CARTRIDGE -> Color(0xFF3DB8A8); ABOUT -> Color(0xFF7A86A0)
+        PRINTERS -> Color(0xFF2AA6E0); CARTRIDGE -> Color(0xFF3DB8A8); EXTRAS -> Color(0xFF8A6FE0); ABOUT -> Color(0xFF7A86A0)
     }
 }
 
@@ -127,7 +129,7 @@ internal fun SettingsScreen(
             )
         },
         // 3DS: back is a grey tab in the bottom-left corner instead of the arrow.
-        bottomBar = { if (page != null && LocalCtrLook.current) CtrControls.BackTab(Modifier) { vm.sfx(Sfx.CLOSE); vm.openSettings(null) } },
+        bottomBar = { if (LocalCtrLook.current) CtrControls.BackTab(page != null, vm::sfx) { vm.openSettings(null) } },
     ) { pad -> androidx.compose.runtime.CompositionLocalProvider(LocalRowTint provides page?.ctrTint?.takeIf { LocalCtrLook.current }) {
         Column(Modifier.padding(pad).fillMaxSize()) {
             val current = page
@@ -136,7 +138,7 @@ internal fun SettingsScreen(
                     // 3DS: each a big pill on the grey page, as its System Settings lists them.
                     val ctr = LocalCtrLook.current
                     if (ctr) androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
-                    SettingsPage.entries.forEach { pg ->
+                    SettingsPage.entries.filter { it != SettingsPage.EXTRAS || vm.songsUnlocked || vm.stereoUnlocked }.forEach { pg ->
                         Row(
                             Modifier.fillMaxWidth().then(if (ctr) with(CtrControls) { Modifier.padding(horizontal = 14.dp, vertical = 5.dp).buildBounce().pill(false).clip(CtrControls.shape).padding(bottom = CtrLook.LIP) } else Modifier).clickable { vm.sfx(Sfx.CLICK); if (pg == SettingsPage.PRINTERS) onPrinters() else vm.openSettings(pg.name) }.padding(horizontal = 16.dp, vertical = 18.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -404,6 +406,7 @@ internal fun SettingsScreen(
                         }
                         if (!vm.gbMode) Text("More effects in Retro mode.", style = MaterialTheme.typography.bodySmall)
                     }
+                    SettingsPage.EXTRAS -> ExtrasSettings(vm)
                     SettingsPage.ABOUT -> {
                         Group("Updates", Icons.Default.SystemUpdate) {
                             SettingRow("Look for updates", icon = Icons.Default.SystemUpdate, subtitle = "When GBCam opens") { PxSwitch(auto, { updater.setAutomatic(it) }) }
@@ -439,15 +442,6 @@ internal fun SettingsScreen(
                             }
                             SettingRow("Find color sets", icon = Icons.Default.Palette, subtitle = "Filter shots that go together") {
                                 PxSwitch(vm.findSets, { vm.toggleFindSets() })
-                            }
-                        }
-                        if (MenuPages.songs) Group("LSDj", Icons.Default.MusicNote) {
-                            val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { u -> if (u != null) vm.useLsdjRom(u) }
-                            SettingRow("LSDj game file", icon = Icons.Default.MusicNote, subtitle = vm.lsdjRomName ?: "To play songs") {
-                                androidx.compose.foundation.layout.Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                                    if (vm.lsdjRomName != null) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.forgetLsdjRom() }) { Text("Remove") }
-                                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); pick.launch(arrayOf("*/*")) }) { Text(if (vm.lsdjRomName == null) "Add…" else "Change…") }
-                                }
                             }
                         }
                         Group("Reader", Icons.Default.Usb) {
@@ -497,6 +491,45 @@ internal fun SettingsScreen(
             }
         }
     } }
+}
+
+/** Settings → Extras: what was unlocked, each with a switch that only hides it, and a way to delete what it keeps on the phone. */
+@Composable
+private fun ExtrasSettings(vm: CamViewModel) {
+    var wipe by remember { mutableStateOf<String?>(null) }
+    var counts by remember { mutableStateOf(0 to 0) }; var songs by remember { mutableIntStateOf(0) }
+    androidx.compose.runtime.LaunchedEffect(vm.stereoFiles, wipe) { counts = vm.stereoCounts(); songs = vm.keptCount() }
+    val err = MaterialTheme.colorScheme.error
+    @Composable fun wipeButton(what: String) = AppOutlinedButton(shape = btnShape(), border = BorderStroke(2.dp, err), colors = ButtonDefaults.outlinedButtonColors(contentColor = err),
+        onClick = { vm.sfx(Sfx.WARNING); wipe = what }) { GbIcon(Icons.Default.Delete); Text("Delete data…") }
+    if (vm.songsUnlocked) Group("Songs", Icons.Default.MusicNote) {
+        SettingRow("Show Songs", icon = Icons.Default.MusicNote, subtitle = null) { PxSwitch(vm.songsOn, { vm.turnSongs(!vm.songsOn) }) }
+        val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { u -> if (u != null) vm.useLsdjRom(u) }
+        SettingRow("LSDj game file", icon = Icons.Default.VideogameAsset, subtitle = vm.lsdjRomName ?: "To play songs") {
+            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); pick.launch(arrayOf("*/*")) }) { Text(if (vm.lsdjRomName == null) "Add…" else "Change…") }
+        }
+        wipeButton("songs")
+    }
+    if (vm.stereoUnlocked) Group("3D", Icons.Default.ViewInAr) {
+        SettingRow("Show 3D", icon = Icons.Default.ViewInAr, subtitle = "3D camera and DS photos") { PxSwitch(vm.stereoOn, { vm.turnStereo(!vm.stereoOn) }) }
+        if (counts != 0 to 0 || vm.stereoTree != null) wipeButton("3d")
+    }
+    fun n(k: Int, one: String, many: String = one + "s") = if (k == 1) "1 $one" else "$k $many"
+    wipe?.let { w ->
+        var taken by remember { mutableStateOf(false) }
+        androidx.compose.material3.AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { wipe = null },
+            title = { Text(if (w == "songs") "Delete Songs' data?" else "Delete DS photos' data?") },
+            text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (w == "songs") { Text(listOfNotNull(songs.takeIf { it > 0 }?.let { n(it, "song") + " kept in GBCam" }, "LSDj's game file").joinToString(" and ").replaceFirstChar { it.uppercase() } + ". This can't be undone.")
+                    Text("Your cartridge and Download/GBCam stay.", style = MaterialTheme.typography.bodySmall) }
+                else { Text((if (counts.second > 0) n(counts.second, "opened photo") + " kept in GBCam" else "The link to the SD card") + ". This can't be undone.")
+                    if (counts.first > 0) CheckRow(taken, { taken = it }, "Also " + (if (counts.first == 1) "the 3D photo I took" else "the ${counts.first} 3D photos I took"))
+                    Text("The SD card stays as it is.", style = MaterialTheme.typography.bodySmall) }
+            } },
+            confirmButton = { AppButton(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = err, contentColor = MaterialTheme.colorScheme.onError),
+                onClick = { wipe = null; if (w == "songs") vm.wipeSongs() else vm.wipeStereo(taken) }) { Text("Delete") } },
+            dismissButton = { AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); wipe = null }) { Text("Cancel") } })
+    }
 }
 
 /** A box of related settings with a short header, so a page reads as a few groups instead of one long list. */

@@ -697,7 +697,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
     var frameAt by remember(p) { mutableStateOf(0) }
     if (bmps.size > 1) LaunchedEffect(p) { while (true) { kotlinx.coroutines.delay(p.frameMs.coerceAtLeast(60).toLong()); frameAt = (frameAt + 1) % bmps.size } }
     val bmp = bmps[frameAt % bmps.size]
-    val gb = LocalGbLook.current
+    val gb = LocalGbLook.current; val printed = LocalCtrLook.current
     val light = Color(0xFF000000 or palette.colors[0].toLong()); val dark = Color(0xFF000000 or palette.colors[3].toLong())
     // Explosion: a quick shake, then the picture flashes, shrinks away and bursts into palette-coloured pixels.
     val boom = remember(p.index) { androidx.compose.animation.core.Animatable(0f) }
@@ -831,7 +831,8 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
         .shredded(if (out == DeleteLook.SHRED) t else 0f, dark, light)
         .graphicsLayer { if (out == DeleteLook.EXPLODE) alpha = if (t < 0.3f) 1f else (1f - (t - 0.3f) / 0.2f).coerceIn(0f, 1f) }
         // Picked photos shrink a little, except in GB mode, where the ring and tick say it (shrinking mixes pixel sizes).
-        .graphicsLayer { if (picked && !gb) { scaleX = 0.86f; scaleY = 0.86f } }
+        // 3DS: its print frame says it.
+        .graphicsLayer { if (picked && !gb && !printed) { scaleX = 0.86f; scaleY = 0.86f } }
         // Player look: the photo sits in its glass block, no outline of its own.
         // 3DS: square, inside its print frame (CtrControls.print).
         .then(if (LocalPlayerLook.current) Modifier.clip(RoundedCornerShape(2.dp)) else if (LocalCtrLook.current) Modifier.clipToBounds()
@@ -898,7 +899,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
     }
     // Picked: a ring and a check badge in the theme's colours, so it shows in every palette. A block's cyan glass is its ring.
     if (picked) {
-        if (!cubed) Box(Modifier.matchParentSize().border(3.dp, MaterialTheme.colorScheme.primary, pxShape(6.dp)))
+        if (!cubed && !printed) Box(Modifier.matchParentSize().border(3.dp, MaterialTheme.colorScheme.primary, pxShape(6.dp)))
         Box(Modifier.align(Alignment.TopStart).padding(4.dp).size(22.dp).clip(pxShape(11.dp))
             .background(MaterialTheme.colorScheme.primary).border(2.dp, MaterialTheme.colorScheme.onPrimary, pxShape(11.dp)),
             contentAlignment = Alignment.Center) {
@@ -1463,7 +1464,7 @@ internal fun GridThumb(vm: CamViewModel, p: CameraSave.Photo, picked: Boolean, s
     val cellPx = (LocalScreenGrid.current?.cellPx ?: 1).toFloat()
     val hash = remember(p.pixels) { p.pixels.contentHashCode() }
     val elsewhere = hash in if (p.inLibrary) vm.cartHashes else vm.libraryHashes
-    // 3DS: each photo a print in a white frame; picked = a red frame round it; animations on a strip of film.
+    // 3DS: each photo a print in a white frame; picked = the frame turns blue; animations on a strip of film.
     if (vm.ctrLook) Box(with(CtrControls) { Modifier.buildBounce().print(picked, film = p.frames != null) }) { CtrThumb(vm, p, boomAt, playful, elsewhere, shove, hop, cellPx, onPlaced, picked, onLongClick, tap, near) }
     else Thumb(p, vm.palette, exploding = playful && boomAt >= 0, out = vm.outLook, back = vm.reviveLook, stayInPlace = vm.showDeleted, elsewhere = elsewhere, shove = { (if (playful) shove() else Offset.Zero) - Offset(0f, hop.value.times(3f).roundToInt() * cellPx) },
         onPlaced = onPlaced, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = playful && p.index in vm.reviving,
@@ -2062,7 +2063,7 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
         .then(if (effect.flies || effect == LoadEffect.PARCEL) Modifier.onGloballyPositioned {
             val r = androidx.compose.ui.geometry.Rect(it.localToRoot(Offset.Zero), Size(it.size.width.toFloat(), it.size.height.toFloat()))
             bounds = if (cubed) PlayerLook.photoSpot(r, it.findRootCoordinates().size.toSize()) else r } else Modifier)
-        .graphicsLayer { if (picked && !gb) { scaleX = 0.86f; scaleY = 0.86f } }
+        .graphicsLayer { if (picked && !gb && !ctr) { scaleX = 0.86f; scaleY = 0.86f } }
         .then(with(PlayerLook) { Modifier.cube(cubed, index) })
         // The same outline as the finished album's photos, so nothing changes when the album takes over: in 3DS the
         // same print frame, square (the owner saw rounded, frameless tiles until a read was done).

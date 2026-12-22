@@ -451,15 +451,30 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var songsUri by mutableStateOf<Uri?>(null); private set
     private var lsdjNext: Boolean? = null
     /** The Songs page is hidden until the owner opens their LSDj game file (owner's wish), and stays from then on. */
-    init { MenuPages.songs = prefs.getBoolean("songsUnlocked", false) || lsdjRomFile.exists() }
+    var songsUnlocked by mutableStateOf(prefs.getBoolean("songsUnlocked", false) || lsdjRomFile.exists()); private set
+    /** Settings → Extras: off hides the page; nothing is lost. */
+    var songsOn by mutableStateOf(prefs.getBoolean("songsOn", true)); private set
+    init { MenuPages.songs = songsUnlocked && songsOn }
+    fun turnSongs(on: Boolean) { if (!on) stopSong(); songsOn = on; prefs.edit().putBoolean("songsOn", on).apply(); MenuPages.songs = songsUnlocked && on; sfx(Sfx.CLICK) }
+    /** The game file was opened: the page is there, also when it had been turned off. */
     private fun unlockSongs() {
         if (MenuPages.songs) return
-        MenuPages.songs = true; prefs.edit().putBoolean("songsUnlocked", true).apply()
-        wantPage = Page.SONGS; sfx(Sfx.HEAVENLY); message = "LSDj unlocked Songs."
+        val new = !songsUnlocked
+        songsUnlocked = true; songsOn = true; MenuPages.songs = true; prefs.edit().putBoolean("songsUnlocked", true).putBoolean("songsOn", true).apply()
+        wantPage = Page.SONGS; sfx(if (new) Sfx.HEAVENLY else Sfx.SAVED); message = if (new) "LSDj unlocked Songs." else "Songs is back on."
+    }
+    /** Everything Songs keeps on the phone goes: kept songs, the game file, the SD card's permission. The page hides until the game file is opened again. */
+    fun wipeSongs() = viewModelScope.launch {
+        stopSong(); lsdj = null; songsUri = null
+        cardTree?.let { t -> runCatching { ctx.contentResolver.releasePersistableUriPermission(t, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } }
+        cardTree = null; cardSaves = emptyList(); cardRoms = emptyList(); romHeld = null; lsdjRomName = null; keptSongs = emptyList()
+        withContext(Dispatchers.IO) { keptDir.deleteRecursively(); lsdjRomFile.delete(); ctx.filesDir.listFiles { f -> f.name.startsWith("lsdj-new-") }?.forEach { it.delete() } }
+        songsUnlocked = false; MenuPages.songs = false; prefs.edit().remove("songsUnlocked").remove("lsdjTree").apply()
+        sfx(Sfx.DELETED); message = "Songs' data is deleted."
     }
     private fun showSongs(s: LsdjSave, uri: Uri?, go: Boolean) {
         lsdj = s; songsUri = uri
-        if (!MenuPages.songs) message = "That's LSDj. Open its game file (.gb) here to see its songs."
+        if (!MenuPages.songs) message = if (songsUnlocked) "That's LSDj. Songs is off in Settings → Extras." else "That's LSDj. Open its game file (.gb) here to see its songs."
         else if (go) wantPage = Page.SONGS
     }
 
@@ -548,6 +563,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var keptSongs by mutableStateOf<List<KeptSong>>(emptyList()); private set
     private val keptDir get() = java.io.File(ctx.filesDir, "songs").apply { mkdirs() }
 
+    suspend fun keptCount() = withContext(Dispatchers.IO) { keptDir.listFiles { f -> f.extension == "lsdsng" }.orEmpty().size }
     fun loadKept() = viewModelScope.launch {
         keptSongs = withContext(Dispatchers.IO) {
             keptDir.listFiles { f -> f.extension == "lsdsng" }.orEmpty().sortedBy { it.name.lowercase() }
@@ -669,7 +685,27 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var stereoTree by mutableStateOf(prefs.getString("stereoTree", null)?.let(Uri::parse)); private set
     var stereoFiles by mutableStateOf<List<StereoFile>>(emptyList()); private set
     var stereoOpen by mutableStateOf<StereoFile?>(null)
-    init { MenuPages.stereo = prefs.getBoolean("stereoOpen", false) }
+    private var stereoFound by mutableStateOf(prefs.getBoolean("stereoOpen", false))
+    /** Settings → Extras: off hides DS photos and the 3D camera; nothing is lost. */
+    var stereoOn by mutableStateOf(prefs.getBoolean("stereoOn", true)); private set
+    init { MenuPages.stereo = stereoFound && stereoOn }
+    val stereoUnlocked: Boolean get() = stereoFound || IntroStyle.CTR in unlocked
+    fun turnStereo(on: Boolean) { stereoOn = on; prefs.edit().putBoolean("stereoOn", on).apply(); MenuPages.stereo = stereoFound && on; if (!on) { camera3d = false; stereoOpen = null }; sfx(Sfx.CLICK) }
+    /** A DS photo was opened or taken: its page is there, also when it had been turned off. */
+    private fun findStereo() { if (MenuPages.stereo) return; stereoFound = true; stereoOn = true; MenuPages.stereo = true; prefs.edit().putBoolean("stereoOpen", true).putBoolean("stereoOn", true).apply() }
+    /** How many 3D photos were taken with GBCam (Download/GBCam/3D) and how many were opened and copied in. */
+    suspend fun stereoCounts(): Pair<Int, Int> = withContext(Dispatchers.IO) { Storage.taken3d(ctx).size to stereoDir.listFiles().orEmpty().count { it.isFile && !it.name.startsWith(".") } }
+    /** GBCam's copies of opened DS photos go, and the SD card's permission; with [taken] also the 3D photos it took. The card itself is left alone. */
+    fun wipeStereo(taken: Boolean) = viewModelScope.launch {
+        stereoTree?.let { t -> runCatching { ctx.contentResolver.releasePersistableUriPermission(t, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } }
+        stereoTree = null; stereoOpen = null
+        val left = withContext(Dispatchers.IO) { stereoDir.deleteRecursively()
+            if (taken) Storage.taken3d(ctx).count { runCatching { ctx.contentResolver.delete(it.uri, null, null) }.getOrDefault(0) == 0 } else Storage.taken3d(ctx).size }
+        stereoFiles = emptyList(); prefs.edit().remove("stereoTree").apply()
+        // Photos left to show keep the page.
+        if (left == 0) { stereoFound = false; MenuPages.stereo = false; prefs.edit().remove("stereoOpen").apply() } else scanStereo()
+        if (taken && left > 0) { sfx(Sfx.ERROR); message = "Couldn't delete $left. They're in Download/GBCam/3D." } else { sfx(Sfx.DELETED); message = "DS photos' data is deleted." }
+    }
     /**
      * A DS photo opened somewhere else (Add a picture…, Open a backup…): the DS photos page opens up, it's how it's
      * found. A 3D one (.MPO) goes there (and with it the 3DS theme unlocks); a DSi or 3DS camera's flat one
@@ -681,10 +717,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (name.endsWith(".mpo", ignoreCase = true)) { openStereoFiles(listOf(uri)); return true }
         if (!Regex("^HNI_\\d{4}\\.JPG$", RegexOption.IGNORE_CASE).matches(name)) return false
         if (flat) { openStereoFiles(listOf(uri)); return true }
-        if (!MenuPages.stereo) { MenuPages.stereo = true; prefs.edit().putBoolean("stereoOpen", true).apply() }
+        findStereo()
         return false
     }
-    private fun showStereo(go: Boolean = true) { if (!MenuPages.stereo) { MenuPages.stereo = true; prefs.edit().putBoolean("stereoOpen", true).apply() }; if (go) wantPage = Page.STEREO }
+    private fun showStereo(go: Boolean = true) { findStereo(); if (go) wantPage = Page.STEREO }
     fun useStereoTree(tree: Uri) {
         // Write too, so photos can be deleted from the card.
         runCatching { ctx.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
@@ -1284,6 +1320,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** When the app began building itself up after the 3DS intro ([LocalBuild]), and the ms since (-1 = not building). */
     var buildAt by mutableStateOf<Long?>(null)
     var buildT by androidx.compose.runtime.mutableLongStateOf(-1L)
+    /** The dock's tiles: the menu and a tile a page. */
+    private val buildTiles get() = 1 + MenuPages.shown.size
+    /** Makes the build-up's sound while the intro still plays. */
+    fun readyBuild() { val n = buildTiles; if (sounds) viewModelScope.launch(Dispatchers.Default) { fx.readyBuild(n) } }
+    /** The app builds itself up from now, drawn and heard on one clock. */
+    fun startBuild() { val at = android.os.SystemClock.uptimeMillis(); buildT = 0L; buildAt = at; val n = buildTiles
+        if (sounds) viewModelScope.launch(Dispatchers.Default) { fx.playBuild(n) { android.os.SystemClock.uptimeMillis() - at } }
+        if (haptics) buzz.build(n) }
     /** How many finished pictures are shown full size ([ShowingPicture]): the 3DS music then plays every part. */
     var showingPicture by mutableIntStateOf(0)
     /** What the 3DS music plays now: a tune and the parts in it (see [CtrMusic]). */
@@ -1476,6 +1520,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             else -> {}
         }
     }
+    /** A mosaic or a fade, heard step by step as it's drawn, in the theme's own voice. */
+    fun turnSound(turn: PageTurn) { if (sounds) fx.turn(turn.look == PageLook.MOSAIC, turn.steps, turn.look.ms.toInt()) }
     init { UiSfx.play = { sfx(it) } }
     /** Every sound asked for, sounds on or not (tools/Frames.kt listens). */
     @androidx.annotation.VisibleForTesting var heard: ((Sfx) -> Unit)? = null
@@ -2253,7 +2299,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** The Camera page shows the 3D camera (3DS theme only, [StereoShootPanel]). */
     /** The Camera page's 3D: in every theme and in plain mode, once a 3D photo from a 3DS was opened. */
-    val has3d: Boolean get() = IntroStyle.CTR in unlocked || ctrLook
+    val has3d: Boolean get() = stereoOn && (IntroStyle.CTR in unlocked || ctrLook)
     var camera3d by mutableStateOf(false); private set
     fun pick3d() { if (camera3d) return; stopLive(); lightOff(); liveFrame = null; camera3d = true; sfx(Sfx.CLICK) }
     /** A 3-2-1 before the 3D camera starts shooting (on unless turned off). */

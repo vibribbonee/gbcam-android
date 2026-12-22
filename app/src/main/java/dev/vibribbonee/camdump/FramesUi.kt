@@ -81,7 +81,7 @@ internal fun frameChoices(vm: CamViewModel): List<FrameChoice> = buildList {
 internal fun FrameTile(label: String, sel: Boolean, picture: ImageBitmap?, ratio: Float, onClick: () -> Unit, modifier: Modifier = Modifier,
                        size: Modifier = Modifier.width(88.dp), onHold: (() -> Unit)? = null) = Column(
     // Player: no outline; the picture sits in a glass block like the photos, the chosen one named in gold.
-    // 3DS: no outline either; the picture sits in a print frame like the photos (picked = the red frame).
+    // 3DS: no outline either; the picture sits in a print frame like the photos (picked = its frame turns blue).
     (if (LocalPlayerLook.current || LocalCtrLook.current) Modifier else Modifier.clip(pxShape(10.dp))
         .border(if (sel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), pxShape(10.dp)))
         .combinedClickable(onLongClick = onHold, onClick = onClick).padding(6.dp).then(size),

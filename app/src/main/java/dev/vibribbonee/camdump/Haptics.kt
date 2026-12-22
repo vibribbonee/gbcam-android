@@ -31,6 +31,14 @@ class Haptics(context: Context) {
         runCatching { v.vibrate(VibrationEffect.createWaveform(longArrayOf(0, third, third, third), intArrayOf(0, 10, 25, 45), -1)) }
     }
 
+    /** The 3DS build-up: a tick as each of [tiles] lands, a softer one for the page. */
+    fun build(tiles: Int) {
+        val v = vibrator ?: return; val times = ArrayList<Long>(); val amps = ArrayList<Int>(); var at = 0L
+        for ((t, a) in (0 until tiles).map { BuildTimes.tileLands(it) to 70 } + (BuildTimes.rowLands(370f) to 45)) { if (t - at <= 0) continue
+            times += t - at; amps += 0; times += 12L; amps += a; at = t + 12L }
+        runCatching { v.vibrate(VibrationEffect.createWaveform(times.toLongArray(), amps.toIntArray(), -1)) }
+    }
+
     /** One pulse of the charge-up: faint at the start of a load, strong near the end. */
     fun charge(level: Float) {
         val v = vibrator ?: return

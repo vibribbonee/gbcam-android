@@ -283,7 +283,7 @@ private fun CtrTile(icon: ImageVector, label: String, picked: Boolean, tint: Col
  * tiles drop onto it one after another, the cursor closing round the middle one. A tap ends it.
  */
 @Composable
-fun CtrIntro(title: String, sub: String, startedAt: Long, sfx: (Sfx) -> Unit, onBuild: () -> Unit = {}, onDone: () -> Unit) {
+fun CtrIntro(title: String, sub: String, startedAt: Long, sfx: (Sfx) -> Unit, onReady: () -> Unit = {}, onBuild: () -> Unit = {}, onDone: () -> Unit) {
     val done by rememberUpdatedState(onDone)
     var t by remember { mutableLongStateOf(0L) }
     var exitAt by remember { mutableStateOf<Long?>(null) }
@@ -291,6 +291,7 @@ fun CtrIntro(title: String, sub: String, startedAt: Long, sfx: (Sfx) -> Unit, on
     var popped by remember { mutableStateOf(false) }
     val total = IntroStyle.CTR.ms
     LaunchedEffect(startedAt) {
+        onReady()
         while (true) {
             withFrameMillis { }
             t = android.os.SystemClock.uptimeMillis() - startedAt
@@ -408,12 +409,38 @@ internal object CtrSounds {
         else -> emptyList<Note>() to null
     }
 
-    /** The start-up: bell notes climbing a major pentatonic as the tiles land, then a soft chord under the last. */
+    /**
+     * The start-up ([CtrIntro], from the moment the card is there): under the name a soft chord, and with every pair
+     * of bands flying in (one each 430 ms) a breath of air from both sides and a warm note; a rush as the card smears away.
+     */
     fun boot(): ShortArray {
-        val up = listOf("E5", "F#5", "G#5", "B5", "C#6", "E6", "F#6", "G#6", "B6")
-        return PlayerSounds.render(up.mapIndexed { i, n -> Note(150 + i * 95, hz(n), 380, attack = 2, vol = 0.16, bright = 0.4, pan = -0.6 + 1.2 * i / 8) } +
-            listOf(Note(1350, hz("E4"), 1400, attack = 60, vol = 0.2, wide = true), Note(1350, hz("B4"), 1400, attack = 60, vol = 0.16, wide = true),
-                Note(1350, hz("G#5"), 1300, attack = 60, vol = 0.12, wide = true), Note(1350, hz("E6"), 900, attack = 4, vol = 0.14, bright = 0.5, wide = true)), room)
+        val notes = listOf("C4", "G4", "D5", "E5", "G5")
+        return PlayerSounds.render(notes.indices.flatMap { k -> val at = k * 430
+            listOf(Note(at, 0.0, 420, attack = 170, vol = 0.11, pan = -0.9, toPan = -0.1, noise = true), Note(at, 0.0, 420, attack = 170, vol = 0.11, pan = 0.9, toPan = 0.1, noise = true),
+                Note(at + 150, hz(notes[k]), 900, attack = 40, vol = 0.17, bright = 0.2, wide = true)) } +
+            listOf(Note(0, hz("C3"), 1900, attack = 90, vol = 0.2, wide = true), Note(0, hz("E4"), 1700, attack = 120, vol = 0.09, wide = true),
+                Note(1960, 0.0, 300, attack = 90, vol = 0.3, pan = -0.6, toPan = 0.8, noise = true)), room)
+    }
+
+    /**
+     * The app building itself up, [tiles] on the dock, on the same clock as the drawing ([BuildTimes]): the dock pops
+     * up with a soft knock; each tile rushes in from the right and rings the next note up as it lands, from left to
+     * right; then the panels patter down the page, the last with a little boing. In C, as the menu music that follows.
+     */
+    fun build(tiles: Int): ShortArray {
+        val up = listOf("C5", "D5", "E5", "G5", "A5", "C6", "D6", "E6", "G6"); val out = ArrayList<Note>()
+        out += Note(0, 120.0, 170, toHz = 230.0, attack = 20, vol = 0.34, bright = 0.12); out += Note((BuildTimes.DOCK * BuildTimes.REACH).toInt(), 210.0, 90, toHz = 140.0, attack = 1, vol = 0.36, bright = 0.12)
+        for (i in 0 until tiles) {
+            val go = BuildTimes.tileLeaves(i); val land = BuildTimes.tileLands(i); val pan = if (tiles < 2) 0.0 else -0.7 + 1.4 * i / (tiles - 1)
+            out += Note(go, 0.0, land - go + 30, attack = land - go - 20, vol = 0.12, pan = 0.9, toPan = pan, noise = true)
+            out += Note(land, hz(up[i.coerceAtMost(up.size - 1)]), 300, attack = 2, vol = 0.2, bright = 0.35, pan = pan); out += Note(land, 260.0, 40, toHz = 180.0, attack = 1, vol = 0.18, pan = pan)
+        }
+        val rows = listOf(90f, 230f, 370f, 510f, 650f)
+        rows.forEachIndexed { k, y -> out += Note(BuildTimes.rowLands(y), 300.0 - 22 * k, 80, toHz = 190.0 - 12 * k, attack = 1, vol = 0.24 - 0.02 * k, bright = 0.1, pan = if (k % 2 == 0) -0.25 else 0.25) }
+        val last = BuildTimes.rowLands(rows.last())
+        out += Note(last + 40, 330.0, 130, toHz = 470.0, attack = 6, vol = 0.14); out += Note(last + 170, 450.0, 150, toHz = 380.0, attack = 6, vol = 0.09)
+        for (n in listOf("C5", "E5", "G5")) out += Note(last + 60, hz(n), 700, attack = 12, vol = 0.09, bright = 0.2, wide = true)
+        return PlayerSounds.render(out, room)
     }
 
     fun sound(s: Sfx): ShortArray? = notes(s).takeIf { it.first.isNotEmpty() }?.let { (ns, e) -> PlayerSounds.render(ns, e) }
