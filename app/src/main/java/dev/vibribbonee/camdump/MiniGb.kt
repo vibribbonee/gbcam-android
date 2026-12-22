@@ -354,7 +354,9 @@ class MiniGb(private val bankCount: Int, private val type: Int, private val supe
     // ----- processor -----
     // As a Super Game Boy, or a plain one, hands over to the game.
     private val g = if (color) intArrayOf(0x00, 0x00, 0xFF, 0x56, 0x00, 0x0D, 0, 0x11) else if (superGb) intArrayOf(0x00, 0x14, 0x00, 0x00, 0xC0, 0x60, 0, 0x01) else intArrayOf(0x00, 0x13, 0x00, 0xD8, 0x01, 0x4D, 0, 0x01)  // B C D E H L - A
-    private var fz = false; private var fn = false; private var fh = false; private var fc = false
+    // F as each hands over (Pan Docs): plain Z H C (H and C as the header checksum is never 0 in a game), Color Z, Super
+    // Game Boy none. LSDj reads it: with none it thinks it's on a Super Game Boy and plays 2.4 % low and slow for its clock.
+    private var fz = !superGb || color; private var fn = false; private var fh = !superGb && !color; private var fc = !superGb && !color
     private var pc = 0x100; private var sp = 0xFFFE
     private var ime = false; private var imeNext = false; private var halted = false
     /** It ran into an instruction that doesn't exist: a bad read, or not a game. */

@@ -722,6 +722,18 @@ abstract class AnimBase {
       File(out, "lsdj_${sf.nameWithoutExtension}_hum.wav").writeBytes(GbApu.wav(hum.toShortArray(), p.rate))
     }
   }
+  /** The same song as a Game Boy and as a Color: the pitch must match (lsdj.gb and prj/ next to the output folder). */
+  fun lsdjPitch() {
+    val f = File(out, "../lsdj.gb"); if (!f.exists()) { println("no lsdj.gb"); return }
+    val romBytes = f.readBytes(); val h = SgbBorder.Header(romBytes)
+    val sf = File(out, "../prj").listFiles()?.minByOrNull { it.name } ?: return
+    val song = LsdjSave.readFile(sf.readBytes()); val sav = LsdjSave.empty().bytes.copyOf(); song.song.copyInto(sav, 0)
+    for (c in listOf(false, true)) {
+      val p = LsdjPlayer(romBytes.size / 0x4000, h.type, color = c) { n -> romBytes.copyOfRange(n * 0x4000, n * 0x4000 + 0x4000) }
+      val pc = p.render(sav, maxSeconds = 15)
+      File(out, "pitch_${if (c) "color" else "dmg"}.wav").writeBytes(GbApu.wav(pc, p.rate))
+    }
+  }
   fun epson() = vm.addPrinter(SavedPrinter(PrinterModel.EPSON, "Receipt printer", "192.0.2.10", 9100, PrinterModel.EPSON.media.first().id))
   fun settings() { start("phoneCamera" to true); hit("Later"); toPage("SETTINGS"); for (n in listOf("Look", "Sound & feel", "Effects", "Palettes", "Cartridge", "Updates & about")) { hit(n); snap(n); back() }; board("settings", 3, 6) }
   fun popups() { start(); hit("Later"); epson(); step(200); hit(photos[0].title, last = false); snap("viewer"); hit("Frame"); snap("frames"); hit("My border"); hit("Edit border"); snap("border"); back(); hit("Palette"); snap("palettes")

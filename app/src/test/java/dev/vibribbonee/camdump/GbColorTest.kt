@@ -35,4 +35,7 @@ class GbColorTest {
     }
 
     @Test fun aPlainGameBoyKnowsNoneOfIt() { val gb = run(false, *red); gb.frames(3); assertEquals(0xFF, gb.read(0xFF4D)); assertEquals(0xFF, gb.read(0xFF69)); assertEquals(0, gb.colors.size) }
+
+    /** LSDj reads FF26 at start: F0 (no start-up ding) means a Super Game Boy to it, and it plays 2.4 % low and slow. */
+    @Test fun soundStartsAsAGameBoyLeavesIt() { for (c in listOf(false, true)) assertEquals(0xF1, GbApu(color = c).read(0x26)) }
 }

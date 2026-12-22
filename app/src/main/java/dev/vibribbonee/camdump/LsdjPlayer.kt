@@ -5,14 +5,14 @@ package dev.vibribbonee.camdump
  * save as the song being worked on; once it's up, Start is pressed on the song screen and the sound chip is recorded.
  * Nothing of LSDj is shipped: the ROM is read off the user's cartridge or picked as a file.
  */
-class LsdjPlayer(private val banks: Int, private val type: Int, private val rom: (Int) -> ByteArray) {
+class LsdjPlayer(private val banks: Int, private val type: Int, /** Runs as a Game Boy Color. */ private val color: Boolean = false, private val rom: (Int) -> ByteArray) {
     val rate = 44100
     private val second = 4194304L
 
     /** Starts LSDj with [save] in its save RAM and lets it come up ([cancel]: gives up early). */
     fun boot(save: ByteArray, seconds: Double = BOOT_S, cancel: () -> Boolean = { false }): MiniGb {
-        val gb = MiniGb(banks, type, superGb = false, bank = rom)
-        gb.apu = GbApu(rate)
+        val gb = MiniGb(banks, type, superGb = false, color = color, bank = rom)
+        gb.apu = GbApu(rate, color)
         save.copyInto(gb.saveRam, 0, 0, minOf(save.size, gb.saveRam.size))
         var t = 0.0; while (t < seconds && !cancel()) { run(gb, 0.25); t += 0.25 }
         return gb

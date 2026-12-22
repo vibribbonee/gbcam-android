@@ -18,6 +18,13 @@ class GbApu(val rate: Int = 44100, private val color: Boolean = false) {
     private var wavePos = 0; private var waveSample = 0
     private var lfsr = 0x7FFF
     private var sweepTimer = 0; private var sweepOn = false; private var shadow = 0
+    init {
+        // As a Game Boy or Color leaves it (Pan Docs): its start-up ding still on channel 1, so FF26 reads F1. LSDj looks:
+        // F0 (a Super Game Boy's, no ding) makes it play 2.4 % low and slow for that console's faster clock. The ding is
+        // already faded here (its DAC left off, so starting makes no click).
+        reg[0x11 - 0x10] = 0xBF; reg[0x14 - 0x10] = 0xBF; reg[0x24 - 0x10] = 0x77; reg[0x25 - 0x10] = 0xF3
+        enabled[0] = true
+    }
     private var seqClock = 0; private var seqStep = 0
 
     // Output: averaged over each sample's ticks.
