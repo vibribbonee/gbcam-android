@@ -905,7 +905,11 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
     // Bottom left: the bottom right holds the number or the bin's hours.
     if (p.stereo != null && !p.stereo.flat) Box(Modifier.align(Alignment.BottomStart).padding(4.dp).background(Color(0x99000000)).padding(3.dp)) {
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
-            if (LocalGbLook.current) GbIcon(Icons.Default.ViewInAr, gap = false) else Icon(Icons.Default.ViewInAr, "3D", Modifier.size(14.dp), tint = Color.White)
+            // A 3D video: a film mark beside the 3D one.
+            Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (p.stereo.video) { if (LocalGbLook.current) GbIcon(Icons.Default.Videocam, gap = false) else Icon(Icons.Default.Videocam, "Video", Modifier.size(14.dp), tint = Color.White) }
+                if (LocalGbLook.current) GbIcon(Icons.Default.ViewInAr, gap = false) else Icon(Icons.Default.ViewInAr, "3D", Modifier.size(14.dp), tint = Color.White)
+            }
         }
     }
     if (p.parts != null) Box(Modifier.align(Alignment.BottomStart).padding(4.dp).background(Color(0x99000000)).padding(3.dp)) {

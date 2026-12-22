@@ -2,6 +2,7 @@ package dev.vibribbonee.camdump
 
 import androidx.compose.material3.Icon
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Visibility
@@ -98,36 +99,53 @@ internal fun dsName(n: String) = Regex("^HNI_\\d{4}\\.(JPG|MPO)$", RegexOption.I
 /** What a 3D tile shows until its picture is read. */
 internal val NO_PICTURE = listOf(ImageBitmap(4, 3))
 
-/** 3D photos' tile pictures, small: the left eye, or both lined up for a wiggling tile. Kept while they fit. */
+/**
+ * 3D photos' tile pictures, small: the left eye, or both lined up for a wiggling tile; a 3D video's a few moments of it
+ * ([VIDEO_MOMENTS] pictures spread over it, each eye in turn when wiggling). Kept while they fit in [CACHE_KB]: the
+ * cache counts bytes, so a few videos' pictures can't crowd out memory.
+ */
 internal object StereoThumbs {
-    private val cache = android.util.LruCache<String, List<ImageBitmap>>(64)
-    fun cached(f: StereoFile, both: Boolean): List<ImageBitmap>? = cache.get("${f.uri}|$both")
-    fun load(data: ByteArray, f: StereoFile, both: Boolean): List<ImageBitmap>? {
-        cached(f, both)?.let { return it }
+    private const val CACHE_KB = 24 * 1024
+    const val VIDEO_MOMENTS = 6
+    private val cache = object : android.util.LruCache<String, List<ImageBitmap>>(CACHE_KB) {
+        override fun sizeOf(key: String, value: List<ImageBitmap>) = value.sumOf { it.width * it.height * 4 / 1024 }.coerceAtLeast(1)
+    }
+    private fun key(f: StereoFile, both: Boolean, play: Boolean) = "${f.uri}|$both|${play && f.video}"
+    fun cached(f: StereoFile, both: Boolean, play: Boolean = false): List<ImageBitmap>? = cache.get(key(f, both, play))
+    fun load(data: ByteArray, f: StereoFile, both: Boolean, play: Boolean = false): List<ImageBitmap>? {
+        cached(f, both, play)?.let { return it }
+        fun scale(w: Int): Int { var s = 1; while (w / (s * 2) >= 240) s *= 2; return s }
         fun small(b: ByteArray): Bitmap? {
             val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
             android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size, o)
-            var s = 1; while (o.outWidth / (s * 2) >= 240) s *= 2
-            return android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = s })
+            return android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = scale(o.outWidth) })
         }
         val pair = if (both && !f.flat || f.video) Stereo.eyes(data) else null
         val l = small(pair?.first ?: data) ?: return null
         // Both eyes lined up on the middle, as the viewer's wiggle starts.
-        val out = pair?.second?.takeIf { both }?.let(::small)?.takeIf { it.width == l.width && it.height == l.height }?.let { r ->
-            val (dx, dy) = Stereo.align(luma(l), luma(r), l.width, l.height)
-            val (x0, y0, w, h) = Stereo.overlap(l.width, l.height, dx, dy).toList()
-            if (w < 8 || h < 8) null else listOf(Bitmap.createBitmap(l, x0, y0, w, h), Bitmap.createBitmap(r, x0 + dx, y0 + dy, w, h))
-        } ?: listOf(l)
-        return out.map { it.asImageBitmap() }.also { cache.put("${f.uri}|$both", it) }
+        val r = pair?.second?.takeIf { both }?.let(::small)?.takeIf { it.width == l.width && it.height == l.height }
+        val box = r?.let { val (dx, dy) = Stereo.align(luma(l), luma(it), l.width, l.height)
+            Stereo.overlap(l.width, l.height, dx, dy).toList().takeIf { b -> b[2] >= 8 && b[3] >= 8 }?.let { b -> intArrayOf(b[0], b[1], b[2], b[3], dx, dy) } }
+        fun cut(a: Bitmap, b: Bitmap?): List<Bitmap> = if (b == null || box == null) listOf(a) else
+            listOf(Bitmap.createBitmap(a, box[0], box[1], box[2], box[3]), Bitmap.createBitmap(b, box[0] + box[4], box[1] + box[5], box[2], box[3]))
+        val out = if (play && f.video) StereoVideo.parse(data)?.takeIf { it.frames > 1 }?.let { a ->
+            // A few moments spread over the video, lined up as its first.
+            val opts = android.graphics.BitmapFactory.Options().apply { inSampleSize = scale(a.w) }
+            (0 until VIDEO_MOMENTS).flatMap { k -> val at = (a.frames - 1) * k / (VIDEO_MOMENTS - 1)
+                val fl = StereoVideo.frame(data, a, at, 0, opts)?.takeIf { it.width == l.width && it.height == l.height } ?: return@flatMap emptyList()
+                cut(fl, if (r != null) StereoVideo.frame(data, a, at, 1, opts)?.takeIf { it.width == l.width && it.height == l.height } else null) }
+                .takeIf { it.size > 1 }
+        } else null
+        return (out ?: cut(l, r)).map { it.asImageBitmap() }.also { cache.put(key(f, both, play), it) }
     }
 }
 
-/** A 3D photo's tile picture, read off the main thread: both eyes with **Wiggle 3D tiles** on. */
+/** A 3D photo's tile picture, read off the main thread: both eyes with **Wiggle 3D tiles** on; a video's few moments with **Play 3D video tiles**. */
 @Composable
 internal fun rememberStereoThumb(vm: CamViewModel, f: StereoFile): List<ImageBitmap>? {
-    val both = vm.stereoWiggle && !f.flat
-    val pics by produceState(StereoThumbs.cached(f, both), f.uri, both) {
-        (StereoThumbs.cached(f, both) ?: vm.stereoData(f, hold = false)?.let { b -> withContext(Dispatchers.Default) { StereoThumbs.load(b, f, both) } })?.let { value = it } }
+    val both = vm.stereoWiggle && !f.flat; val play = vm.stereoPlay && f.video
+    val pics by produceState(StereoThumbs.cached(f, both, play), f.uri, both, play) {
+        (StereoThumbs.cached(f, both, play) ?: vm.stereoData(f, hold = false)?.let { b -> withContext(Dispatchers.Default) { StereoThumbs.load(b, f, both, play) } })?.let { value = it } }
     return pics
 }
 
@@ -269,6 +287,7 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
             onDragEnd = { if (kotlin.math.abs(swept) > 60.dp.toPx()) onSwipe(if (swept < 0) 1 else -1) }) { _, d -> swept += d }
     }
     val shown = if (f.flat) flat else frames?.getOrNull(eye)
+
     val ratio = shown?.let { it.width.toFloat() / it.height } ?: pair?.first?.let { it.width.toFloat() / it.height } ?: (4f / 3f)
     Box(pic.pictureSize(ratio).then(swipe), contentAlignment = Alignment.Center) {
         if (shown == null) Text(if (f.flat) "Opening…" else "Lining up…", style = MaterialTheme.typography.bodySmall)
@@ -287,12 +306,13 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
                 }
                 .drawWithContent {
                     drawContent()
-                    // A small cross on the still point.
-                    val pt = point ?: return@drawWithContent; val (l, _) = pair ?: return@drawWithContent; val (dx, dy) = shift ?: return@drawWithContent
+                    // A small cross on the still point (the middle until one is tapped), while **Point** is on: it draws the eye, so it can go.
+                    if (!vm.stereoPoint) return@drawWithContent
+                    val (l, _) = pair ?: return@drawWithContent; val (dx, dy) = shift ?: return@drawWithContent
                     val (x0, y0, cw, ch) = Stereo.overlap(l.width, l.height, dx, dy).toList()
-                    val at = Offset((pt.x * l.width - x0) / cw * size.width, (pt.y * l.height - y0) / ch * size.height)
+                    val at = point?.let { pt -> Offset((pt.x * l.width - x0) / cw * size.width, (pt.y * l.height - y0) / ch * size.height) } ?: center
                     val k = 6.dp.toPx(); val t = 2.dp.toPx()
-                    for ((col, d) in listOf(Color.Black to t, Color.White to t / 2)) {
+                    for ((col0, d) in listOf(Color.Black to t, Color.White to t / 2)) { val col = col0
                         drawRect(col, Offset(at.x - k - d / 2, at.y - d / 2), Size(2 * k + d, d)); drawRect(col, Offset(at.x - d / 2, at.y - k - d / 2), Size(d, 2 * k + d))
                     }
                 }, filterQuality = FilterQuality.Medium)
@@ -303,11 +323,14 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
         ChipRow {
             if (f.video) PxChip(playing, { vm.sfx(Sfx.CLICK); playing = !playing }, { Text(if (playing) "Pause" else "Play") },
                 icon = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow)
+            PxChip(vm.stereoPoint, { vm.turnStereoPoint(!vm.stereoPoint) }, { Text("Point") }, icon = Icons.Default.Add)
             if (point != null) PxChip(false, { vm.sfx(Sfx.CLICK); vm.setStereoDepth(f, null) }, { Text("Middle") })
             if (vm.canUndoDepth(f)) PxChip(false, { vm.undoDepth(f) }, { Text("Undo") }, icon = Icons.Default.Restore)
         }
         // How fast the eyes take turns: further right is quicker (each eye 400 ms down to 40).
         Text("Speed", style = MaterialTheme.typography.titleSmall)
+        // Three steps to start from (owner), the slider for anything between.
+        ChipRow { for ((l, ms) in WIGGLE_PRESETS) PxChip(vm.wiggleMs == ms, { vm.sfx(Sfx.CLICK); vm.setWiggle(ms) }, { Text(l) }) }
         AppSlider(1f - (vm.wiggleMs - 40) / 360f, { vm.setWiggle((40 + (1f - it) * 360).toInt()) }, Modifier.fillMaxWidth())
     }
     if (p.deleted) {
@@ -368,6 +391,8 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
  * (the pair picked, remembered) and 2D. [make] makes one.
  */
 /** How long each eye shows when they take turns: one speed for the viewer, the tiles and GIFs (the Speed slider). */
+/** The Speed presets: each eye's time (ms). */
+internal val WIGGLE_PRESETS = listOf("Slow" to 250, "Normal" to 140, "Fast" to 80)
 internal object Wiggle { var ms by mutableIntStateOf(140) }
 
 @Composable

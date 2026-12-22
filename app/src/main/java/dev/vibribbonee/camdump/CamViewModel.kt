@@ -928,7 +928,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val t = photos.filter { it.stereo != null && it.inLibrary && !it.deleted }
         if (t.isEmpty()) return@launch
         val idx = t.map { it.index }.toSet()
-        if (binHours == 0) { eraseOut(idx) { dropStereo(t.mapNotNull { it.stereo }) }; message = if (t.size == 1) "Gone for good." else "${t.size} photos are gone for good."; return@launch }
+        if (binHours == 0) { val gone = dropStereo(t) { i, then -> eraseOut(i, then) }
+            if (gone.size == t.size) message = if (t.size == 1) "Gone for good." else "${t.size} photos are gone for good."; return@launch }
         val now = System.currentTimeMillis()
         animateOut(idx, soft = true) { putStereoBin(stereoBin + t.associate { it.stereo!!.uri.toString() to now }) }
         forgetUndos(); stereoUndo = t.map { it.stereo!!.uri.toString() }
@@ -944,13 +945,22 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Delete forever: own ones off the phone, out of the bin. */
     fun forgetStereo(photos: List<CameraSave.Photo>) = viewModelScope.launch {
         val t = photos.filter { it.stereo != null }; if (t.isEmpty()) return@launch
-        eraseOut(t.map { it.index }.toSet()) { dropStereo(t.mapNotNull { it.stereo }) }
+        dropStereo(t) { i, then -> eraseOut(i, then) }
     }
-    private suspend fun dropStereo(files: List<StereoFile>) {
+    /**
+     * Deletes [photos]' files first, then plays [out] (the delete animation) on just the ones that went and takes them
+     * away: nothing says or shows "deleted" for one that's still there (owner). Returns the files that went.
+     */
+    private suspend fun dropStereo(photos: List<CameraSave.Photo>, out: suspend (Set<Int>, suspend () -> Unit) -> Unit): List<StereoFile> {
+        val files = photos.mapNotNull { it.stereo }
         val gone = removeStereoFiles(files)
-        putStereoBin(stereoBin - gone.map { it.uri.toString() }.toSet())
-        ownStereoFiles = ownStereoFiles.filter { it !in gone }; cardStereo = cardStereo.filter { it !in gone }
-        if (gone.size < files.size) { sfx(Sfx.ERROR); message = "Couldn't delete ${files.size - gone.size}. Pick the SD card again to allow it." }
+        if (gone.isNotEmpty()) out(photos.filter { it.stereo in gone }.map { it.index }.toSet()) {
+            putStereoBin(stereoBin - gone.map { it.uri.toString() }.toSet())
+            ownStereoFiles = ownStereoFiles.filter { it !in gone }; cardStereo = cardStereo.filter { it !in gone }
+        }
+        if (gone.size < files.size) { sfx(Sfx.ERROR); message = if (gone.isEmpty() && files.size == 1) "Couldn't delete it. Pick the SD card again to allow it."
+            else "Couldn't delete ${files.size - gone.size}. Pick the SD card again to allow it." }
+        return gone
     }
     /** Off the SD card, as a delete on the cartridge: Undo writes them back (they're held until the next delete). */
     fun deleteCardStereo(photos: List<CameraSave.Photo>) = viewModelScope.launch {
@@ -962,9 +972,12 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             listOfNotNull(Triple(folder, f.name, bytes(f.uri)), if (f.flat) null else runCatching {
                 Triple(folder, flatName, bytes(android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, "$folder/$flatName"))) }.getOrNull())
         }.getOrDefault(emptyList()) } }
-        animateOut(photos.map { it.index }.toSet(), soft = false) { dropStereo(t) }
-        forgetUndos(); cardUndo = held
-        undoOffer = if (t.size == 1) "Deleted from the SD card." else "${t.size} deleted from the SD card."
+        val gone = dropStereo(photos) { i, then -> animateOut(i, soft = false, then = then) }
+        if (gone.isEmpty()) return@launch
+        // Undo puts back only what really went.
+        val names = gone.map { it.name }.toSet()
+        forgetUndos(); cardUndo = held.filter { (_, n, _) -> n in names || n.substringBeforeLast('.') in names.map { it.substringBeforeLast('.') } }
+        undoOffer = if (gone.size == 1) "Deleted from the SD card." else "${gone.size} deleted from the SD card."
     }
     private fun uncardStereo(held: List<Triple<String, String, ByteArray>>) = viewModelScope.launch {
         val tree = stereoTree ?: return@launch; val r = ctx.contentResolver
@@ -1004,8 +1017,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** What [stereoShareUris] made is, for the share sheet. */
     fun stereoShareMime(uris: List<Uri>) = uris.singleOrNull()?.lastPathSegment.orEmpty().let { n ->
         when { n.endsWith(".zip", true) -> "application/zip"; n.endsWith(".avi", true) -> "video/x-msvideo"; else -> "image/jpeg" } }
-    /** Turns the 3D photos' moving tiles on or off (off by default). */
-    var stereoWiggle by mutableStateOf(prefs.getBoolean("stereoWiggle", false)); private set
+    /** Turns the 3D photos' moving tiles on or off (on by default: the owner found the depth reads better that way). */
+    var stereoWiggle by mutableStateOf(prefs.getBoolean("stereoWiggle", true)); private set
+    /** 3D video tiles play a few moments of the video (on by default). */
+    var stereoPlay by mutableStateOf(prefs.getBoolean("stereoPlay", true)); private set
+    /** The 3D viewer shows its still point as a small cross (on by default; it draws the eye, so it can be turned off). */
+    var stereoPoint by mutableStateOf(prefs.getBoolean("stereoPoint", true)); private set
+    fun turnStereoPoint(on: Boolean) { stereoPoint = on; prefs.edit().putBoolean("stereoPoint", on).apply(); sfx(Sfx.CLICK) }
+    fun turnStereoPlay(on: Boolean) { stereoPlay = on; prefs.edit().putBoolean("stereoPlay", on).apply(); sfx(Sfx.CLICK) }
     /** How long each eye shows when they take turns (viewer, tiles, GIFs): the speed slider. */
     val wiggleMs get() = Wiggle.ms
     fun setWiggle(ms: Int) { Wiggle.ms = ms.coerceIn(40, 400); prefs.edit().putInt("wiggleMs", Wiggle.ms).apply() }
@@ -3958,7 +3977,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                     val rd = if (android.os.Build.VERSION.SDK_INT >= 31) android.graphics.BitmapRegionDecoder.newInstance(st) else @Suppress("DEPRECATION") android.graphics.BitmapRegionDecoder.newInstance(st, false)
                     val cw = minOf(256, o.outWidth); val ch = minOf(256, o.outHeight)
                     rd!!.decodeRegion(android.graphics.Rect((o.outWidth - cw) / 2, (o.outHeight - ch) / 2, (o.outWidth + cw) / 2, (o.outHeight + ch) / 2), null).also { rd.recycle() } }
-                }.getOrNull()?.let { c -> StereoImport.interlaced(luma(c), c.width, c.height)?.let { return it } }
+                }.getOrNull().let { c ->
+                    // Some phones can't cut a piece out: then the whole, at full size, when it isn't huge.
+                    val whole = c ?: if (o.outWidth * o.outHeight <= 4_000_000) ctx.contentResolver.openInputStream(u)!!.use { android.graphics.BitmapFactory.decodeStream(it) } else null
+                    whole?.let { StereoImport.interlaced(luma(it), it.width, it.height)?.let { s -> return s } } }
                 o.inJustDecodeBounds = false; o.inSampleSize = (o.outWidth / 256).coerceAtLeast(1)
                 ctx.contentResolver.openInputStream(u)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, o) } ?: return null
             }

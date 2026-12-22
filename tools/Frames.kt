@@ -467,6 +467,40 @@ abstract class AnimBase {
     r.runOnUiThread { vm.stereoOpen = vm.stereoFiles.first() }; repeat(30) { Thread.sleep(80); step(80) }; snap("still opens"); r.runOnUiThread { vm.stereoOpen = null }; step(300)
     r.runOnUiThread { vm.forgetStereo(vm.stereoPhotos.take(1)) }; settle(); r.runOnUiThread { vm.scanStereo() }; settle(); say("one deleted")
     File(out, "stereoKeep.txt").writeText(log.toString()); board("stereoKeep", 2, 4) }
+  /** A made-up 3DS video (two eyes, a tone) in the 3D viewer: playing, paused, and its export menus, in three looks. */
+  fun stereoVideo() { val app = RuntimeEnvironment.getApplication()
+    fun eye(t: Int, dx: Int) = Bitmap.createBitmap(480, 240, Bitmap.Config.ARGB_8888).also { b -> val c = android.graphics.Canvas(b); c.drawColor(0xFF7FB2E0.toInt()); val p = android.graphics.Paint()
+      p.color = 0xFF4E7D3A.toInt(); c.drawRect(0f, 170f, 480f, 240f, p)
+      for (i in 0 until 12) { p.color = 0xFF000000.toInt() or (i * 0x5A3C71 and 0xFFFFFF); val x = (i * 41 + t * 6) % 460f; c.drawRect(x + dx * (i % 3), 40f + i * 10, x + dx * (i % 3) + 30, 70f + i * 10, p) } }
+    val f = File(app.cacheDir, "HNI_0042.AVI")
+    StereoVideo.AviWriter(f, 480, 240, 50_000).use { w -> val blocks = StereoVideo.ima(ShortArray(16_000 * 2) { (6000 * kotlin.math.sin(it * 2 * Math.PI * 440 / 16_000)).toInt().toShort() })
+      for (t in 0 until 40) { val per = blocks.size / 40; for (k in t * per until (t + 1) * per) w.sound(blocks[k]); w.frame(jpeg(eye(t, 0)), jpeg(eye(t, 4))) } }
+    app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    for ((n, look) in listOf("plain" to null, "gb" to "DMG", "3ds" to "CTR")) {
+      start("gbMode" to (look != null), "intro" to (look ?: "OFF"), "theme" to (look ?: "DMG"), "stereoOpen" to true); hit("Later")
+      r.runOnUiThread { vm.openStereoFiles(listOf(android.net.Uri.fromFile(f))) }; repeat(20) { Thread.sleep(80); step(80) }; snap("tile $n")
+      if (org.robolectric.shadows.ShadowDialog.getShownDialogs().none { it.isShowing }) hit("HNI_0042"); repeat(20) { Thread.sleep(80); step(80) }; snap("video $n")
+      hit("Pause"); step(300); snap("paused $n")
+      hit("For 3D TV"); step(400); snap("tv menu $n"); back()
+      hit("3D glasses"); step(400); snap("glasses menu $n"); back(); back(); step(500) }
+    board("stereoVideo", 3, 5) }
+  /** The "Make it 3D?" question for made-up pictures: side by side, red / cyan and every other column, found by how they look (plain names), its wiggle caught on both eyes. */
+  fun importAsk() { val app = RuntimeEnvironment.getApplication(); val rnd = java.util.Random(4)
+    val tex = IntArray(400 * 300) { i -> 60 + (i / 400 / 6 * 37 + i % 400 / 6 * 53) % 120 }; for (k in 0 until 900) { val x = rnd.nextInt(396); val y = rnd.nextInt(296); val v = 40 + rnd.nextInt(200); for (dy in 0 until 4) for (dx in 0 until 4) tex[(y + dy) * 400 + x + dx] = v }
+    fun grey(dx: Int, w: Int, h: Int) = IntArray(w * h) { i -> val v = tex[(i / w) % 300 * 400 + ((i % w) + dx).coerceIn(0, 399)]; 0xFF000000.toInt() or (v * 0x010101) }
+    fun eye(dx: Int, w: Int, h: Int) = Bitmap.createBitmap(grey(dx, w, h), w, h, Bitmap.Config.ARGB_8888)
+    fun png(b: Bitmap) = java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+    val sbs = Bitmap.createBitmap(640, 240, Bitmap.Config.ARGB_8888).also { b -> val c = android.graphics.Canvas(b); c.drawBitmap(eye(0, 320, 240), 0f, 0f, null); c.drawBitmap(eye(6, 320, 240), 320f, 0f, null) }
+    val l = grey(0, 400, 300); val rr = grey(6, 400, 300)
+    val ana = Bitmap.createBitmap(Stereo.anaglyph(l, rr), 400, 300, Bitmap.Config.ARGB_8888)
+    val cols = Bitmap.createBitmap(IntArray(400 * 300) { i -> if (i % 2 == 0) l[i] else rr[i] }, 400, 300, Bitmap.Config.ARGB_8888)
+    val files = listOf("one.jpg" to jpeg(sbs), "two.png" to png(ana), "three.png" to png(cols)).map { (n, d) -> File(app.cacheDir, n).apply { writeBytes(d) } }
+    app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    for ((n, look) in listOf("plain" to null, "3ds" to "CTR")) {
+      start("gbMode" to (look != null), "intro" to (look ?: "OFF"), "theme" to (look ?: "DMG"), "stereoOpen" to true); hit("Later")
+      for (fl in files) { r.runOnUiThread { vm.openShared(listOf(android.net.Uri.fromFile(fl))) }; repeat(10) { Thread.sleep(60); step(60) }
+        snap("${fl.name} $n"); r.runOnUiThread { vm.importAsk = null }; step(400) } }
+    board("importAsk", 3, 3) }
   /** The SD card opened on the Cartridge page (one photo there already kept), picking on it, then 3D photos in the Library and one open, in three looks. */
   fun sdCard() { val app = RuntimeEnvironment.getApplication()
     fun eye(dx: Int, k: Int) = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888).also { b -> val c = android.graphics.Canvas(b); c.drawColor(0xFF88AACC.toInt() + k * 0x203010); val p = android.graphics.Paint()

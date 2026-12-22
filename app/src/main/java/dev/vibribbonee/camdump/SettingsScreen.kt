@@ -512,8 +512,8 @@ private fun ExtrasSettings(vm: CamViewModel) {
     }
     if (vm.stereoUnlocked) Group("3D", Icons.Default.ViewInAr) {
         SettingRow("Show 3D", icon = Icons.Default.ViewInAr, subtitle = "3D camera and 3D photos") { PxSwitch(vm.stereoOn, { vm.turnStereo(!vm.stereoOn) }) }
-        // Off by default: tiles that move are opt-in.
         if (vm.stereoOn) SettingRow("Wiggle 3D tiles", icon = Icons.Default.ViewInAr, subtitle = "Both eyes in turn") { PxSwitch(vm.stereoWiggle, { vm.turnStereoWiggle(!vm.stereoWiggle) }) }
+        if (vm.stereoOn) SettingRow("Play 3D video tiles", icon = Icons.Default.Videocam, subtitle = "A few moments of each") { PxSwitch(vm.stereoPlay, { vm.turnStereoPlay(!vm.stereoPlay) }) }
         if (vm.stereoOn) SettingRow("Read from the SD card", icon = Icons.Default.SdCard, subtitle = "Newest first") {}
         if (vm.stereoOn) ChipRow { listOf(100 to "100", 500 to "500", 0 to "All").forEach { (n, l) -> PxChip(vm.cardLimit == n, { vm.pickCardLimit(n) }, { Text(l) }) } }
         if (counts != 0 to 0 || vm.stereoTree != null) wipeButton("3d")

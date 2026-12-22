@@ -114,7 +114,8 @@ internal object StereoImport {
         if (s == Split.GLASSES) return l to r
         // A half squeezed to under a usual picture's shape (or stretched past it) was a half file: back to the whole's.
         val a = l.width.toFloat() / l.height
-        val squeezed = a < 1.05f && w.toFloat() / h > 1.2f || a > 2.6f && w.toFloat() / h < 2.6f
+        // Striped ones always are: every other row or column is half the picture, whatever its shape.
+        val squeezed = s == Split.ROWS || s == Split.COLUMNS || a < 1.05f && w.toFloat() / h > 1.2f || a > 2.6f && w.toFloat() / h < 2.6f
         if (!squeezed) return l to r
         val (tw, th) = if (s == Split.SIDE || s == Split.COLUMNS) w to l.height else l.width to h
         return Bitmap.createScaledBitmap(l, tw, th, true) to Bitmap.createScaledBitmap(r, tw, th, true)
