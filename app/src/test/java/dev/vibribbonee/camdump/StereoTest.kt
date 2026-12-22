@@ -132,4 +132,14 @@ class StereoTest {
         for ((px, py) in listOf(0.2f to 0.25f, 0.8f to 0.25f, 0.2f to 0.75f, 0.8f to 0.75f))
             assertTrue("dy at $px,$py", kotlin.math.abs(Stereo.align(l, fixed, w, h, px, py).second) <= 1)
     }
+
+    /** Turning the phone moves the picture as much as sliding it would; only what turning can't explain counts. */
+    @Test fun turningIsNotSliding() {
+        // 3° of turn moves the picture about 4 % of its width: no slide left.
+        assertEquals(0f, Stereo.netSlide(0.04f, 3f), 0.002f)
+        // Held straight, the whole shift is slide, whichever way.
+        assertEquals(0.05f, Stereo.netSlide(-0.05f, 0f), 1e-6f)
+        // A slide with a little turn keeps most of it.
+        assertTrue(Stereo.netSlide(0.06f, 1f) in 0.044f..0.048f)
+    }
 }

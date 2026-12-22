@@ -309,7 +309,7 @@ private fun SongRow(vm: CamViewModel, name: String, sub: String?, playing: Boole
             var open by remember { mutableStateOf(false) }
             Box {
                 act("More", Icons.Default.MoreVert) { vm.sfx(Sfx.CLICK); open = true }
-                androidx.compose.material3.DropdownMenu(open, { open = false }) {
+                AppMenu(open, { open = false }) {
                     more.forEach { a ->
                         androidx.compose.material3.DropdownMenuItem(text = { Text(a.label) }, leadingIcon = { SmallIcon(a.icon) },
                             onClick = { open = false; a.onClick() }, modifier = Modifier.semantics { contentDescription = "${a.label} $name" })

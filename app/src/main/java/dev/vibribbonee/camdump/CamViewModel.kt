@@ -669,7 +669,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun make3d(frames: List<PhoneFrames.Frame>, facing: List<FloatArray?> = emptyList()) = viewModelScope.launch {
         if (frames.size < 2) { sfx(Sfx.ERROR); message = "Slide the phone while it shoots."; return@launch }
         busy = "Making a 3D photo…"
-        var turnedBy = 0f
+        var turnedBy = 0f; var flat = false
         try {
             val mpo = withContext(Dispatchers.Default) {
                 val small = frames.map { PhoneFrames.bitmap(it, 4) }
@@ -680,6 +680,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                     return Math.toDegrees(kotlin.math.acos(kotlin.math.abs(a.indices.sumOf { (a[it] * b[it]).toDouble() }).coerceAtMost(1.0)) * 2).toFloat() }
                 val p = Stereo.pickPair(luma, w, h, target = maxOf(4, w / 25), turned = ::turned) ?: return@withContext null
                 turnedBy = turned(p[0], p[1])
+                // A pair whose shift turning explains has no depth: say so rather than save a flat "3D" photo.
+                if (Stereo.netSlide(p[2] / w.toFloat(), turnedBy) < Stereo.SLIDE * 0.5f) { flat = true; return@withContext null }
                 val l = PhoneFrames.bitmap(frames[p[0]]); var r = PhoneFrames.bitmap(frames[p[1]])
                 val fw = l.width; val fh = l.height
                 fun lumaOf(b: android.graphics.Bitmap) = IntArray(fw * fh).also { b.getPixels(it, 0, fw, 0, 0, fw, fh) }
@@ -711,7 +713,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 fun jpg(b: android.graphics.Bitmap) = java.io.ByteArrayOutputStream().also { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
                 Stereo.mpo(jpg(lc), jpg(rc))
             }
-            if (mpo == null) { sfx(Sfx.ERROR); message = "Slide the phone a bit further."; return@launch }
+            if (mpo == null) { sfx(Sfx.ERROR); message = if (flat) "No depth: slide the phone, don't turn it." else "Slide the phone a bit further."; return@launch }
             // A 3DS only shows files named like its own.
             val name = "HNI_%04d.MPO".format(1 + (System.currentTimeMillis() / 1000 % 9999))
             val uri = withContext(Dispatchers.IO) { Storage.saveDownload(ctx, mpo, name, "3D") }
@@ -784,6 +786,44 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (said) message = if (found.isEmpty()) "No DS photos there." else null
         // 3D photos from a 3DS bring its theme.
         if (found.any { !it.flat }) unlock(IntroStyle.CTR)
+    }
+    /** Whether [f] is on the picked SD card already. */
+    fun onCard(f: StereoFile): Boolean = stereoTree?.let { f.uri.toString().startsWith(it.toString()) } == true
+    /**
+     * Copies DS photos onto the SD card (the picked tree) where a 3DS shows them: DCIM/nnnNIN03 (the newest such
+     * folder, else a new 100NIN03), named HNI_nnnn.MPO after the highest number there. Ones already on it are left.
+     */
+    fun copyToCard(files: List<StereoFile>) = viewModelScope.launch {
+        val tree = stereoTree ?: run { message = "Pick the SD card first."; return@launch }
+        val todo = files.filter { !onCard(it) && !it.flat }
+        if (todo.isEmpty()) { message = "Already on the card."; return@launch }
+        busy = "Copying to the SD card…"
+        val n = withContext(Dispatchers.IO) { runCatching {
+            val r = ctx.contentResolver
+            val cols = arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID, android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME, android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE)
+            fun kids(doc: String) = buildList { r.query(android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, doc), cols, null, null, null)?.use { c ->
+                while (c.moveToNext()) add(Triple(c.getString(0), c.getString(1) ?: "", c.getString(2) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR)) } }
+            fun dir(parent: String, name: String): String = kids(parent).firstOrNull { it.third && it.second.equals(name, true) }?.first
+                ?: android.provider.DocumentsContract.getDocumentId(android.provider.DocumentsContract.createDocument(r, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, parent), android.provider.DocumentsContract.Document.MIME_TYPE_DIR, name)!!)
+            val root = android.provider.DocumentsContract.getTreeDocumentId(tree)
+            // The card itself, or its DCIM if that's what was picked.
+            val dcim = if (root.substringAfterLast('/').substringAfterLast(':').equals("DCIM", true)) root else dir(root, "DCIM")
+            val nin = Regex("^\\d{3}NIN\\d\\d$")
+            val folder = kids(dcim).filter { it.third && nin.matches(it.second.uppercase()) }.maxByOrNull { it.second }?.first ?: dir(dcim, "100NIN03")
+            val num = Regex("^HNI_(\\d{4})\\.", RegexOption.IGNORE_CASE)
+            var next = (kids(folder).mapNotNull { num.find(it.second)?.groupValues?.get(1)?.toInt() }.maxOrNull() ?: 0) + 1
+            var done = 0
+            for (f in todo) {
+                if (next > 9999) break
+                val bytes = r.openInputStream(f.uri)?.use { it.readBytes() } ?: continue
+                val out = android.provider.DocumentsContract.createDocument(r, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, folder), "application/octet-stream", "HNI_%04d.MPO".format(next++)) ?: continue
+                r.openOutputStream(out, "w")?.use { it.write(bytes) } ?: continue
+                done++
+            }
+            done
+        }.getOrDefault(-1) }
+        busy = null
+        if (n <= 0) { sfx(Sfx.ERROR); message = "Couldn't write to the card." } else { sfx(Sfx.SAVED); message = if (n == 1) "On the SD card." else "$n photos on the SD card."; scanStereo() }
     }
     /** The two eyes of an MPO, decoded (left, right), or null with a message. */
     suspend fun stereoPair(f: StereoFile): Pair<android.graphics.Bitmap, android.graphics.Bitmap>? = withContext(Dispatchers.IO) {
@@ -1173,20 +1213,25 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var shownPage by mutableStateOf(Page.ALBUM)
     /** The 3D camera: counting down (1) or sliding (2), else 0 (for the 3DS music). */
     var stereoShot by mutableIntStateOf(0)
+    /** When the app began building itself up after the 3DS intro ([LocalBuild]), and the ms since (-1 = not building). */
+    var buildAt by mutableStateOf<Long?>(null)
+    var buildT by androidx.compose.runtime.mutableLongStateOf(-1L)
     /** How many finished pictures are shown full size ([ShowingPicture]): the 3DS music then plays every part. */
     var showingPicture by mutableIntStateOf(0)
     /** What the 3DS music plays now: a tune and the parts in it (see [CtrMusic]). */
     private fun ctrMix(): Pair<CtrMusic.Tune, Set<CtrMusic.Part>> {
-        if (busy != null || combining != null || saving != null) return CtrMusic.Tune.BUSY to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.BEAT)
-        // A finished picture shown: the whole band, so it feels done.
+        // A finished picture shown, or a colour picture coming together: the whole band, so it feels done.
         val tune = if (shownPage == Page.CAMERA) CtrMusic.Tune.CAMERA else CtrMusic.Tune.HOME
-        if (showingPicture > 0 && stereoShot == 0) return tune to CtrMusic.Part.entries.toSet()
+        if ((showingPicture > 0 || combining != null) && stereoShot == 0) return tune to CtrMusic.Part.entries.toSet()
+        // Long jobs get the busy tune; a shot being stored on the Camera page doesn't (it would jump to a full sound).
+        if (busy != null || (saving != null && shownPage != Page.CAMERA)) return CtrMusic.Tune.BUSY to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.BEAT)
         val drums = if (stereoShot == 2) setOf(CtrMusic.Part.BEAT, CtrMusic.Part.DRUMS) else emptySet()
         if (shownPage == Page.CAMERA) {
-            // Each colour shot brings an instrument in; the 3D slide brings the drums.
+            // Shooting R, G and B: just the drums the whole way, the finished picture brings the rest (owner). The 3D
+            // countdown bass and melody, its slide the drums.
             val built = when {
                 stereoShot > 0 -> setOf(CtrMusic.Part.BASS, CtrMusic.Part.LEAD)
-                liveColorMode -> listOfNotNull(CtrMusic.Part.BASS, CtrMusic.Part.LEAD.takeIf { rgbShots.isNotEmpty() }, CtrMusic.Part.DRUMS.takeIf { rgbShots.size >= 2 }).toSet()
+                liveColorMode -> setOf(CtrMusic.Part.DRUMS)
                 else -> emptySet()
             } + (if (liveRunning || phoneOn || camera3d) setOf(CtrMusic.Part.BEAT) else emptySet())  // the camera running: the beat starts
             return CtrMusic.Tune.CAMERA to (setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP) + built + drums)

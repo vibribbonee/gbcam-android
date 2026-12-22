@@ -75,7 +75,7 @@ class MainActivity : ComponentActivity() {
                 // Recorded so the GB mode switch can break the screen into blocks (ModeSwitchOverlay).
                 Box(Modifier.fillMaxSize().drawWithContent { screen.record { this@drawWithContent.drawContent() }; drawLayer(screen) }) {
                     FxLook.glass = player
-                    CompositionLocalProvider(LocalGbLook provides pixels, LocalPlayerLook provides player, LocalCtrLook provides ctr, LocalExtras provides vm.extrasOn, LocalClick provides { vm.sfx(Sfx.CLICK) },
+                    CompositionLocalProvider(LocalGbLook provides pixels, LocalPlayerLook provides player, LocalCtrLook provides ctr, LocalBuild provides { vm.buildT }, LocalExtras provides vm.extrasOn, LocalClick provides { vm.sfx(Sfx.CLICK) },
                         androidx.compose.foundation.LocalOverscrollFactory provides if (gb) null else androidx.compose.foundation.LocalOverscrollFactory.current) {
                         MaterialTheme(
                             colorScheme = when {
@@ -94,10 +94,20 @@ class MainActivity : ComponentActivity() {
                                 LocalSuper provides if (gb) SuperColors.of(console, vm.gameInks, dark || player) else null) {
                                 // 3DS: its page drifts on its own canvas behind, so only that redraws as it moves.
                                 if (ctr) CtrControls.Backdrop(vm.shownPage, moving = vm.extrasOn)
+                                // Buttons take the page's colour, eased over as it changes (only their drawing redoes).
+                                if (ctr) androidx.compose.runtime.LaunchedEffect(vm.shownPage) {
+                                    val from = CtrLook.accent; val to = CtrLook.accentFor(vm.shownPage)
+                                    androidx.compose.animation.core.animate(0f, 1f, animationSpec = androidx.compose.animation.core.tween(350)) { v, _ -> CtrLook.accent = androidx.compose.ui.graphics.lerp(from, to, v) } }
+                                // The build-up's clock, ticking only while it plays.
+                                vm.buildAt?.let { at -> androidx.compose.runtime.LaunchedEffect(at) {
+                                    while (true) { androidx.compose.runtime.withFrameMillis { }
+                                        val e = android.os.SystemClock.uptimeMillis() - at
+                                        if (e > BUILD_MS || !vm.ctrLook) { vm.buildT = -1L; vm.buildAt = null; break }
+                                        vm.buildT = e } } }
                                 Box(Modifier.fillMaxSize().then(if (player) with(PlayerLook) { Modifier.backdrop() } else Modifier).screenGrid()) { CamScreen(vm) }
                             }
                             if (!gb) vm.introStartedAt?.let { PlainIntro(APP_NAME, it) { vm.introStartedAt = null } }
-                            else if ((vm.introOnce ?: vm.introStyle) == IntroStyle.CTR) vm.introStartedAt?.let { CtrIntro(vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }) { vm.introStartedAt = null } }
+                            else if ((vm.introOnce ?: vm.introStyle) == IntroStyle.CTR) vm.introStartedAt?.let { CtrIntro(vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }, onBuild = { vm.buildT = 0L; vm.buildAt = android.os.SystemClock.uptimeMillis() }) { vm.introStartedAt = null } }
                             else vm.introStartedAt?.let { IntroScreen(vm.introOnce ?: vm.introStyle, vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }, ladder = vm::introLadder, place = vm.introPlace,
                                 palette = if (vm.introPalette) List(4) { i -> androidx.compose.ui.graphics.Color(vm.palette.argb(i)) } else null) { vm.introStartedAt = null } }
                         }

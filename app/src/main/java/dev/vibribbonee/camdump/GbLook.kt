@@ -3,6 +3,7 @@ package dev.vibribbonee.camdump
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -175,7 +176,8 @@ fun Modifier.stepsSemantics(value: Int, max: Int, onChange: (Int) -> Unit): Modi
     val click = LocalClick.current
     val onChange: (Boolean) -> Unit = { click(); onChanged(it) }
     if (LocalPlayerLook.current) { PlayerLook.CubeCheck(checked, enabled, onChange); return }
-    if (LocalCtrLook.current) { CtrControls.Check(checked, enabled, onChange); return }
+    // 3DS: no checkboxes on it, its settings are On / Off pills (owner).
+    if (LocalCtrLook.current) { CtrControls.Toggle(checked, { if (enabled) onChange(it) }); return }
     if (!LocalGbLook.current) { Checkbox(checked, onChange, enabled = enabled); return }
     val c = MaterialTheme.colorScheme
     val ink = if (enabled) c.primary else c.primary.copy(alpha = 0.38f)
@@ -408,3 +410,17 @@ class SuperColors(val bar: androidx.compose.material3.ColorScheme, val menu: and
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides scheme.onSurface, content = content)
     }
 }
+
+/**
+ * A checkbox with its words, the one way to show one: box then words, or in 3DS the words then its On / Off pills
+ * (it has no checkboxes). Tapping the words toggles it too.
+ */
+@Composable fun CheckRow(checked: Boolean, onChanged: (Boolean) -> Unit, label: String, enabled: Boolean = true) {
+    val text: @Composable () -> Unit = { Text(label, Modifier.clickable(enabled = enabled) { onChanged(!checked) },
+        color = if (enabled) androidx.compose.ui.graphics.Color.Unspecified else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)) }
+    androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+        if (LocalCtrLook.current) { androidx.compose.foundation.layout.Box(Modifier.weight(1f, fill = false)) { text() }; PxCheckbox(checked, onChanged, enabled) }
+        else { androidx.compose.foundation.layout.Box(Modifier.semantics(mergeDescendants = true) { contentDescription = label }) { PxCheckbox(checked, onChanged, enabled) }; text() }
+    }
+}
+

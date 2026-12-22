@@ -93,11 +93,7 @@ fun PhotosHeader(
         if (title != null) Text(title, style = MaterialTheme.typography.titleLarge)
         // Two lines reserved, so the big pixel font fits and nothing below moves when the text changes.
         Text(line, style = MaterialTheme.typography.bodySmall, minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (showDeleted != null) Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.semantics(mergeDescendants = true) { contentDescription = "Show deleted photos" }) { PxCheckbox(showDeleted, { onShowDeleted?.invoke() }, enabled = onShowDeleted != null) }
-            Text("Show deleted photos", Modifier.clickable(enabled = onShowDeleted != null) { onShowDeleted?.invoke() },
-                color = if (onShowDeleted != null) Color.Unspecified else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f))
-        }
+        if (showDeleted != null) CheckRow(showDeleted, { onShowDeleted?.invoke() }, "Show deleted photos", enabled = onShowDeleted != null)
         if (showAll) Row(verticalAlignment = Alignment.CenterVertically) {
             AppTonalButton(shape = btnShape(), border = pxBorder(), onClick = { onSaveAll?.invoke() }, enabled = onSaveAll != null) {
                 GbIcon(Icons.Default.Collections); Text("Save all")

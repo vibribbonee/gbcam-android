@@ -132,6 +132,18 @@ object Stereo {
         listOf(0 to 0, w - 1 to 0, 0 to h - 1, w - 1 to h - 1, w / 2 to 0, w / 2 to h - 1).maxOf { (x, y) -> kotlin.math.abs(slip(k, x, y, w, h)) }
 
     /**
+     * How much of a sideways shift [dxFrac] (of the picture's width) the phone really slid for, once what [turnedDeg]
+     * of turning explains is taken out: turning moves the whole picture too, but gives no depth (a phone camera sees
+     * about 65° across, so a degree moves it about 1.4 % of the width). Never below 0.
+     */
+    fun netSlide(dxFrac: Float, turnedDeg: Float): Float =
+        maxOf(0f, kotlin.math.abs(dxFrac) - FOCAL * kotlin.math.tan(Math.toRadians(turnedDeg.toDouble())).toFloat())
+    /** A phone camera's focal length in picture widths (about 65° across). */
+    const val FOCAL = 0.785f
+    /** How far the picture should shift for a good 3D photo: a 25th of its width. */
+    const val SLIDE = 1f / 25f
+
+    /**
      * Out of a burst taken while the phone moved sideways ([frames]: brightness, [w] × [h] each), the two whose
      * picture has moved closest to [target] pixels sideways with the least up-down slip: (first, second, dx, dy),
      * the first being the left eye. Null when no two moved enough.

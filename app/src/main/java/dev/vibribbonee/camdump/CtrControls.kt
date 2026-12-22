@@ -1,6 +1,12 @@
 package dev.vibribbonee.camdump
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.ui.composed
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,6 +19,8 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
@@ -63,7 +71,7 @@ object CtrControls {
     @Composable
     fun Button(onClick: () -> Unit, modifier: Modifier, enabled: Boolean, main: Boolean, contentPadding: PaddingValues, content: @Composable RowScope.() -> Unit) {
         val ink = when { !enabled -> Color(0xFFAAAAAA); main -> Color.White; else -> CtrLook.ink }
-        Row(modifier.defaultMinSize(minHeight = 42.dp).pill(main, enabled).clip(shape)
+        Row(modifier.buildBounce().defaultMinSize(minHeight = 42.dp).pill(main, enabled).clip(shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(bottom = CtrLook.LIP).padding(contentPadding),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             CompositionLocalProvider(LocalContentColor provides ink, androidx.compose.material3.LocalTextStyle provides MaterialTheme.typography.labelLarge) { content() }
@@ -80,6 +88,24 @@ object CtrControls {
             if (icon != null) { androidx.compose.material3.Icon(icon, null, Modifier.size(18.dp)); androidx.compose.foundation.layout.Spacer(Modifier.size(6.dp)) }
             label()
         }
+    }
+
+    /** A slider: a sunken rounded track filled in the page's colour, the knob a small white button with its lip. */
+    @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+    @Composable
+    fun Slider(value: Float, onValueChange: (Float) -> Unit, modifier: Modifier, valueRange: ClosedFloatingPointRange<Float>, steps: Int) {
+        androidx.compose.material3.Slider(value, onValueChange, modifier, valueRange = valueRange, steps = steps,
+            thumb = { Box(Modifier.size(width = 30.dp, height = 28.dp).drawBehind { with(CtrLook) { button(false, true, 9.dp.toPx()) } }) },
+            track = { st ->
+                val f = ((st.value - st.valueRange.start) / (st.valueRange.endInclusive - st.valueRange.start).coerceAtLeast(1e-6f)).coerceIn(0f, 1f)
+                Canvas(Modifier.fillMaxWidth().height(10.dp)) {
+                    val r = CornerRadius(size.height / 2)
+                    drawRoundRect(Color(0xFFDCD8CC), cornerRadius = r)
+                    drawRoundRect(Color.Black.copy(alpha = 0.10f), Offset.Zero, Size(size.width, size.height * 0.45f), r)
+                    if (f > 0f) drawRoundRect(Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(CtrLook.accent, Color.White, 0.3f), CtrLook.accent)),
+                        size = Size(maxOf(size.height, size.width * f), size.height), cornerRadius = r)
+                }
+            })
     }
 
     /** A switch as two pills, On and Off: the chosen one blue, the other white. No cursor round it (the owner: too noisy). */
@@ -143,10 +169,10 @@ object CtrControls {
     /** A settings group: a white panel with its title in a blue pill. */
     @Composable
     fun Group(title: String, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
-        Column(modifier.panel().padding(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Box(Modifier.pill(true).padding(bottom = CtrLook.LIP).padding(horizontal = 14.dp, vertical = 4.dp)) {
-                Text(title, style = MaterialTheme.typography.titleSmall, color = Color.White)
-            }
+        Column(modifier.buildBounce().panel().padding(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            // A plain bold title in the page's colour: only buttons have depth (owner: titles looked like buttons).
+            Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = CtrLook.accent,
+                modifier = Modifier.padding(start = 4.dp))
             content()
         }
     }
@@ -184,19 +210,43 @@ object CtrControls {
 
     private fun DrawScope.drift(base: Color, t: Float) {
         drawRect(Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(base, Color.White, 0.5f), base)))
-        // Behind: huge squares, faint, drifting right; one step a minute.
-        layer(step = 230.dp.toPx(), side = 190.dp.toPx(), alpha = 0.16f, dx = t, dy = t / 3)
-        // In front: the big set, scrolling up-left, a step every 10 s.
-        layer(step = 124.dp.toPx(), side = 104.dp.toPx(), alpha = 0.36f, dx = -6 * t, dy = -6 * t)
+        // Two sets of the same squares (the owner: exactly the same size) on a gently curved wall, in the same
+        // columns: the still one behind, fainter and half a step lower; the front one scrolling up, a step every 10 s.
+        layer(alpha = 0.18f, dy = 0.5f)
+        layer(alpha = 0.36f, dy = -6 * t)
     }
 
-    private fun DrawScope.layer(step: Float, side: Float, alpha: Float, dx: Float, dy: Float) {
-        val ox = ((dx * step) % step + step) % step - step; val oy = ((dy * step) % step + step) % step - step
-        val r = CornerRadius(side * 0.22f); val m = (step - side) / 2
-        var y = oy
-        while (y < size.height) { var x = ox
-            while (x < size.width) { drawRoundRect(Color.White.copy(alpha = alpha), Offset(x + m, y + m), Size(side, side), r); x += step }
-            y += step }
+    /**
+     * Rounded squares on the inside of a wide cylinder seen from its middle (as the 3DS's page): the middle is
+     * nearest, toward the sides they turn away, narrower and a little smaller, the curve starting and ending just
+     * past the screen's edges. [dx] / [dy] scroll it in steps.
+     */
+    private fun DrawScope.layer(alpha: Float, dy: Float) {
+        // Screen x = middle + r·sin(θ); the edge of the screen is at 58°, so the curve's ends sit just outside it.
+        val edge = 1.01f; val r = size.width / 2 / kotlin.math.sin(edge)
+        // Columns about 124 dp apart, a column in the middle, spaced so the outermost square on each side is half
+        // past the screen's edge (owner): the edge (arc r·edge) falls through its middle.
+        val n = kotlin.math.round(r * edge / 124.dp.toPx()).coerceAtLeast(1f)
+        val step = r * edge / n; val side = step * 104f / 124f
+        val ox = 0f; val oy = ((dy * step) % step + step) % step
+        val cy = size.height / 2; val m = (step - side) / 2
+        val cols = (r * 1.5f / step).toInt() + 2
+        for (c in -cols..cols) {
+            // Along the wall (arc length), the middle of this column's square.
+            val a0 = c * step + ox - step / 2 + m; val a1 = a0 + side
+            val t0 = a0 / r; val t1 = a1 / r
+            if (t1 < -edge - 0.15f || t0 > edge + 0.15f) continue
+            val x0 = size.width / 2 + r * kotlin.math.sin(t0); val x1 = size.width / 2 + r * kotlin.math.sin(t1)
+            // Further away toward the sides: smaller up and down too, pulled toward the middle line.
+            val tm = (t0 + t1) / 2; val near = 1f / (1f + (1f - kotlin.math.cos(tm)) * 0.45f)
+            var y = oy - step
+            while (y < size.height + step) {
+                val ya = cy + (y + m - cy) * near; val h = side * near
+                if (ya < size.height && ya + h > 0f)
+                    drawRoundRect(Color.White.copy(alpha = alpha), Offset(x0, ya), Size(x1 - x0, h), CornerRadius(minOf(x1 - x0, h) * 0.24f))
+                y += step
+            }
+        }
     }
 }
 
@@ -205,3 +255,52 @@ object CtrControls {
 fun ShowingPicture(vm: CamViewModel) {
     androidx.compose.runtime.DisposableEffect(Unit) { vm.showingPicture++; onDispose { vm.showingPicture-- } }
 }
+
+/**
+ * The app building itself up after the 3DS intro (owner's idea): the dock pops up, its tiles fly in from the right
+ * one by one, then the page fades in and its panels, buttons and pictures bounce in with squash and stretch, top
+ * to bottom. [LocalBuild] gives the ms since it began (read while drawing only), or -1 when it isn't on.
+ */
+val LocalBuild = androidx.compose.runtime.staticCompositionLocalOf<() -> Long> { { -1L } }
+const val BUILD_MS = 2300L
+private const val BUILD_PAGE = 900f
+
+/** Overshoots a little past 1 and comes back: a pop. */
+private fun backOut(q: Float): Float { val c = 1.8f; val x = q - 1f; return 1f + (c + 1f) * x * x * x + c * x * x }
+
+fun Modifier.buildDock(): Modifier = composed {
+    val b = LocalBuild.current
+    graphicsLayer { val e = b(); if (e >= 0) translationY = (1f - backOut((e / 420f).coerceIn(0f, 1f))) * size.height }
+}
+
+fun Modifier.buildTile(i: Int): Modifier = composed {
+    val b = LocalBuild.current
+    graphicsLayer { val e = b(); if (e >= 0) {
+        val q = ((e - 300f - i * 90f) / 440f).coerceIn(0f, 1f)
+        alpha = if (q <= 0f) 0f else 1f
+        translationX = (1f - backOut(q)) * 360.dp.toPx(); rotationZ = (1f - q) * 18f
+    } }
+}
+
+fun Modifier.buildPage(): Modifier = composed {
+    val b = LocalBuild.current
+    graphicsLayer { val e = b(); if (e >= 0) alpha = ((e - BUILD_PAGE) / 160f).coerceIn(0f, 1f) }
+}
+
+/** Drops in from a little above, stretched, lands squashed and wobbles still; later the further down it is. */
+fun Modifier.buildBounce(): Modifier = composed {
+    val b = LocalBuild.current
+    var y by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    onGloballyPositioned { y = it.positionInRoot().y }.graphicsLayer {
+        val e = b(); if (e < 0) return@graphicsLayer
+        val u = (e - BUILD_PAGE - y / density / 4f) / 560f
+        if (u >= 1f) return@graphicsLayer
+        if (u <= 0f) { alpha = 0f; return@graphicsLayer }
+        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
+        if (u < 0.3f) { val f = u / 0.3f
+            translationY = -(1f - f * f) * 36.dp.toPx(); scaleY = 1.1f; scaleX = 0.93f; alpha = minOf(1f, f * 2.5f)
+        } else { val f = (u - 0.3f) / 0.7f; val d = (1f - f) * (1f - f) * kotlin.math.cos(f * 3f * kotlin.math.PI.toFloat())
+            scaleY = 1f - 0.16f * d; scaleX = 1f + 0.11f * d }
+    }
+}
+

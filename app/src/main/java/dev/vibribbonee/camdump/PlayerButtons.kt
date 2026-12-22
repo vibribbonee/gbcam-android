@@ -115,5 +115,19 @@ private fun Modifier.metal(gold: Boolean, enabled: Boolean): Modifier = drawBehi
 @Composable
 fun AppSlider(value: Float, onValueChange: (Float) -> Unit, modifier: Modifier = Modifier, valueRange: ClosedFloatingPointRange<Float> = 0f..1f, steps: Int = 0) {
     if (LocalPlayerLook.current) PlayerLook.CubeSlider(value, onValueChange, valueRange, steps, modifier)
+    else if (LocalCtrLook.current) CtrControls.Slider(value, onValueChange, modifier, valueRange, steps)
     else androidx.compose.material3.Slider(value, onValueChange, modifier, valueRange = valueRange, steps = steps)
 }
+
+/**
+ * Every drop-down menu goes through here, so each theme draws its own: 3DS a rounded white panel. Use it for new
+ * menus instead of DropdownMenu.
+ */
+@Composable
+fun AppMenu(open: Boolean, onDismiss: () -> Unit, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    if (LocalCtrLook.current) androidx.compose.material3.DropdownMenu(open, onDismiss,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(CtrLook.CORNER), containerColor = androidx.compose.ui.graphics.Color.White,
+        border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.ui.graphics.Color(0xFFD6D2C6)), shadowElevation = 6.dp, content = content)
+    else androidx.compose.material3.DropdownMenu(open, onDismiss, content = content)
+}
+

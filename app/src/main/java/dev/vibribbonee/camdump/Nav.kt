@@ -118,7 +118,7 @@ fun NavShell(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Unit, p
             ConsoleDock(kind, page, onGo, placed = { p, c -> vm.dockIcons[p] = c }, bump = vm.dockHitPage to vm.dockHit) { onOpenChange(!open) }
         }
     } else if (kind != null && dockFor(kind, vm.gbMode)) Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).clipToBounds().consumeWindowInsets(WindowInsets.navigationBars)) {
+        Box(Modifier.weight(1f).clipToBounds().consumeWindowInsets(WindowInsets.navigationBars).then(if (kind == IntroStyle.CTR) Modifier.buildPage() else Modifier)) {
             content()
             DockMenu(kind, open, actions) { onOpenChange(false) }
         }

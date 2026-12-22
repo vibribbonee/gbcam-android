@@ -138,7 +138,7 @@ internal fun SettingsScreen(
                     if (ctr) androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
                     SettingsPage.entries.forEach { pg ->
                         Row(
-                            Modifier.fillMaxWidth().then(if (ctr) with(CtrControls) { Modifier.padding(horizontal = 14.dp, vertical = 5.dp).pill(false).clip(CtrControls.shape).padding(bottom = CtrLook.LIP) } else Modifier).clickable { vm.sfx(Sfx.CLICK); if (pg == SettingsPage.PRINTERS) onPrinters() else vm.openSettings(pg.name) }.padding(horizontal = 16.dp, vertical = 18.dp),
+                            Modifier.fillMaxWidth().then(if (ctr) with(CtrControls) { Modifier.padding(horizontal = 14.dp, vertical = 5.dp).buildBounce().pill(false).clip(CtrControls.shape).padding(bottom = CtrLook.LIP) } else Modifier).clickable { vm.sfx(Sfx.CLICK); if (pg == SettingsPage.PRINTERS) onPrinters() else vm.openSettings(pg.name) }.padding(horizontal = 16.dp, vertical = 18.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             androidx.compose.runtime.CompositionLocalProvider(LocalRowTint provides if (ctr) pg.ctrTint else null) { RowIcon(pg.icon) }

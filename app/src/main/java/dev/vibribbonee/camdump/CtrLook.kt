@@ -81,6 +81,12 @@ val LocalCtrLook = staticCompositionLocalOf { false }
  */
 object CtrLook {
     val blue = Color(0xFF2AA6E0)
+    /**
+     * The colour of main and picked buttons, switches' chosen pill and group titles: the page's own (its dock
+     * tile's; Settings its own blue), eased over when the page changes (MainActivity). Read while drawing.
+     */
+    var accent by androidx.compose.runtime.mutableStateOf(blue)
+    fun accentFor(p: Page): Color = when (p.home) { Page.SETTINGS -> blue; else -> tint(p.home) }
     val deepBlue = Color(0xFF1784C2)
     val orange = Color(0xFFF59A23)
     val ink = Color(0xFF3E3E3E)
@@ -153,7 +159,7 @@ object CtrLook {
         drawRoundRect(Color.Black.copy(alpha = if (enabled) 0.13f else 0.05f), Offset(0f, lip + 1.5.dp.toPx()), face, r)
         val (top, bottom, edge) = when {
             !enabled -> Triple(Color(0xFFF7F6F2), Color(0xFFEAE8E2), Color(0xFFD2CFC6))
-            main -> Triple(Color(0xFF7ED3F5), blue, Color(0xFF136C9E))
+            main -> Triple(androidx.compose.ui.graphics.lerp(accent, Color.White, 0.42f), accent, androidx.compose.ui.graphics.lerp(accent, Color.Black, 0.38f))
             else -> Triple(Color.White, Color(0xFFF0ECE0), Color(0xFFB9B2A2))
         }
         drawRoundRect(edge, Offset(0f, lip), face, r)
@@ -209,14 +215,14 @@ fun ctrBeat(): Float {
 @Composable
 internal fun CtrDock(page: Page, go: (Page) -> Unit, placed: (Page, androidx.compose.ui.layout.LayoutCoordinates) -> Unit, onMenu: () -> Unit) {
     val click = LocalClick.current
-    Box(Modifier.fillMaxWidth().drawBehind {
+    Box(Modifier.fillMaxWidth().then(with(CtrControls) { Modifier.buildDock() }).drawBehind {
         drawRect(Brush.verticalGradient(listOf(Color(0xFFF7F7F7), Color(0xFFE9E9E9))))
         drawRect(Color(0xFFC6C6C6), Offset.Zero, Size(size.width, 1.dp.toPx()))
         drawRect(Color.White, Offset(0f, 1.dp.toPx()), Size(size.width, 1.dp.toPx()))
     }.windowInsetsPadding(WindowInsets.navigationBars).padding(top = 22.dp, bottom = 10.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Bottom) {
-            CtrTile(Icons.Default.Menu, "Menu", false, Color(0xFF7A7A7A)) { onMenu() }
-            MenuPages.shown.forEach { p -> Box(Modifier.onGloballyPositioned { placed(p, it) }.knocked(p)) {
+            Box(with(CtrControls) { Modifier.buildTile(0) }) { CtrTile(Icons.Default.Menu, "Menu", false, Color(0xFF7A7A7A)) { onMenu() } }
+            MenuPages.shown.forEachIndexed { i, p -> Box(Modifier.onGloballyPositioned { placed(p, it) }.knocked(p).then(with(CtrControls) { Modifier.buildTile(i + 1) })) {
                 CtrTile(p.icon, p.label, p == page.home, CtrLook.tint(p)) { click(); go(p) } } }
         }
     }
@@ -256,7 +262,7 @@ private fun CtrTile(icon: ImageVector, label: String, picked: Boolean, tint: Col
  * tiles drop onto it one after another, the cursor closing round the middle one. A tap ends it.
  */
 @Composable
-fun CtrIntro(title: String, sub: String, startedAt: Long, sfx: (Sfx) -> Unit, onDone: () -> Unit) {
+fun CtrIntro(title: String, sub: String, startedAt: Long, sfx: (Sfx) -> Unit, onBuild: () -> Unit = {}, onDone: () -> Unit) {
     val done by rememberUpdatedState(onDone)
     var t by remember { mutableLongStateOf(0L) }
     var exitAt by remember { mutableStateOf<Long?>(null) }
@@ -268,8 +274,9 @@ fun CtrIntro(title: String, sub: String, startedAt: Long, sfx: (Sfx) -> Unit, on
             withFrameMillis { }
             t = android.os.SystemClock.uptimeMillis() - startedAt
             if (!rang && t >= IntroStyle.CTR.soundAt) { rang = true; sfx(Sfx.BOOT_CTR) }
-            if (!popped && t >= CTR_PAGE + 200) { popped = true; sfx(Sfx.POP) }
             if (exitAt == null && t >= total - CTR_EXIT) exitAt = total - CTR_EXIT
+            // As the card goes, the app builds itself up under it (CtrControls.build*).
+            if (exitAt != null && !popped) { popped = true; onBuild() }
             val e = exitAt
             if (e != null && t >= e + CTR_EXIT) break
         }
@@ -278,7 +285,6 @@ fun CtrIntro(title: String, sub: String, startedAt: Long, sfx: (Sfx) -> Unit, on
     androidx.activity.compose.BackHandler { if (exitAt == null) exitAt = t }
     val e = exitAt
     val out = if (e == null) 0f else ((t - e).toFloat() / CTR_EXIT).coerceIn(0f, 1f)
-    val colors = listOf(Page.ALBUM, Page.LIBRARY, Page.FRAMES, Page.STEREO, Page.CAMERA, Page.SONGS, Page.SETTINGS, Page.LIBRARY, Page.ALBUM).map(CtrLook::tint)
     // The name card: cut in, held, then smeared sideways (0..1) as it goes.
     val smear = ((t - CTR_SMEAR).toFloat() / 180f).coerceIn(0f, 1f)
     val card = t in CTR_CARD until CTR_SMEAR + 180
@@ -325,46 +331,9 @@ fun CtrIntro(title: String, sub: String, startedAt: Long, sfx: (Sfx) -> Unit, on
                 }
             }
         }
-        if (t >= CTR_PAGE) Box(Modifier.fillMaxSize().graphicsLayer { alpha = ((t - CTR_PAGE) / 260f).coerceIn(0f, 1f) }) {
-            val p = t - CTR_PAGE
-            Canvas(Modifier.fillMaxSize()) {
-                with(CtrLook) { pattern() }
-                val side = minOf(size.width, size.height) * 0.16f; val gap = side * 0.22f
-                val ox = size.width / 2 - (side * 1.5f + gap); val oy = size.height * 0.42f - (side * 1.5f + gap)
-                for (k in 0 until 9) {
-                    // Each a beat after the one before, in a spiral from the middle.
-                    val order = intArrayOf(4, 1, 5, 7, 3, 0, 2, 8, 6).indexOf(k)
-                    val q = ((p - 120f - order * 55f) / 420f).coerceIn(0f, 1f)
-                    if (q <= 0f) continue
-                    // From out of the screen (big) down onto the page, a little overshoot.
-                    val land = 1f - exp(-6f * q) * kotlin.math.cos(2.4f * PI.toFloat() * q) * (1f - q)
-                    val scale = 1f + 1.2f * (1f - land)
-                    val x = ox + (k % 3) * (side + gap) + side / 2; val y = oy + (k / 3) * (side + gap) + side / 2
-                    val w = side * scale; val lift = (1f - land).coerceAtLeast(0f)
-                    // The shadow: far below and soft while it's high, tight under it once down.
-                    drawRoundRect(Color.Black.copy(alpha = 0.10f + 0.05f * (1f - lift)), Offset(x - side / 2 + lift * side * 0.35f, y - side / 2 + side * (0.06f + lift * 0.5f)),
-                        Size(side, side), CornerRadius(side * 0.22f))
-                    val a = q.coerceAtMost(0.25f) / 0.25f
-                    drawRoundRect(Color.White.copy(alpha = a), Offset(x - w / 2, y - w / 2), Size(w, w), CornerRadius(w * 0.22f))
-                    drawRoundRect(colors[k].copy(alpha = a), Offset(x - w * 0.36f, y - w * 0.36f), Size(w * 0.72f, w * 0.72f), CornerRadius(w * 0.18f))
-                    drawRoundRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.45f * a), Color.Transparent), y - w * 0.36f, y),
-                        Offset(x - w * 0.36f, y - w * 0.36f), Size(w * 0.72f, w * 0.36f), CornerRadius(w * 0.18f))
-                    drawRoundRect(Color(0xFFCDCDCD).copy(alpha = a), Offset(x - w / 2, y - w / 2), Size(w, w), CornerRadius(w * 0.22f), style = Stroke(1.dp.toPx()))
-                }
-                // Once all are down, the cursor closes round the middle one.
-                val c = ((p - 700f) / 260f).coerceIn(0f, 1f)
-                if (c > 0f) translate(ox + side + gap, oy + side + gap) { with(CtrLook) { brackets((t % 1000) / 1000f, grow = c, w = side, h = side) } }
-            }
-            val s = ((p - 800f) / 380f).coerceIn(0f, 1f).let { 1f - (1f - it).pow(3) }
-            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Box(Modifier.fillMaxWidth().weight(0.66f))
-                Text(sub, color = CtrLook.blue, style = MaterialTheme.typography.titleMedium, modifier = Modifier.graphicsLayer { alpha = s; translationY = (1f - s) * 14.dp.toPx() })
-                Box(Modifier.fillMaxWidth().weight(0.34f))
-            }
-        }
     }
 }
-/** The name card cuts in, starts smearing, the light page comes up (ms from the start). */
+/** The name card cuts in, starts smearing, the card goes and the app builds itself up under it (ms from the start). */
 private const val CTR_CARD = 250L
 private const val CTR_SMEAR = 2250L
 private const val CTR_PAGE = 2750L

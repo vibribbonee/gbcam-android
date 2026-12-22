@@ -509,10 +509,7 @@ fun CamScreen(vm: CamViewModel) {
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(action.text)
-                    if (action == ConfirmAction.EraseAll) Row(verticalAlignment = Alignment.CenterVertically) {
-                        PxCheckbox(eraseBackup, { eraseBackup = !eraseBackup })
-                        Text("Save a backup to Download/GBCam first", Modifier.clickable { eraseBackup = !eraseBackup })
-                    }
+                    if (action == ConfirmAction.EraseAll) CheckRow(eraseBackup, { eraseBackup = !eraseBackup }, "Save a backup to Download/GBCam first")
                 }
             },
             confirmButton = {
@@ -1122,12 +1119,8 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                         PxChip(l.enabled && !l.crt && l.screen == k, { vm.updateLcd(l.copy(enabled = true, crt = false, screen = k)) }, { Text(k.chip) },
                             icon = if (k == ScreenKind.DMG) Icons.Default.VideogameAsset else null)
                     }
-                    val superTv = l.crt && l.cable == Cable.COMPOSITE && l.mask == Mask.SLOTS
-                    // A sharp monitor (RGB, stripes); from the TV it goes back to that, or the two would look the same.
-                    PxChip(l.enabled && l.crt && !superTv, { vm.updateLcd(if (superTv) l.copy(enabled = true, cable = Cable.RGB, mask = Mask.STRIPES) else l.copy(enabled = true, crt = true)) }, { Text("CRT") }, icon = Icons.Default.Tv)
-                    // A living-room TV over composite, as a Super Game Boy or a Player was mostly seen.
-                    if (IntroStyle.SGB in vm.unlocked || IntroStyle.GBP in vm.unlocked)
-                        PxChip(l.enabled && superTv, { vm.updateLcd(l.copy(enabled = true, crt = true, cable = Cable.COMPOSITE, mask = Mask.SLOTS)) }, { Text("TV") })
+                    // One CRT: a monitor or a living-room TV is its Cable and Glass below (the owner: not two buttons).
+                    PxChip(l.enabled && l.crt, { vm.updateLcd(l.copy(enabled = true, crt = true)) }, { Text("CRT") }, icon = Icons.Default.Tv)
                 }
                 if (l.enabled && l.crt) {
                     fun pick(n: LcdSpec) { vm.sfx(Sfx.CLICK); vm.updateLcd(n) }
@@ -1471,7 +1464,7 @@ internal fun GridThumb(vm: CamViewModel, p: CameraSave.Photo, picked: Boolean, s
     val hash = remember(p.pixels) { p.pixels.contentHashCode() }
     val elsewhere = hash in if (p.inLibrary) vm.cartHashes else vm.libraryHashes
     // 3DS: each photo a print in a white frame; picked = a red frame round it; animations on a strip of film.
-    if (vm.ctrLook) Box(with(CtrControls) { Modifier.print(picked, film = p.frames != null) }) { CtrThumb(vm, p, boomAt, playful, elsewhere, shove, hop, cellPx, onPlaced, picked, onLongClick, tap, near) }
+    if (vm.ctrLook) Box(with(CtrControls) { Modifier.buildBounce().print(picked, film = p.frames != null) }) { CtrThumb(vm, p, boomAt, playful, elsewhere, shove, hop, cellPx, onPlaced, picked, onLongClick, tap, near) }
     else Thumb(p, vm.palette, exploding = playful && boomAt >= 0, out = vm.outLook, back = vm.reviveLook, stayInPlace = vm.showDeleted, elsewhere = elsewhere, shove = { (if (playful) shove() else Offset.Zero) - Offset(0f, hop.value.times(3f).roundToInt() * cellPx) },
         onPlaced = onPlaced, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = playful && p.index in vm.reviving,
         picked = picked, onLongClick = onLongClick, onClick = tap, cubed = vm.playerLook, near = { near.value })
@@ -1508,9 +1501,11 @@ internal fun MenuChip(label: String, icon: androidx.compose.ui.graphics.vector.I
                      leading: (@Composable (Int) -> Unit)? = null, onPick: (Int) -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box {
-        FilterChip(open, { open = true }, { Text(label) }, leadingIcon = { Icon(icon, null, Modifier.size(18.dp)) },
+        // 3DS: the trigger is one of its pills.
+        if (LocalCtrLook.current) PxChip(open, { open = true }, { Row(verticalAlignment = Alignment.CenterVertically) { Text(label); Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) } }, icon = icon)
+        else FilterChip(open, { open = true }, { Text(label) }, leadingIcon = { Icon(icon, null, Modifier.size(18.dp)) },
             trailingIcon = { Icon(Icons.Default.ArrowDropDown, null, Modifier.size(18.dp)) })
-        DropdownMenu(open, { open = false }) {
+        AppMenu(open, { open = false }) {
             items.forEachIndexed { i, t ->
                 DropdownMenuItem(text = { Text(t) }, onClick = { open = false; onPick(i) },
                     leadingIcon = leading?.let { f -> { f(i) } },
@@ -2061,6 +2056,7 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
     val gb = LocalGbLook.current
     // Player: in its glass block from the start, like the finished album's; things fly onto the photo inside it.
     val cubed = LocalPlayerLook.current && !bare
+    val ctr = LocalCtrLook.current && !bare
     var bounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     Box(Modifier.fillMaxWidth().aspectRatio(128f / 112f).noGrid()
         .then(if (effect.flies || effect == LoadEffect.PARCEL) Modifier.onGloballyPositioned {
@@ -2068,11 +2064,12 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
             bounds = if (cubed) PlayerLook.photoSpot(r, it.findRootCoordinates().size.toSize()) else r } else Modifier)
         .graphicsLayer { if (picked && !gb) { scaleX = 0.86f; scaleY = 0.86f } }
         .then(with(PlayerLook) { Modifier.cube(cubed, index) })
-        // The same outline as the finished album's photos, so nothing changes when the album takes over.
-        .then(if (bare || cubed) Modifier else Modifier.clip(pxShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
-            .border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp)))
+        // The same outline as the finished album's photos, so nothing changes when the album takes over: in 3DS the
+        // same print frame, square (the owner saw rounded, frameless tiles until a read was done).
+        .then(when { bare || cubed -> Modifier; ctr -> with(CtrControls) { Modifier.print(picked, film = false) }.clipToBounds()
+            else -> Modifier.clip(pxShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant).border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp)) })
         .then(if (onClick != null) Modifier.combinedClickable(onLongClickLabel = onLongClick?.let { "Select" }, onLongClick = onLongClick, onClick = onClick) else Modifier)
-        .then(if (picked) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, pxShape(6.dp)) else Modifier)) {
+        .then(if (picked && !ctr) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, pxShape(6.dp)) else Modifier)) {
         // Player: a block still waiting for its photo is dark inside, as the empty ones are; the photo covers it when it lands.
         if (cubed) Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF0A1648), Color(0xFF040A24)))))
         if (p != null) {

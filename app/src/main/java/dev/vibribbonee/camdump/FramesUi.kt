@@ -81,12 +81,14 @@ internal fun frameChoices(vm: CamViewModel): List<FrameChoice> = buildList {
 internal fun FrameTile(label: String, sel: Boolean, picture: ImageBitmap?, ratio: Float, onClick: () -> Unit, modifier: Modifier = Modifier,
                        size: Modifier = Modifier.width(88.dp), onHold: (() -> Unit)? = null) = Column(
     // Player: no outline; the picture sits in a glass block like the photos, the chosen one named in gold.
-    (if (LocalPlayerLook.current) Modifier else Modifier.clip(pxShape(10.dp))
+    // 3DS: no outline either; the picture sits in a print frame like the photos (picked = the red frame).
+    (if (LocalPlayerLook.current || LocalCtrLook.current) Modifier else Modifier.clip(pxShape(10.dp))
         .border(if (sel) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant), pxShape(10.dp)))
         .combinedClickable(onLongClick = onHold, onClick = onClick).padding(6.dp).then(size),
     horizontalAlignment = Alignment.CenterHorizontally,
 ) {
-    Box(Modifier.fillMaxWidth().aspectRatio(ratio).then(with(PlayerLook) { Modifier.cube(LocalPlayerLook.current, label.hashCode()) }).then(modifier), contentAlignment = Alignment.Center) {
+    Box(Modifier.then(if (LocalCtrLook.current) with(CtrControls) { Modifier.padding(4.dp).print(sel, film = false) } else Modifier)
+        .fillMaxWidth().aspectRatio(ratio).then(with(PlayerLook) { Modifier.cube(LocalPlayerLook.current, label.hashCode()) }).then(modifier), contentAlignment = Alignment.Center) {
         picture?.let { Image(it, null, (it.width.toFloat() / it.height).let { r -> if (r < ratio * 0.9f) Modifier.fillMaxHeight().aspectRatio(r, matchHeightConstraintsFirst = true) else Modifier.fillMaxWidth().aspectRatio(r) }.noGrid(), contentScale = ContentScale.FillBounds, filterQuality = FilterQuality.Low) }
     }
     Text(label, style = MaterialTheme.typography.labelSmall, maxLines = 2, minLines = 2, color = if (sel && LocalPlayerLook.current) Color(0xFFF0D030) else Color.Unspecified, softWrap = ' ' in label, overflow = TextOverflow.Visible,
