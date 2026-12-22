@@ -289,7 +289,7 @@ fun SendOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
                 val d = (1f - (1f - f) * (1f - f)) * (w * 0.6f + 22 * cell)
                 val p = Offset(snap(port.x + (d * kotlin.math.cos(a)).toFloat(), cell), snap(port.y - (d * kotlin.math.sin(a)).toFloat(), cell))
                 val z = if (k % 2 == 0) 2 * cell else cell
-                drawRect((if (k % 3 == 0) shades[3] else shades[2]).copy(alpha = 1f - f), p, Size(z, z))
+                fxDot((if (k % 3 == 0) shades[3] else shades[2]).copy(alpha = 1f - f), p, z)
             }
         }
     })
@@ -317,7 +317,7 @@ private fun strain(fat: Float, t: Float) = (fat * (1f + 0.22f * fat * kotlin.mat
 private const val BONK_SQUASH = 110f
 private const val BONK_FLY = 700f
 
-private fun snap(v: Float, cell: Float) = kotlin.math.round(v / cell) * cell
+private fun snap(v: Float, cell: Float) = fxSnap(v, cell)
 private fun ease(x: Float) = 1f - (1f - x.coerceIn(0f, 1f)).let { it * it * it }
 private fun quad(a: Offset, c: Offset, b: Offset, f: Float): Offset {
     val u = 1f - f
@@ -425,7 +425,7 @@ private fun DrawScope.drawPacket(bundle: Bundle, shades: List<Color>, gt: Float,
         val back = path.at(gt - n * 22f)
         if (!back.flying) break
         val c = back.at + Offset(path.w / 2f, path.h / 2f)
-        drawRect(ink.copy(alpha = 1f - n / 7f), Offset(snap(c.x, cell) - cell, snap(c.y, cell) - cell), Size(cell * 2, cell * 2))
+        fxDot(ink.copy(alpha = 1f - n / 7f), Offset(snap(c.x, cell) - cell, snap(c.y, cell) - cell), cell * 2)
     }
     drawBundle(bundle, listOf(paper, light, mid, ink), pos, w, h, cell, open = 0f, down = false, full = strain(fat, gt), front = front)
 }
@@ -554,6 +554,7 @@ private fun DrawScope.drawUnpacking(kind: Bundle, shades: List<Color>, pics: Lis
 }
 
 private fun DrawScope.drawOutline(at: Offset, w: Float, h: Float, cell: Float, c: Color) {
+    if (FxLook.soft) { drawRoundRect(c, at, Size(w, h), androidx.compose.ui.geometry.CornerRadius(w * 0.09f), style = androidx.compose.ui.graphics.drawscope.Stroke(cell * 0.8f)); return }
     drawRect(c, at, Size(w, cell)); drawRect(c, Offset(at.x, at.y + h - cell), Size(w, cell))
     drawRect(c, at, Size(cell, h)); drawRect(c, Offset(at.x + w - cell, at.y), Size(cell, h))
 }
@@ -631,7 +632,7 @@ private fun BitsOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset>)
                 val home = left[i * n + b] ?: (from + Offset(bx * bw, by * bh)).also { if (lt >= 0f) left[i * n + b] = it }
                 val f = (lt / BIT_FLY).coerceIn(0f, 1f)
                 // The bits not yet gone stay where they were.
-                if (lt < 0f) { if (t >= i * gap) drawBit(pic, bx * sw, by * sh, sw, sh, home, bw, bh, 1f); return@forEachIndexed }
+                if (lt < 0f) { if (t >= i * gap) drawBit(pic, bx * sw, by * sh, sw, sh, home, bw, bh, 1f, loose = false); return@forEachIndexed }
                 if (f >= 1f) return@forEachIndexed
                 // Up a little first, then curving off: to the cartridge they arc up and drop into the port.
                 val ctrl = if (s.toCart) Offset((home.x + port.x) / 2f, minOf(home.y, port.y) - 24 * cell - by * cell)
@@ -650,15 +651,14 @@ private fun BitsOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset>)
                 val a = Math.PI * (k + 0.5) / 14
                 val d = (1f - (1f - f) * (1f - f)) * (w * 0.7f + 20 * cell)
                 val q = Offset(snap(port.x + (d * kotlin.math.cos(a)).toFloat(), cell), snap(port.y - (d * kotlin.math.sin(a)).toFloat(), cell))
-                drawRect(shades[if (k % 2 == 0) 3 else 2].copy(alpha = 1f - f), q, Size(bw, bh))
+                fxRect(shades[if (k % 2 == 0) 3 else 2].copy(alpha = 1f - f), q, Size(bw, bh), cell)
             }
         }
     })
 }
 
-private fun DrawScope.drawBit(pic: ImageBitmap, sx: Int, sy: Int, sw: Int, sh: Int, at: Offset, w: Float, h: Float, alpha: Float) {
+private fun DrawScope.drawBit(pic: ImageBitmap, sx: Int, sy: Int, sw: Int, sh: Int, at: Offset, w: Float, h: Float, alpha: Float, loose: Boolean = true) {
     // The Player look: each piece a little glass block, tumbling as it goes.
     if (FxLook.glass) { drawGlassBit(pic, sx, sy, sw, sh, at, w, h, alpha, (at.x + at.y) / (w * 12f)); return }
-    drawImage(pic, IntOffset(sx, sy), IntSize(sw, sh), IntOffset(at.x.toInt(), at.y.toInt()), IntSize(w.toInt(), h.toInt()),
-        alpha = alpha, filterQuality = FilterQuality.Low)
+    fxPiece(pic, sx, sy, sw, sh, at, w, h, alpha, loose)
 }

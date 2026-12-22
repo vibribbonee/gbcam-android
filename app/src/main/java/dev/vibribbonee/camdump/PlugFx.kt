@@ -69,7 +69,7 @@ fun PlugLight(vm: CamViewModel) {
     val rnd = remember(n) { java.util.Random(n * 31L + 7) }
     val sparks = remember(n) { List(22) { floatArrayOf(rnd.nextFloat() * 2f - 1f, 0.45f + rnd.nextFloat() * 0.55f, rnd.nextFloat() * 450f, rnd.nextFloat()) } }
     Box(Modifier.fillMaxSize().drawBehind {
-        fun snap(v: Float) = kotlin.math.round(v / cell) * cell
+        fun snap(v: Float) = fxSnap(v, cell)
         val cx = size.width / 2f
         val bottom = size.height
         when (look) {
@@ -79,6 +79,7 @@ fun PlugLight(vm: CamViewModel) {
                 if (f <= 0f || f >= 1f) continue
                 val radius = (1f - (1f - f) * (1f - f)) * size.width * 0.75f
                 val c = (if (r == 1) shades[1] else shades[2]).copy(alpha = 1f - f)
+                if (FxLook.soft) { drawCircle(c, radius, Offset(cx, bottom), style = androidx.compose.ui.graphics.drawscope.Stroke(cell * 2)); continue }
                 val steps = (radius * Math.PI / (cell * 2.5f)).toInt().coerceAtLeast(6)
                 for (k in 0..steps) {
                     val a = Math.PI * k / steps
@@ -108,6 +109,8 @@ fun PlugLight(vm: CamViewModel) {
                     if (up > 1f) return@forEach
                     val y = snap(bottom - up * beamH)
                     val x = snap(cx + sx * (8 * cell + size.width * 0.35f * up))
+                    // The 3DS look: they swell and shrink instead of blinking.
+                    if (FxLook.soft) { softStar(Offset(x, y), cell * (1.5f + 3f * kind) * (0.75f + 0.25f * kotlin.math.sin(lt / 70f + kind * 6f)), (if (kind > 0.5f) shades[2] else androidx.compose.ui.graphics.lerp(shades[2], shades[0], 0.5f)).copy(alpha = 1f - up * up)); return@forEach }
                     if (((lt / 110f).toInt() + (kind * 3).toInt()) % 3 == 0) return@forEach
                     val c = (if (kind > 0.5f) shades[2] else shades[1]).copy(alpha = 1f - up * up)
                     drawRect(c, Offset(x, y), Size(cell, cell))

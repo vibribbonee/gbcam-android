@@ -137,7 +137,7 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         c.landed.complete(Unit)
     }
     Box(Modifier.fillMaxSize().graphicsLayer { translationX = -vm.pageShift }.onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
-        fun snap(v: Float) = round(v / cell) * cell
+        fun snap(v: Float) = fxSnap(v, cell)
         val side = TileSize.on(size)
         val w = snap(side); val h = snap(side * 112f / 128f)
         // Everything by its middle.
@@ -206,14 +206,14 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         if (e < 0f) return@drawBehind
         // The flash, and blocks bursting out of the meeting point.
         val fw = snap(whole.width) + 8 * cell; val fh = snap(whole.height) + 8 * cell
-        if (e < MERGE) drawRect(shades[0].copy(alpha = 0.9f * (1f - e / MERGE)), Offset(snap(mid.x - fw / 2f), snap(mid.y - fh / 2f)), Size(fw, fh))
+        if (e < MERGE) fxRect(shades[0].copy(alpha = 0.9f * (1f - e / MERGE)), Offset(snap(mid.x - fw / 2f), snap(mid.y - fh / 2f)), Size(fw, fh), cell)
         val f = (e / 520f).coerceIn(0f, 1f)
         if (f < 1f) for (k in 0 until 16) {
             val a = 2 * PI * k / 16
             val d = (1f - (1f - f) * (1f - f)) * (w * 0.75f + 18 * cell)
             val z = if (k % 2 == 0) 2 * cell else cell
             val tint = if (c.mix != CombineMix.LIGHT) shades[1 + k % 3] else when (k % 3) { 0 -> Color(0xFFE04040); 1 -> Color(0xFF40C040); else -> Color(0xFF4060E0) }
-            drawRect(tint.copy(alpha = 1f - f), Offset(snap(mid.x + (d * cos(a)).toFloat()), snap(mid.y + (d * sin(a) * 0.85).toFloat())), Size(z, z))
+            fxDot(tint.copy(alpha = 1f - f), Offset(snap(mid.x + (d * cos(a)).toFloat()), snap(mid.y + (d * sin(a) * 0.85).toFloat())), z)
         }
         // The finished picture: pops in (a squash in whole cells), shows, then goes to the library.
         val show = e - MERGE * 0.4f
@@ -244,6 +244,7 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         val p = Offset(snap(at.x - ww / 2f), snap(at.y - hh / 2f + sink))
         val pic = merged[if (merged.size > 1) (show / c.frameMs.coerceAtLeast(60)).toInt() % merged.size else 0]
         if (FxLook.glass) drawGlassCube(pic, 0, 0, pic.width, pic.height, Offset(p.x + ww / 2f, p.y + hh / 2f), ww, hh, 0.12f, 0.22f + 0.3f * pop, 1f)
+        else if (FxLook.soft) softPrint(pic, p, Size(ww, hh))
         else { drawRect(shades[3].copy(alpha = 0.35f), p + Offset(2 * cell, 2 * cell), Size(ww, hh)); drawPic(pic, p, Size(ww, hh)) }
     })
 }
@@ -288,7 +289,7 @@ fun SplitOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         vm.splitDone(s)
     }
     Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
-        fun snap(v: Float) = round(v / cell) * cell
+        fun snap(v: Float) = fxSnap(v, cell)
         val w = TileSize.on(size); val h = w * 112f / 128f
         fun fit(p: CameraSave.Photo) = minOf(w / p.width, h / p.height).let { Size(p.width * it, p.height * it) }
         val from = s.from - origin

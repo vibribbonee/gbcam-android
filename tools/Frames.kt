@@ -1164,6 +1164,25 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
   fun surveySGB() = survey(IntroStyle.SGB)
   fun surveyGBP() = survey(IntroStyle.GBP)
   fun surveyCTR() = survey(IntroStyle.CTR)
+  fun bitsShred(t: IntroStyle) { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    many(12); r.runOnUiThread { vm.pickTheme(t); vm.pickSendLook(SendLook.BITS); vm.pickDeleteLook(DeleteLook.SHRED) }; step(1200); vm.message = null; step(200)
+    val ps = vm.save!!.photos.filter { !it.deleted && !it.empty }
+    r.runOnUiThread { kotlinx.coroutines.MainScope().launch { vm.playSend(ps.take(2), move = false) } }; for (k in 1..5) { step(130); got += "bits ${k * 130}" to front() }; step(3000); vm.message = null
+    r.runOnUiThread { vm.previewDelete(ps[4].index) }; for (k in 1..3) { step(260); got += "shred ${k * 260}" to front() }; step(2000)
+    board("bitsShred${t.name}", 2, 8) }
+  fun bitsCTR() = bitsShred(IntroStyle.CTR)
+  fun bitsDMG() = bitsShred(IntroStyle.DMG)
+  /** 3DS: the styles the survey doesn't show (dark page, so the light parts stand out). */
+  fun surveyCTR2() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    many(12); r.runOnUiThread { vm.pickTheme(IntroStyle.CTR) }; step(1200); vm.message = null; step(200)
+    val ps = vm.save!!.photos.filter { !it.deleted && !it.empty }
+    val list = listOf<Pair<String, () -> Unit>>(
+      "phone" to { vm.pickSaveStyle(SaveStyle.PHONE); vm.previewSave() }, "book" to { vm.pickSaveStyle(SaveStyle.BOOK); vm.previewSave() }, "drop" to { vm.pickSaveStyle(SaveStyle.DROP); vm.previewSave() },
+      "vacuum" to { vm.pickSendLook(SendLook.VACUUM); vm.previewSend() }, "bits" to { vm.pickSendLook(SendLook.BITS); vm.previewSend() },
+      "share" to { kotlinx.coroutines.MainScope().launch { vm.playExtra(Extra.Kind.POST, ps.take(2)) } }, "film" to { kotlinx.coroutines.MainScope().launch { vm.playExtra(Extra.Kind.FILM, ps) } },
+      "shred" to { vm.pickDeleteLook(DeleteLook.SHRED); vm.previewDelete(ps[4].index) }, "explode" to { vm.pickDeleteLook(DeleteLook.EXPLODE); vm.previewDelete(ps[4].index) })
+    for ((n, f) in list) { r.runOnUiThread { f() }; step(250); got += "$n 250" to front(); step(350); got += "$n 600" to front(); step(400); got += "$n 1000" to front(); step(3000); vm.message = null; vm.undoOffer = null; step(300) }
+    board("surveyCTR2", 3, 9) }
   /** Player: glass cubes at set turns (a photo on the front), then photos turning into them: sent as Blocks, broken, flying in, copied. */
   /** Player: the slider's cube rolling square by square to a value far off (as when the finger lands there). */
   fun playerSlider() { start(); val v = androidx.compose.runtime.mutableFloatStateOf(0f)

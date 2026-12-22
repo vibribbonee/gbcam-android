@@ -78,6 +78,7 @@ internal fun DrawScope.drawBundle(kind: Bundle, shades: List<Color>, pos: Offset
                                   open: Float, down: Boolean, full: Float, front: Boolean = false, inside: DrawScope.() -> Unit = {}) {
     // The Player look: a glass box (its size grows a little as it fills).
     if (FxLook.glass) { val k = 1f + 0.06f * full; drawGlassBox(pos - Offset(w * (k - 1) / 2, h * (k - 1) / 2), w * k, h * k, open, down, shades[0].alpha, inside); return }
+    if (FxLook.soft) { drawSoftBundle(kind, pos, w, h, open, down, full, front, shades[0].alpha, inside); return }
     val paper = shades[0]; val light = shades[1]; val mid = shades[2]; val ink = shades[3]
     val cols = (w / cell).roundToInt().coerceAtLeast(4); val rows = (h / cell).roundToInt().coerceAtLeast(3)
     // Drawn with the mouth on top (row 0); mirrored when it's at the bottom. One piece per call: cheap, however big.
@@ -213,7 +214,7 @@ internal fun DrawScope.drawBundle(kind: Bundle, shades: List<Color>, pos: Offset
  */
 internal fun DrawScope.drawFilling(kind: Bundle, shades: List<Color>, pics: List<ImageBitmap>, homes: List<Offset?>, photo: Size,
                                    hold: Offset, w: Float, h: Float, cell: Float, t: Float, gt: Float, full: Float, upright: Boolean = false) {
-    fun snap(v: Float) = kotlin.math.round(v / cell) * cell
+    fun snap(v: Float) = fxSnap(v, cell)
     val n = pics.size
     val eaten = (0 until n).count { t >= BundleTime.swallowed(it) }
     // A gulp: shorter and fatter for a moment.
@@ -242,6 +243,7 @@ internal fun DrawScope.drawFilling(kind: Bundle, shades: List<Color>, pics: List
 
 /** A photo with its middle at [c], on whole cells, with a hard shadow. */
 internal fun DrawScope.drawPhoto(pic: ImageBitmap, c: Offset, sz: Size, cell: Float, ink: Color) {
+    if (FxLook.soft) { softPrint(pic, c - Offset(sz.width / 2f, sz.height / 2f), sz); return }
     val x = kotlin.math.round((c.x - sz.width / 2f) / cell) * cell; val y = kotlin.math.round((c.y - sz.height / 2f) / cell) * cell
     drawRect(ink.copy(alpha = 0.25f), Offset(x + cell, y + cell), sz)
     drawImage(pic, IntOffset.Zero, IntSize(pic.width, pic.height), IntOffset(x.toInt(), y.toInt()), IntSize(sz.width.toInt(), sz.height.toInt()), filterQuality = FilterQuality.Low)
@@ -310,7 +312,7 @@ internal class Scoop(val homes: List<Offset>, val photo: Size, val w: Float, val
  */
 internal fun DrawScope.drawScoop(kind: Bundle, scoop: Scoop, shades: List<Color>, pics: List<ImageBitmap>, from: (Int) -> Offset?,
                                  riders: List<ImageBitmap>, late: List<ImageBitmap>, below: Int, above: Int, cell: Float, t: Float, gt: Float, full: Float) {
-    fun snap(v: Float) = kotlin.math.round(v / cell) * cell
+    fun snap(v: Float) = fxSnap(v, cell)
     val eaten = scoop.inAt.count { t >= it }
     val since = scoop.inAt.filter { t >= it }.maxOrNull()?.let { t - it } ?: 999f
     // Each one that drops in makes it sag; at the top it bobs once.

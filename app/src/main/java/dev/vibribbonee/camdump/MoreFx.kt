@@ -82,15 +82,15 @@ private const val POSTED = 3
 private const val POST_NEXT = 110f
 /** A photo's card opening out of [from] in eight steps, and back into it. */
 private fun DrawScope.grow(pic: ImageBitmap, from: Offset, shades: List<Color>, cell: Float, t: Float) {
-    fun snap(v: Float) = round(v / cell) * cell
+    fun snap(v: Float) = fxSnap(v, cell)
     val g = round((if (t < 220f) t / 220f else if (t > 1050f) 1f - (t - 1050f) / 180f else 1f).coerceIn(0f, 1f) * 8f) / 8f
     val side = TileSize.on(size); val pw = snap(side + (minOf(size.width, size.height) * 0.8f - side) * g); val ph = snap(pw * pic.height / pic.width)
     val c = from + (Offset(size.width / 2f, size.height * 0.4f) - from) * g
     val x = snap(c.x - pw / 2f); val y = snap(c.y - ph / 2f); val b = snap(5 * cell * g); val low = snap(26 * cell * g)
-    if (g > 0f) { drawRect(shades[3], Offset(x - b - cell, y - b - cell), Size(pw + 2 * b + 2 * cell, ph + 2 * b + low + 2 * cell)); drawRect(shades[0], Offset(x - b, y - b), Size(pw + 2 * b, ph + 2 * b + low)) }
+    if (g > 0f) { fxRect(shades[3], Offset(x - b - cell, y - b - cell), Size(pw + 2 * b + 2 * cell, ph + 2 * b + low + 2 * cell), cell); fxRect(shades[0], Offset(x - b, y - b), Size(pw + 2 * b, ph + 2 * b + low), cell) }
     drawImage(pic, IntOffset.Zero, IntSize(pic.width, pic.height), IntOffset(x.toInt(), y.toInt()), IntSize(pw.toInt(), ph.toInt()), filterQuality = FilterQuality.Low)
     // The controls under it.
-    if (g >= 1f) for (k in 0 until 3) drawRect(shades[2], Offset(x + k * snap(pw * 0.32f), y + ph + 8 * cell), Size(snap(pw * 0.27f), 9 * cell))
+    if (g >= 1f) for (k in 0 until 3) fxRect(shades[2], Offset(x + k * snap(pw * 0.32f), y + ph + 8 * cell), Size(snap(pw * 0.27f), 9 * cell), cell)
 }
 
 private const val POST_UP = 220f
@@ -99,7 +99,7 @@ private const val POST_GO = 800f
 
 /** An envelope comes up, the photo drops in, the flap shuts, and it's off over the top. */
 private fun DrawScope.post(pics: List<ImageBitmap>, count: Int, shades: List<Color>, cell: Float, t: Float) {
-    fun snap(v: Float) = round(v / cell) * cell
+    fun snap(v: Float) = fxSnap(v, cell)
     val kind = Bundle.of(count)
     val side = minOf(size.width, size.height) * 0.3f
     val pw = snap(side); val ph = snap(side * 112f / 128f)
@@ -117,6 +117,7 @@ private fun DrawScope.post(pics: List<ImageBitmap>, count: Int, shades: List<Col
     val px = snap(size.width / 2f - pw / 2f)
     fun photo(pic: ImageBitmap, f: Float) {
         val py = snap(-ph - 3 * cell + (y + cell * 6 + ph) * f * f)
+        if (FxLook.soft) { softPrint(pic, Offset(px, py), Size(pw, ph)); return }
         drawRect(shades[3], Offset(px - 2 * cell, py - 2 * cell), Size(pw + 4 * cell, ph + 4 * cell)); drawRect(shades[0], Offset(px - cell, py - cell), Size(pw + 2 * cell, ph + 2 * cell))
         drawImage(pic, IntOffset.Zero, IntSize(pic.width, pic.height), IntOffset(px.toInt(), py.toInt()), IntSize(pw.toInt(), ph.toInt()), filterQuality = FilterQuality.Low)
     }
@@ -128,14 +129,14 @@ private fun DrawScope.post(pics: List<ImageBitmap>, count: Int, shades: List<Col
 /** A strip of negatives runs past from right to left, sprocket holes and all: [f] 0..1. */
 private fun DrawScope.film(pics: List<ImageBitmap>, shades: List<Color>, cell: Float, f: Float) {
     if (pics.isEmpty()) return
-    fun snap(v: Float) = round(v / cell) * cell
+    fun snap(v: Float) = fxSnap(v, cell)
     val pw = snap(minOf(size.width, size.height) * 0.36f); val ph = snap(pw * 112f / 128f); val gap = 4 * cell; val edge = 9 * cell
     val long = pics.size * (pw + gap) + gap; val h = ph + 2 * edge
     val x = snap(size.width - (size.width + long) * f); val y = snap(size.height * 0.4f - h / 2f)
     drawRect(shades[3], Offset(x, y), Size(long, h))
     var k = x + 3 * cell
     while (k < x + long - 3 * cell) {
-        if (k > -4 * cell && k < size.width) { drawRect(shades[0], Offset(k, y + 3 * cell), Size(4 * cell, 3 * cell)); drawRect(shades[0], Offset(k, y + h - 6 * cell), Size(4 * cell, 3 * cell)) }
+        if (k > -4 * cell && k < size.width) { fxRect(shades[0], Offset(k, y + 3 * cell), Size(4 * cell, 3 * cell), cell); fxRect(shades[0], Offset(k, y + h - 6 * cell), Size(4 * cell, 3 * cell), cell) }
         k += 8 * cell
     }
     pics.forEachIndexed { i, p ->
@@ -154,7 +155,7 @@ internal fun Modifier.turnsUp(vm: CamViewModel, p: CameraSave.Photo): Modifier {
     LaunchedEffect(away) {
         if (away) open.animateTo(0f, tween(TURN_MS)) else if (open.value < 1f) open.animateTo(1f, tween(TURN_MS, delayMillis = 60 * (p.index.coerceAtLeast(0) % 3)))
     }
-    val back = vm.fxShades[2]; val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
+    val back = vm.fxShades[if (FxLook.soft) 1 else 2]; val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
     return drawWithContent {
         val f = open.value
         if (f >= 1f) { drawContent(); return@drawWithContent }
@@ -200,16 +201,17 @@ internal fun PaperFeed(vm: CamViewModel, p: CameraSave.Photo, n: Int) {
     val cell = (LocalScreenGrid.current?.cellPx ?: with(LocalDensity.current) { 2.dp.roundToPx() }).toFloat()
     val shades = vm.fxShades
     Canvas(Modifier.fillMaxWidth().height(132.dp)) {
-        fun snap(v: Float) = round(v / cell) * cell
+        fun snap(v: Float) = fxSnap(v, cell)
         val slot = snap(size.height) - 3 * cell; val room = slot - 2 * cell
         val h = snap(minOf(room - 2 * cell, size.width * 0.7f * p.height / p.width)); val w = snap(h * p.width / p.height)
         val x = snap(size.width / 2f - w / 2f); val lines = 14
         val up = snap((h + 2 * cell) * (out.value * lines).toInt() / lines)
         clipRect(bottom = slot) {
-            drawRect(shades[3], Offset(x - 3 * cell, slot - up - cell), Size(w + 6 * cell, h + 4 * cell)); drawRect(shades[0], Offset(x - 2 * cell, slot - up), Size(w + 4 * cell, h + 4 * cell))
+            if (FxLook.soft) softPaper(Offset(x - 2 * cell, slot - up), Size(w + 4 * cell, h + 4 * cell)) else {
+            drawRect(shades[3], Offset(x - 3 * cell, slot - up - cell), Size(w + 6 * cell, h + 4 * cell)); drawRect(shades[0], Offset(x - 2 * cell, slot - up), Size(w + 4 * cell, h + 4 * cell)) }
             drawImage(pic, IntOffset.Zero, IntSize(pic.width, pic.height), IntOffset(x.toInt(), (slot - up + cell).toInt()), IntSize(w.toInt(), h.toInt()), filterQuality = FilterQuality.Low)
         }
-        drawRect(shades[3], Offset(x - 6 * cell, slot), Size(w + 12 * cell, 3 * cell)); drawRect(shades[2], Offset(x - 5 * cell, slot + cell), Size(w + 10 * cell, cell))
+        fxRect(shades[3], Offset(x - 6 * cell, slot), Size(w + 12 * cell, 3 * cell), cell); fxRect(shades[2], Offset(x - 5 * cell, slot + cell), Size(w + 10 * cell, cell), cell)
     }
 }
 
@@ -220,13 +222,13 @@ internal fun FillingCart(vm: CamViewModel, f: Float) {
     val wide = with(LocalDensity.current) { (24 * cell).toDp() }; val high = with(LocalDensity.current) { (26 * cell).toDp() }
     Canvas(Modifier.size(wide, high)) {
         val w = 24 * cell; val h = 26 * cell
-        drawRect(shades[3], size = Size(w, h)); drawRect(shades[0], Offset(cell, cell), Size(w - 2 * cell, h - 2 * cell))
+        fxRect(shades[3], Offset.Zero, Size(w, h), cell); fxRect(shades[0], Offset(cell, cell), Size(w - 2 * cell, h - 2 * cell), cell)
         val level = round((h - 2 * cell) * f.coerceIn(0f, 1f) / cell) * cell
-        drawRect(shades[2], Offset(cell, h - cell - level), Size(w - 2 * cell, level))
+        fxRect(shades[2], Offset(cell, h - cell - level), Size(w - 2 * cell, level), cell)
         // The label and the notch, over what's in it.
-        drawRect(shades[3], Offset(4 * cell, 5 * cell), Size(w - 8 * cell, 11 * cell)); drawRect(shades[1], Offset(5 * cell, 6 * cell), Size(w - 10 * cell, 9 * cell))
-        drawRect(shades[3], Offset(w - 3 * cell, 0f), Size(3 * cell, 3 * cell))
-        for (k in 0 until 3) drawRect(shades[3], Offset((7 + 4 * k) * cell, 20 * cell), Size(2 * cell, 4 * cell))
+        fxRect(shades[3], Offset(4 * cell, 5 * cell), Size(w - 8 * cell, 11 * cell), cell); fxRect(shades[1], Offset(5 * cell, 6 * cell), Size(w - 10 * cell, 9 * cell), cell)
+        fxRect(shades[3], Offset(w - 3 * cell, 0f), Size(3 * cell, 3 * cell), cell)
+        for (k in 0 until 3) fxRect(shades[3], Offset((7 + 4 * k) * cell, 20 * cell), Size(2 * cell, 4 * cell), cell)
     }
 }
 
@@ -241,7 +243,7 @@ internal fun EmptyEnvelope(vm: CamViewModel) {
     LaunchedEffect(n) { t.snapTo(0f); kotlinx.coroutines.delay(500); if (n > 0) vm.sfx(Sfx.SWISH); t.animateTo(1f, tween(3200, easing = LinearEasing)) }
     val wide = with(LocalDensity.current) { (70 * cell).toDp() }; val high = with(LocalDensity.current) { (56 * cell).toDp() }
     Canvas(Modifier.size(wide, high).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClickLabel = "Again") { n++ }) {
-        fun snap(v: Float) = round(v / cell) * cell
+        fun snap(v: Float) = fxSnap(v, cell)
         val w = 32 * cell; val h = 22 * cell; val at = Offset(snap((size.width - w) / 2f), snap(size.height) - h - cell)
         val f = t.value
         fun moth() {

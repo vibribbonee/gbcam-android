@@ -849,6 +849,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                     // Whole photo pixels on the photo's own grid.
                     val u = size.width / 128f
                     val s = u * kotlin.math.max(1, kotlin.math.round(128f / 28f * sz).toInt())
+                    if (printed) { softStar(Offset(x, y), s * 1.8f, Color.White.copy(alpha = a.coerceIn(0f, 1f))); return@forEach }
                     drawRect(Color.White.copy(alpha = a.coerceIn(0f, 1f)), Offset(kotlin.math.floor((x - s / 2) / u) * u, kotlin.math.floor((y - s / 2) / u) * u), androidx.compose.ui.geometry.Size(s, s))
                 }
             }
@@ -856,7 +857,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                 // A pixel X drops in from above, a whole photo pixel at a time, and slams down; the photo darkens.
                 val k = (t / 0.35f).coerceIn(0f, 1f)
                 if (t >= 0.35f) drawRect(Color.Black.copy(alpha = ((t - 0.35f) / 0.2f).coerceIn(0f, 1f) * DELETED_DIM))
-                if (cubed) amberCross(-(1f - k) * (1f - k) * 12f, k) else pixelX(light, dark, -((1f - k) * (1f - k) * 96f).toInt())
+                if (cubed) amberCross(-(1f - k) * (1f - k) * 12f, k) else if (printed) softCross(k * (2f - k)) else pixelX(light, dark, -((1f - k) * (1f - k) * 96f).toInt())
             } else if (t > 0f && out == DeleteLook.EXPLODE) {
                 // Flash over the picture, then shards flying out and fading.
                 if (t < 0.45f) drawRect(Color.White.copy(alpha = (if (t < 0.3f) t / 0.3f else (0.45f - t) / 0.15f).coerceIn(0f, 1f) * 0.8f))
@@ -869,6 +870,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                         val pos = c + Offset(kotlin.math.cos(ang) * d, kotlin.math.sin(ang) * d + q * q * size.height * 0.3f)
                         // Squares of whole photo pixels, on the photo's grid.
                         val s = u * kotlin.math.max(1, kotlin.math.round(8f * sz * (1f - q * 0.5f)).toInt())
+                        if (printed) { fxDot(Color(0xFF000000 or palette.colors[slot.toInt()].toLong()).copy(alpha = 1f - q), pos - Offset(s / 2, s / 2), s); return@forEach }
                         drawRect(Color(0xFF000000 or palette.colors[slot.toInt()].toLong()).copy(alpha = 1f - q),
                             Offset(kotlin.math.floor((pos.x - s / 2) / u) * u, kotlin.math.floor((pos.y - s / 2) / u) * u), androidx.compose.ui.geometry.Size(s, s))
                     }
@@ -894,14 +896,14 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                     // Deleted: darkened; in GB mode with a pixel X in the palette's lightest shade.
                     if (p.deleted) {
                         drawRect(Color.Black.copy(alpha = DELETED_DIM))
-                        if (gb) pixelX(light, dark) else if (cubed) amberCross()
+                        if (gb) pixelX(light, dark) else if (cubed) amberCross() else if (printed) softCross()
                     }
                 },
             // A panorama keeps its shape; a 3D photo fills the tile, as a gallery's do.
             contentScale = if (p.stereo != null) ContentScale.Crop else if (p.width * 112 in p.height * 100..p.height * 156) ContentScale.FillBounds else ContentScale.Fit,
             filterQuality = if (p.stereo != null) FilterQuality.Medium else FilterQuality.Low,
         )
-        if (p.deleted && !gb && !cubed) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).background(Color(0x99000000), pxShape(10.dp)).padding(3.dp)) {
+        if (p.deleted && !gb && !cubed && !printed) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).background(Color(0x99000000), pxShape(10.dp)).padding(3.dp)) {
             Icon(Icons.Default.Delete, "Deleted", Modifier.size(14.dp), tint = Color.White)
         } else if (elsewhere && !p.deleted) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).background(Color(0x99000000)).padding(3.dp)) {
             // A cartridge photo already in the library shows the library's icon; a library photo on the cartridge, the cartridge's.

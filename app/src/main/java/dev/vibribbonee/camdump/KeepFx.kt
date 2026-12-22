@@ -45,7 +45,7 @@ private const val SINK = 180f
  * (0..1 in [shrink]), staying where it was. Gives its rectangle.
  */
 internal fun lifted(from: Rect, w: Float, h: Float, shrink: Float, cell: Float): Rect {
-    fun snap(v: Float) = round(v / cell) * cell
+    fun snap(v: Float) = fxSnap(v, cell)
     val f = round(shrink.coerceIn(0f, 1f) * 6f) / 6f
     val iw = snap(from.width + (w - from.width) * f); val ih = snap(from.height + (h - from.height) * f)
     return Rect(Offset(snap(from.center.x - iw / 2f), snap(from.center.y - ih / 2f)), Size(iw, ih))
@@ -72,7 +72,7 @@ fun KeepOverlay(vm: CamViewModel) {
     }
     DisposableEffect(s) { onDispose { s.done.complete(Unit) } }
     Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionOnScreen() }.drawBehind {
-        fun snap(v: Float) = round(v / cell) * cell
+        fun snap(v: Float) = fxSnap(v, cell)
         val from = s.from.at.translate(-origin)
         val w = snap(size.width * 0.26f); val h = snap(w * s.from.pic.height / s.from.pic.width)
         val ground = snap(size.height * 0.62f)
@@ -93,6 +93,7 @@ fun KeepOverlay(vm: CamViewModel) {
 
 /** A picture as a print: a light edge, a dark line around it. */
 internal fun DrawScope.drawPrint(pic: ImageBitmap, r: Rect, cell: Float, shades: List<Color>) {
+    if (FxLook.soft) { softPrint(pic, r.topLeft, r.size); return }
     drawRect(shades[3], r.topLeft - Offset(2 * cell, 2 * cell), Size(r.width + 4 * cell, r.height + 4 * cell))
     drawRect(shades[0], r.topLeft - Offset(cell, cell), Size(r.width + 2 * cell, r.height + 2 * cell))
     drawImage(pic, IntOffset.Zero, IntSize(pic.width, pic.height), IntOffset(r.left.toInt(), r.top.toInt()), IntSize(r.width.toInt(), r.height.toInt()), filterQuality = FilterQuality.Low)

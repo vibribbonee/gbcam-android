@@ -63,7 +63,7 @@ fun FramesOutOverlay(vm: CamViewModel, inside: Boolean) {
         s.done.complete(Unit)
     }
     Box(Modifier.fillMaxSize().graphicsLayer { translationX = if (s.inside) 0f else -vm.pageShift }.onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
-        fun snap(v: Float) = round(v / cell) * cell
+        fun snap(v: Float) = fxSnap(v, cell)
         val n = s.pics.size; val t = s.t; val port = Offset(size.width / 2f, size.height)
         // As big as fits when they're spread out.
         var cols = 1; var w = 0f

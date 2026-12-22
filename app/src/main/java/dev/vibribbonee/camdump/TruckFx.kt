@@ -109,7 +109,7 @@ internal fun TruckOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset
         s.done.complete(Unit)
     }
     Box(Modifier.fillMaxSize().graphicsLayer { translationX = -vm.pageShift }.onGloballyPositioned { origin = it.positionInRoot(); screen = it.size }.drawBehind {
-        fun snap(v: Float) = round(v / cell) * cell
+        fun snap(v: Float) = fxSnap(v, cell)
         val dir = if (s.right) 1f else -1f
         val road = Road(size, cell, dir); val w = road.w; val h = road.h; val box = road.box; val cab = road.cab; val wheel = road.wheel; val long = road.long
         val inside = shown.indices.count { t >= inAt(it) }
@@ -126,7 +126,7 @@ internal fun TruckOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset
         val ground = road.ground; val floor = ground - wheel - snap(dip) + 2 * cell
         // The truck's own space: u from its back forward, mirrored when it goes left.
         val back = snap(x - dir * long / 2f)
-        fun rect(u: Float, y: Float, uw: Float, vh: Float, c: Color) = drawRect(c, Offset(if (dir > 0f) back + u else back - u - uw, y - rough), Size(uw, vh))
+        fun rect(u: Float, y: Float, uw: Float, vh: Float, c: Color) = fxRect(c, Offset(if (dir > 0f) back + u else back - u - uw, y - rough), Size(uw, vh), cell)
         fun body(u: Float, y: Float, uw: Float, vh: Float, c: Color) = rect(u + lurch, y, uw, vh, c)
         val top = floor - box.height
         // The sign stands at the edge it leaves by: up when the tailgate shuts, down again once it's been read.
@@ -163,6 +163,8 @@ internal fun TruckOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset
         // Wheels: a spoke going round.
         for (u in listOf(box.width * 0.24f, box.width + cab * 0.45f)) {
             val r = wheel; val cu = snap(u); val cy = ground - r
+            if (FxLook.soft) { val c = Offset(if (dir > 0f) back + cu else back - cu, cy); drawCircle(Color(0xFF4A4F56), r, c); drawCircle(shades[1], r * 0.5f, c); val a = x / r
+                drawCircle(shades[3], r * 0.13f, c + Offset(cos(a), sin(a)) * (r * 0.3f)); continue }
             for (row in 0 until (2 * r / cell).toInt()) {
                 val dy = (row + 0.5f) * cell - r; val half = snap(kotlin.math.sqrt((r * r - dy * dy).coerceAtLeast(0f))); if (half <= 0f) continue
                 drawRect(shades[3], Offset((if (dir > 0f) back + cu else back - cu) - half, cy + row * cell - r), Size(2 * half, cell))
@@ -177,7 +179,7 @@ internal fun TruckOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset
         if (o > 0f || t < T_IN) for (k in 0 until 6) {
             val p = ((t / 520f + k / 6f) % 1f); val z = (3 + (p * 5).toInt()) * cell
             val px = back + dir * (box.width + 2 * cell - p * 26 * cell); val py = pipe - rough - 3 * cell - p * 24 * cell
-            drawRect(shades[2].copy(alpha = 0.75f * (1f - p)), Offset(snap(px - z / 2f), snap(py - z / 2f)), Size(z, z))
+            fxDot((if (FxLook.soft) shades[1] else shades[2]).copy(alpha = 0.75f * (1f - p)), Offset(snap(px - z / 2f), snap(py - z / 2f)), z)
         }
         // Tyres dragging and the stop: dust rolls out from under the wheels.
         val slam = t - T_IN * T_BRAKE
@@ -185,7 +187,7 @@ internal fun TruckOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset
             val p = (slam - k * 32f) / 480f; if (p < 0f || p > 1f) continue
             val from = if (k % 2 == 0) box.width * 0.24f else box.width + cab * 0.45f; val z = (4 + (k * 5 % 4) + (p * 5).toInt()) * cell
             val px = back + dir * (from - wheel - (k * 7 % 5) * cell - p * 9 * cell * (if (k % 3 == 0) -1f else 1f)); val py = ground - z - p * (3 + k % 4) * 3 * cell
-            drawRect((if (k % 2 == 0) shades[1] else shades[2]).copy(alpha = 0.9f * (1f - p)), Offset(snap(px - z / 2f), snap(py)), Size(z, z))
+            fxDot((if (k % 2 == 0 || FxLook.soft) shades[1] else shades[2]).copy(alpha = 0.9f * (1f - p)), Offset(snap(px - z / 2f), snap(py)), z)
         }
         // Leaping over the roof and down to behind the tailgate.
         shown.indices.sortedByDescending { leaps[it] }.forEach { i ->
@@ -200,7 +202,7 @@ internal fun TruckOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset
 
 /** The truck's sizes on a screen of [size], and where it drives. */
 private class Road(val size: Size, val cell: Float, val dir: Float) {
-    private fun snap(v: Float) = round(v / cell) * cell
+    private fun snap(v: Float) = fxSnap(v, cell)
     val w = snap(TileSize.on(size)); val h = snap(TileSize.on(size) * 112f / 128f)
     val box = Size(snap(w * 1.35f), h + 8 * cell); val cab = snap(w * 0.55f); val wheel = snap(w * 0.14f).coerceAtLeast(4 * cell)
     val long = box.width + cab; val ground = snap(size.height * 0.86f)
@@ -227,7 +229,7 @@ private fun spinAt(k: Float) = 1f - (1f - k).coerceAtLeast(0f).pow(0.5f)
  * is knocked aside, swings back and the number is up.
  */
 internal fun DrawScope.drawSign(texts: List<String>, spins: Boolean, dir: Float, f: Float, bottom: Float, ground: Float, up: Float, cell: Float, shades: List<Color>) {
-    fun snap(v: Float) = round(v / cell) * cell
+    fun snap(v: Float) = fxSnap(v, cell)
     val k = if (size.width / cell > 150) 2 else 1
     val bw = (texts.maxOf { PixelFont.width(it, k) } + 9) * cell; val bh = (PixelFont.H * k + 8) * cell
     val pole = snap(size.width / 2f + dir * (size.width / 2f - (if (spins) bw / 2f + 2 * cell else 3 * cell)))
@@ -243,8 +245,9 @@ internal fun DrawScope.drawSign(texts: List<String>, spins: Boolean, dir: Float,
     val width = snap(bw * abs(face)).coerceAtLeast(2 * cell); val at = snap(pole + swing)
     val left = if (spins) snap(at - width / 2f) else if (dir > 0f) at + cell - width else at - cell
     val top = snap(bottom - bh) + sink
-    drawRect(shades[3], Offset(left, top), Size(width, bh))
+    fxRect(shades[3], Offset(left, top), Size(width, bh), cell)
     if (width <= 4 * cell) return
+    if (FxLook.soft) { softPlate(Offset(left, top), Size(width, bh), bh * 0.25f); softText(text, Offset(left + width / 2f, top + bh / 2f), bh * 0.52f, abs(face), if (text == texts[1]) shades[2] else Color(0xFF4A4F56)); return }
     drawRect(if (text == texts[1]) shades[1] else shades[0], Offset(left + cell, top + cell), Size(width - 2 * cell, bh - 2 * cell))
     val tw = PixelFont.width(text, k); val squeeze = abs(face); val mid = left + width / 2f
     PixelFont.draw(text, 0, 0, k) { x, py -> drawRect(shades[3], Offset(snap(mid + (x - tw / 2f) * cell * squeeze), top + (4 + py) * cell), Size(cell, cell)) }

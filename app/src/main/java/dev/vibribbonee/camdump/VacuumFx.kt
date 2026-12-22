@@ -82,7 +82,7 @@ internal fun VacuumOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offse
         s.done.complete(Unit)
     }
     Box(Modifier.fillMaxSize().graphicsLayer { translationX = -vm.pageShift }.onGloballyPositioned { origin = it.positionInRoot(); screen = it.size }.drawBehind {
-        fun snap(v: Float) = round(v / cell) * cell
+        fun snap(v: Float) = fxSnap(v, cell)
         val w = snap(TileSize.on(size)); val h = snap(TileSize.on(size) * 112f / 128f)
         // Its own space: u along the mouth, v from the lip into the hose; d points into it.
         val d = if (s.toCart) Offset(0f, 1f) else Offset(if (s.right) 1f else -1f, 0f)
@@ -145,14 +145,16 @@ private fun nozzleAt(size: Size, s: Sending, cell: Float): Rect {
 /** The nozzle and its ribbed hose, in rows from the lip in. */
 private fun DrawScope.nozzle(box: (Float, Float, Float, Float, Color) -> Unit, shades: List<Color>, cell: Float, hw: Float, hose: Float, funnel: Float, reach: Float, lump: (Float) -> Float) {
     var v = 0f
+    // Smooth in the 3DS look: rows of a pixel.
+    val row = if (FxLook.soft) 1f else cell
     while (v < reach + 2 * cell) {
-        val half = if (v < 4 * cell) hw else if (v < funnel) hose + round((hw - hose) * (1f - (v - 4 * cell) / (funnel - 4 * cell)) / cell) * cell else hose
+        val half = if (v < 4 * cell) hw else if (v < funnel) hose + fxSnap((hw - hose) * (1f - (v - 4 * cell) / (funnel - 4 * cell)), cell) else hose
         val b = half + if (v >= 4 * cell) lump(v) else 0f
-        box(-b, v, 2 * b, cell, shades[3])
-        if (v > 0f && v != 3 * cell) {
+        box(-b, v, 2 * b, row, shades[3])
+        if (v >= cell && (v < 3 * cell || v >= 4 * cell)) {
             val rib = v >= funnel && ((v - funnel) / cell).toInt() % 4 == 0
-            if (!rib) { box(-b + cell, v, 2 * b - 2 * cell, cell, shades[if (v < 3 * cell) 2 else 1]); if (v > 3 * cell) box(-b + 2 * cell, v, 2 * cell, cell, shades[0]) }
+            if (!rib) { box(-b + cell, v, 2 * b - 2 * cell, row, shades[if (v < 3 * cell) 2 else 1]); if (v > 3 * cell) box(-b + 2 * cell, v, 2 * cell, row, shades[0]) }
         }
-        v += cell
+        v += row
     }
 }

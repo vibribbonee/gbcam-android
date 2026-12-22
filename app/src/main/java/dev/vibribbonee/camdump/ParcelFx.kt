@@ -109,7 +109,7 @@ fun ParcelOverlay(vm: CamViewModel) {
 
 /** [out]: where it comes out of (the port, bottom middle, when null). */
 private fun DrawScope.drawParcel(kind: Bundle, shades: List<Color>, cell: Float, origin: Offset, t: Float, last: Float, gone: Float?, full: Float, out: Offset? = null) {
-    fun snap(v: Float) = round(v / cell) * cell
+    fun snap(v: Float) = fxSnap(v, cell)
     val side = TileSize.on(size)
     val w = snap(side * kind.wide); val h = snap(side * 112f / 128f * kind.high)
     val hold = Offset(size.width / 2f - w / 2f, size.height * 0.04f)
@@ -133,7 +133,7 @@ private fun DrawScope.drawParcel(kind: Bundle, shades: List<Color>, cell: Float,
     val e = t / 380f
     if (e < 1f) for (k in 0 until 12) {
         val a = PI * (k + 0.5) / 12; val d = (3f + 22f * (1f - (1f - e) * (1f - e))) * cell
-        drawRect(shades[if (k % 2 == 0) 3 else 2].copy(alpha = 1f - e), Offset(snap(port.x + (cos(a) * d * 1.5).toFloat()), snap(port.y - (sin(a) * d).toFloat())), Size(2 * cell, 2 * cell))
+        fxDot(shades[if (k % 2 == 0) 3 else 2].copy(alpha = 1f - e), Offset(snap(port.x + (cos(a) * d * 1.5).toFloat()), snap(port.y - (sin(a) * d).toFloat())), 2 * cell)
     }
     val mouth = Offset(size.width / 2f, hold.y + h)
     val stick = ((t - TURNED - 120f) / 160f).coerceIn(0f, 1f)

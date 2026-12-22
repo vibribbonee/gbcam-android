@@ -91,6 +91,8 @@ object CtrLook {
      * tile's; Settings its own blue), eased over when the page changes (MainActivity). Read while drawing.
      */
     var accent by androidx.compose.runtime.mutableStateOf(blue)
+    /** What effects are drawn in, lightest first: paper, its shade, the page's colour, and grey for lines. */
+    val fxShades get() = listOf(Color.White, Color(0xFFE3E8ED), accent, Color(0xFF7B838C))
     fun accentFor(p: Page): Color = when (p.home) { Page.SETTINGS -> blue; else -> tint(p.home) }
     val deepBlue = Color(0xFF1784C2)
     val orange = Color(0xFFF59A23)

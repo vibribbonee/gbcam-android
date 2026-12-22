@@ -66,7 +66,7 @@ private fun ShotFlight(vm: CamViewModel, s: Shot) {
     }
     Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
         if (t < SHUT) return@drawBehind
-        fun snap(v: Float) = round(v / cell) * cell
+        fun snap(v: Float) = fxSnap(v, cell)
         val slot = s.slot?.let { vm.slotSpots[it] }
         val tile = s.onto?.let { id -> vm.library.indexOfFirst { it.id == id }.takeIf { it >= 0 }?.let { vm.tileAt(CameraSave.LIBRARY_BASE + it) } }
         val to = (slot?.center ?: tile ?: vm.dockAt(Page.LIBRARY) ?: vm.menuButton ?: Offset(if (vm.menuRight) origin.x + size.width - 8 * cell else origin.x + 8 * cell, origin.y + 12 * cell)) - origin
@@ -80,6 +80,7 @@ private fun ShotFlight(vm: CamViewModel, s: Shot) {
         val small = when { slot != null -> slot.width / s.from.width / 0.88f; tile != null && TileSize.px > 0 -> TileSize.px / s.from.width / 1.1f; else -> 0.06f }
         val w = snap(s.from.width * (1f - 0.12f * up) * (1f - (1f - small) * f)).coerceAtLeast(4 * cell); val h = snap(w * s.photo.height / s.photo.width).coerceAtLeast(3 * cell)
         val x = snap(at.x - w / 2f); val y = snap(at.y - h / 2f)
+        if (FxLook.soft) { softPrint(pic, Offset(x, y), Size(w, h)); return@drawBehind }
         val edge = if (w > 30 * cell) 3 * cell else cell
         drawRect(shades[3].copy(alpha = 0.25f), Offset(x - edge + 2 * cell, y - edge + 2 * cell), Size(w + 2 * edge, h + 2 * edge))
         drawRect(shades[3], Offset(x - edge - cell, y - edge - cell), Size(w + 2 * edge + 2 * cell, h + 2 * edge + 2 * cell))

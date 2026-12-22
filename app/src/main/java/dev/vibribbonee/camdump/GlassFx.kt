@@ -23,6 +23,10 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 internal object FxLook {
     /** The Player look: glass instead of pixel paper. */
     var glass = false
+    /** The 3DS look: smooth and rounded (SoftFx.kt). */
+    var soft = false
+    /** The colour of the page that's open, on the 3DS look's envelopes, folder and van. */
+    val accent: Color get() = CtrLook.accent
 }
 
 private val rim = Color(0xFFB8D0FF)

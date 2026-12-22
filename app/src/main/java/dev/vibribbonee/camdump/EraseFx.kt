@@ -103,7 +103,7 @@ fun WipeOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
     }
     Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot(); full = it.size }.drawBehind {
         if (area.isEmpty()) return@drawBehind
-        fun snap(v: Float) = floor(v / cell) * cell
+        fun snap(v: Float) = fxSnap(v, cell)
         val w = TileSize.on(size)
         val left = area.minOf { it.x } - origin.x - w / 2f - 2 * cell; val right = area.maxOf { it.x } - origin.x + w / 2f + 2 * cell
         val f = (t / WIPE_MS).coerceIn(0f, 1f); val at = snap(bar + slid)
@@ -115,11 +115,11 @@ fun WipeOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
             val y = off[k] + slid + (age - age * age * 0.4f) * 10 * cell - 6 * cell * age * (1 - age)
             if (y < roof) continue
             val z = if (k % 3 == 0) 2 * cell else cell
-            drawRect(shades[1 + k % 3].copy(alpha = 1f - age), Offset(snap(x), snap(y)), Size(z, z))
+            fxDot(shades[1 + k % 3].copy(alpha = 1f - age), Offset(snap(x), snap(y)), z)
         }
         if (f < 1f && at >= roof) {
-            drawRect(shades[3], Offset(snap(left), at), Size(snap(right - left) + cell, 3 * cell))
-            drawRect(shades[0], Offset(snap(left) + cell, at + cell), Size(snap(right - left) - cell, cell))
+            fxRect(shades[3], Offset(snap(left), at), Size(snap(right - left) + cell, 3 * cell), cell)
+            fxRect(shades[0], Offset(snap(left) + cell, at + cell), Size(snap(right - left) - cell, cell), cell)
         }
     })
 }
@@ -145,6 +145,7 @@ internal fun Modifier.shredded(t: Float, dark: Color, light: Color): Modifier = 
     val shown = minOf(t / 0.1f, (1f - t) / 0.08f).coerceIn(0f, 1f)
     if (shown > 0f) {
         val rattle = if (t in 0.12f..0.67f && (t * 60).toInt() % 2 == 0) u else 0f; val tall = snap(14 * u * shown)
+        if (FxLook.soft) { softPlate(Offset(-3 * u, h - 5 * u + rattle), Size(size.width + 6 * u, tall), 5 * u, Color(0xFFA9B0B8), CtrLook.fxShades[3], CtrLook.fxShades[3]); if (tall > 8 * u) fxRect(Color.White, Offset(0f, h - 2 * u + rattle), Size(size.width, 2 * u), u); return@drawWithContent }
         drawRect(dark, Offset(-3 * u, h - 5 * u + rattle), Size(size.width + 6 * u, tall))
         if (tall > 8 * u) drawRect(light, Offset(0f, h - 2 * u + rattle), Size(size.width, 2 * u))
     }

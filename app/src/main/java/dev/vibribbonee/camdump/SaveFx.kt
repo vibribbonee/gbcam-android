@@ -101,7 +101,7 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
         s.done.complete(Unit)
     }
     Box(Modifier.fillMaxSize().onGloballyPositioned { origin = if (inside) it.positionOnScreen() else it.positionInRoot() }.drawBehind {
-        fun snap(v: Float) = round(v / cell) * cell
+        fun snap(v: Float) = fxSnap(v, cell)
         val fw = snap(size.width * 0.34f); val fh = snap(fw * 0.62f)
         // The folder: up from below, a bump (squash) when the item lands, then back down.
         val rise = when {
@@ -117,6 +117,7 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
         val iw = snap(minOf(fw * if (shape < 0.6f) 0.8f else 0.62f, fw * 0.75f / shape)).coerceAtLeast(6 * cell); val ih = snap(iw * shape).coerceAtLeast(3 * cell)
         fun item(ix: Float, iy: Float, iw: Float, ih: Float, pic: androidx.compose.ui.graphics.ImageBitmap? = pics.firstOrNull()) = when {
             s.kind == SaveFx.Kind.BACKUP -> drawFile(Offset(ix + iw * 0.2f, iy), snap(iw * 0.6f), snap(iw * 0.66f), cell, shades)
+            pic != null && FxLook.soft -> softPrint(pic, Offset(ix, iy), Size(iw, ih))
             pic != null -> {
                 drawRect(shades[0], Offset(ix - cell, iy - cell), Size(iw + 2 * cell, ih + 2 * cell))
                 drawRect(shades[3], Offset(ix - cell, iy - cell), Size(iw + 2 * cell, cell))
@@ -169,11 +170,11 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
                 val pw = snap(fw * 0.62f); val ph = snap(pw * 1.7f)
                 val px = snap(size.width / 2f - pw / 2f)
                 val py = snap(size.height - rise * (ph * 0.8f)) + snap(squash * 2 * cell)
-                drawRect(shades[3], Offset(px, py), Size(pw, ph))
+                fxRect(shades[3], Offset(px, py), Size(pw, ph), cell)
                 val sw = pw - 4 * cell; val sh = snap(sw * 112f / 128f)
                 val sx = px + 2 * cell; val sy = py + 4 * cell
-                drawRect(shades[1], Offset(sx, sy), Size(sw, sh))
-                drawRect(shades[2], Offset(px + pw / 2f - 2 * cell, py + cell), Size(4 * cell, cell))
+                fxRect(shades[1], Offset(sx, sy), Size(sw, sh), cell)
+                fxRect(shades[2], Offset(px + pw / 2f - 2 * cell, py + cell), Size(4 * cell, cell), cell)
                 for (k in 0 until items) {
                     val f = fallen(k, UP * 0.6f); val one = pics.getOrNull(k)
                     if (f <= 0f) { lift(k, iw, ih, UP * 0.6f); continue }
@@ -185,7 +186,7 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
                         IntOffset(sx.toInt(), sy.toInt()), IntSize(sw.toInt(), sh.toInt()), filterQuality = FilterQuality.Low)
                     else drawFile(Offset(sx + sw * 0.25f, sy + cell), snap(sw * 0.5f), snap(sh - 2 * cell), cell, shades)
                     // The screen blinks as each lands.
-                    if (own(k) - UP - DROP in 0f..120f) drawRect(shades[0].copy(alpha = 0.7f), Offset(sx, sy), Size(sw, sh))
+                    if (own(k) - UP - DROP in 0f..120f) fxRect(shades[0].copy(alpha = 0.7f), Offset(sx, sy), Size(sw, sh), cell)
                 }
                 return@drawBehind
             }
@@ -197,9 +198,9 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
                 // Shut it's in the middle; open its spine is.
                 val spine = snap(size.width / 2f - pw / 2f * (1f - open)); val py = snap(size.height - rise * (ph + 8 * cell)) + snap(squash * 2 * cell)
                 fun page(x: Float, w: Float) { if (w < cell) return
-                    drawRect(shades[3], Offset(x, py), Size(w, ph)); if (w > 2 * cell) drawRect(shades[0], Offset(x + cell, py + cell), Size(w - 2 * cell, ph - 2 * cell)) }
+                    fxRect(shades[3], Offset(x, py), Size(w, ph), cell); if (w > 2 * cell) fxRect(shades[0], Offset(x + cell, py + cell), Size(w - 2 * cell, ph - 2 * cell), cell) }
                 // The back cover shows around the pages.
-                drawRect(shades[3], Offset(spine, py - cell), Size(pw + 2 * cell, ph + 2 * cell)); drawRect(shades[2], Offset(spine, py), Size(pw + cell, ph))
+                fxRect(shades[3], Offset(spine, py - cell), Size(pw + 2 * cell, ph + 2 * cell), cell); fxRect(shades[2], Offset(spine, py), Size(pw + cell, ph), cell)
                 page(spine, pw)
                 // Several share the page, in rows.
                 val across = kotlin.math.ceil(kotlin.math.sqrt(items.toFloat())).toInt(); val rows = (items + across - 1) / across
@@ -210,16 +211,16 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
                     val iy = snap(startY(k, bh) + (ry - startY(k, bh)) * f * f); item(startX(k, bw, rx, f), iy, bw, bh, pics.getOrNull(k))
                     // Stuck in: a corner at each corner.
                     val tab = if (across == 1) 4 else 2
-                    if (f >= 1f && s.kind != SaveFx.Kind.BACKUP) for (cx in 0..1) for (cy in 0..1) for (q in 0 until tab) drawRect(shades[3],
-                        Offset(if (cx == 0) rx - cell else rx + bw + cell - (tab - q) * cell, if (cy == 0) iy - cell + q * cell else iy + bh - q * cell), Size((tab - q) * cell, cell))
+                    if (f >= 1f && s.kind != SaveFx.Kind.BACKUP) for (cx in 0..1) for (cy in 0..1) for (q in 0 until tab) fxRect(shades[3],
+                        Offset(if (cx == 0) rx - cell else rx + bw + cell - (tab - q) * cell, if (cy == 0) iy - cell + q * cell else iy + bh - q * cell), Size((tab - q) * cell, cell), cell)
                 } }
                 prints(true)
                 val cw = snap(pw * kotlin.math.abs(turn))
                 if (turn > 0f && cw >= cell) {
                     // The cover, from outside, with a little picture on it.
-                    drawRect(shades[3], Offset(spine, py - cell), Size(cw + cell, ph + 2 * cell)); drawRect(shades[2], Offset(spine + cell, py), Size((cw - cell).coerceAtLeast(cell), ph))
-                    val lw = snap(cw * 0.5f); if (lw > 2 * cell) { drawRect(shades[3], Offset(snap(spine + (cw - lw) / 2f), py + snap(ph * 0.3f)), Size(lw, snap(ph * 0.3f))); drawRect(shades[0], Offset(snap(spine + (cw - lw) / 2f) + cell, py + snap(ph * 0.3f) + cell), Size(lw - 2 * cell, snap(ph * 0.3f) - 2 * cell)) }
-                } else { drawRect(shades[3], Offset(spine - cw - cell, py - cell), Size(cw + cell, ph + 2 * cell)); page(spine - cw, cw) }
+                    fxRect(shades[3], Offset(spine, py - cell), Size(cw + cell, ph + 2 * cell), cell); fxRect(shades[2], Offset(spine + cell, py), Size((cw - cell).coerceAtLeast(cell), ph), cell)
+                    val lw = snap(cw * 0.5f); if (lw > 2 * cell) { fxRect(shades[3], Offset(snap(spine + (cw - lw) / 2f), py + snap(ph * 0.3f)), Size(lw, snap(ph * 0.3f)), cell); fxRect(shades[0], Offset(snap(spine + (cw - lw) / 2f) + cell, py + snap(ph * 0.3f) + cell), Size(lw - 2 * cell, snap(ph * 0.3f) - 2 * cell), cell) }
+                } else { fxRect(shades[3], Offset(spine - cw - cell, py - cell), Size(cw + cell, ph + 2 * cell), cell); page(spine - cw, cw) }
                 prints(false)
                 return@drawBehind
             }
@@ -236,7 +237,7 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
                         val d = (2f + e * 14f) * cell
                         val bx = snap(size.width / 2f + kotlin.math.cos(a).toFloat() * d * 1.6f)
                         val by = snap(size.height - kotlin.math.sin(a).toFloat() * d)
-                        drawRect(shades[3].copy(alpha = 1f - e), Offset(bx, by), Size(2 * cell, 2 * cell))
+                        fxDot(shades[3].copy(alpha = 1f - e), Offset(bx, by), 2 * cell)
                     }
                 }
                 return@drawBehind
@@ -257,7 +258,7 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
         val front = y + snap(h * (0.5f - 0.3f * close))
         // Back with its tab, then what falls in, then the front: it goes in between.
         // The Player look: a glass box instead of a folder, the prints seen through its front.
-        if (FxLook.glass) drawGlassBack(Offset(x, y), w, h, 1f) else {
+        if (FxLook.glass) drawGlassBack(Offset(x, y), w, h, 1f) else if (FxLook.soft) softFolderBack(Offset(x, y), w, h) else {
         drawRect(shades[3], Offset(x, y - 4 * cell), Size(snap(w * 0.4f) + cell, 4 * cell))
         drawRect(shades[2], Offset(x + cell, y - 3 * cell), Size(snap(w * 0.4f) - cell, 3 * cell))
         drawRect(shades[3], Offset(x, y), Size(w, h))
@@ -275,7 +276,7 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
             val gate = kotlin.math.sqrt(((y - ih - startY(k, ih)) / (rest - startY(k, ih)).coerceAtLeast(1f)).coerceIn(0.09f, 1f))
             clipRect(bottom = if (FxLook.glass) y + h else if (iy + ih > y) front + cell else size.height) { item(startX(k, iw, ix, (f / gate).coerceAtMost(1f)), iy, iw, ih, pics.getOrNull(k)) }
         }
-        if (FxLook.glass) drawGlassFront(Offset(x, y), w, h, 1f - close, false, 1f) else {
+        if (FxLook.glass) drawGlassFront(Offset(x, y), w, h, 1f - close, false, 1f) else if (FxLook.soft) softFolderFront(Offset(x, y), w, h, front) else {
         drawRect(shades[3], Offset(x, front), Size(w, y + h - front))
         drawRect(shades[1], Offset(x + cell, front + cell), Size(w - 2 * cell, y + h - front - 2 * cell))
         drawRect(shades[0], Offset(x + cell, front + cell), Size(w - 2 * cell, cell)) }
@@ -289,8 +290,8 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
                 val a = 0.25f + 0.22f * (j / 2)
                 val d = (1f - (1f - f) * (1f - f)) * (10f + 3f * (j % 3)) * hard * cell
                 val z = if (f < 0.5f && j % 3 != 0) 2 * cell else cell
-                drawRect(shades[if (j % 3 == 0) 2 else 3].copy(alpha = 1f - f * f),
-                    Offset(snap(size.width / 2f + side * (w * 0.42f + kotlin.math.cos(a) * d)), snap(y + h * 0.3f - sin(a) * d * 1.3f + f * f * 6 * cell)), Size(z, z))
+                fxDot(shades[if (j % 3 == 0) 2 else 3].copy(alpha = 1f - f * f),
+                    Offset(snap(size.width / 2f + side * (w * 0.42f + kotlin.math.cos(a) * d)), snap(y + h * 0.3f - sin(a) * d * 1.3f + f * f * 6 * cell)), z)
             }
         }
     })
@@ -298,6 +299,7 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
 
 /** A save file: a sheet with its corner folded over and a cartridge on it. */
 private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawFile(at: Offset, w: Float, h: Float, cell: Float, shades: List<Color>) {
+    if (FxLook.soft) { softPaper(at, Size(w, h)); softPlate(at + Offset(w * 0.25f, h * 0.36f), Size(w * 0.5f, h * 0.44f), w * 0.05f, shades[1], shades[1]); fxRect(shades[2], at + Offset(w * 0.32f, h * 0.43f), Size(w * 0.36f, h * 0.2f), cell); return }
     val fold = 4 * cell
     drawRect(shades[3], at, Size(w - fold, h)); drawRect(shades[3], at + Offset(0f, fold), Size(w, h - fold))
     drawRect(shades[0], at + Offset(cell, cell), Size(w - fold - cell, h - 2 * cell)); drawRect(shades[0], at + Offset(cell, fold), Size(w - 2 * cell, h - fold - cell))

@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
             Box(Modifier.fillMaxSize()) {
                 // Recorded so the GB mode switch can break the screen into blocks (ModeSwitchOverlay).
                 Box(Modifier.fillMaxSize().drawWithContent { screen.record { this@drawWithContent.drawContent() }; drawLayer(screen) }) {
-                    FxLook.glass = player
+                    FxLook.glass = player; FxLook.soft = ctr
                     CompositionLocalProvider(LocalGbLook provides pixels, LocalPlayerLook provides player, LocalCtrLook provides ctr, LocalBuild provides { vm.buildT }, LocalDockBuild provides { if (vm.buildPageOnly) -1L else vm.buildT }, LocalPageOut provides { vm.pageOut.floatValue }, LocalExtras provides vm.extrasOn, LocalClick provides { vm.sfx(Sfx.CLICK) },
                         androidx.compose.foundation.LocalOverscrollFactory provides if (gb) null else androidx.compose.foundation.LocalOverscrollFactory.current) {
                         MaterialTheme(

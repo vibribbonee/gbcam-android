@@ -84,7 +84,7 @@ fun PrintOverlay(vm: CamViewModel) {
             }
             return@drawBehind
         }
-        fun snap(v: Float) = round(v / cell) * cell
+        fun snap(v: Float) = fxSnap(v, cell)
         val small = minOf(size.width, size.height)
         val pw = snap(small * 0.46f); val ph = snap(pw * 0.42f)
         val end = ((t - UP - feed - TEAR) / AWAY).coerceIn(0f, 1f)
@@ -110,6 +110,7 @@ fun PrintOverlay(vm: CamViewModel) {
                 drawCircle(if (lit) Color(0xFF34D8F4) else Color(0xFF1A4060), ph * 0.08f, Offset(px + pw * 0.16f, py + ph * 0.5f))
                 return
             }
+            if (FxLook.soft) { softPrinter(Offset(px, py), pw, ph, slot, !busy || (t / 160f).toInt() % 2 == 0); return }
             drawRect(shades[3], Offset(px, py), Size(pw, ph + cell)); drawRect(shades[1], Offset(px + cell, py + cell), Size(pw - 2 * cell, ph))
             drawRect(shades[2], Offset(px + cell, py + snap(ph * 0.62f)), Size(pw - 2 * cell, ph))
             // The slot, a button and a light that blinks while it prints.
@@ -122,8 +123,9 @@ fun PrintOverlay(vm: CamViewModel) {
         printer()
         // What hasn't come out yet is still inside.
         if (line > 0f) clipRect(top = top - cell, bottom = if (t > UP + feed) size.height else slot) {
+            if (FxLook.soft) softPaper(Offset(left, top), Size(paper, long)) else {
             drawRect(shades[3], Offset(left - cell, top - cell), Size(paper + 2 * cell, long + 2 * cell))
-            drawRect(shades[0], Offset(left, top), Size(paper, long))
+            drawRect(shades[0], Offset(left, top), Size(paper, long)) }
             var y = top + 2 * cell
             pics.forEachIndexed { i, p ->
                 // As wide as the paper takes, whole when it's a tall one.

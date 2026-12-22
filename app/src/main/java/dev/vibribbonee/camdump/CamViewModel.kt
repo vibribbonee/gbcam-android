@@ -390,7 +390,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** What effects draw their things in (envelopes, folders, the truck, sparkles): the theme's colours in Retro mode, else the
      *  photos' palette. Photos themselves stay in [palette]. */
     val fxPalette: Palette get() = (if (gbMode) SuperColors.accent(theme, gameInks) else null) ?: palette
-    val fxShades: List<androidx.compose.ui.graphics.Color> get() = List(4) { androidx.compose.ui.graphics.Color(fxPalette.argb(it)) }
+    val fxShades: List<androidx.compose.ui.graphics.Color> get() = if (ctrLook) CtrLook.fxShades else List(4) { androidx.compose.ui.graphics.Color(fxPalette.argb(it)) }
 
     var autoRead by mutableStateOf(prefs.getBoolean("autoRead", true)); private set
     fun toggleAutoRead() { autoRead = !autoRead; prefs.edit().putBoolean("autoRead", autoRead).apply() }

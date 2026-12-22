@@ -54,7 +54,7 @@ fun FlyInOverlay(vm: CamViewModel) {
     val cell = (LocalScreenGrid.current?.cellPx ?: 1).toFloat()
     var origin by remember { mutableStateOf(Offset.Zero) }
     Box(Modifier.fillMaxSize().onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
-        fun snap(v: Float) = kotlin.math.round(v / cell) * cell
+        fun snap(v: Float) = fxSnap(v, cell)
         // The port, or the button an opened backup came out of.
         val port = vm.loadFrom?.minus(origin) ?: Offset(size.width / 2f, size.height)
         for ((_, f) in FlyIn.flights) {
@@ -89,8 +89,7 @@ fun FlyInOverlay(vm: CamViewModel) {
                 val at = Offset(u * u * port.x + 2 * u * e * ctrl.x + e * e * home.x, u * u * port.y + 2 * u * e * ctrl.y + e * e * home.y)
                 val x0 = snap(at.x).roundToInt(); val y0 = snap(at.y).roundToInt()
                 if (FxLook.glass) drawGlassBit(f.img, tx * sw, ty * sh, sw, sh, Offset(x0.toFloat(), y0.toFloat()), bw, bh, 1f, (1f - e) * 4f) else
-                drawImage(f.img, IntOffset(tx * sw, ty * sh), IntSize(sw, sh), IntOffset(x0, y0),
-                    IntSize(bw.roundToInt().coerceAtLeast(1), bh.roundToInt().coerceAtLeast(1)), filterQuality = FilterQuality.Low)
+                fxPiece(f.img, tx * sw, ty * sh, sw, sh, Offset(x0.toFloat(), y0.toFloat()), bw.roundToInt().toFloat(), bh.roundToInt().toFloat())
             }
         }
     })
@@ -99,6 +98,7 @@ fun FlyInOverlay(vm: CamViewModel) {
 /** A one or a zero, 3 x 5 cells on a small dark chip, its middle at [c]. */
 private fun DrawScope.bit(one: Boolean, c: Offset, inks: List<Color>, cell: Float) {
     val o = c - Offset(2 * cell, 3 * cell)
+    if (FxLook.soft) { softPlate(o, Size(5 * cell, 7 * cell), 2 * cell); softText(if (one) "1" else "0", c + Offset(cell / 2f, cell / 2f), 6 * cell, 1f, FxLook.accent); return }
     drawRect(inks[3], o, Size(5 * cell, 7 * cell))
     if (one) drawRect(inks[0], o + Offset(2 * cell, cell), Size(cell, 5 * cell))
     else { drawRect(inks[1], o + Offset(cell, cell), Size(3 * cell, 5 * cell)); drawRect(inks[3], o + Offset(2 * cell, 2 * cell), Size(cell, 3 * cell)) }
@@ -106,6 +106,8 @@ private fun DrawScope.bit(one: Boolean, c: Offset, inks: List<Color>, cell: Floa
 
 /** Sparks jumping out of the port: jagged lines of blocks, new ones every few frames. */
 internal fun DrawScope.crackle(port: Offset, inks: List<Color>, cell: Float, v: Float) {
+    // The 3DS look: soft rings of light instead of sparks.
+    if (FxLook.soft) { for (k in 0 until 3) { val f = (v * 2.2f + k / 3f) % 1f; drawCircle(FxLook.accent.copy(alpha = 0.45f * (1f - f)), size.width * (0.04f + 0.2f * f), port, style = androidx.compose.ui.graphics.drawscope.Stroke(cell * (2f - f))) }; return }
     val r = java.util.Random((v * 26).toLong() * 131 + 5)
     repeat(3) {
         var x = kotlin.math.round((port.x + (r.nextInt(17) - 8) * cell) / cell) * cell; var y = port.y; val lean = if (x < port.x) -1 else 1
