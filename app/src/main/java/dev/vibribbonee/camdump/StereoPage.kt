@@ -322,17 +322,41 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
     val ratio = shown?.let { it.width.toFloat() / it.height } ?: pair?.first?.let { it.width.toFloat() / it.height } ?: (4f / 3f)
     Box(pic.pictureSize(ratio).then(swipe), contentAlignment = Alignment.Center) {
         if (shown == null) Text(if (f.flat) "Opening…" else "Lining up…", style = MaterialTheme.typography.bodySmall)
-        else if (f.flat || laid != null) Image(shown, stem, Modifier.fillMaxSize().noGrid(), filterQuality = FilterQuality.Medium)
+        // Every format lined up on the point takes its taps and shows its cross, as the wiggle does (owner); VR and 2D
+        // (the whole eyes) don't.
+        else if (f.flat || laid != null && !Stereo.lined(saveAs!!)) Image(shown, stem, Modifier.fillMaxSize().noGrid(), filterQuality = FilterQuality.Medium)
         else {
             val c = crops!!
+            val lay = saveAs
+            // Where in the lined-up cut (0..1 each way) a spot on the preview is: side by side and top and bottom have it
+            // in each half; Cross-eyed's dots strip is above the picture.
+            val strip = if (lay == Stereo.Layout.CROSS) (shown.height - c.first.height).coerceAtLeast(0) / shown.height.toFloat() else 0f
+            fun inCut(o: Offset, w: Float, h: Float): Offset? {
+                val x = o.x / w; val y = (o.y / h - strip) / (1f - strip)
+                if (y < 0f) return null
+                return when (lay) {
+                    Stereo.Layout.CROSS, Stereo.Layout.TV_SIDE -> Offset(x * 2 % 1f, y)
+                    Stereo.Layout.TV_TOP -> Offset(x, y * 2 % 1f)
+                    else -> Offset(x, y)
+                }
+            }
+            fun onPreview(p: Offset, w: Float, h: Float): List<Offset> {
+                fun at(x: Float, y: Float) = Offset(x * w, (strip + y * (1f - strip)) * h)
+                return when (lay) {
+                    Stereo.Layout.CROSS, Stereo.Layout.TV_SIDE -> listOf(at(p.x / 2, p.y), at(0.5f + p.x / 2, p.y))
+                    Stereo.Layout.TV_TOP -> listOf(at(p.x, p.y / 2), at(p.x, 0.5f + p.y / 2))
+                    else -> listOf(at(p.x, p.y))
+                }
+            }
             Image(shown, "3D photo", Modifier.fillMaxSize().noGrid()
-                .pointerInput(c.first.width, pair) {
+                .pointerInput(c.first.width, pair, lay) {
                     // Tap what should stay still: back to the whole picture's place.
                     detectTapGestures { o ->
                         val (l, _) = pair ?: return@detectTapGestures; val (dx, dy) = shift ?: return@detectTapGestures
                         val (x0, y0, cw, ch) = Stereo.overlap(l.width, l.height, dx, dy).toList()
+                        val q = inCut(o, size.width.toFloat(), size.height.toFloat()) ?: return@detectTapGestures
                         vm.sfx(Sfx.CLICK)
-                        moved = Moved(Offset((x0 + o.x / size.width * cw) / l.width, (y0 + o.y / size.height * ch) / l.height), if (f.video) nowAt else 0)
+                        moved = Moved(Offset((x0 + q.x * cw) / l.width, (y0 + q.y * ch) / l.height), if (f.video) nowAt else 0)
                     }
                 }
                 .drawWithContent {
@@ -341,28 +365,33 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
                     if (!vm.stereoPoint && moved == null) return@drawWithContent
                     val (l, _) = pair ?: return@drawWithContent; val (dx, dy) = shift ?: return@drawWithContent
                     val (x0, y0, cw, ch) = Stereo.overlap(l.width, l.height, dx, dy).toList()
-                    val at = point?.let { pt -> Offset((pt.x * l.width - x0) / cw * size.width, (pt.y * l.height - y0) / ch * size.height) } ?: center
+                    val q = point?.let { pt -> Offset((pt.x * l.width - x0) / cw, (pt.y * l.height - y0) / ch) } ?: Offset(0.5f, 0.5f)
                     val k = 6.dp.toPx(); val t = 2.dp.toPx()
-                    for ((col0, d) in listOf(Color.Black to t, Color.White to t / 2)) { val col = col0
+                    for (at in onPreview(q, size.width, size.height)) for ((col, d) in listOf(Color.Black to t, Color.White to t / 2)) {
                         drawRect(col, Offset(at.x - k - d / 2, at.y - d / 2), Size(2 * k + d, d)); drawRect(col, Offset(at.x - d / 2, at.y - k - d / 2), Size(d, 2 * k + d))
                     }
                 }, filterQuality = FilterQuality.Medium)
         }
     }
     if (!f.flat) {
-        Text("Tap what should stay still.", style = MaterialTheme.typography.bodySmall)
+        // The point is picked on the wiggle and on every format lined up on it (Cross-eyed, TV, glasses); VR and 2D use
+        // the whole eyes, so there's nothing to tap there (owner: the + and the line made no sense on them).
+        val wiggling = saveAs == null || Stereo.lined(saveAs)
+        if (saveAs == null) Text("Tap what should stay still.", style = MaterialTheme.typography.bodySmall)
+        else if (wiggling) Text("Tap what should sit on the screen.", style = MaterialTheme.typography.bodySmall)
         ChipRow {
             if (f.video) PxChip(playing, { vm.sfx(Sfx.CLICK); playing = !playing }, { Text(if (playing) "Pause" else "Play") },
                 icon = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow)
-            PxChip(vm.stereoPoint, { vm.turnStereoPoint(!vm.stereoPoint) }, { Text("Point") }, icon = Icons.Default.Add)
+            if (wiggling) PxChip(vm.stereoPoint, { vm.turnStereoPoint(!vm.stereoPoint) }, { Text("Point") }, icon = Icons.Default.Add)
             // Left and right the other way round, for a pair made elsewhere that comes in reversed (owner).
             PxChip(swap, { vm.turnStereoSwap(f) }, { Text("Swap") }, icon = Icons.Default.SwapHoriz)
+            // A tapped point waiting to be set stays offered whatever is picked, so it isn't lost by looking.
             moved?.let { m ->
                 PxChip(true, { vm.sfx(Sfx.SAVED); vm.setStereoDepth(f, m.at, m.frame); moved = null }, { Text("Set point") }, icon = Icons.Default.Check)
                 PxChip(false, { vm.sfx(Sfx.CLICK); moved = null }, { Text("Cancel") })
             }
-            if (point != null) PxChip(false, { vm.sfx(Sfx.CLICK); moved = Moved(null, 0) }, { Text("Middle") })
-            if (moved == null && vm.canUndoDepth(f)) PxChip(false, { vm.undoDepth(f) }, { Text("Undo") }, icon = Icons.Default.Restore)
+            if (wiggling && point != null) PxChip(false, { vm.sfx(Sfx.CLICK); moved = Moved(null, 0) }, { Text("Middle") })
+            if (wiggling && moved == null && vm.canUndoDepth(f)) PxChip(false, { vm.undoDepth(f) }, { Text("Undo") }, icon = Icons.Default.Restore)
         }
         // How fast the eyes take turns: further right is quicker (each eye 400 ms down to 40). Only while they do: a
         // picked export other than the wiggle shows still (owner).

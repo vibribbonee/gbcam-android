@@ -481,11 +481,12 @@ abstract class AnimBase {
       r.runOnUiThread { vm.openStereoFiles(listOf(android.net.Uri.fromFile(f))) }; repeat(20) { Thread.sleep(80); step(80) }; snap("tile $n")
       if (org.robolectric.shadows.ShadowDialog.getShownDialogs().none { it.isShowing }) hit("HNI_0042"); repeat(20) { Thread.sleep(80); step(80) }; snap("video $n")
       hit("Pause"); step(300); snap("paused $n")
-      hit("Cross-eyed"); step(400); snap("cross-eyed $n"); hit("Dots"); step(400); snap("dots $n")
-      hit("3D glasses"); step(400); snap("glasses $n")
+      hit("Cross-eyed"); step(400); snap("cross-eyed $n"); hit("Dots"); hit("Point"); step(400); snap("dots + point $n")
+      hit("3D glasses"); step(400); snap("glasses $n"); hit("TV side by side"); step(400); snap("tv side $n")
+      hit("Point"); hit("Wiggle GIF"); step(300)
       // Each look closes its viewer: else the next look snaps this one's window again.
       r.runOnUiThread { vm.stereoOpen = null }; back(); step(800) }
-    board("stereoVideo", 3, 7) }
+    board("stereoVideo", 3, 8) }
   /** The "Make it 3D?" question for made-up pictures: side by side, red / cyan and every other column, found by how they look (plain names), its wiggle caught on both eyes. */
   fun importAsk() { val app = RuntimeEnvironment.getApplication(); val rnd = java.util.Random(4)
     val tex = IntArray(400 * 300) { i -> 60 + (i / 400 / 6 * 37 + i % 400 / 6 * 53) % 120 }; for (k in 0 until 900) { val x = rnd.nextInt(396); val y = rnd.nextInt(296); val v = 40 + rnd.nextInt(200); for (dy in 0 until 4) for (dx in 0 until 4) tex[(y + dy) * 400 + x + dx] = v }

@@ -428,11 +428,13 @@ internal const val GBP_ROLL = 190L
 internal const val GBP_ROLLS = 14
 internal const val GBP_HOP = GBP_LAND + GBP_ROLLS * GBP_ROLL
 /** It rocks towards climbing on and back, twice, balancing on its edge the second time, before it jumps instead. */
-internal const val GBP_WIG = 1150L
-internal const val GBP_SNAP = GBP_HOP + GBP_WIG + GBP_ROLL + 200
+internal const val GBP_WIG = 0L
+/** The last turn, slow and heavy (owner), before the drop. */
+internal const val GBP_TIP = 560L
+internal const val GBP_SNAP = GBP_HOP + GBP_WIG + GBP_TIP + 240
 internal const val GBP_GLOW = GBP_SNAP + 380
 /** When the rocking tips back down (for the taps). */
-internal val GBP_ROCKS = listOf(GBP_HOP + GBP_WIG * 36 / 100, GBP_HOP + GBP_WIG * 90 / 100)
+internal val GBP_ROCKS = emptyList<Long>()
 
 /**
  * How far it leans while it hesitates (degrees), [u] = 0..1 of [GBP_WIG]: up onto its edge, hanging there a moment
@@ -530,9 +532,9 @@ private fun Screen.gbp(name: Letters, sub: Letters, t: Long, c: Look) {
             else {
                 // It turns left instead, onto the middle of the top, and drops into the middle, faster and faster.
                 val lt = t - GBP_HOP - GBP_WIG
-                if (lt < GBP_ROLL) roll(last, GBP_LEFT, ramp(lt / (GBP_ROLL * 0.85f)).let { it * it })
+                if (lt < GBP_TIP) roll(last, GBP_LEFT, ramp(lt / GBP_TIP.toFloat()).let { 0.6f * it + 0.4f * it * it })
                 else { roll(last, GBP_LEFT, 1f)
-                    val v = ramp((lt - GBP_ROLL) / (GBP_SNAP - GBP_HOP - GBP_WIG - GBP_ROLL - 20f)); val ev = v * v
+                    val v = ramp((lt - GBP_TIP) / (GBP_SNAP - GBP_HOP - GBP_WIG - GBP_TIP - 20f)); val ev = v * v
                     for (o in p) { o[0] += 2f * q * ev; o[2] += 2f * q * ev } }
                 if (t in GBP_SNAP - 40 until GBP_SNAP + 60) squash = 0.25f * kotlin.math.sin(PI.toFloat() * ramp((t - GBP_SNAP + 40) / 100f))
                 bright = if (t < GBP_SNAP) 0f else 1f - 0.6f * ramp((t - GBP_SNAP - 180) / 700f)
