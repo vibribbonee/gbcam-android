@@ -467,6 +467,21 @@ abstract class AnimBase {
     r.runOnUiThread { vm.stereoOpen = vm.stereoFiles.first() }; repeat(30) { Thread.sleep(80); step(80) }; snap("still opens"); r.runOnUiThread { vm.stereoOpen = null }; step(300)
     r.runOnUiThread { vm.deleteStereo(vm.stereoFiles.take(1)) }; settle(); r.runOnUiThread { vm.scanStereo() }; settle(); say("one deleted")
     File(out, "stereoKeep.txt").writeText(log.toString()); board("stereoKeep", 2, 4) }
+  /** The SD card opened on the Cartridge page (one photo there already kept), picking on it, then DS photos in the Library, in three looks. */
+  fun sdCard() { val app = RuntimeEnvironment.getApplication()
+    fun eye(dx: Int, k: Int) = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888).also { b -> val c = android.graphics.Canvas(b); c.drawColor(0xFF88AACC.toInt() + k * 0x203010); val p = android.graphics.Paint()
+      for (i in 0 until 40) { p.color = 0xFF000000.toInt() or ((i + k) * 0x5A3C71 and 0xFFFFFF); c.drawRect((i * 53 % 300 + dx).toFloat(), (i * 37 % 220).toFloat(), (i * 53 % 300 + dx + 22).toFloat(), (i * 37 % 220 + 18).toFloat(), p) } }
+    val files = (1..4).map { k -> File(app.cacheDir, "HNI_000$k.MPO").apply { writeBytes(Stereo.mpo(jpeg(eye(0, k)), jpeg(eye(5, k)))) } }
+    val setCard = CamViewModel::class.java.getDeclaredMethod("setCardStereo", List::class.java).apply { isAccessible = true }
+    app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    for ((n, look) in listOf("plain" to null, "gb" to "DMG", "3ds" to "CTR")) {
+      start("gbMode" to (look != null), "intro" to (look ?: "OFF"), "theme" to (look ?: "DMG"), "stereoOpen" to true); hit("Later")
+      r.runOnUiThread { vm.openStereoFiles(listOf(android.net.Uri.fromFile(files[0]))) }; repeat(12) { Thread.sleep(50); step(48) }; r.runOnUiThread { vm.stereoOpen = null; vm.message = null }
+      r.runOnUiThread { vm.sdOpen = true; vm.wantPage = Page.ALBUM }; step(1500)
+      r.runOnUiThread { setCard.invoke(vm, files.map { CamViewModel.StereoFile(it.name, android.net.Uri.fromFile(it), it.lastModified(), size = it.length()) }) }; Thread.sleep(600); step(800); snap("card $n")
+      hit("HNI_0002", long = true); hit("HNI_0003"); step(300); snap("card picked $n")
+      hit("Cancel"); r.runOnUiThread { vm.wantPage = Page.STEREO }; Thread.sleep(600); step(1500); snap("library $n") }
+    board("sdCard", 3, 3) }
   fun stereo() { val mpos = File(out, "../3ds").listFiles { f -> f.name.endsWith(".MPO", true) }!!.sorted()
     for (f in mpos) { val (lj, rj) = Stereo.split(f.readBytes())!!
       val l = android.graphics.BitmapFactory.decodeByteArray(lj, 0, lj.size); val rr = android.graphics.BitmapFactory.decodeByteArray(rj, 0, rj.size)

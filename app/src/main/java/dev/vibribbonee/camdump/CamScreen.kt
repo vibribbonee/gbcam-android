@@ -220,6 +220,7 @@ fun CamScreen(vm: CamViewModel) {
             dismissButton = { AppTextButton(shape = btnShape(), onClick = { gameRestore = null }) { Text("Cancel") } })
     }
 
+    val pickCard = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let { t -> vm.useStereoTree(t) } }
     val navActions = listOf(
         NavAction("Open a backup…", Icons.Default.FolderOpen) { vm.openFrom = vm.menuButton; openSav.launch(arrayOf("*/*")) },
         NavAction("Back up cartridge", Icons.Default.SaveAlt, enabled = vm.save != null) { vm.exportSav() },
@@ -227,6 +228,10 @@ fun CamScreen(vm: CamViewModel) {
         NavAction("Copy all to the library", Icons.Default.LibraryAdd, enabled = vm.save != null && !vm.partial) { vm.addToLibrary(vm.bulkPhotos()) },
         // Read, keep everything in the library, free the camera: back to shooting in seconds.
         NavAction("Move all to the library", Icons.Default.MoveToInbox, enabled = vm.readerPresent && vm.busy == null) { askNotify { vm.quickDump() } },
+    ) + listOfNotNull(
+        // A DS's SD card opens here like a cartridge, once DS photos are found.
+        if (MenuPages.stereo) NavAction(if (vm.sdOpen) "Close SD card" else "Open SD card…", Icons.Default.SdCard) {
+            when { vm.sdOpen -> vm.sdOpen = false; vm.stereoTree == null -> pickCard.launch(null); else -> vm.openCard() } } else null,
     )
     NavShell(vm, navOpen, { navOpen = it }, page, ::go, navActions) {
     Box(Modifier.fillMaxSize()) {
@@ -262,7 +267,12 @@ fun CamScreen(vm: CamViewModel) {
         BackHandler { vm.sfx(Sfx.CLOSE); back() }
         SongsScreen(vm, onMenu = { navOpen = true })
     }
-    Page.ALBUM -> Scaffold(
+    // An SD card opened works like a cartridge, so it's shown on this page; a reader plugged in takes it back.
+    Page.ALBUM -> if (vm.sdOpen) {
+        LaunchedEffect(vm.readerPresent) { if (vm.readerPresent) vm.sdOpen = false }
+        BackHandler { vm.sfx(Sfx.CLOSE); vm.sdOpen = false }
+        StereoScreen(vm, onMenu = { navOpen = true }, card = true)
+    } else Scaffold(
         bottomBar = {
             val save = vm.save
             if (save != null && picked.isNotEmpty() && vm.live == null) {

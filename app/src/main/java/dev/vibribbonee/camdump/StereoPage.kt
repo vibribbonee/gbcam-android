@@ -9,6 +9,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -78,57 +80,79 @@ import kotlinx.coroutines.withContext
 
 /** Photos from a 3DS or DSi's SD card: 3D ones make a wiggle, a VR picture or a red / cyan one; 2D ones open as Add a picture…. */
 @OptIn(ExperimentalMaterial3Api::class)
+/**
+ * DS photos, both sides, as with the cartridge: [card] = the SD card, opened on the Cartridge page (Keep into DS
+ * photos, Delete); else DS photos, GBCam's own (a tab of the Library: To SD card, Delete). One grid, one tile, one
+ * way of picking.
+ */
 @Composable
-fun StereoScreen(vm: CamViewModel, onMenu: () -> Unit) {
-    val tree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(vm::useStereoTree) }
+fun StereoScreen(vm: CamViewModel, onMenu: () -> Unit, card: Boolean = false) {
+    var copying by remember { mutableStateOf<List<CamViewModel.StereoFile>>(emptyList()) }
+    val tree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { t ->
+        // Asked for by To SD card: the photos go on once it's picked; else the card opens on the Cartridge page.
+        if (t != null) { if (copying.isNotEmpty()) { vm.useStereoTree(t, open = false); vm.copyToCard(copying) } else vm.useStereoTree(t) }
+        copying = emptyList()
+    }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) vm.openStereoFiles(it) }
     // The card may have been put in or taken out since.
     LaunchedEffect(Unit) { vm.scanStereo() }
+    val shown = if (card) vm.cardStereo else vm.ownStereoFiles
     // Hold a photo to pick; then taps add or remove, as in the Album and Library.
     var picked by remember { mutableStateOf(emptySet<String>()) }
     var askDelete by remember { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(picked.isNotEmpty()) { picked = emptySet() }
-    val pickedFiles = vm.stereoFiles.filter { it.uri.toString() in picked }
+    val pickedFiles = shown.filter { it.uri.toString() in picked }
     Scaffold(bottomBar = {
         if (picked.isNotEmpty()) androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().gridCover().background(MaterialTheme.colorScheme.surface)
             .navigationBarsPadding().padding(12.dp, 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("${picked.size} picked", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-            AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); picked = vm.stereoFiles.map { it.uri.toString() }.toSet() }) { Text("All") }
-            // To the SD card, where a 3DS shows them (only for ones not on it); asks for the card first if none is picked.
-            if (pickedFiles.any { !vm.onCard(it) && !it.flat }) AppButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK)
-                if (vm.stereoTree == null) tree.launch(null) else { vm.copyToCard(pickedFiles); picked = emptySet() } }) { GbIcon(Icons.Default.SdCard); Text("To SD card") }
-            AppButton(shape = btnShape(), onClick = { vm.sfx(Sfx.WARNING); askDelete = true }) { GbIcon(Icons.Default.Delete); Text("Delete") }
+            Text("${picked.size} picked", style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false)
+            ScrollRow(Modifier.weight(1f)) {
+            AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); picked = shown.map { it.uri.toString() }.toSet() }) { Text("All") }
+            if (card) {
+                // Keep first, as on the cartridge: into DS photos, the card stays as it is.
+                val toKeep = pickedFiles.filter { !vm.stereoKept(it) }
+                if (toKeep.isNotEmpty()) AppButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); vm.keepStereo(toKeep); picked = emptySet() }) { GbIcon(Icons.Default.LibraryAdd); Text("Keep") }
+            } else if (pickedFiles.any { !it.flat }) AppButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK)
+                // To the SD card, where a 3DS shows them; asks for the card first if none is picked.
+                if (vm.stereoTree == null) { copying = pickedFiles; tree.launch(null) } else vm.copyToCard(pickedFiles); picked = emptySet() }) { GbIcon(Icons.Default.SdCard); Text("To SD card") }
+            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.WARNING); askDelete = true }) { GbIcon(Icons.Default.Delete); Text("Delete") }
             AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); picked = emptySet() }) { Text("Cancel") }
+            }
         }
     }, topBar = {
-        TopAppBar(title = { BarTitle(vm, Page.LIBRARY.label) }, navigationIcon = { if (!vm.menuRight) NavButton(vm, onMenu) },
+        TopAppBar(title = { BarTitle(vm, if (card) Page.ALBUM.label else Page.LIBRARY.label) }, navigationIcon = { if (!vm.menuRight) NavButton(vm, onMenu) },
             actions = { if (vm.menuRight) NavButton(vm, onMenu) }, modifier = Modifier.gridCover().barEdge(), colors = gbBarColors(vm.gbTheme))
     }) { pad ->
         LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp, pad.calculateTopPadding() + 8.dp, 16.dp, pad.calculateBottomPadding() + 24.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            item(span = { GridItemSpan(maxLineSpan) }, key = "tabs") { LibraryTabs(vm, Page.STEREO) }
+            if (!card) item(span = { GridItemSpan(maxLineSpan) }, key = "tabs") { LibraryTabs(vm, Page.STEREO) }
             item(span = { GridItemSpan(maxLineSpan) }, key = "top") {
                 AppCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp, 12.dp)) {
-                    Text(when { vm.stereoFiles.isNotEmpty() -> vm.stereoFiles.count { !it.flat }.let { d3 -> listOfNotNull(if (d3 > 0) "$d3 in 3D" else null,
-                            (vm.stereoFiles.size - d3).takeIf { it > 0 }?.let { "$it in 2D" }).joinToString(" · ") }
-                        vm.stereoTree != null -> "No DS photos found"; else -> "Pick the 3DS or DSi's SD card" },
-                        style = MaterialTheme.typography.titleSmall)
+                    val counts = shown.count { !it.flat }.let { d3 -> listOfNotNull(if (d3 > 0) "$d3 in 3D" else null,
+                        (shown.size - d3).takeIf { it > 0 }?.let { "$it in 2D" }).joinToString(" · ") }
+                    Text(when { card && shown.isNotEmpty() -> "SD card · $counts"; card -> "No DS photos on the SD card"
+                        shown.isNotEmpty() -> counts; else -> "No DS photos yet" }, style = MaterialTheme.typography.titleSmall)
                     ChipRow(Modifier.padding(top = 4.dp)) {
-                        AppButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); tree.launch(vm.stereoTree) }) { GbIcon(Icons.Default.SdCard); Text(if (vm.stereoTree == null) "SD card…" else "Other SD card…") }
-                        if (vm.stereoTree != null) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); vm.scanStereo(said = true) }) { GbIcon(Icons.Default.Refresh); Text("Look again") }
-                        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); files.launch(arrayOf("*/*")) }) { GbIcon(Icons.Default.FolderOpen); Text("Open files…") }
+                        if (card) {
+                            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); vm.scanStereo(said = true) }) { GbIcon(Icons.Default.Refresh); Text("Look again") }
+                            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLOSE); vm.sdOpen = false }) { GbIcon(Icons.Default.Close); Text("Close") }
+                            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); tree.launch(vm.stereoTree) }) { GbIcon(Icons.Default.SdCard); Text("Other SD card…") }
+                        } else {
+                            AppButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); if (vm.stereoTree == null) tree.launch(null) else vm.openCard() }) { GbIcon(Icons.Default.SdCard); Text("SD card…") }
+                            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); files.launch(arrayOf("*/*")) }) { GbIcon(Icons.Default.FolderOpen); Text("Open files…") }
+                        }
                     }
                 } }
             }
             // 3D first; 2D ones (DSi, a 3DS's flat shots) open as Add a picture….
             for (flat in listOf(false, true)) {
-                val list = vm.stereoFiles.filter { it.flat == flat }
+                val list = shown.filter { it.flat == flat }
                 if (list.isEmpty()) continue
                 item(span = { GridItemSpan(maxLineSpan) }, key = "label$flat") { GroupLabel(if (flat) "2D" else "3D") }
                 items(list, key = { it.uri.toString() }) { f -> val k = f.uri.toString()
-                    StereoTile(vm, f, k in picked, picking = picked.isNotEmpty(),
+                    StereoTile(vm, f, k in picked, picking = picked.isNotEmpty(), kept = card && vm.stereoKept(f),
                         onPick = { vm.sfx(Sfx.CLICK); picked = if (k in picked) picked - k else picked + k }) }
             }
         }
@@ -136,14 +160,14 @@ fun StereoScreen(vm: CamViewModel, onMenu: () -> Unit) {
     vm.stereoOpen?.let { f -> StereoDialog(vm, f) { vm.stereoOpen = null } }
     if (askDelete) AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { askDelete = false },
         title = { Text(if (pickedFiles.size == 1) "Delete this photo?" else "Delete ${pickedFiles.size} photos?") },
-        text = { Text("From the card. This can't be undone.") },
+        text = { Text(if (card) "From the SD card. This can't be undone." else "From this phone. This can't be undone.") },
         confirmButton = { AppButton(shape = btnShape(), onClick = { askDelete = false; vm.deleteStereo(pickedFiles); picked = emptySet() }) { Text("Delete") } },
         dismissButton = { AppTextButton(shape = btnShape(), onClick = { askDelete = false }) { Text("Cancel") } })
 }
 
 /** One 3D photo: its left eye, small. */
 @Composable
-private fun StereoTile(vm: CamViewModel, f: CamViewModel.StereoFile, picked: Boolean, picking: Boolean, onPick: () -> Unit) {
+private fun StereoTile(vm: CamViewModel, f: CamViewModel.StereoFile, picked: Boolean, picking: Boolean, kept: Boolean = false, onPick: () -> Unit) {
     val context = LocalContext.current
     val thumb by produceState<ImageBitmap?>(null, f.uri) {
         value = withContext(Dispatchers.IO) {
@@ -156,6 +180,8 @@ private fun StereoTile(vm: CamViewModel, f: CamViewModel.StereoFile, picked: Boo
             .then(if (picked) Modifier.border(3.dp, MaterialTheme.colorScheme.primary) else Modifier), contentAlignment = Alignment.Center) {
             thumb?.let { Image(it, f.name, Modifier.fillMaxSize().then(if (picked) Modifier.padding(6.dp) else Modifier), filterQuality = FilterQuality.Low) }
             if (picked) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).background(MaterialTheme.colorScheme.primary)) { CheckMark(MaterialTheme.colorScheme.onPrimary) }
+            // In DS photos already: the Library mark, as on cartridge photos that are in the library.
+            else if (kept) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).background(MaterialTheme.colorScheme.surface).padding(2.dp)) { SmallIcon(Icons.Default.PhotoLibrary) }
         }
         Text(f.name.substringBeforeLast('.'), style = MaterialTheme.typography.bodySmall)
     }
