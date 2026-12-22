@@ -180,17 +180,20 @@ fun CamScreen(vm: CamViewModel) {
         uri?.let { confirm = ConfirmAction.Restore(it) }
     }
 
-    // Messages wait until a send has played (the envelope's gone), so they don't land before it does.
+    // Messages wait until every effect has played (vm.fxPlaying), so they don't land on top of one.
     LaunchedEffect(vm.undoOffer) {
         val offer = vm.undoOffer ?: return@LaunchedEffect
-        androidx.compose.runtime.snapshotFlow { vm.sending == null && vm.exploding.isEmpty() && vm.saving == null && vm.combining == null }.first { it }
+        // Never held for ever by an effect that got stuck.
+        kotlinx.coroutines.withTimeoutOrNull(10_000) { androidx.compose.runtime.snapshotFlow { !vm.fxPlaying }.first { it } }
         val r = snackbar.showSnackbar(offer, actionLabel = "Undo", withDismissAction = true, duration = SnackbarDuration.Long)
         vm.undoOffer = null
         if (r == SnackbarResult.ActionPerformed) vm.undoDelete()
     }
     LaunchedEffect(vm.message) {
         vm.message?.let {
-            androidx.compose.runtime.snapshotFlow { vm.sending == null && vm.exploding.isEmpty() && vm.saving == null && vm.combining == null && vm.framesOut == null && vm.framesDue.isEmpty() }.first { idle -> idle }
+            kotlinx.coroutines.withTimeoutOrNull(10_000) { androidx.compose.runtime.snapshotFlow { !vm.fxPlaying }.first { idle -> idle } }
+            // A beat after it ends, so the message doesn't arrive on the effect's last frame.
+            kotlinx.coroutines.delay(150)
             snackbar.showSnackbar(it, withDismissAction = true); vm.message = null
         }
     }
@@ -899,7 +902,16 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
     val atPic = Modifier.onGloballyPositioned { c -> onScreen[0] = androidx.compose.ui.geometry.Rect(c.positionOnScreen(), androidx.compose.ui.geometry.Size(c.size.width.toFloat(), c.size.height.toFloat())); inner?.takeIf { it.isAttached && c.isAttached }?.let { i -> pic = i.localBoundingBoxOf(c, clipBounds = false) } }
     // Player look: no steps; the block swings round and comes up past its place before it settles.
     val swing = vm.playerLook
-    LaunchedEffect(card != null && pic != null) { if (card != null && pic != null) grown.animateTo(1f, androidx.compose.animation.core.tween(if (swing) 460 else 220)) }
+    // Where the photo is in the picture (its frame or border round it), and whether the picture is drawn yet: it grows
+    // from the photo alone, and only once there's something to show.
+    var window by remember { mutableStateOf<android.graphics.RectF?>(null) }
+    LaunchedEffect(photo?.index, vm.lookKey) { photo?.let { p -> window = withContext(Dispatchers.Default) { vm.photoWindow(p) } } }
+    var drawn by remember { mutableStateOf(photo == null) }
+    val ready = card != null && pic != null && (drawn && window != null || from == null)
+    LaunchedEffect(ready) {
+        if (!ready) { kotlinx.coroutines.delay(600); if (!ready) drawn = true; if (window == null) window = android.graphics.RectF(0f, 0f, 1f, 1f) }
+        else grown.animateTo(1f, androidx.compose.animation.core.tween(if (swing) 460 else 220))
+    }
     var leaving by remember { mutableStateOf(false) }
     val screen = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
     fun onDismiss() {
@@ -917,15 +929,18 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 val f = from; val c = card; val p = pic
                 val g = if (swing) grown.value else kotlin.math.round(grown.value * 8f) / 8f
                 if (f == null || g >= 1f) return@graphicsLayer
-                if (c == null || p == null) { alpha = 0f; return@graphicsLayer }
+                val w = window
+                if (c == null || p == null || w == null || !drawn) { alpha = 0f; return@graphicsLayer }
                 transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-                val k = TileSize.px / p.width; val z = (k + (1f - k) * g) * (if (swing) 1f + 0.07f * kotlin.math.sin(Math.PI.toFloat() * g) else 1f)
+                // The photo alone (its frame or border not yet) covers the tile, then everything opens out round it.
+                val ph = androidx.compose.ui.geometry.Rect(p.left + p.width * w.left, p.top + p.height * w.top, p.left + p.width * w.right, p.top + p.height * w.bottom)
+                val k = TileSize.px / ph.width; val z = (k + (1f - k) * g) * (if (swing) 1f + 0.07f * kotlin.math.sin(Math.PI.toFloat() * g) else 1f)
                 scaleX = z; scaleY = z
                 if (swing) { rotationY = -32f * (1f - g); rotationX = 12f * (1f - g); cameraDistance = 12f * density }
-                translationX = (f.x - c.left - p.center.x * k) * (1f - g); translationY = (f.y - c.top - p.center.y * k) * (1f - g)
+                translationX = (f.x - c.left - ph.center.x * k) * (1f - g); translationY = (f.y - c.top - ph.center.y * k) * (1f - g)
                 clip = true
                 shape = androidx.compose.foundation.shape.GenericShape { full, _ ->
-                    addRect(androidx.compose.ui.geometry.Rect(p.left * (1f - g), p.top * (1f - g), p.right + (full.width - p.right) * g, p.bottom + (full.height - p.bottom) * g))
+                    addRect(androidx.compose.ui.geometry.Rect(ph.left * (1f - g), ph.top * (1f - g), ph.right + (full.width - ph.right) * g, ph.bottom + (full.height - ph.bottom) * g))
                 }
             }.then(if (vm.playerLook) with(PlayerLook) { Modifier.panel(6.dp) } else Modifier)
             .pointerInput(Unit) { detectTapGestures { } }.screenGrid()) { Box(Modifier.onGloballyPositioned { inner = it }) {
@@ -950,6 +965,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 var frameAt by remember(p) { mutableStateOf(0) }
                 if (p.frames != null) LaunchedEffect(p) { while (true) { kotlinx.coroutines.delay(p.frameMs.coerceAtLeast(60).toLong()); frameAt++ } }
                 val bmp = bmps?.let { it[frameAt % it.size] }
+                if (bmp != null && !drawn) androidx.compose.runtime.SideEffect { drawn = true }
                 // What Save and Keep take a copy of.
                 androidx.compose.runtime.SideEffect { vm.shown = { bmp?.let { b -> onScreen[0]?.let { Shown(it, b) } } } }
                 val at = around.indexOfFirst { it.index == p.index }
@@ -2304,9 +2320,9 @@ private fun ConvertDialog(vm: CamViewModel, src: android.graphics.Bitmap) {
                     Text("Color", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                     PxSwitch(vm.convertColor, { vm.sfx(Sfx.CLICK); vm.convertColor = it })
                 }
-                Text("Brightness", style = MaterialTheme.typography.titleSmall)
+                LevelLabel("Brightness", vm.convertBrightness != GbPicture.DEFAULT_BRIGHTNESS) { vm.sfx(Sfx.CLICK); vm.convertBrightness = GbPicture.DEFAULT_BRIGHTNESS }
                 Level(vm.convertBrightness) { vm.convertBrightness = it }
-                Text("Contrast", style = MaterialTheme.typography.titleSmall)
+                LevelLabel("Contrast", vm.convertContrast != GbPicture.DEFAULT_CONTRAST) { vm.sfx(Sfx.CLICK); vm.convertContrast = GbPicture.DEFAULT_CONTRAST }
                 Level(vm.convertContrast) { vm.convertContrast = it }
                 Text("Goes to the library.",
                     style = MaterialTheme.typography.bodySmall)

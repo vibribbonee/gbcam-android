@@ -233,10 +233,14 @@ class SoundFx {
             Tone(30, 0.0, vol = 0.0),
             Tone(90, 2093.0, duty = 0.125, vol = 0.24, fade = 1.0),
         )
+        // A shutter: the first curtain's sharp click, the second's lower clack, a short rattle, then a small blip: taken.
         Sfx.SHUTTER -> listOf(
-            Tone(18, 0.0, noise = true, vol = 0.55, fade = 0.6),
-            Tone(70, 0.0, noise = true, vol = 0.35, fade = 1.0),
-            Tone(40, 988.0, 1568.0, duty = 0.125, vol = 0.30),
+            Tone(8, 16000.0, noise = true, vol = 0.7, fade = 1.0),
+            Tone(52, 0.0, vol = 0.0),
+            Tone(12, 5000.0, noise = true, vol = 0.6, fade = 0.8),
+            Tone(45, 2200.0, noise = true, vol = 0.22, fade = 1.0),
+            Tone(40, 0.0, vol = 0.0),
+            Tone(35, 1760.0, duty = 0.125, vol = 0.18, fade = 1.0),
         )
         Sfx.SAVED -> listOf(
             Tone(70, 784.0, duty = 0.25, vol = 0.32, fade = 0.4),

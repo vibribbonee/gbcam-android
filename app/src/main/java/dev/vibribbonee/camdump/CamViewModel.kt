@@ -1159,6 +1159,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Counts things landing on the dock (Super and Player), on [landPage]'s button or, for pictures, Library's. */
     var dockHit by androidx.compose.runtime.mutableIntStateOf(0); private set
     var dockHitPage by mutableStateOf(Page.LIBRARY); private set
+    /** Knocks [p]'s dock button once (Super and Player), as each of the Player's sent blocks hits it. */
+    fun knockDock(p: Page) { if (docked) { dockHitPage = p; dockHit++ } }
     /** Which side things leave by for the library: the menu's side, or with a dock the side its button is on. */
     fun towardRight(): Boolean = if (!docked) menuRight else dockIcons[landPage]?.takeIf { it.isAttached }?.let {
         it.localToRoot(androidx.compose.ui.geometry.Offset(it.size.width / 2f, 0f)).x > it.findRootCoordinates().size.width / 2f } ?: menuRight
@@ -1267,6 +1269,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** They're about to come: their tiles stay empty. */
     var framesDue by mutableStateOf<Set<Long>>(emptySet()); private set
+
+    /**
+     * An effect is playing that a message or Undo offer mustn't land on: they wait for this (CamApp). The one list of
+     * them: a new effect goes here.
+     */
+    val fxPlaying: Boolean get() = sending != null || exploding.isNotEmpty() || saving != null || combining != null || framesOut != null ||
+        framesDue.isNotEmpty() || printing != null || splitting != null || reviving.isNotEmpty() || wiping != null || extra != null ||
+        keeping != null || shots.isNotEmpty() || arrivalPlaying.isNotEmpty() || pageTurn != null || pageSwap != null || live != null
     /** Frame [id] is still on its way to its tile. */
     fun frameComing(id: Long) = id in framesDue || framesOut?.let { f -> f.home && f.ids.indexOf(id).let { it >= 0 && !f.landed(it) } } == true
     /** The Frames page is on screen. */
@@ -2974,6 +2984,20 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun exportBitmap(photo: CameraSave.Photo): Bitmap = framed(photo, scale = scale, lcd = lcd)
+
+    /**
+     * Where the photo itself sits in [exportBitmap] (fractions of its width and height): drawn once all dark and once
+     * all light, without the screen look, and whatever changed is the photo. For the viewer to grow out of the tile from
+     * the photo, its frame or border unfolding round it.
+     */
+    fun photoWindow(p: CameraSave.Photo): android.graphics.RectF = runCatching {
+        fun plain(v: Byte) = CameraSave.Photo(p.index, p.slot, p.width, p.height, ByteArray(p.width * p.height) { v }, false, false)
+        val a = framed(plain(0)); val b = framed(plain(3))
+        var l = a.width; var t = a.height; var r = -1; var bt = -1
+        for (y in 0 until a.height) for (x in 0 until a.width) if (a.getPixel(x, y) != b.getPixel(x, y)) { if (x < l) l = x; if (x > r) r = x; if (y < t) t = y; if (y > bt) bt = y }
+        if (r < 0) android.graphics.RectF(0f, 0f, 1f, 1f)
+        else android.graphics.RectF(l.toFloat() / a.width, t.toFloat() / a.height, (r + 1f) / a.width, (bt + 1f) / a.height)
+    }.getOrElse { android.graphics.RectF(0f, 0f, 1f, 1f) }
 
     fun savePhoto(photo: CameraSave.Photo) = viewModelScope.launch {
         photo.frames?.let { saveGif(photo.stills, photo.frameMs); return@launch }

@@ -49,7 +49,10 @@ internal object PlayerSounds {
         // Things flying: a breath of air crossing over.
         Sfx.SWISH -> listOf(Note(0, 0.0, 300, attack = 120, vol = 0.22, pan = -0.7, toPan = 0.7, noise = true)) to null
         // A picture taken: two quick bright plucks.
-        Sfx.SHUTTER -> listOf(Note(0, hz("D5"), 120, attack = 3, vol = 0.4), Note(70, hz("A5"), 260, attack = 3, vol = 0.36)) to Echo(150, 0.35, 0.3)
+        // Click, clack, and a glass tink once it's taken, panned a little apart.
+        Sfx.SHUTTER -> listOf(Note(0, 0.0, 14, vol = 0.55, noise = true, pan = -0.2), Note(0, hz("D3"), 60, toHz = hz("A2"), attack = 1, vol = 0.35, decay = 1.6),
+            Note(58, 0.0, 20, vol = 0.45, noise = true, pan = 0.2), Note(58, hz("A2"), 80, toHz = hz("E2"), attack = 1, vol = 0.3, decay = 1.6),
+            Note(150, hz("E6"), 420, attack = 3, vol = 0.16, bright = 0.2, wide = true)) to Echo(150, 0.3, 0.25)
         // Saved, confirmed: up a fifth and an octave, the top note wide.
         Sfx.SAVED -> listOf(Note(0, hz("C4"), 220, attack = 10, vol = 0.45, pan = 0.5), Note(0, hz("G4"), 220, attack = 10, vol = 0.25, pan = 0.5),
             Note(150, hz("C5"), 900, attack = 25, vol = 0.45, wide = true)) to Echo(200, 0.3, 0.25)

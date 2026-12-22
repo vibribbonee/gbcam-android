@@ -333,6 +333,10 @@ abstract class AnimBase {
     b.put("RIFF".toByteArray()).putInt(36 + pcm.size * 2).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(2).putInt(PlayerSounds.RATE).putInt(PlayerSounds.RATE * 4).putShort(4).putShort(16).put("data".toByteArray()).putInt(pcm.size * 2)
     pcm.forEach { b.putShort(it) }; File(out, "playerSounds.wav").writeBytes(b.array())
     order.distinct().forEach { s -> val p = PlayerSounds.sound(s)!!; println("PSND $s ${p.size / 2 * 1000 / PlayerSounds.RATE}ms peak ${p.maxOf { kotlin.math.abs(it.toInt()) }} rms ${kotlin.math.sqrt(p.sumOf { it.toDouble() * it } / p.size).toInt()}") } }
+  /** The shutter in every theme, one after another (Game Boy, Color, Advance, Super, Player), as a WAV. */
+  fun shutters() { val gap = ShortArray(22050 / 2); val all = ArrayList<Short>()
+    for (e in listOf(IntroStyle.DMG, IntroStyle.GBC, IntroStyle.GBA, IntroStyle.SGB, IntroStyle.GBP)) { val p = SoundFx().also { it.era = e }.synth(Sfx.SHUTTER); println("SHUT $e ${p.size * 1000 / 22050} ms peak ${p.maxOf { kotlin.math.abs(it.toInt()) }}"); all += p.toList(); all += gap.toList() }
+    val m = all.toShortArray(); File(out, "shutters.wav").writeBytes(GbApu.wav(ShortArray(m.size * 2) { m[it / 2] }, 22050)) }
   /** The Player intro's sound as a WAV, to listen to without a phone. */
   fun playerSound() { File(out, "playerSound.wav").writeBytes(GbApu.wav(PlayerBoot.render(), PlayerBoot.RATE)) }
   /** The print dialog (one photo, three photos) and the printers list, in Retro mode and plain. */
@@ -399,6 +403,10 @@ abstract class AnimBase {
     for (i in 0 until 10) { step(33); got += "$i" to both() }; step(600); Thread.sleep(300); step(100); got += "open" to both()
     val d = org.robolectric.shadows.ShadowDialog.getShownDialogs().last { it.isShowing }; r.runOnUiThread { (d as androidx.activity.ComponentDialog).onBackPressedDispatcher.onBackPressed() }
     for (i in 0 until 9) { step(33); got += "c$i" to both() }; board("open", 5, 10) }
+  /** The viewer opening from a tile with a Super Game Boy border on: the photo grows, the border unfolds round it. */
+  fun growBorder() { withBorders(); r.mainClock.autoAdvance = false
+    r.onAllNodes(hasClickAction() and hasContentDescription(photos[4].title)).onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+    for (i in 0 until 14) { step(40); got += "$i" to both() }; step(600); Thread.sleep(300); step(100); got += "open" to both(); board("growBorder", 5, 15) }
   /** Photos from the library into an opened backup. */
   fun toFile() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(3000); toPage("Library"); step(6000); vm.message = null
     kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playSend(vm.libraryPhotos.take(3), move = false, toFile = true) }; sheet("toFile", 32, 90) }

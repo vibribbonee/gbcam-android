@@ -112,9 +112,9 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
                     GbIcon(Icons.Default.PhotoCamera); Text("Take picture")
                 }
             }
-            GroupLabel("Brightness ${vm.liveBrightness}")
+            LevelLabel("Brightness ${vm.liveBrightness}", vm.liveBrightness != GbPicture.DEFAULT_BRIGHTNESS) { vm.sfx(Sfx.CLICK); vm.updateLiveBrightness(GbPicture.DEFAULT_BRIGHTNESS) }
             Level(vm.liveBrightness) { vm.updateLiveBrightness(it) }
-            GroupLabel("Contrast ${vm.liveContrast}")
+            LevelLabel("Contrast ${vm.liveContrast}", vm.liveContrast != GbPicture.DEFAULT_CONTRAST) { vm.sfx(Sfx.CLICK); vm.updateLiveContrast(GbPicture.DEFAULT_CONTRAST) }
             Level(vm.liveContrast) { vm.updateLiveContrast(it) }
             if (vm.phoneSource) SettingRow("Front camera", icon = Icons.Default.Cameraswitch, subtitle = null) {
                 PxSwitch(vm.phoneFront, { vm.flipPhone() })
@@ -179,6 +179,15 @@ private fun Float.roundToInt() = kotlin.math.round(this).toInt()
  * A 1..16 setting. In GB mode a bar of 16 blocks like a Game Boy volume bar (tap or slide along it); otherwise the
  * usual slider.
  */
+/** A slider's name, with Reset beside it once it's been moved off its default. */
+@Composable
+internal fun LevelLabel(text: String, moved: Boolean, onReset: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { GroupLabel(text) }
+        if (moved) TextButton(shape = btnShape(), onClick = onReset, contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp, 0.dp), modifier = Modifier.height(32.dp)) { Text("Reset") }
+    }
+}
+
 @Composable
 internal fun Level(value: Int, onChange: (Int) -> Unit) {
     if (!LocalGbLook.current) {
