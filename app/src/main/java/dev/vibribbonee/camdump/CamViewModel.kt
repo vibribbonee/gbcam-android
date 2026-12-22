@@ -1473,6 +1473,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var cameraMoreFonts by mutableStateOf<Map<String, ByteArray>>(emptyMap()); private set
     init { viewModelScope.launch { cameraMoreFonts = withContext(Dispatchers.IO) { CartFont.MORE.indices.mapNotNull { k -> CartFont.load(ctx, CartFont.moreFile(k))?.let { CartFont.MORE[k].first to it } }.toMap() } } }
     /** Every font read so far besides GBCam's, by name, in the order Draw and My border show them ([LetterFonts]). */
+    /** Photo!'s own fonts ([VwfFont]), read along with its frames; Draw's Text offers them. Declared before [letterFonts]: its collector starts at once. */
+    var photoFonts by mutableStateOf<List<ByteArray>>(emptyList()); private set
     val letterFonts: List<Pair<String, Map<Int, PxGlyph>>> by androidx.compose.runtime.derivedStateOf {
         (listOfNotNull(cameraFontData?.let { d -> CartFont.glyphs(d)?.let { "Camera" to it } }) +
             cameraMoreFonts.mapNotNull { (n, d) -> CartFont.glyphs(d)?.let { n to it } } +
@@ -1481,8 +1483,6 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
     // Kept filled from the start: borders are drawn without anything else reading it.
     init { viewModelScope.launch { androidx.compose.runtime.snapshotFlow { letterFonts }.collect { } } }
-    /** Photo!'s own fonts ([VwfFont]), read along with its frames; Draw's Text offers them. */
-    var photoFonts by mutableStateOf<List<ByteArray>>(emptyList()); private set
     init { viewModelScope.launch { photoFonts = withContext(Dispatchers.IO) { generateSequence(0) { it + 1 }.map { CartFont.load(ctx, VwfFont.file(it)) }.takeWhile { it != null }.filterNotNull().toList() } } }
     /** Its fonts sit in its first banks (4 and 6 in the builds seen); only those are looked through. */
     private suspend fun keepPhotoFonts(banks: Int, bank: (Int) -> ByteArray) {
