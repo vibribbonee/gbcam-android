@@ -120,8 +120,18 @@ object PhotoRenderer {
         val tc = palette.argb(spec.textColor)
         fun line(text: String, bandTop: Int) {
             val t = text.take(FrameSpec.maxChars(spec.bigText))
-            val x = (w - PixelFont.width(t, size)) / 2
-            PixelFont.draw(t, x, bandTop + (15 - textH + 1) / 2, size) { a, b -> set(a, b, tc) }
+            // Emoji with no drawing of ours come from the phone's emoji font as four-shade pixel art, as tall as the band allows.
+            val parts = EmojiPixels.graphemes(t)
+            val eh = 13
+            fun ours(g: String) = g.codePointCount(0, g.length) == 1 && PixelFont.glyphs.containsKey(Character.toUpperCase(g.codePointAt(0)))
+            fun wide(g: String) = if (!ours(g) && EmojiPixels.isEmoji(g)) eh + size else PixelFont.ADVANCE * size
+            var x = (w - (parts.sumOf { wide(it) } - size)) / 2
+            parts.forEach { g ->
+                val e = if (ours(g) || !EmojiPixels.isEmoji(g)) null else EmojiPixels.render(g, eh)
+                if (e != null) { val top = bandTop + 1; for (i in e.indices) if (e[i] >= 0) set(x + i % eh, top + i / eh, palette.argb(e[i])) }
+                else PixelFont.draw(g, x, bandTop + (15 - textH + 1) / 2, size) { a, b -> set(a, b, tc) }
+                x += wide(g)
+            }
         }
         line(spec.top, 0)
         line(spec.bottom, 129)

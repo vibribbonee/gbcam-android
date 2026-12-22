@@ -14,19 +14,35 @@ object Draw {
     fun textStamp(text: String, shade: Int, outline: Boolean, font: Map<Int, PxGlyph>? = null): Stamp? {
         // Our 5×7 unless another font (the camera's own lettering, [CartFont.glyphs]) is given.
         val glyphs = font ?: PixelFont.glyphs.mapValues { (_, b) -> PxGlyph(PixelFont.W, PixelFont.H, b, PixelFont.ADVANCE) }
-        val cps = text.codePoints().toArray().map { c -> if (glyphs.containsKey(c)) c else Character.toUpperCase(c) }
-        if (cps.isEmpty()) return null
-        val m = if (outline) 1 else 0
         val lineH = glyphs.values.maxOf { it.h }
-        val adv = cps.map { glyphs[it]?.adv ?: (glyphs[' '.code]?.adv ?: PixelFont.ADVANCE) }
-        val w = maxOf(1, adv.sum() - (adv.last() - (glyphs[cps.last()]?.w ?: 0))) + 2 * m; val h = lineH + 2 * m
-        val ink = BooleanArray(w * h); var at = m
-        cps.forEachIndexed { k, c -> glyphs[c]?.let { g -> for (y in 0 until g.h) for (x in 0 until g.w) if (g[x, y] && at + x < w) ink[(y + m) * w + at + x] = true }; at += adv[k] }
+        // Emoji with no drawing of ours are drawn from the phone's emoji font ([EmojiPixels]), a little taller than
+        // the letters (twice the 5×7), letters sitting on the same bottom line.
+        val emojiH = if (lineH < 12) 2 * lineH else lineH
+        class Piece(val g: PxGlyph?, val shades: IntArray?, val w: Int, val adv: Int)
+        val pieces = EmojiPixels.graphemes(text).map { gr ->
+            val c = gr.codePointAt(0); val one = gr.codePointCount(0, gr.length) == 1
+            val key = if (glyphs.containsKey(c)) c else Character.toUpperCase(c)
+            when {
+                one && glyphs.containsKey(key) -> glyphs.getValue(key).let { Piece(it, null, it.w, it.adv) }
+                EmojiPixels.isEmoji(gr) -> EmojiPixels.render(gr, emojiH)?.let { Piece(null, it, emojiH, emojiH + 1) }
+                else -> null
+            } ?: Piece(null, null, 0, glyphs[' '.code]?.adv ?: PixelFont.ADVANCE)
+        }
+        if (pieces.isEmpty()) return null
+        val m = if (outline) 1 else 0
+        val tall = if (pieces.any { it.shades != null }) maxOf(lineH, emojiH) else lineH
+        val w = maxOf(1, pieces.sumOf { it.adv } - (pieces.last().adv - pieces.last().w)) + 2 * m; val h = tall + 2 * m
+        val out = IntArray(w * h) { -1 }; var at = m
+        pieces.forEach { p ->
+            p.g?.let { g -> val top = m + tall - g.h; for (y in 0 until g.h) for (x in 0 until g.w) if (g[x, y] && at + x < w) out[(top + y) * w + at + x] = shade }
+            p.shades?.let { e -> val top = m + tall - emojiH; for (i in e.indices) if (e[i] >= 0 && at + i % emojiH < w) out[(top + i / emojiH) * w + at + i % emojiH] = e[i] }
+            at += p.adv
+        }
         val edge = if (shade >= 2) 0 else 3
         return Stamp(w, h, IntArray(w * h) { i -> val x = i % w; val y = i / w
             when {
-                ink[i] -> shade
-                outline && (-1..1).any { dy -> (-1..1).any { dx -> val a = x + dx; val b = y + dy; a in 0 until w && b in 0 until h && ink[b * w + a] } } -> edge
+                out[i] >= 0 -> out[i]
+                outline && (-1..1).any { dy -> (-1..1).any { dx -> val a = x + dx; val b = y + dy; a in 0 until w && b in 0 until h && out[b * w + a] >= 0 } } -> edge
                 else -> -1
             } })
     }
@@ -184,4 +200,126 @@ object CartStamps {
 
     fun load(ctx: android.content.Context) = java.io.File(ctx.filesDir, FILE).takeIf { it.exists() }?.readBytes()?.let(::decode).orEmpty()
     fun store(ctx: android.content.Context, l: List<Draw.Stamp>) = java.io.File(ctx.filesDir, FILE).writeBytes(encode(l))
+}
+
+/**
+ * The Game Boy Camera's symbols, out of the user's own cartridge or ROM (never shipped): bank 0x2F holds 16 × 16 glyphs
+ * laid out like its font (four tiles each); from glyph [FIRST] come shapes, card suits, hearts, money signs, a phone,
+ * line pieces, faces, arrows and fills. Kept in the app's files only, offered as stamps after the camera's own.
+ */
+object CartSymbols {
+    const val BANK = 0x2F
+    const val FIRST = 96
+    private const val COUNT = 76
+    private const val FILE = "symbols.bin"
+
+    fun find(bank: ByteArray): List<Draw.Stamp> {
+        if (bank.size < (FIRST + COUNT) * 64) return emptyList()
+        fun shade(g: Int, x: Int, y: Int): Int {
+            val b = (FIRST + g) * 64 + ((y / 8) * 2 + x / 8) * 16 + (y % 8) * 2
+            return ((bank[b].toInt() shr (7 - x % 8)) and 1) or (((bank[b + 1].toInt() shr (7 - x % 8)) and 1) shl 1)
+        }
+        // The first is a filled square: nearly all of it inked. Not that: another ROM's layout, nothing rather than garbage.
+        if ((0 until 256).count { shade(0, it % 16, it / 16) != 0 } < 140) return emptyList()
+        val out = ArrayList<Draw.Stamp>()
+        for (g in 0 until COUNT) {
+            val ink = (0 until 256).filter { shade(g, it % 16, it / 16) != 0 }
+            if (ink.size < 3) continue
+            val l = ink.minOf { it % 16 }; val r = ink.maxOf { it % 16 }; val t = ink.minOf { it / 16 }; val b = ink.maxOf { it / 16 }
+            val w = r - l + 1; val h = b - t + 1
+            out += Draw.Stamp(w, h, Draw.seeThrough(w, h, IntArray(w * h) { shade(g, l + it % w, t + it / w) }))
+        }
+        return if (out.size >= 40) out else emptyList()
+    }
+
+    fun load(ctx: android.content.Context) = java.io.File(ctx.filesDir, FILE).takeIf { it.exists() }?.readBytes()?.let(CartStamps::decode).orEmpty()
+    fun store(ctx: android.content.Context, l: List<Draw.Stamp>) = java.io.File(ctx.filesDir, FILE).writeBytes(CartStamps.encode(l))
+}
+
+/**
+ * The Game Boy Camera's second sheet of picture stamps (a dog, a cake, a star, wings, a car, a fish…), out of the
+ * user's own cartridge or ROM (never shipped): bank 0x2D, 32 × 32 pixels each, 16 tiles row by row. Kept in the app's
+ * files only, offered with the camera's other stamps.
+ */
+object CartPics {
+    const val BANK = 0x2D
+    private const val MAX = 48
+    private const val FILE = "pics.bin"
+
+    fun find(bank: ByteArray): List<Draw.Stamp> {
+        if (bank.size < MAX * 256) return emptyList()
+        fun shade(s: Int, x: Int, y: Int): Int {
+            val b = s * 256 + ((y / 8) * 4 + x / 8) * 16 + (y % 8) * 2
+            return ((bank[b].toInt() shr (7 - x % 8)) and 1) or (((bank[b + 1].toInt() shr (7 - x % 8)) and 1) shl 1)
+        }
+        val out = ArrayList<Draw.Stamp>()
+        for (s in 0 until MAX) {
+            val ink = (0 until 1024).filter { shade(s, it % 32, it / 32) != 0 }
+            // The sheet ends at the first empty one; one mostly ink is data that isn't a picture.
+            if (ink.size < 12) break
+            if (ink.size > 900) return emptyList()
+            val l = ink.minOf { it % 32 }; val r = ink.maxOf { it % 32 }; val t = ink.minOf { it / 32 }; val b = ink.maxOf { it / 32 }
+            val w = r - l + 1; val h = b - t + 1
+            out += Draw.Stamp(w, h, Draw.seeThrough(w, h, IntArray(w * h) { shade(s, l + it % w, t + it / w) }))
+        }
+        return if (out.size >= 12) out else emptyList()
+    }
+
+    fun load(ctx: android.content.Context) = java.io.File(ctx.filesDir, FILE).takeIf { it.exists() }?.readBytes()?.let(CartStamps::decode).orEmpty()
+    fun store(ctx: android.content.Context, l: List<Draw.Stamp>) = java.io.File(ctx.filesDir, FILE).writeBytes(CartStamps.encode(l))
+}
+
+/**
+ * Emoji as pixel art: drawn with the phone's own emoji font at four times the size, each 4 × 4 block averaged into one
+ * pixel, see-through where it's mostly clear, the rest in the four shades (its own darkest to lightest spread over
+ * them, so a pale emoji still has dark and light). Nothing is stored or shipped: it's drawn when typed.
+ */
+object EmojiPixels {
+    /** [text] split into what reads as one letter each (an emoji with its skin tone or joiners stays whole). */
+    fun graphemes(text: String): List<String> {
+        val it = java.text.BreakIterator.getCharacterInstance(); it.setText(text)
+        val out = ArrayList<String>(); var a = it.first(); var b = it.next()
+        while (b != java.text.BreakIterator.DONE) { out += text.substring(a, b); a = b; b = it.next() }
+        return out
+    }
+
+    fun isEmoji(g: String): Boolean = g.codePoints().anyMatch { c ->
+        c in 0x1F000..0x1FAFF || c in 0x2600..0x27BF || c in 0x2B00..0x2BFF || c == 0x2764 || c == 0x00A9 || c == 0x00AE ||
+            Character.getType(c) == Character.OTHER_SYMBOL.toInt()
+    }
+
+    private val cache = java.util.concurrent.ConcurrentHashMap<String, IntArray>()
+
+    /** [size] × [size] shades (0 lightest … 3 darkest), -1 see-through; null when the phone has no drawing for it. */
+    fun render(g: String, size: Int): IntArray? = cache["$size:$g"] ?: run {
+        val k = 4; val big = size * k
+        val bm = android.graphics.Bitmap.createBitmap(big, big, android.graphics.Bitmap.Config.ARGB_8888)
+        val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = big * 0.84f; textAlign = android.graphics.Paint.Align.CENTER }
+        val fm = paint.fontMetrics
+        android.graphics.Canvas(bm).drawText(g, big / 2f, big / 2f - (fm.ascent + fm.descent) / 2, paint)
+        val px = IntArray(big * big).also { bm.getPixels(it, 0, big, 0, 0, big, big) }
+        val alpha = FloatArray(size * size); val luma = FloatArray(size * size)
+        for (y in 0 until size) for (x in 0 until size) {
+            var a = 0f; var l = 0f
+            for (dy in 0 until k) for (dx in 0 until k) {
+                val c = px[(y * k + dy) * big + x * k + dx]; val ca = (c ushr 24) / 255f
+                a += ca; l += ca * (0.299f * (c shr 16 and 255) + 0.587f * (c shr 8 and 255) + 0.114f * (c and 255)) / 255f
+            }
+            alpha[y * size + x] = a / (k * k); luma[y * size + x] = if (a > 0f) l / a else 1f
+        }
+        val solid = (0 until size * size).filter { alpha[it] >= 0.5f }
+        if (solid.size < 3) return@run null
+        val lo = solid.minOf { luma[it] }; val hi = solid.maxOf { luma[it] }
+        fun clear(x: Int, y: Int) = x !in 0 until size || y !in 0 until size || alpha[y * size + x] < 0.5f
+        IntArray(size * size) { i -> val x = i % size; val y = i / size
+            when {
+                alpha[i] < 0.5f -> -1
+                // A dark line round the shape, so it reads at this size.
+                clear(x - 1, y) || clear(x + 1, y) || clear(x, y - 1) || clear(x, y + 1) -> 3
+                hi - lo < 0.08f -> 1
+                // Inside: three shades, lightest to dark, kept apart from the outline.
+                else -> Math.round((hi - luma[i]) / (hi - lo) * 2).coerceIn(0, 2)
+            }
+        }.also { cache["$size:$g"] = it }
+    }
 }

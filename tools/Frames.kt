@@ -780,7 +780,7 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     val pic = r.onAllNodes(hasContentDescription("Drawing")).onFirst()
     hit("Text"); step(300); r.onAllNodes(androidx.compose.ui.test.hasSetTextAction()).onFirst().performTextInput("Hello!"); step(300)
     pic.performTouchInput { down(androidx.compose.ui.geometry.Offset(width * 0.5f, height * 0.15f)); up() }; step(300); snap("ours")
-    hit("Camera letters"); step(300); hit("×1"); step(200)
+    hit("Camera"); step(300); hit("×1"); step(200)
     pic.performTouchInput { down(androidx.compose.ui.geometry.Offset(width * 0.5f, height * 0.85f)); up() }; step(300); snap("camera")
     board("drawText", 2, 1) }
   /** Your own picture as a border (covering, then repeated), and a drawn border. */
@@ -984,6 +984,28 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     hit("Menu"); step(600); snap("menu"); back(); step(400)
     hit("Settings"); step(800); snap("settings"); hit("Look"); step(700); snap("look"); back(); back(); step(400)
     hit("Library"); step(800); snap("library"); board("ctrTheme", 3, 3) }
+  /** The camera's symbols as stamps, from the owner's camera.gb next to the output folder (never in the repo). */
+  fun camSymbols() { val rom = File(out, "../camera.gb").readBytes(); fun bank(n: Int) = rom.copyOfRange(n * 0x4000, (n + 1) * 0x4000)
+    val pics = CartPics.find(bank(CartPics.BANK)); println("PICS ${pics.size}")
+    val l = pics + CartSymbols.find(bank(CartSymbols.BANK))
+    println("SYMBOLS ${l.size}"); val bm = Bitmap.createBitmap(16 * 36, ((l.size + 15) / 16) * 36, Bitmap.Config.ARGB_8888); bm.eraseColor(0xFFC0C0FF.toInt())
+    l.forEachIndexed { k, st -> for (i in st.px.indices) if (st.px[i] >= 0) bm.setPixel(k % 16 * 36 + 2 + i % st.w, k / 16 * 36 + 2 + i / st.w, intArrayOf(-1, 0xFFAAAAAA.toInt(), 0xFF555555.toInt(), 0xFF000000.toInt())[st.px[i]]) }
+    File(out, "camSymbols.png").outputStream().use { Bitmap.createScaledBitmap(bm, bm.width * 3, bm.height * 3, false).compress(Bitmap.CompressFormat.PNG, 100, it) } }
+  /** The frames of each camera ROM next to the output folder (camera.gb, pocket.gb; never in the repo), one sheet. */
+  fun camFrames() { val roms = listOf("camera.gb", "pocket.gb").map { File(out, "../$it") }.filter { it.exists() }
+    val all = roms.flatMap { f -> val rom = f.readBytes(); val two = rom.copyOfRange(CartFrames.FIRST_BANK * 0x4000, (CartFrames.FIRST_BANK + 2) * 0x4000)
+      (0 until CartFrames.COUNT).mapNotNull { CartFrames.decode(two, it) }.also { println("FRAMES ${f.name} ${it.size}") } }
+    val bm = Bitmap.createBitmap(6 * 164, ((all.size + 5) / 6) * 148, Bitmap.Config.ARGB_8888); bm.eraseColor(0xFFC0C0FF.toInt())
+    all.forEachIndexed { k, sh -> for (i in sh.indices) if (sh[i] >= 0) bm.setPixel(k % 6 * 164 + i % 160, k / 6 * 148 + i / 160, intArrayOf(-1, 0xFFAAAAAA.toInt(), 0xFF555555.toInt(), 0xFF000000.toInt())[sh[i]]) }
+    File(out, "camFrames.png").outputStream().use { bm.compress(Bitmap.CompressFormat.PNG, 100, it) } }
+  /** Common emoji as pixel art ([EmojiPixels]) at 16 and 14 px, and in a My border band, to judge them. */
+  fun emojiSheet() { val list = "😀😂😍😎😭😡👍👋🙏❤️💔⭐🔥🌈☀️🌙⚡❄️🌸🍀🐱🐶🐟🐸🦆🍕🍔🍰🍓☕🎂🎉🎈🎁🎮📷🎵💡🔒✈️🚗🏠⚽👻💀👾🤖".let { EmojiPixels.graphemes(it) }
+    val pal = intArrayOf(-1, 0xFFAAAAAA.toInt(), 0xFF555555.toInt(), 0xFF000000.toInt())
+    val bm = Bitmap.createBitmap(12 * 40, ((list.size + 11) / 12) * 40 * 2, Bitmap.Config.ARGB_8888); bm.eraseColor(0xFFC0C0FF.toInt())
+    for ((row, n) in listOf(0 to 16, 1 to 14)) list.forEachIndexed { k, g -> EmojiPixels.render(g, n)?.let { e -> for (i in e.indices) if (e[i] >= 0)
+      bm.setPixel(k % 12 * 40 + 4 + i % n, (row * ((list.size + 11) / 12) + k / 12) * 40 + 4 + i / n, pal[e[i]]) } }
+    println("EMOJI drawn ${list.count { EmojiPixels.render(it, 16) != null }} of ${list.size}")
+    File(out, "emojiSheet.png").outputStream().use { Bitmap.createScaledBitmap(bm, bm.width * 3, bm.height * 3, false).compress(Bitmap.CompressFormat.PNG, 100, it) } }
   fun ctrIntro() { start("nosave" to true, "introOn" to true, "intro" to "CTR", "theme" to "CTR"); r.runOnUiThread { vm.playIntro() }; sheet("ctrIntro", 30, 150, 6, k = 2) }
   fun ctrSounds() { val all = Sfx.entries.filter { it.name.startsWith("BOOT").not() }.mapNotNull { CtrSounds.sound(it) } + listOf(CtrSounds.boot())
     val gap = ShortArray(PlayerSounds.RATE / 3 * 2); val pcm = all.flatMap { it.toList() + gap.toList() }

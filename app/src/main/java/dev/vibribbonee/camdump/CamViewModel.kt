@@ -261,7 +261,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val around = found.borders.map { keepFrame(if (camera && CartFrames.knownTitle(name)) CartFrames.name(name) else name, Bitmap.createBitmap(it, SgbBorder.W, SgbBorder.H, Bitmap.Config.ARGB_8888), around = true, palettes = found.palettes) }
         val own = when {
             !camera -> emptyList()
-            CartFrames.knownTitle(name) -> { keepStamps(once(CartStamps.BANK)); keepCameraFont(once(CartFont.BANK)); keepCartFrames(once(CartFrames.FIRST_BANK) + once(CartFrames.FIRST_BANK + 1), CartFrames.name(name)) }
+            CartFrames.knownTitle(name) -> { keepStamps(once(CartStamps.BANK)); keepSymbols(once(CartSymbols.BANK)); keepPics(once(CartPics.BANK)); keepMoreFonts(once(CartFont.MORE_BANK)); keepCameraFont(once(CartFont.BANK)); keepCartFrames(once(CartFrames.FIRST_BANK) + once(CartFrames.FIRST_BANK + 1), CartFrames.name(name)) }
             else -> withContext(Dispatchers.Default) { PhotoFrames.find(h.banks, once) }.map { f -> keepShades(f.name, f.shades, f.height, f.top) }
         }
         if (around.isEmpty() && own.isEmpty()) throw java.io.IOException("Couldn't find frames in $name.")
@@ -271,7 +271,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         keepFrame(name, Bitmap.createBitmap(IntArray(shades.size) { i -> if (shades[i] < 0) 0 else PRINT_FRAME.argb(shades[i]) }, 160, height, Bitmap.Config.ARGB_8888), around = false, shades = true, top = top)
     /** The 18 frames in a Game Boy Camera ([CartFrames]). */
     private suspend fun keepCartFrames(two: ByteArray, name: String): List<KeptFrame> = withContext(Dispatchers.Default) {
-        prefs.edit().putBoolean("cameraFrames", true).apply()
+        // Once per edition (Camera, Gold, Pocket Camera…): each has its own frames; ones already kept aren't kept twice.
+        prefs.edit().putBoolean("cameraFrames:$name", true).apply()
         (0 until CartFrames.COUNT).mapNotNull { n -> CartFrames.decode(two, n)?.let { keepShades("$name ${n + 1}", it, 144, 16) } }
     }
     /** What came is picked, said and shown; [bare] files had nothing. */
@@ -635,11 +636,57 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var stereoFiles by mutableStateOf<List<StereoFile>>(emptyList()); private set
     var stereoOpen by mutableStateOf<StereoFile?>(null)
     init { MenuPages.stereo = prefs.getBoolean("stereoOpen", false) }
+    /**
+     * A DS photo opened somewhere else (Add a picture…, Open a backup…): the DS photos page opens up, it's how it's
+     * found. A 3D one (.MPO) goes there (and with it the 3DS theme unlocks); a DSi or 3DS camera's flat one
+     * (HNI_0001.JPG) too when [flat], else it just opens the page up and goes on as a picture. True when it was taken.
+     */
+    private suspend fun dsPhoto(uri: Uri, flat: Boolean = false): Boolean {
+        val name = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull() }
+            ?: uri.lastPathSegment?.substringAfterLast('/') ?: return false
+        if (name.endsWith(".mpo", ignoreCase = true)) { openStereoFiles(listOf(uri)); return true }
+        if (!Regex("^HNI_\\d{4}\\.JPG$", RegexOption.IGNORE_CASE).matches(name)) return false
+        if (flat) { openStereoFiles(listOf(uri)); return true }
+        if (!MenuPages.stereo) { MenuPages.stereo = true; prefs.edit().putBoolean("stereoOpen", true).apply() }
+        return false
+    }
     private fun showStereo() { if (!MenuPages.stereo) { MenuPages.stereo = true; prefs.edit().putBoolean("stereoOpen", true).apply() }; wantPage = Page.STEREO }
     fun useStereoTree(tree: Uri) {
         runCatching { ctx.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         stereoTree = tree; prefs.edit().putString("stereoTree", tree.toString()).apply()
         showStereo(); scanStereo(said = true)
+    }
+    /**
+     * The 3DS camera's shot: a burst taken while the phone slid sideways. The two frames best apart (about a 25th of
+     * the width at the middle, the least up-down slip) become the eyes, cut to what both see up and down, written as
+     * an `.MPO` a 3DS can show (Download/GBCam/3D; on the 3DS card it goes in DCIM/100NIN03), then opened here.
+     */
+    fun make3d(frames: List<PhoneFrames.Frame>) = viewModelScope.launch {
+        if (frames.size < 2) { sfx(Sfx.ERROR); message = "Slide the phone while it shoots."; return@launch }
+        busy = "Making a 3D photo…"
+        try {
+            val mpo = withContext(Dispatchers.Default) {
+                val small = frames.map { PhoneFrames.bitmap(it, 4) }
+                val w = small[0].width; val h = small[0].height
+                val luma = small.map { b -> IntArray(w * h).also { b.getPixels(it, 0, w, 0, 0, w, h) }
+                    .let { px -> IntArray(px.size) { i -> val c = px[i]; ((c shr 16 and 255) * 299 + (c shr 8 and 255) * 587 + (c and 255) * 114) / 1000 } } }
+                val p = Stereo.pickPair(luma, w, h, target = maxOf(4, w / 25)) ?: return@withContext null
+                val l = PhoneFrames.bitmap(frames[p[0]]); val r = PhoneFrames.bitmap(frames[p[1]])
+                // right(x + dx, y + dy) ≈ left(x, y): cut both to the rows they share.
+                val dy = p[3] * 4; val cut = kotlin.math.abs(dy).coerceAtMost(l.height / 4); val rows = l.height - cut
+                val lc = android.graphics.Bitmap.createBitmap(l, 0, if (dy < 0) cut else 0, l.width, rows)
+                val rc = android.graphics.Bitmap.createBitmap(r, 0, if (dy > 0) cut else 0, r.width, rows)
+                fun jpg(b: android.graphics.Bitmap) = java.io.ByteArrayOutputStream().also { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
+                Stereo.mpo(jpg(lc), jpg(rc))
+            }
+            if (mpo == null) { sfx(Sfx.ERROR); message = "Slide the phone a bit further."; return@launch }
+            // A 3DS only shows files named like its own.
+            val name = "HNI_%04d.MPO".format(1 + (System.currentTimeMillis() / 1000 % 9999))
+            val uri = withContext(Dispatchers.IO) { Storage.saveDownload(ctx, mpo, name, "3D") }
+            sfx(Sfx.SAVED)
+            openStereoFiles(listOf(uri))
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
+        finally { busy = null }
     }
     /** Files picked one by one (no folder): shown until the next scan. */
     fun openStereoFiles(uris: List<Uri>) {
@@ -1394,17 +1441,36 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var drawAt: androidx.compose.ui.geometry.Rect? = null
     /** The camera's own stamps (once read off a cartridge or ROM file, [CartStamps]), then GBCam's own. */
     private var cameraStamps by mutableStateOf<List<Draw.Stamp>>(emptyList())
-    val stamps: List<Draw.Stamp> get() = cameraStamps + Draw.OWN
-    init { viewModelScope.launch { cameraStamps = withContext(Dispatchers.IO) { CartStamps.load(ctx) } } }
+    /** The camera's symbols (hearts, stars, faces, arrows…), from the same cartridge or ROM. */
+    private var cameraSymbols by mutableStateOf<List<Draw.Stamp>>(emptyList())
+    /** Its second sheet of picture stamps ([CartPics]). */
+    private var cameraPics by mutableStateOf<List<Draw.Stamp>>(emptyList())
+    val stamps: List<Draw.Stamp> get() = cameraStamps + cameraPics + cameraSymbols + Draw.OWN
+    init { viewModelScope.launch { withContext(Dispatchers.IO) { cameraStamps = CartStamps.load(ctx); cameraPics = CartPics.load(ctx); cameraSymbols = CartSymbols.load(ctx) } } }
     /** Retro mode in the Player theme: not pixels but the console's own menus ([PlayerLook]). */
     val playerLook: Boolean get() = gbMode && (introOnce ?: theme) == IntroStyle.GBP
     /** The 3DS theme: light and rounded, with a dock. */
     val ctrLook: Boolean get() = gbMode && (introOnce ?: theme) == IntroStyle.CTR
     /** The camera's own lettering ([CartFont]), once read off a cartridge or ROM file; Retro mode uses it with [cameraFont] on. */
     var cameraFontData by mutableStateOf<ByteArray?>(null); private set
-    var cameraFont by mutableStateOf(prefs.getBoolean("cameraFont", false)); private set
-    fun toggleCameraFont() { cameraFont = !cameraFont; prefs.edit().putBoolean("cameraFont", cameraFont).apply(); sfx(Sfx.CLICK) }
+    /** Which of the camera's fonts Retro mode writes in ("Camera", "Handwritten", "Italic"), or null for the theme's own. */
+    var cameraFont by mutableStateOf(prefs.getString("cameraFontName", null) ?: "Camera".takeIf { prefs.getBoolean("cameraFont", false) }); private set
+    fun pickCameraFont(name: String?) { cameraFont = name; prefs.edit().putString("cameraFontName", name).apply(); sfx(Sfx.CLICK) }
+    /** The camera's fonts read so far, by name. */
+    val cameraFonts: List<Pair<String, ByteArray>> get() = listOfNotNull(cameraFontData?.let { "Camera" to it }) + CartFont.MORE.mapNotNull { (n, _) -> cameraMoreFonts[n]?.let { n to it } }
+    /** The picked one's glyph data, if it's been read. */
+    val cameraFontPicked: ByteArray? get() = cameraFont?.let { n -> cameraFonts.firstOrNull { it.first == n }?.second }
     init { viewModelScope.launch { cameraFontData = withContext(Dispatchers.IO) { CartFont.load(ctx) } } }
+    /** Its other fonts ([CartFont.MORE]: handwritten, italic) by name, for Draw's Text. */
+    var cameraMoreFonts by mutableStateOf<Map<String, ByteArray>>(emptyMap()); private set
+    init { viewModelScope.launch { cameraMoreFonts = withContext(Dispatchers.IO) { CartFont.MORE.indices.mapNotNull { k -> CartFont.load(ctx, CartFont.moreFile(k))?.let { CartFont.MORE[k].first to it } }.toMap() } } }
+    private suspend fun keepMoreFonts(bank: ByteArray) {
+        if (cameraMoreFonts.size == CartFont.MORE.size) return
+        val got = withContext(Dispatchers.Default) { CartFont.MORE.mapIndexedNotNull { k, (name, at) -> CartFont.find(bank, at)?.let { Triple(k, name, it) } } }
+        if (got.isEmpty()) return
+        withContext(Dispatchers.IO) { got.forEach { (k, _, d) -> CartFont.store(ctx, d, CartFont.moreFile(k)) } }
+        cameraMoreFonts = got.associate { it.second to it.third }
+    }
     private suspend fun keepCameraFont(bank: ByteArray) {
         if (cameraFontData != null) return
         val d = withContext(Dispatchers.Default) { CartFont.find(bank) } ?: return
@@ -1414,6 +1480,16 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     init { viewModelScope.launch { androidx.compose.runtime.snapshotFlow { theme }.drop(1).collect { t -> PageLook.forTheme(t)?.let { pageLook = it; prefs.edit().putInt("pageLook", it.ordinal).apply() } } } }
     // A console theme brings its own screen look for photos (ConsoleScreens.forTheme); it can be changed after.
     init { viewModelScope.launch { androidx.compose.runtime.snapshotFlow { theme }.drop(1).collect { t -> ConsoleScreens.forTheme(t, lcd)?.let { lcd = it; prefs.edit().putString("lcd", it.encode()).apply() } } } }
+    private suspend fun keepPics(bank: ByteArray) {
+        if (cameraPics.isNotEmpty()) return
+        val l = withContext(Dispatchers.Default) { CartPics.find(bank) }
+        if (l.isNotEmpty()) { withContext(Dispatchers.IO) { CartPics.store(ctx, l) }; cameraPics = l }
+    }
+    private suspend fun keepSymbols(bank: ByteArray) {
+        if (cameraSymbols.isNotEmpty()) return
+        val l = withContext(Dispatchers.Default) { CartSymbols.find(bank) }
+        if (l.isNotEmpty()) { withContext(Dispatchers.IO) { CartSymbols.store(ctx, l) }; cameraSymbols = l }
+    }
     private suspend fun keepStamps(bank: ByteArray) {
         if (cameraStamps.isNotEmpty()) return
         val l = withContext(Dispatchers.Default) { CartStamps.find(bank) }
@@ -2091,6 +2167,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             .let { (r, g, b) -> ColorCombine.Layers(GbPicture.W, GbPicture.H, listOf(r, g, b, null)) }
 
     fun startConvert(uri: Uri) = viewModelScope.launch {
+        if (dsPhoto(uri)) return@launch
         try {
             val src = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { android.graphics.BitmapFactory.decodeStream(it) } }
                 ?: throw java.io.IOException("That file isn't a picture GBCam can open.")
@@ -2369,8 +2446,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val title = cam.checkCamera()
         if (!CartFrames.knownTitle(title)) return 0
         if (cameraStamps.isEmpty()) runCatching { keepStamps(cam.readRomBanks(CartStamps.BANK, 1)) }
+        if (cameraSymbols.isEmpty()) runCatching { keepSymbols(cam.readRomBanks(CartSymbols.BANK, 1)) }
+        if (cameraPics.isEmpty()) runCatching { keepPics(cam.readRomBanks(CartPics.BANK, 1)) }
+        if (cameraMoreFonts.size < CartFont.MORE.size) runCatching { keepMoreFonts(cam.readRomBanks(CartFont.MORE_BANK, 1)) }
         if (cameraFontData == null) runCatching { keepCameraFont(cam.readRomBanks(CartFont.BANK, 1)) }
-        if (prefs.getBoolean("cameraFrames", false)) return 0
+        if (prefs.getBoolean("cameraFrames:${CartFrames.name(title)}", false)) return 0
         val had = kept.size
         val l = keepCartFrames(cam.readRomBanks(CartFrames.FIRST_BANK, CartFrames.BANKS), CartFrames.name(title))
         val new = kept.size - had
@@ -3130,6 +3210,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun openSaveFile(uri: Uri) = viewModelScope.launch {
+        if (dsPhoto(uri, flat = true)) return@launch
         try {
             if (busy == null) {
                 busy = "Getting the borders…"

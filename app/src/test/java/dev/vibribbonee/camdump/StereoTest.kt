@@ -69,4 +69,27 @@ class StereoTest {
         assertEquals(0x00FFFF, c and 0xFFFF)
         assert((c shr 16 and 255) > 128)
     }
+
+    /** What [Stereo.mpo] writes, [Stereo.split] reads back: the same two pictures. */
+    @Test fun mpoRoundTrip() {
+        val l = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 1, 2, 3, 0xFF.toByte(), 0xD9.toByte())
+        val r = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 9, 8, 7, 6, 0xFF.toByte(), 0xD9.toByte())
+        val (a, b) = Stereo.split(Stereo.mpo(l, r))!!
+        assertArrayEquals(r, b)
+        // The first comes back with the MPF block in it, the rest as it was.
+        assertArrayEquals(l.copyOfRange(2, l.size), a.copyOfRange(a.size - (l.size - 2), a.size))
+    }
+
+    /** A burst of a patterned scene moving left 0, 3, 6 … pixels a frame: the pair closest to 12 apart is picked, left eye first. */
+    @Test fun picksTheBestSpacedPair() {
+        val w = 160; val h = 120; val rnd = java.util.Random(3)
+        val scene = IntArray((w + 60) * h) { 0 }
+        for (k in 0 until 400) { val x = rnd.nextInt(w + 50); val y = rnd.nextInt(h - 6); val v = rnd.nextInt(255)
+            for (dy in 0 until 6) for (dx in 0 until 6) scene[(y + dy) * (w + 60) + x + dx] = v }
+        val frames = (0 until 6).map { f -> IntArray(w * h) { i -> scene[(i / w) * (w + 60) + i % w + 3 * f] } }
+        val p = Stereo.pickPair(frames, w, h, 12)!!
+        // Frame f shows the scene from 3f further right: the later one is the right eye; 4 frames apart = 12 px.
+        assertEquals(4, kotlin.math.abs(p[1] - p[0])); assertEquals(0, p[3])
+        assertEquals(-12, p[2])
+    }
 }

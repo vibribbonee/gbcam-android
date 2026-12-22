@@ -65,4 +65,20 @@ class DrawTest {
     }
 
     @Test fun ownStampsAreSquare() { Draw.OWN.forEach { assertEquals(it.w * it.h, it.px.size) } }
+
+    /** A made-up symbols bank: a filled square, then hollow boxes; each comes out cut to its ink, its outside see-through. */
+    @Test fun cameraSymbolsAreCutToTheirInk() {
+        val bank = ByteArray(0x4000)
+        fun put(g: Int, x: Int, y: Int) { val b = (CartSymbols.FIRST + g) * 64 + ((y / 8) * 2 + x / 8) * 16 + (y % 8) * 2
+            bank[b] = (bank[b].toInt() or (0x80 shr (x % 8))).toByte(); bank[b + 1] = (bank[b + 1].toInt() or (0x80 shr (x % 8))).toByte() }
+        for (y in 1 until 15) for (x in 1 until 15) put(0, x, y)
+        for (g in 1 until 50) for (k in 0 until 8) { put(g, 4 + k, 4); put(g, 4 + k, 11); put(g, 4, 4 + k); put(g, 11, 4 + k) }
+        val l = CartSymbols.find(bank)
+        assertEquals(50, l.size)
+        assertEquals(14, l[0].w); assertEquals(3, l[0].px[0])
+        // The box: 8 × 8, black rim, white inside (not see-through: it's closed).
+        assertEquals(8, l[1].w); assertEquals(8, l[1].h); assertEquals(3, l[1].px[0]); assertEquals(0, l[1].px[3 * 8 + 3])
+        // Not the sheet we know: nothing.
+        assertEquals(0, CartSymbols.find(ByteArray(0x4000)).size)
+    }
 }

@@ -37,14 +37,28 @@ object PhoneFrames {
 
     /** The frame's red, green and blue light (0..255 each), cropped and shrunk like [luma]. */
     fun rgb(f: Frame): Array<IntArray> {
-        fun chan(k: Int) = sample(f.w, f.h, f.rotation, f.mirror) { px, py ->
-            val y = f.y[py * f.yStride + px].toInt() and 0xFF
-            val c = (py / 2) * f.uvStride + (px / 2) * f.uvPixel
-            val u = (f.u.getOrElse(c) { 128.toByte() }.toInt() and 0xFF) - 128
-            val v = (f.v.getOrElse(c) { 128.toByte() }.toInt() and 0xFF) - 128
-            when (k) { 0 -> y + 1.402f * v; 1 -> y - 0.344f * u - 0.714f * v; else -> y + 1.772f * u }.toInt().coerceIn(0, 255)
-        }
+        fun chan(k: Int) = sample(f.w, f.h, f.rotation, f.mirror) { px, py -> channel(f, px, py, k) }
         return arrayOf(chan(0), chan(1), chan(2))
+    }
+
+    /** Red (0), green (1) or blue (2) light (0..255) at the frame's pixel ([px], [py]). */
+    private fun channel(f: Frame, px: Int, py: Int, k: Int): Int {
+        val y = f.y[py * f.yStride + px].toInt() and 0xFF
+        val c = (py / 2) * f.uvStride + (px / 2) * f.uvPixel
+        val u = (f.u.getOrElse(c) { 128.toByte() }.toInt() and 0xFF) - 128
+        val v = (f.v.getOrElse(c) { 128.toByte() }.toInt() and 0xFF) - 128
+        return when (k) { 0 -> y + 1.402f * v; 1 -> y - 0.344f * u - 0.714f * v; else -> y + 1.772f * u }.toInt().coerceIn(0, 255)
+    }
+
+    /** The whole frame as a colour picture, upright (mirrored for the front camera), every [step]th pixel. */
+    fun bitmap(f: Frame, step: Int = 1): android.graphics.Bitmap {
+        val w = f.w / step; val h = f.h / step
+        val px = IntArray(w * h) { i -> val x = i % w * step; val y = i / w * step
+            (0xFF shl 24) or (channel(f, x, y, 0) shl 16) or (channel(f, x, y, 1) shl 8) or channel(f, x, y, 2) }
+        val b = android.graphics.Bitmap.createBitmap(px, w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        if (f.rotation == 0 && !f.mirror) return b
+        val m = android.graphics.Matrix().apply { postRotate(f.rotation.toFloat()); if (f.mirror) postScale(-1f, 1f) }
+        return android.graphics.Bitmap.createBitmap(b, 0, 0, w, h, m, true)
     }
 
     /**

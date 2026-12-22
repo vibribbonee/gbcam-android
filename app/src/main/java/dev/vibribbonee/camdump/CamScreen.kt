@@ -224,7 +224,7 @@ fun CamScreen(vm: CamViewModel) {
         NavAction("Open a backup…", Icons.Default.FolderOpen) { vm.openFrom = vm.menuButton; openSav.launch(arrayOf("*/*")) },
         NavAction("Back up cartridge", Icons.Default.SaveAlt, enabled = vm.save != null) { vm.exportSav() },
         NavAction("Print all photos…", Icons.Default.Print, enabled = vm.save != null) { printing = vm.bulkPhotos() },
-        NavAction("Keep all in the library", Icons.Default.LibraryAdd, enabled = vm.save != null && !vm.partial) { vm.addToLibrary(vm.bulkPhotos()) },
+        NavAction("Copy all to the library", Icons.Default.LibraryAdd, enabled = vm.save != null && !vm.partial) { vm.addToLibrary(vm.bulkPhotos()) },
         // Read, keep everything in the library, free the camera: back to shooting in seconds.
         NavAction("Move all to the library", Icons.Default.MoveToInbox, enabled = vm.readerPresent && vm.busy == null) { askNotify { vm.quickDump() } },
     )
@@ -633,6 +633,7 @@ internal fun ReaderCard(vm: CamViewModel, onOpenBackup: () -> Unit, onLibrary: (
                     when {
                         present && cartIn == false -> "Put the camera cartridge in"
                         present -> vm.readerLabel ?: "GBxCart RW connected"
+                        vm.backupOpen && vm.save != null -> "A backup is open"
                         else -> "Plug in a GBxCart RW with the cartridge"
                     },
                     style = MaterialTheme.typography.bodyMedium,
@@ -1246,7 +1247,6 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
     var fromPrinter by remember { mutableStateOf(false) }
     // Your own picture: picked here, turned into a camera photo in the convert dialog, kept in the library.
     val pickPicture = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(vm::startConvert) }
-    val pickStereo = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(vm::useStereoTree) }
     val photos = vm.libraryPhotos
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -1314,10 +1314,6 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                                 }
                                 AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { fromPrinter = true }) {
                                     GbIcon(Icons.Default.Print); Text("From printer…")
-                                }
-                                // A 3DS or DSi's photos: its SD card once, then the DS photos page.
-                                if (!MenuPages.stereo) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); pickStereo.launch(null) }) {
-                                    GbIcon(Icons.Default.ViewInAr); Text("DS photos…")
                                 }
                             }
                         })

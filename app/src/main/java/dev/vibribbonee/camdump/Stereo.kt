@@ -42,6 +42,48 @@ object Stereo {
     }
 
     /**
+     * An `.MPO` of two JPEGs, as a 3DS writes one: the first picture carries an APP2 "MPF" block (big-endian) whose
+     * MP Entry list gives each picture's size and place (the second's from the MPF header), type "disparity".
+     */
+    fun mpo(left: ByteArray, right: ByteArray): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        fun u16(v: Int) { out.write(v ushr 8 and 255); out.write(v and 255) }
+        fun u32(v: Int) { u16(v ushr 16); u16(v and 0xFFFF) }
+        val app2 = 2 + 4 + 82
+        val firstSize = 2 + 2 + app2 + (left.size - 2)
+        u16(0xFFD8); u16(0xFFE2); u16(app2); out.write("MPF".toByteArray()); out.write(0)
+        val base = out.size()
+        out.write("MM".toByteArray()); u16(0x2A); u32(8)
+        u16(3)
+        u16(0xB000); u16(7); u32(4); out.write("0100".toByteArray())
+        u16(0xB001); u16(4); u32(1); u32(2)
+        u16(0xB002); u16(7); u32(32); u32(8 + 2 + 3 * 12 + 4)
+        u32(0)
+        u32(0x20020002); u32(firstSize); u32(0); u16(0); u16(0)
+        u32(0x00020002); u32(right.size); u32(firstSize - base); u16(0); u16(0)
+        out.write(left, 2, left.size - 2)
+        out.write(right)
+        return out.toByteArray()
+    }
+
+    /**
+     * Out of a burst taken while the phone moved sideways ([frames]: brightness, [w] × [h] each), the two whose
+     * picture has moved closest to [target] pixels sideways with the least up-down slip: (first, second, dx, dy),
+     * the first being the left eye. Null when no two moved enough.
+     */
+    fun pickPair(frames: List<IntArray>, w: Int, h: Int, target: Int): IntArray? {
+        var best: IntArray? = null; var cost = Float.MAX_VALUE
+        for (i in frames.indices) for (j in i + 1 until frames.size) {
+            val (dx, dy) = align(frames[i], frames[j], w, h)
+            if (kotlin.math.abs(dx) < target / 2) continue
+            val c = kotlin.math.abs(kotlin.math.abs(dx) - target) + 3f * kotlin.math.abs(dy)
+            // The scene slides left in the picture taken further right: that one is the right eye.
+            if (c < cost) { cost = c; best = if (dx <= 0) intArrayOf(i, j, dx, dy) else intArrayOf(j, i, -dx, -dy) }
+        }
+        return best
+    }
+
+    /**
      * Where the right eye's picture has what the left one has at ([px], [py]) (0..1 across, the middle if null):
      * (dx, dy) so right(x + dx, y + dy) ≈ left(x, y). [l] and [r] are brightness (0..255), [w] × [h]. Looked for coarse
      * at a quarter of the size, then to the pixel.

@@ -61,8 +61,9 @@ class MainActivity : ComponentActivity() {
             val ctr = gb && console == IntroStyle.CTR
             val pixels = gb && !player && !ctr
             val ctx = androidx.compose.ui.platform.LocalContext.current
-            val family = androidx.compose.runtime.remember(console, vm.cameraFont, vm.cameraFontData) {
-                runCatching { ConsoleFonts.family(ctx, console, vm.cameraFontData.takeIf { vm.cameraFont }) }.getOrDefault(PixelFamily) }
+            val camFont = vm.cameraFontPicked
+            val family = androidx.compose.runtime.remember(console, camFont) {
+                runCatching { ConsoleFonts.family(ctx, console, camFont) }.getOrDefault(PixelFamily) }
             val dens = androidx.compose.ui.platform.LocalDensity.current
             // Advance has a sharper screen: cells half the size, its letters and icons drawn with twice the pixels.
             val fine = pixels && console == IntroStyle.GBA

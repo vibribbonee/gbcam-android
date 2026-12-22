@@ -65,14 +65,15 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 - Not tried on a real LSDj cartridge yet: back up first
 
 **DS photos**
-- Library → **DS photos…**: pick a 3DS or DSi's SD card (or open files). The **DS photos** page lists its 3D photos (`.MPO`) and its flat photos (DSi and 3DS camera folders); a flat one opens in Add a picture
+- Hidden until you open a DS photo: a 3D photo (`.MPO`) or a DSi / 3DS camera photo (`HNI_0001.JPG`) through **Open a backup…** or Add a picture…. Then the **DS photos** page shows up: pick the 3DS or DSi's SD card there and it lists its 3D photos and its flat photos; a flat one opens in Add a picture
+- In the 3DS theme the page has a **3D camera**: tap Shoot and slide the phone right about a hand's width. GBCam picks the two frames best apart and saves a 3D photo (`HNI_nnnn.MPO`) to Download/GBCam/3D; copy it into `DCIM/100NIN03` on the 3DS's card to see it there.
 - **Wiggle GIF**: the two eyes take turns. Tap what should stay still; three speeds; in color or as a Game Boy photo (keep it in the library like any animation)
 - **For VR**: a side-by-side picture (left eye left, `_SBS_LR.jpg`) for a headset's 3D photo viewer. On a Quest, the built-in gallery shows it flat; use a viewer that does side-by-side photos
 - **Red / cyan** for paper 3D glasses
 - 3DS 3D videos aren't read yet
 
 **And**
-- **Retro mode**: the whole app in Game Boy style, with sounds, effects and boot intros (Settings → Look). It unlocks with your first camera read; each console unlocks its own intro and theme when you load its games (Game Boy, Color, Advance, Super Game Boy borders, Game Boy Player disc, 3D photos from a 3DS). Pick a console under Theme: its colours, font, screen grid, top bar and boxes, and its intro if Intro is on. Super Game Boy and Game Boy Player have their own menus along the bottom; the Player theme is a dark glassy look with photos as cubes; the 3DS theme is light and rounded, with a row of app tiles at the bottom. Color and Advance photos default to that console's screen. There's an experimental Camera font (Settings → Look), read from your own camera cartridge and kept on your phone only. Themes also give the plain look its accents
+- **Retro mode**: the whole app in Game Boy style, with sounds, effects and boot intros (Settings → Look). It unlocks with your first camera read; each console unlocks its own intro and theme when you load its games (Game Boy, Color, Advance, Super Game Boy borders, Game Boy Player disc, 3D photos from a 3DS). Pick a console under Theme: its colours, font, screen grid, top bar and boxes, and its intro if Intro is on. Super Game Boy and Game Boy Player have their own menus along the bottom; the Player theme is a dark glassy look with photos as cubes; the 3DS theme is light and rounded, with a row of app tiles at the bottom. Color and Advance photos default to that console's screen. Once your camera cartridge or ROM has been read, Settings → Look → Font can write the app in one of the camera's own fonts (its lettering, handwritten or italic; experimental), and Draw's Text, its stamps and symbols come from it too. They're kept on your phone only. Emoji you type in Draw or My border become four-shade pixel art. Themes also give the plain look its accents
 - **Copy photos to another backup**, or from an open backup onto the cartridge
 - `.sav` backups: save, open, edit and write back
 - Reads Game Boy Printer emulators and Photo! rolls

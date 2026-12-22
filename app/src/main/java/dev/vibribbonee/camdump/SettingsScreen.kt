@@ -179,7 +179,13 @@ internal fun SettingsScreen(
                             }
                             if (vm.gbMode) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = null) { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
                             // The camera's own lettering, once read off a cartridge or ROM file.
-                            if (vm.gbMode && vm.cameraFontData != null) SettingRow("Camera font", icon = Icons.Default.TextFields, subtitle = "Experimental") { PxSwitch(vm.cameraFont, { vm.toggleCameraFont() }) }
+                            if (vm.gbMode && vm.cameraFonts.isNotEmpty()) Column {
+                                SettingRow("Font", icon = Icons.Default.TextFields, subtitle = "Camera fonts: experimental") {}
+                                ChipRow {
+                                    PxChip(vm.cameraFont == null, { vm.pickCameraFont(null) }, label = { Text("Theme") }, modifier = Modifier.chosen(vm.cameraFont == null))
+                                    vm.cameraFonts.forEach { (n, _) -> PxChip(vm.cameraFont == n, { vm.pickCameraFont(n) }, label = { Text(n) }, modifier = Modifier.chosen(vm.cameraFont == n)) }
+                                }
+                            }
                             // Super and Player have their menu along the bottom: no side to pick.
                             if (!vm.docked) SettingRow("Menu on the right", icon = Icons.Default.Menu, subtitle = null) { PxSwitch(vm.menuRight, { vm.toggleMenuSide() }) }
                         }

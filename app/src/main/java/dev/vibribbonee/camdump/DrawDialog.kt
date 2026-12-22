@@ -62,9 +62,15 @@ fun DrawDialog(vm: CamViewModel, job: Draw.Job, onDismiss: () -> Unit) {
     var words by remember { mutableStateOf("") }
     var outline by remember { mutableStateOf(true) }
     // The camera's own lettering, once read off a cartridge or ROM file.
-    val cameraLetters = remember(vm.cameraFontData) { vm.cameraFontData?.let { CartFont.glyphs(it) } }
-    var useCamera by remember { mutableStateOf(false) }
-    val wordStamp = remember(words, shade, outline, useCamera, cameraLetters) { Draw.textStamp(words, shade, outline, cameraLetters.takeIf { useCamera }) }
+    // Ours, then each of the camera's fonts read so far (its main one, handwritten, italic).
+    val fonts = remember(vm.cameraFontData, vm.cameraMoreFonts) {
+        listOf<Pair<String, Map<Int, PxGlyph>?>>("GBCam" to null) +
+            listOfNotNull(vm.cameraFontData?.let { d -> CartFont.glyphs(d)?.let { "Camera" to it } }) +
+            vm.cameraMoreFonts.mapNotNull { (n, d) -> CartFont.glyphs(d)?.let { n to it } }
+    }
+    var font by remember { mutableIntStateOf(0) }
+    val letters = fonts.getOrNull(font)?.second
+    val wordStamp = remember(words, shade, outline, letters) { Draw.textStamp(words, shade, outline, letters) }
     val stamps = vm.stamps
     val pal = vm.palette
     // Read through [steps], so the buttons follow the lists.
@@ -127,7 +133,9 @@ fun DrawDialog(vm: CamViewModel, job: Draw.Job, onDismiss: () -> Unit) {
                 if (tool != Draw.Tool.FILL) ChipRow {
                     (1..3).forEach { n -> PxChip(pen == n, { vm.sfx(Sfx.CLICK); pen = n }, { Text(if (tool == Draw.Tool.PEN) "$n px" else "×$n") }) }
                     if (tool == Draw.Tool.TEXT) PxChip(outline, { vm.sfx(Sfx.CLICK); outline = !outline }, { Text("Outline") })
-                    if (tool == Draw.Tool.TEXT && cameraLetters != null) PxChip(useCamera, { vm.sfx(Sfx.CLICK); useCamera = !useCamera }, { Text("Camera letters") })
+                }
+                if (tool == Draw.Tool.TEXT && fonts.size > 1) ChipRow {
+                    fonts.forEachIndexed { k, (n, _) -> PxChip(font == k, { vm.sfx(Sfx.CLICK); font = k }, { Text(n) }) }
                 }
                 // Type, then tap or drag on the picture to place it.
                 if (tool == Draw.Tool.TEXT) androidx.compose.material3.OutlinedTextField(words, { words = it.take(40) }, Modifier.fillMaxWidth(), singleLine = true,

@@ -128,12 +128,15 @@ object CartFont {
     private const val FILE = "camfont.bin"
     private const val ORDER = "ABCDEFGHIJKLMNOPQRSTUVWXYZÁÂÀÄÉÊÈËÍÏÓÖÚÜÑ',.-abcdefghijklmnopqrstuvwxyzáâàäéêèëíïóöúüñçß!?0123456789"
 
-    /** The font's glyph data (64 bytes a letter) out of [bank], or null if it doesn't look like the sheet we know. */
-    fun find(bank: ByteArray): ByteArray? {
-        if (bank.size < COUNT * 64) return null
-        val data = bank.copyOf(COUNT * 64)
+    /** The font's glyph data (64 bytes a letter) out of [bank] at [at], or null if it doesn't look like the sheet we know. */
+    fun find(bank: ByteArray, at: Int = 0): ByteArray? {
+        if (bank.size < at + COUNT * 64) return null
+        val data = bank.copyOfRange(at, at + COUNT * 64)
         return data.takeIf { glyphs(it) != null }
     }
+    /** Its two other fonts, same letters in the same order: bank 0x30, handwritten at 0, italic at 0x2000. */
+    const val MORE_BANK = 0x30
+    val MORE = listOf("Handwritten" to 0, "Italic" to 0x2000)
 
     private fun lit(data: ByteArray, g: Int): BooleanArray = BooleanArray(256) { i ->
         val x = i % 16; val y = i / 16; val q = (y / 8) * 2 + x / 8; val b = g * 64 + q * 16 + (y % 8) * 2
@@ -165,8 +168,10 @@ object CartFont {
         return out
     }
 
-    fun load(ctx: android.content.Context): ByteArray? = File(ctx.filesDir, FILE).takeIf { it.exists() }?.readBytes()
-    fun store(ctx: android.content.Context, data: ByteArray) = File(ctx.filesDir, FILE).writeBytes(data)
+    fun load(ctx: android.content.Context, name: String = FILE): ByteArray? = File(ctx.filesDir, name).takeIf { it.exists() }?.readBytes()
+    fun store(ctx: android.content.Context, data: ByteArray, name: String = FILE) = File(ctx.filesDir, name).writeBytes(data)
+    /** Where [MORE]'s font [k] is kept. */
+    fun moreFile(k: Int) = "camfont_${MORE[k].first.lowercase()}.bin"
 }
 
 /**
