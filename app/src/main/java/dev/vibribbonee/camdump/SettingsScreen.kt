@@ -347,7 +347,7 @@ internal fun SettingsScreen(
                         if (vm.gbMode) Group("Phone") {
                             // Player moves between pages with its dock only, as on the console.
                             if (!vm.playerLook) Text("Switching pages", style = MaterialTheme.typography.titleSmall)
-                            if (!vm.playerLook) ChipRow { PageLook.entries.forEach { l -> PxChip(vm.pageLook == l, { if (l == PageLook.OFF) vm.sfx(Sfx.CLICK); vm.pickPageLook(l) }, { Text(l.label) }) } }
+                            if (!vm.playerLook) ChipRow { PageLook.shown.forEach { l -> PxChip(vm.pageLook == l, { if (l == PageLook.OFF) vm.sfx(Sfx.CLICK); vm.pickPageLook(l) }, { Text(l.label) }) } }
                             Text("Taking a picture", style = MaterialTheme.typography.titleSmall)
                             var shotAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
                             ChipRow(Modifier.onGloballyPositioned { shotAt = it.boundsInRoot().let { r -> androidx.compose.ui.geometry.Rect(r.center, r.width / 6f) } }) {

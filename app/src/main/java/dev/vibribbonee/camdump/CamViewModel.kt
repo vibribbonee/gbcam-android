@@ -1206,7 +1206,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var pageLook by mutableStateOf(PageLook.entries.getOrNull(prefs.getInt("pageLook", 0)) ?: PageLook.SLIDE); private set
     fun pickPageLook(l: PageLook) {
         pageLook = l; prefs.edit().putInt("pageLook", l.ordinal).apply()
-        if (l != PageLook.OFF) pageTurn = PageTurn(l, forward = true, preview = true, change = null)
+        if (l != PageLook.OFF) pageTurn = PageTurn(l, forward = true, steps = if (theme == IntroStyle.GBA) 16 else 4, preview = true, change = null)
     }
     var pageTurn by mutableStateOf<PageTurn?>(null)
     /** Picked in the menu: the menu itself slides the pages (GbNav). */
@@ -1229,7 +1229,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (!gbMode || pageLook == PageLook.OFF) { change(); return }
         // The Player look moves between pages with its bottom buttons only, as on the console: no turn.
         if (playerLook) { change(); return }
-        val turn = PageTurn(pageLook, forward, change = change)
+        val turn = PageTurn(pageLook, forward, steps = if (theme == IntroStyle.GBA) 16 else 4, change = change)
         if (menu && pageLook == PageLook.SLIDE) pageSwap = turn else { menuShut = menu; pageTurn = turn }
     }
     /** The screen grid's cell in pixels, for what's drawn over the whole app. */
@@ -1306,6 +1306,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val d = withContext(Dispatchers.Default) { CartFont.find(bank) } ?: return
         withContext(Dispatchers.IO) { CartFont.store(ctx, d) }; cameraFontData = d
     }
+    // ... and its own way of changing pages (PageLook.forTheme), also changeable after.
+    init { viewModelScope.launch { androidx.compose.runtime.snapshotFlow { theme }.drop(1).collect { t -> PageLook.forTheme(t)?.let { pageLook = it; prefs.edit().putInt("pageLook", it.ordinal).apply() } } } }
     // A console theme brings its own screen look for photos (ConsoleScreens.forTheme); it can be changed after.
     init { viewModelScope.launch { androidx.compose.runtime.snapshotFlow { theme }.drop(1).collect { t -> ConsoleScreens.forTheme(t, lcd)?.let { lcd = it; prefs.edit().putString("lcd", it.encode()).apply() } } } }
     private suspend fun keepStamps(bank: ByteArray) {

@@ -110,7 +110,8 @@ fun LsdjDialog(vm: CamViewModel) {
     }
     Dialog(onDismissRequest = { leave() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
         val bg = MaterialTheme.colorScheme.surface; val ink = MaterialTheme.colorScheme.onSurface
-        Column(Modifier.fillMaxSize().background(bg).windowInsetsPadding(WindowInsets.safeDrawing)) {
+        androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = bg, contentColor = ink) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { leave() }, modifier = Modifier.semantics { contentDescription = "Close LSDj" }) { SmallIcon(Icons.Default.Close) }
                 Text(vm.machineSong?.name?.ifBlank { null } ?: "LSDj", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
@@ -122,6 +123,7 @@ fun LsdjDialog(vm: CamViewModel) {
             if (m.failed) Text("LSDj stopped. Is it the right game file?", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
             LsdjPicture(m, vm.palette.colors, Modifier.fillMaxWidth().padding(horizontal = 8.dp))
             PadArea(m, ink, Modifier.fillMaxWidth().weight(1f))
+        }
         }
     }
     if (asking) {

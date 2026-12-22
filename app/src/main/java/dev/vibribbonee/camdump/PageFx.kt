@@ -27,10 +27,27 @@ import kotlin.math.round
 import kotlin.math.sqrt
 
 /** Settings → Effects → Switching pages. Stored by ordinal: add at the end. */
-enum class PageLook(val label: String, val ms: Float) { SLIDE("Slide", 260f), WIPE("Wipe", 340f), IRIS("Iris", 460f), OFF("Off", 0f) }
+enum class PageLook(val label: String, val ms: Float) { SLIDE("Slide", 260f), WIPE("Wipe", 340f), IRIS("Iris", 460f), OFF("Off", 0f),
+    /** The Super Nintendo's: the screen breaks into growing blocks (its mosaic register) as it dims to black in 16 steps, then the new one sharpens out of them. */
+    MOSAIC("Mosaic", 620f),
+    /** A palette fade to white and back: 4 steps on Game Boy and Color (one shade at a time), 16 on Advance (its brightness blend). */
+    FADE("Fade", 440f);
+
+    /** Needs a picture of the new page too. */
+    val both get() = this == MOSAIC
+
+    companion object {
+        /** The Settings order: Off last. */
+        val shown get() = listOf(SLIDE, WIPE, IRIS, MOSAIC, FADE, OFF)
+        /** What each console's games did between scenes; null keeps the pick. */
+        fun forTheme(t: IntroStyle): PageLook? = when (t) { IntroStyle.SGB -> MOSAIC; IntroStyle.GBC, IntroStyle.GBA -> FADE; IntroStyle.DMG -> SLIDE; else -> null }
+    }
+}
 
 /** Going to another page: [swap] changes it, once, under a picture of the old one. [forward] = further down the menu. */
 class PageTurn(val look: PageLook, val forward: Boolean,
+               /** How many steps a fade takes (4: a palette, 16: a brightness register). */
+               val steps: Int = 4,
                val preview: Boolean = false,
                /** New colours: they run down the screen. */
                val down: Boolean = false,
@@ -59,11 +76,12 @@ fun PageTurnOverlay(vm: CamViewModel, layer: GraphicsLayer) {
             old = kotlinx.coroutines.withTimeoutOrNull(300) { runCatching { layer.toImageBitmap() }.getOrNull() }
             turn.swap()
             if (old == null) return@LaunchedEffect
-            vm.sfx(Sfx.SWISH)
+            // Fades and mosaics were silent on the consoles.
+            if (turn.look != PageLook.MOSAIC && turn.look != PageLook.FADE) vm.sfx(Sfx.SWISH)
             suspend fun play() { val start = withFrameNanos { it }; while (t < 1f) t = ((withFrameNanos { it } - start) / 1e6f / turn.look.ms).coerceAtMost(1f) }
             // The new page draws once under the picture first.
             withFrameNanos { }
-            if (turn.cube) { withFrameNanos { }; fresh = kotlinx.coroutines.withTimeoutOrNull(300) { runCatching { layer.toImageBitmap() }.getOrNull() } }
+            if (turn.cube || turn.look.both) { withFrameNanos { }; fresh = kotlinx.coroutines.withTimeoutOrNull(300) { runCatching { layer.toImageBitmap() }.getOrNull() } }
             if (turn.cube) { val start = withFrameNanos { it }; while (t < 1f) t = ((withFrameNanos { it } - start) / 1e6f / CUBE_MS).coerceAtMost(1f) }
             else play()
             if (turn.preview) { blank = true; t = 0f; play() }
@@ -82,11 +100,11 @@ fun PageTurnOverlay(vm: CamViewModel, layer: GraphicsLayer) {
         val cell = vm.gridCell.coerceAtLeast(1).toFloat()
         // Previewing: first the blank page appears from under this one, then this one from under the blank page.
         if (turn.preview && !blank) drawRect(light)
-        drawTurn(turn, if (blank) null else pic, light, ink, cell, t)
+        drawTurn(turn, if (blank) null else pic, light, ink, cell, t, if (turn.preview) null else fresh)
     })
 }
 
-private fun DrawScope.drawTurn(turn: PageTurn, pic: ImageBitmap?, fill: Color, ink: Color, cell: Float, t: Float) {
+internal fun DrawScope.drawTurn(turn: PageTurn, pic: ImageBitmap?, fill: Color, ink: Color, cell: Float, t: Float, next: ImageBitmap? = null) {
     fun snap(v: Float) = round(v / cell) * cell
     /** The part of the old page at [x], [y], shown [dx] further. */
     fun old(x: Float, y: Float, w: Float, h: Float, dx: Float = 0f) {
@@ -99,6 +117,23 @@ private fun DrawScope.drawTurn(turn: PageTurn, pic: ImageBitmap?, fill: Color, i
     val w = size.width; val h = size.height
     if (turn.down) { val y = snap(h * t); old(0f, y, w, h - y); drawRect(ink, Offset(0f, y), Size(w, 2 * cell)); return }
     when (turn.look) {
+        PageLook.MOSAIC -> {
+            // Out: blocks grow 1 → 16 cells as it dims; in: the same backwards over the new page. Whole steps, as the hardware.
+            val out = t < 0.5f; val u = if (out) t * 2f else (1f - t) * 2f
+            val step = kotlin.math.ceil(u * 15f).toInt().coerceIn(0, 15)
+            val src = if (out) pic else next
+            val b = (cell * (1 + step)).coerceAtLeast(1f)
+            if (src == null) drawRect(fill) else mosaic(src, b)
+            drawRect(Color.Black.copy(alpha = step / 15f))
+        }
+        PageLook.FADE -> {
+            // The old page steps to white; then the new one (live under this) steps back from it.
+            val n = turn.steps.coerceAtLeast(1)
+            val out = t < 0.5f; val u = if (out) t * 2f else (1f - t) * 2f
+            val step = kotlin.math.ceil(u * n).toInt().coerceIn(0, n)
+            if (out) old(0f, 0f, w, h)
+            drawRect(fill.copy(alpha = step / n.toFloat()))
+        }
         PageLook.WIPE -> {
             // Blocks of ink eat their way across; the page is gone behind them.
             val b = 8 * cell; val rag = 5
@@ -132,6 +167,16 @@ private fun DrawScope.drawTurn(turn: PageTurn, pic: ImageBitmap?, fill: Color, i
             }
         }
     }
+}
+
+/** [pic] in blocks [b] wide: each block one sample of it (drawn small, then blown up without smoothing). */
+private fun DrawScope.mosaic(pic: ImageBitmap, b: Float) {
+    if (b <= 1.5f) { drawImage(pic, filterQuality = FilterQuality.None); return }
+    val cw = maxOf(1, kotlin.math.ceil(pic.width / b).toInt()); val ch = maxOf(1, kotlin.math.ceil(pic.height / b).toInt())
+    val small = ImageBitmap(cw, ch)
+    androidx.compose.ui.graphics.Canvas(small).drawImageRect(pic, IntOffset.Zero, IntSize(pic.width, pic.height), IntOffset.Zero, IntSize(cw, ch),
+        androidx.compose.ui.graphics.Paint().apply { filterQuality = FilterQuality.None })
+    drawImage(small, IntOffset.Zero, IntSize(cw, ch), IntOffset.Zero, IntSize((cw * b).toInt(), (ch * b).toInt()), filterQuality = FilterQuality.None)
 }
 
 private const val CUBE_MS = 560f

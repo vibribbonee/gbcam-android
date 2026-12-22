@@ -424,9 +424,9 @@ object PlayerLook {
     /** A free slot: an empty, dimmer glass block, as on the console's card screen. */
     @androidx.compose.runtime.Composable
     fun EmptyCube(seed: Int) = androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().aspectRatio(128f / 112f), contentAlignment = androidx.compose.ui.Alignment.Center) {
-        // About two thirds of a full one: a solid blue glass cube, nothing in it.
-        androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.66f).aspectRatio(128f / 112f).graphicsLayer { alpha = 0.75f }.cube(true, seed)) {
-            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF14288C), Color(0xFF08145C)))))
+        // About two thirds of a full one, dark and mostly see-through: it mustn't call for attention like a photo.
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.66f).aspectRatio(128f / 112f).graphicsLayer { alpha = 0.42f }.cube(true, seed)) {
+            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF0A1648), Color(0xFF040A24)))))
         }
     }
 

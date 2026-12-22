@@ -15,5 +15,5 @@ class PageTurnTest {
     @Test fun previewChangesNothing() = PageTurn(PageLook.IRIS, forward = true, preview = true, change = null).swap()
 
     /** Stored by number: the order must stay. */
-    @Test fun storedOrder() = assertEquals(listOf("SLIDE", "WIPE", "IRIS", "OFF"), PageLook.entries.map { it.name })
+    @Test fun storedOrder() = assertEquals(listOf("SLIDE", "WIPE", "IRIS", "OFF", "MOSAIC", "FADE"), PageLook.entries.map { it.name })
 }

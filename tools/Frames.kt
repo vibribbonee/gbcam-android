@@ -366,18 +366,20 @@ abstract class AnimBase {
   /** LSDj in GBCam: opened on the save, a few keys, then leaving with a change (the question), in each look. */
   fun lsdjEditor() { val rom = File(out, "../lsdj.gb"); val files = File(out, "../prj").listFiles()?.sortedBy { it.name }; if (rom.exists().not() || files.isNullOrEmpty()) { println("EDIT none"); return }
     val app = RuntimeEnvironment.getApplication()
-    for (gb in listOf(true, false)) { start("nosave" to true, "gbMode" to gb); hit("Later"); rom.copyTo(File(app.filesDir, "lsdj.gb"), overwrite = true)
+    app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    for (look in listOf("gb", "plain", "player")) { val gb = look != "plain"; start("nosave" to true, "gbMode" to gb); hit("Later"); rom.copyTo(File(app.filesDir, "lsdj.gb"), overwrite = true)
+      if (look == "player") { r.runOnUiThread { vm.pickTheme(IntroStyle.GBP) }; step(2500); vm.message = null }
       val sav = LsdjSave.empty(LsdjSave.readFile(files[0].readBytes()).song)
       r.runOnUiThread { vm.openSongsFile(Uri.parse("content://example/lsdj.sav"), sav.bytes) }; step(1500)
       r.runOnUiThread { vm.openLsdj() }; for (k in 1..30) { Thread.sleep(100); step(50); if (vm.lsdjMachine != null) break }
-      val m = vm.lsdjMachine!!; Thread.sleep(2500); step(100); snap("song $gb")
+      val m = vm.lsdjMachine!!; Thread.sleep(2500); step(100); snap("song $look")
       fun key(b: Int) { m.held = b; Thread.sleep(150); m.held = 0; Thread.sleep(250); step(50) }
-      key(0x14); key(0x14); snap("phrase $gb"); key(0x80); key(0x11); key(0x11); Thread.sleep(300); step(100); snap("edited $gb")
+      key(0x14); key(0x14); snap("phrase $look"); key(0x80); key(0x11); key(0x11); Thread.sleep(300); step(100); snap("edited $look")
       println("EDIT changed=${vm.lsdjChanged()} failed=${m.failed} frames=${m.frames}")
       val d = org.robolectric.shadows.ShadowDialog.getShownDialogs().last { it.isShowing }; r.runOnUiThread { (d as androidx.activity.ComponentDialog).onBackPressedDispatcher.onBackPressed() }
-      step(600); snap("ask $gb")
+      step(600); snap("ask $look")
       r.runOnUiThread { vm.closeLsdj(false) }; step(400) }
-    board("lsdjEditor", 4, 8) }
+    board("lsdjEditor", 4, 12) }
   /** LSDj's own screens drawn by MiniGb (owner's lsdj.gb next to the output folder): boot, then each screen by its keys. */
   fun lsdjScreen() {
     val f = File(out, "../lsdj.gb"); if (!f.exists()) { println("no lsdj.gb"); return }
@@ -881,6 +883,29 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     r.runOnUiThread { kotlinx.coroutines.MainScope().launch { vm.playSend(vm.save!!.photos.filter { !it.deleted && !it.empty }.take(1), move = false) } }; for (k in 1..4) peek("send $k", 200); step(3000)
     r.runOnUiThread { kotlinx.coroutines.MainScope().launch { vm.playSave(SaveFx.Kind.PHOTO, vm.save!!.photos.filter { !it.deleted && !it.empty }.drop(2).take(2)) } }; for (k in 1..6) peek("copy $k", 140); step(3000)
     vm.live = null; readIn(LoadEffect.FLY, 6); for (k in 1..4) peek("fly $k", 160); board("playerBits", 3, 6) }
+  /** Mosaic and Fade (4 and 16 steps) drawn straight from drawTurn on two made-up pages, every 1/12 of the way. */
+  fun pageLooks() {
+    val w = 270; val h = 480
+    fun page(seed: Int): androidx.compose.ui.graphics.ImageBitmap { val r = java.util.Random(seed.toLong()); val b = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+      val c = android.graphics.Canvas(b); c.drawColor(if (seed == 1) 0xFFC8B8D8.toInt() else 0xFFE8F0D0.toInt()); val p = android.graphics.Paint()
+      for (k in 0 until 18) { p.color = (0xFF000000 or r.nextInt(0xFFFFFF).toLong()).toInt(); c.drawRect(r.nextInt(w).toFloat(), r.nextInt(h).toFloat(), r.nextInt(w).toFloat(), r.nextInt(h).toFloat(), p) }
+      p.color = 0xFF202020.toInt(); p.textSize = 28f; c.drawText(if (seed == 1) "CARTRIDGE" else "LIBRARY", 20f, 50f, p); return b.asImageBitmap() }
+    val old = page(1); val new = page(2)
+    val cases = listOf(Triple(PageLook.MOSAIC, 4, "mosaic"), Triple(PageLook.FADE, 4, "fade 4"), Triple(PageLook.FADE, 16, "fade 16"))
+    val cols = 13; val sheet = Bitmap.createBitmap(cols * (w + 6), cases.size * (h + 6), Bitmap.Config.ARGB_8888); sheet.eraseColor(0xFF666666.toInt())
+    cases.forEachIndexed { row, (look, steps, _) ->
+      for (k in 0 until cols) { val t = k / (cols - 1f); val img = androidx.compose.ui.graphics.ImageBitmap(w, h)
+        val turn = PageTurn(look, true, steps = steps, change = null)
+        androidx.compose.ui.graphics.drawscope.CanvasDrawScope().draw(androidx.compose.ui.unit.Density(1f), androidx.compose.ui.unit.LayoutDirection.Ltr, androidx.compose.ui.graphics.Canvas(img), androidx.compose.ui.geometry.Size(w.toFloat(), h.toFloat())) {
+          // The live page under the overlay is the new one.
+          drawImage(new); drawTurn(turn, old, androidx.compose.ui.graphics.Color(0xFFF8F8F8), androidx.compose.ui.graphics.Color(0xFF202020), 3f, t, new) }
+        val px = IntArray(w * h); img.readPixels(px); sheet.setPixels(px, 0, w, k * (w + 6) + 3, row * (h + 6) + 3, w, h) } }
+    File(out, "pageLooks.png").outputStream().use { sheet.compress(Bitmap.CompressFormat.PNG, 100, it) }
+  }
+  /** Player: three photos and the rest empty blocks (free slots), then one deleted with Show deleted on. */
+  fun playerEmpty() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    many(3); r.runOnUiThread { vm.pickTheme(IntroStyle.GBP) }; step(3000); vm.message = null; step(300); got += "empty" to front()
+    board("playerEmpty", 1, 1) }
   /** Player: a send (copy, split, blocks one by one to the dock), a deleted block's cross, a save and a print. */
   fun playerSend() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     fun peek(name: String, ms: Long) { step(ms); got += name to front() }
