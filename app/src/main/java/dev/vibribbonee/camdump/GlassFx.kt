@@ -13,6 +13,8 @@ import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import kotlin.math.PI
+import kotlin.math.abs
 
 /*
  * The Player look's effects are glass, like its photo blocks: what the pixel looks draw as paper, cardboard or a
@@ -184,3 +186,72 @@ internal fun DrawScope.amberCross(rows: Float = 0f, alpha: Float = 1f) {
         } else drawRect(Color(0xFF2A1E0C).copy(alpha = 0.85f * alpha), at, Size(s, s))
     }
 }
+
+/**
+ * One cube of something built out of blocks (the Player look, after the way the GameCube's menus made things out of
+ * cubes): its middle [at], [w] × [h], how much [glass] it has (the brighter ones draw the shape's lines), and its own
+ * turn [rx] / [ry] on top of the shape's.
+ */
+internal class Block(val at: Offset, val w: Float, val h: Float, val glass: Float = 0.6f, val rx: Float = 0f, val ry: Float = 0f)
+
+/**
+ * Draws [blocks] as glass cubes, in their order. [built] 0..1: they fly in one after another from all round and settle
+ * into place, tumbling; [apart] 0..1: they're thrown out again, falling and fading. The same [seed] scatters them the
+ * same way every frame.
+ */
+internal fun DrawScope.drawBlocks(blocks: List<Block>, built: Float = 1f, apart: Float = 0f, alpha: Float = 1f, seed: Int = 0) {
+    if (alpha <= 0.01f || blocks.isEmpty()) return
+    val n = blocks.size; val reach = minOf(size.width, size.height) * 0.55f
+    for ((i, b) in blocks.withIndex()) {
+        val r = java.util.Random(seed * 7919L + i * 104729L)
+        val ang = r.nextFloat() * 2f * PI_F; val far = reach * (0.6f + 0.6f * r.nextFloat()); val spin = (if (r.nextBoolean()) 1f else -1f) * (2f + 2f * r.nextFloat())
+        var c = b.at; var rx = 0.12f + b.rx; var ry = 0.22f + b.ry; var a = alpha
+        if (built < 1f) {
+            // One after another; each lands with a little overshoot.
+            val u = ((built - 0.6f * i / n) / 0.4f).coerceIn(0f, 1f)
+            if (u <= 0f) continue
+            val e = 1f - (1f - u) * (1f - u) * (1f - u)
+            c += Offset(kotlin.math.cos(ang), kotlin.math.sin(ang)) * (far * (1f - e)); rx += spin * (1f - e); ry += spin * 0.7f * (1f - e)
+            a *= (u * 3f).coerceAtMost(1f)
+        }
+        if (apart > 0f) {
+            val v = apart.coerceAtMost(1f); val ang2 = ang + 1.3f
+            c += Offset(kotlin.math.cos(ang2), kotlin.math.sin(ang2) - 0.6f) * (far * 0.8f * v) + Offset(0f, v * v * reach)
+            rx += spin * v; ry -= spin * 0.6f * v; a *= 1f - v
+        }
+        drawGlassCube(null, 0, 0, 0, 0, c, b.w, b.h, rx, ry, a, glass = b.glass)
+    }
+}
+private const val PI_F = PI.toFloat()
+
+/**
+ * A bundle built out of blocks, in place of the paper one ([drawBundle] in the Player look): a wall of glass cubes, an
+ * envelope's flap a V of brighter ones (its address side a stamp), a package's tape a bright stripe, a mailer's a bright
+ * row. Its mouth's row (the top, or the bottom when [down]) tips back and lifts off as it [open]s. [inside] goes behind
+ * the wall. [built] / [apart] as in [drawBlocks].
+ */
+internal fun DrawScope.drawBlockBundle(kind: Bundle, pos: Offset, w0: Float, h0: Float, open: Float, down: Boolean, full: Float, front: Boolean,
+                                       alpha: Float, built: Float, apart: Float, inside: DrawScope.() -> Unit) {
+    val k = 1f + 0.06f * full; val w = w0 * k; val h = h0 * k; val at = pos - Offset((w - w0) / 2, (h - h0) / 2)
+    if (open > 0f || built >= 1f) inside()
+    val cols = when (kind) { Bundle.ENVELOPE -> 9; Bundle.PACKAGE -> 8; else -> 7 }
+    val bw = w / cols; val rows = (h / bw).roundToIntSafe().coerceIn(3, 14); val bh = h / rows
+    fun bright(x: Int, y: Int): Boolean = when (kind) {
+        Bundle.ENVELOPE -> if (front) (x == cols - 2 && y == 1) else {
+            val vy = (1f - abs(x + 0.5f - cols / 2f) / (cols / 2f)) * rows * 0.6f
+            abs(y + 0.5f - vy) < 0.75f
+        }
+        Bundle.PACKAGE -> x == cols / 2 || y == 0
+        else -> y == 1
+    }
+    val list = ArrayList<Block>(cols * rows)
+    // Built from the far end to the mouth, so the lid comes last.
+    for (y in rows - 1 downTo 0) for (x in 0 until cols) {
+        val sy = if (down) rows - 1 - y else y
+        var c = at + Offset((x + 0.5f) * bw, (sy + 0.5f) * bh); var rx = 0f; var g = if (bright(x, y)) 1f else 0.8f
+        if (y == 0 && open > 0f) { c += Offset(0f, (if (down) 1f else -1f) * open * bh * 1.4f); rx = (if (down) -1f else 1f) * open * 1.2f; g *= 1f - 0.3f * open }
+        list += Block(c, bw * 0.96f, bh * 0.96f, g, rx)
+    }
+    drawBlocks(list, built, apart, alpha, seed = kind.ordinal + 1)
+}
+private fun Float.roundToIntSafe() = if (isNaN()) 3 else kotlin.math.round(this).toInt()

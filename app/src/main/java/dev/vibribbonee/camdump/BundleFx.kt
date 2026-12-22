@@ -75,9 +75,11 @@ private const val UNDER = 0.7f
  * the other side. [inside] draws what's half in the mouth: over its back, behind its front.
  */
 internal fun DrawScope.drawBundle(kind: Bundle, shades: List<Color>, pos: Offset, w: Float, h: Float, cell: Float,
-                                  open: Float, down: Boolean, full: Float, front: Boolean = false, inside: DrawScope.() -> Unit = {}) {
-    // The Player look: a glass box (its size grows a little as it fills).
-    if (FxLook.glass) { val k = 1f + 0.06f * full; drawGlassBox(pos - Offset(w * (k - 1) / 2, h * (k - 1) / 2), w * k, h * k, open, down, shades[0].alpha, inside); return }
+                                  open: Float, down: Boolean, full: Float, front: Boolean = false,
+                                  /** The Player look builds it out of blocks: 0..1 as they fly together, and [apart] as they fly off again. */
+                                  built: Float = 1f, apart: Float = 0f, inside: DrawScope.() -> Unit = {}) {
+    // The Player look: made of glass blocks (it grows a little as it fills).
+    if (FxLook.glass) { drawBlockBundle(kind, pos, w, h, open, down, full, front, shades[0].alpha, built, apart, inside); return }
     if (FxLook.soft) { drawSoftBundle(kind, pos, w, h, open, down, full, front, shades[0].alpha, inside); return }
     val paper = shades[0]; val light = shades[1]; val mid = shades[2]; val ink = shades[3]
     val cols = (w / cell).roundToInt().coerceAtLeast(4); val rows = (h / cell).roundToInt().coerceAtLeast(3)

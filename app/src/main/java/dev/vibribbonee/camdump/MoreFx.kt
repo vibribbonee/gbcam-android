@@ -121,7 +121,7 @@ private fun DrawScope.post(pics: List<ImageBitmap>, count: Int, shades: List<Col
         drawRect(shades[3], Offset(px - 2 * cell, py - 2 * cell), Size(pw + 4 * cell, ph + 4 * cell)); drawRect(shades[0], Offset(px - cell, py - cell), Size(pw + 2 * cell, ph + 2 * cell))
         drawImage(pic, IntOffset.Zero, IntSize(pic.width, pic.height), IntOffset(px.toInt(), py.toInt()), IntSize(pw.toInt(), ph.toInt()), filterQuality = FilterQuality.Low)
     }
-    drawBundle(kind, shades, Offset(x, y), w, h, cell, open = 1f - shut, down = false, full = Bundle.stuffed(count)) {
+    drawBundle(kind, shades, Offset(x, y), w, h, cell, open = 1f - shut, down = false, full = Bundle.stuffed(count), built = up) {
         for (k in pics.indices.reversed()) if (drop(k) < 1f) photo(pics[k], drop(k))
     }
 }
@@ -241,10 +241,12 @@ internal fun EmptyEnvelope(vm: CamViewModel) {
     val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat(); val shades = vm.fxShades
     var n by remember { mutableStateOf(0) }; val t = remember { Animatable(0f) }
     LaunchedEffect(n) { t.snapTo(0f); kotlinx.coroutines.delay(500); if (n > 0) vm.sfx(Sfx.SWISH); t.animateTo(1f, tween(3200, easing = LinearEasing)) }
-    val wide = with(LocalDensity.current) { (70 * cell).toDp() }; val high = with(LocalDensity.current) { (56 * cell).toDp() }
+    // As big on the phone in every look: Advance's pixels are half the size, so it takes twice as many.
+    val k = if (LocalScreenGrid.current?.fine == true) 2f else 1f
+    val wide = with(LocalDensity.current) { (70 * k * cell).toDp() }; val high = with(LocalDensity.current) { (56 * k * cell).toDp() }
     Canvas(Modifier.size(wide, high).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClickLabel = "Again") { n++ }) {
         fun snap(v: Float) = fxSnap(v, cell)
-        val w = 32 * cell; val h = 22 * cell; val at = Offset(snap((size.width - w) / 2f), snap(size.height) - h - cell)
+        val w = snap(32 * k * cell); val h = snap(22 * k * cell); val at = Offset(snap((size.width - w) / 2f), snap(size.height) - h - cell)
         val f = t.value
         fun moth() {
             if (f <= 0f || f >= 1f) return

@@ -548,7 +548,7 @@ private fun DrawScope.drawUnpacking(kind: Bundle, shades: List<Color>, pics: Lis
         if (out != c.y - photo.height / 2f > still.y) continue
         drawPhoto(pics[k], c, photo, cell, shades[3])
     } }
-    if (away < 1f) drawBundle(kind, shades, at, ww, hh, cell, open = ((t - UNPACK_OPEN) / UNPACK_FLAP).coerceIn(0f, 1f), down = turn >= 0.5f, full = fat * (1f - gone / n.toFloat()), front = turn < 0.5f) { photos(false) }
+    if (away < 1f) drawBundle(kind, shades, at, ww, hh, cell, open = ((t - UNPACK_OPEN) / UNPACK_FLAP).coerceIn(0f, 1f), down = turn >= 0.5f, full = fat * (1f - gone / n.toFloat()), front = turn < 0.5f, apart = if (FxLook.glass) away else 0f) { photos(false) }
     else photos(false)
     photos(true)
 }

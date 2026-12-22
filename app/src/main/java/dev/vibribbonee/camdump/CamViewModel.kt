@@ -522,10 +522,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Song files (.lsdsng) into free slots. */
+    /** Song files (.lsdsng) into free slots of the open save; with none open, kept in GBCam. */
     fun addSongs(uris: List<Uri>) = viewModelScope.launch {
-        val files = try { withContext(Dispatchers.IO) { uris.map { LsdjSave.readFile(bytes(it)) } } } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; return@launch }
-        addSongFiles(files)
+        val files = try { withContext(Dispatchers.IO) { uris.map { LsdjSave.readFile(bytes(it)) } } } catch (e: Exception) { sfx(Sfx.ERROR); message = "That isn't an LSDj song."; return@launch }
+        if (lsdj == null) keepSongs(files) else addSongFiles(files)
     }
     private fun addSongFiles(files: List<LsdjSave.SongFile>) {
         changeSongs("Adding songs…", if (files.size == 1) "Added ${files[0].name}." else "Added ${files.size} songs.") { s ->
@@ -605,13 +605,20 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val start = song?.let { LsdjSave.empty(it.song).bytes } ?: lsdj?.bytes?.let { b ->
             // No song being worked on: an empty one, or LSDj would first test the whole cartridge.
             if (LsdjSave.songLooksRight(b.copyOf(LsdjSave.SONG))) b.copyOf() else freshLsdj(rom).copyOf(LsdjSave.SONG) + b.copyOfRange(LsdjSave.SONG, b.size)
-        } ?: freshLsdj(rom)
+        } ?: withKept(freshLsdj(rom))
         if (lsdjMachine != null) return@launch
         machineStart = start; machineSong = song ?: if (lsdj == null) LsdjSave.SongFile("NEW", 0, ByteArray(0)) else null
         machineRom = rom; lsdjMachine = machine(rom, start, lsdjColor)
         sfx(Sfx.OPEN)
     }
     private var machineRom: ByteArray? = null
+    /** No save open: LSDj's own file list gets the kept songs, as many as fit, so they can be loaded there. */
+    private suspend fun withKept(fresh: ByteArray): ByteArray {
+        loadKept().join()
+        var cur = LsdjSave(fresh); if (!cur.valid) return fresh
+        for (k in keptSongs) cur = cur.with(k.song)?.first ?: break
+        return cur.bytes
+    }
     private fun machine(rom: ByteArray, save: ByteArray, color: Boolean) = LsdjMachine(rom, save, color, { songHum }) { pcm -> recordChunk(pcm); lsdjTouched() }
 
     // The LSDj screen's look: the theme picks where it starts, a pick of your own stays.
@@ -673,7 +680,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val edited = LsdjSave(now)
         if (song != null) {
             val w = edited.working()
-            keepSongs(listOf(LsdjSave.SongFile(edited.workingName ?: song.name, w.version, w.song)))
+            // Opened with no save: the songs saved in LSDj's file list come back out too (the same ones again are kept once).
+            val saved = if (song.song.isEmpty()) edited.songs.map { edited.file(it.slot) } else emptyList()
+            keepSongs(saved + LsdjSave.SongFile(edited.workingName ?: song.name, w.version, w.song))
         } else if (songsUri == null && !readerPresent) viewModelScope.launch {
             // No cartridge to write to: the work isn't lost.
             try { withContext(Dispatchers.IO) { Storage.saveDownload(ctx, now, "LSDj-${Storage.stamp()}.sav", "LSDj") }; sfx(Sfx.WARNING); message = "No cartridge in. Saved a backup to Download/GBCam/LSDj." }
@@ -758,9 +767,12 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      * found. A 3D one (.MPO) goes there (and with it the 3DS theme unlocks); a DSi or 3DS camera's flat one
      * (HNI_0001.JPG) too when [flat], else it just opens the page up and goes on as a picture. True when it was taken.
      */
+    /** A picked or shared file's own name (the one place it's asked for). */
+    private suspend fun fileName(uri: Uri): String? = withContext(Dispatchers.IO) {
+        runCatching { ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull()
+    } ?: uri.lastPathSegment?.substringAfterLast('/')
     private suspend fun dsPhoto(uri: Uri, flat: Boolean = false): Boolean {
-        val name = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull() }
-            ?: uri.lastPathSegment?.substringAfterLast('/') ?: return false
+        val name = fileName(uri) ?: return false
         if (stereoName(name)) { openStereoFiles(listOf(uri)); return true }
         if (!Regex("^HNI_\\d{4}\\.JPG$", RegexOption.IGNORE_CASE).matches(name)) return false
         if (flat) { openStereoFiles(listOf(uri)); return true }
@@ -1868,11 +1880,16 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (haptics) buzz.build(n) }
     /** How many finished pictures are shown full size ([ShowingPicture]): the 3DS music then plays every part. */
     var showingPicture by mutableIntStateOf(0)
+    /** The print view is open: one step further than a picture shown, the whole band. */
+    var showingPrint by mutableIntStateOf(0)
     /** What the 3DS music plays now: a tune and the parts in it (see [CtrMusic]). */
     private fun ctrMix(): Pair<CtrMusic.Tune, Set<CtrMusic.Part>> {
         // A finished picture shown, or a colour picture coming together: the whole band, so it feels done.
         val tune = if (shownPage == Page.CAMERA) CtrMusic.Tune.CAMERA else CtrMusic.Tune.HOME
-        if ((showingPicture > 0 || combining != null) && stereoShot == 0) return tune to CtrMusic.Part.entries.toSet()
+        // Gallery → a picture opened → its print view: each step brings more of the band (owner), so the print view
+        // has the drums on top of what the open picture plays.
+        if ((showingPrint > 0 || combining != null) && stereoShot == 0) return tune to CtrMusic.Part.entries.toSet()
+        if (showingPicture > 0 && stereoShot == 0) return tune to (CtrMusic.Part.entries.toSet() - CtrMusic.Part.DRUMS)
         // Long jobs get the busy tune; a shot being stored on the Camera page doesn't (it would jump to a full sound).
         if (busy != null || (saving != null && shownPage != Page.CAMERA)) return CtrMusic.Tune.BUSY to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.BEAT)
         val drums = if (stereoShot == 2) setOf(CtrMusic.Part.BEAT, CtrMusic.Part.DRUMS) else emptySet()
@@ -2075,8 +2092,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Move all to the library goes by truck ([TruckOverlay]); off, like any other send. */
     var moveTruck by mutableStateOf(prefs.getBoolean("moveTruck", true)); private set
     fun pickMoveTruck(on: Boolean) { moveTruck = on; prefs.edit().putBoolean("moveTruck", on).apply() }
-    /** The truck plays: not in the Player look, where photos travel in glass and a pixel truck has no place. */
-    val truckOn: Boolean get() = moveTruck && !playerLook
+    /** The truck plays (in the Player look it's built out of glass blocks). */
+    val truckOn: Boolean get() = moveTruck
     /** What the truck does with the Library sign as it drives off. */
     var truckSign by mutableStateOf(TruckSign.entries.getOrNull(prefs.getInt("truckSign", 0)) ?: TruckSign.BUMP); private set
     fun pickTruckSign(l: TruckSign) { truckSign = l; prefs.edit().putInt("truckSign", l.ordinal).apply() }
@@ -4085,8 +4102,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Files from another app: 3D ones (several at once) to 3D photos, anything else as Open a backup… takes it. */
     fun openShared(uris: List<Uri>) = viewModelScope.launch {
-        val names = withContext(Dispatchers.IO) { uris.map { u -> runCatching { ctx.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
-            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull() ?: u.lastPathSegment.orEmpty() } }
+        val names = uris.map { fileName(it).orEmpty() }
         val three = uris.filterIndexed { i, _ -> stereoName(names[i]) || Regex("^HNI_\\d{4}\\.JPG$", RegexOption.IGNORE_CASE).matches(names[i]) }
         // A .zip of them (as several are shared), unpacked.
         val zips = uris.filterIndexed { i, _ -> names[i].endsWith(".zip", true) }
@@ -4181,6 +4197,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             val data = bytes(uri)
             if (LsdjSave.looksLike(data)) { openSongsFile(uri, data); return@launch }
             if (LsdjPlayer.isLsdjRom(data)) { keepLsdjRom(data); return@launch }
+            // A song file: kept in GBCam (or into the open save), shown on the Songs page.
+            if (fileName(uri)?.substringAfterLast('.')?.lowercase() in setOf("lsdsng", "lsdprj")) {
+                if (songsOn) wantPage = Page.SONGS
+                addSongs(listOf(uri)); return@launch
+            }
             // An Advance game: only what it unlocks.
             if (Consoles.advance(data)) { if (IntroStyle.GBA in unlocked) message = "No borders or frames in that game."; unlock(IntroStyle.GBA); return@launch }
             // A game's file: its Super Game Boy borders and frames.

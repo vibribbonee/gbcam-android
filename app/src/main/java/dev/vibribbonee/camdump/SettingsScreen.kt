@@ -331,8 +331,7 @@ internal fun SettingsScreen(
                                 for (k in 0 until 4) centers[CameraSave.PREVIEW - k] = androidx.compose.ui.geometry.Offset(moveAt.left + moveAt.width * (k * 2 + 1) / 8f, moveAt.top)
                                 vm.previewMove()
                             }
-                            // The Player look has no truck: Move all is sent like the rest.
-                            if (!vm.playerLook) { Text("Move all", style = MaterialTheme.typography.titleSmall)
+                            run { Text("Move all", style = MaterialTheme.typography.titleSmall)
                             ChipRow(Modifier.onGloballyPositioned { moveAt = it.boundsInRoot() }) {
                                 listOf(true to "Truck", false to "Same as sending").forEach { (on, l) -> PxChip(vm.moveTruck == on, {
                                     vm.sfx(Sfx.CLICK); vm.pickMoveTruck(on)

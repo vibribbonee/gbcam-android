@@ -412,6 +412,21 @@ abstract class AnimBase {
     r.runOnUiThread { vm.wantPage = Page.SETTINGS }; step(1200); hit("Look"); step(800); snap("setting off")
     r.runOnUiThread { vm.pickGlassFront(true) }; step(600); snap("setting on"); r.runOnUiThread { vm.wantPage = Page.ALBUM }; step(1500); snap("blocks on")
     r.runOnUiThread { vm.pickGlassFront(false) }; step(300); board("glassSetting", 3, 1) }
+  /** Every page in every look, for the page-by-page sweep: one row per look. */
+  fun tour() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    for ((look, dark) in listOf("OFF" to false, "DMG" to false, "GBC" to false, "SGB" to false, "GBA" to false, "GBP" to false, "CTR" to false, "CTR" to true)) {
+      start("gbMode" to (look != "OFF"), "intro" to look, "theme" to (if (look == "OFF") "DMG" else look), "ctrDark" to (if (dark) "DARK" else "LIGHT")); hit("Later"); step(400)
+      vm.addToLibrary(photos.take(3)); step(1500); vm.message = null
+      val name = look + if (dark) " dark" else ""
+      for (pg in listOf(Page.ALBUM, Page.LIBRARY, Page.CAMERA, Page.FRAMES, Page.SONGS, Page.STEREO, Page.SETTINGS)) {
+        r.runOnUiThread { vm.wantPage = pg }; step(1400); vm.message = null; step(200); snap("$name ${pg.label}") }
+      scen.close(); step(200) }
+    board("tour", 4, 7) }
+  /** The empty 3D page in each look: its title and the envelope's size. */
+  fun emptyLooks() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    for (look in listOf("DMG", "GBA", "GBP", "CTR")) { start("gbMode" to true, "intro" to look, "theme" to look); hit("Later")
+      r.runOnUiThread { vm.wantPage = Page.STEREO }; step(5000); snap(look); scen.close(); step(200) }
+    board("emptyLooks", 3, 4) }
   /** The Songs page with a made-up LSDj save, in each look. */
   /** 3D photos: the owner's own .MPO files next to the output folder (3ds/, never in the repo): the page, the dialog, every output. */
   /** The 3DS Back tab: coming up as a page opens; held and let go on it; held, slid off and let go (stays); then the way out. */

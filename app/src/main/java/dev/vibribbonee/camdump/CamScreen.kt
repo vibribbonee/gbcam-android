@@ -737,6 +737,8 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                   shove: () -> Offset = { Offset.Zero }, onPlaced: (Offset) -> Unit = {}, explodeDelay: Long = 0, reviving: Boolean = false, picked: Boolean = false, onLongClick: (() -> Unit)? = null,
                   /** Player: in its glass block ([PlayerLook.cube]), which moves, breaks and comes [near] as a whole. */
                   cubed: Boolean = false, near: () -> Float = { 0f },
+                  /** 3DS: in its print frame ([CtrControls.print]), which hops, jolts and drops with the picture. */
+                  framed: Boolean = false,
                   /** A 3D photo's own picture (both eyes when its tile wiggles), instead of drawing [p]'s pixels. */
                   pictures: List<androidx.compose.ui.graphics.ImageBitmap>? = null, onClick: () -> Unit) {
     val stamp = out == DeleteLook.STAMP
@@ -746,6 +748,8 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
     if (bmps.size > 1) LaunchedEffect(p, bmps.size) { while (true) { kotlinx.coroutines.delay((if (p.stereo != null) Wiggle.ms else p.frameMs).coerceAtLeast(60).toLong()); frameAt = (frameAt + 1) % bmps.size } }
     val bmp = bmps[frameAt % bmps.size]
     val gb = LocalGbLook.current; val printed = LocalCtrLook.current
+    // The print frame's edge (CtrControls.print's padding): the tile's own size is the picture inside it.
+    val frameInset = if (framed) with(androidx.compose.ui.platform.LocalDensity.current) { 4.dp.roundToPx() } else 0
     val light = Color(0xFF000000 or palette.colors[0].toLong()); val dark = Color(0xFF000000 or palette.colors[3].toLong())
     // Explosion: a quick shake, then the picture flashes, shrinks away and bursts into palette-coloured pixels.
     val boom = remember(p.index) { androidx.compose.animation.core.Animatable(0f) }
@@ -770,7 +774,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
     var at by remember { mutableStateOf(Offset.Unspecified) }
     androidx.compose.runtime.DisposableEffect(p.index) { val tell = placed.value; if (at.isSpecified) tell(at); onDispose { tell(Offset.Unspecified) } }
     Box(Modifier
-        .onGloballyPositioned { at = it.localToRoot(Offset(it.size.width / 2f, it.size.height / 2f)); onPlaced(at); TileSize.px = it.size.width }
+        .onGloballyPositioned { at = it.localToRoot(Offset(it.size.width / 2f, it.size.height / 2f)); onPlaced(at); TileSize.px = it.size.width - 2 * frameInset }
         .graphicsLayer {
             shove().let { translationX = it.x; translationY = it.y }
             // Recovering: it lifts off, floats with a gentle bob while it heals, then settles back down.
@@ -804,6 +808,9 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                 translationX += if (t in 0.001f..0.3f) kotlin.math.sin(t * 90f) * 6f * (1f - t / 0.3f) else 0f
             }
         }
+        .then(if (!framed) Modifier else with(CtrControls) {
+            // Blown up, the print goes with the picture: its frame fades as the pieces fly.
+            Modifier.print(picked, film = p.frames != null, fade = { if (out == DeleteLook.EXPLODE && t > 0.3f) 1f - ((t - 0.3f) / 0.2f).coerceIn(0f, 1f) else 1f }) })
         .then(if (!cubed) Modifier else Modifier
             // Blown up: the glass block bursts (grows a little and fades) and the pieces fly out of it.
             .drawWithContent {
@@ -1359,7 +1366,8 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
         }
     }, topBar = {
         TopAppBar(
-            title = { BarTitle(vm, if (shelf == Shelf.CARD) Page.ALBUM.label else Page.LIBRARY.label) },
+            // The 3D shelf says so: it's in the Library, but a page of its own to look at.
+            title = { BarTitle(vm, when (shelf) { Shelf.CARD -> Page.ALBUM.label; Shelf.THREE_D -> Page.STEREO.label; else -> Page.LIBRARY.label }) },
             navigationIcon = { if (!vm.menuRight) NavButton(vm, onMenu) },
             actions = { if (vm.menuRight) NavButton(vm, onMenu) },
             modifier = Modifier.gridCover().barEdge(),
@@ -1558,7 +1566,7 @@ internal fun GridThumb(vm: CamViewModel, p: CameraSave.Photo, picked: Boolean, s
     val pics = p.stereo?.let { rememberStereoThumb(vm, it) ?: NO_PICTURE }
     val elsewhere = if (p.stereo != null) !p.inLibrary && vm.stereoKept(p) else hash in if (p.inLibrary) vm.cartHashes else vm.libraryHashes
     // 3DS: each photo a print in a white frame; picked = the frame turns blue; animations on a strip of film.
-    if (vm.ctrLook) Box(with(CtrControls) { Modifier.buildBounce().print(picked, film = p.frames != null) }) { CtrThumb(vm, p, boomAt, playful, elsewhere, shove, hop, cellPx, onPlaced, picked, onLongClick, tap, near, pics) }
+    if (vm.ctrLook) Box(with(CtrControls) { Modifier.buildBounce() }) { CtrThumb(vm, p, boomAt, playful, elsewhere, shove, hop, cellPx, onPlaced, picked, onLongClick, tap, near, pics) }
     else Thumb(p, vm.palette, exploding = playful && boomAt >= 0, out = vm.outLook, back = vm.reviveLook, stayInPlace = vm.showDeleted, elsewhere = elsewhere, shove = { (if (playful) shove() else Offset.Zero) - Offset(0f, hop().times(3f).roundToInt() * cellPx) },
         onPlaced = onPlaced, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = playful && p.index in vm.reviving,
         picked = picked, onLongClick = onLongClick, onClick = tap, cubed = vm.playerLook, near = { near.value }, pictures = pics)
@@ -1571,7 +1579,7 @@ private fun CtrThumb(vm: CamViewModel, p: CameraSave.Photo, boomAt: Int, playful
                      onLongClick: (() -> Unit)?, tap: () -> Unit, near: androidx.compose.animation.core.Animatable<Float, *>, pics: List<androidx.compose.ui.graphics.ImageBitmap>?) =
     Thumb(p, vm.palette, exploding = playful && boomAt >= 0, out = vm.outLook, back = vm.reviveLook, stayInPlace = vm.showDeleted, elsewhere = elsewhere, shove = { (if (playful) shove() else Offset.Zero) - Offset(0f, hop().times(3f).roundToInt() * cellPx) },
         onPlaced = onPlaced, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = playful && p.index in vm.reviving,
-        picked = picked, onLongClick = onLongClick, onClick = tap, cubed = false, near = { near.value }, pictures = pics)
+        picked = picked, onLongClick = onLongClick, onClick = tap, cubed = false, near = { near.value }, framed = true, pictures = pics)
 
 /** Where a photo was until it was deleted just now: its place stays empty, so the others stay where they are. */
 @Composable
@@ -1809,6 +1817,7 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
     var chosen by remember { mutableStateOf(vm.printers.firstOrNull()?.id) }
     var pickSize by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { vm.sfx(Sfx.OPEN) }
+    ShowingPicture(vm, print = true)
     val printer = vm.printers.firstOrNull { it.id == chosen } ?: vm.printers.firstOrNull()
     val first = photos.firstOrNull()
     // Ask the printer what's loaded and select it, so the size is right without picking it by hand.

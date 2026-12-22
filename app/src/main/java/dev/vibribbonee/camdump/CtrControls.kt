@@ -153,7 +153,9 @@ object CtrControls {
      * A photo tile as a print, as its album shows them: a square white frame round the picture with a soft shadow;
      * [picked] turns that frame blue; [film] (an animation) gets black sprocket strips down both sides instead.
      */
-    fun Modifier.print(picked: Boolean, film: Boolean): Modifier = drawBehind {
+    fun Modifier.print(picked: Boolean, film: Boolean, fade: () -> Float = { 1f }): Modifier = drawBehind {
+        val a = fade(); if (a <= 0f) return@drawBehind
+        if (a < 1f) { drawContext.canvas.saveLayer(androidx.compose.ui.geometry.Rect(-8.dp.toPx(), -8.dp.toPx(), size.width + 8.dp.toPx(), size.height + 8.dp.toPx()), androidx.compose.ui.graphics.Paint().apply { alpha = a }) }
         val m = 4.dp.toPx()
         // Picked: the frame itself turns blue and the print comes forward a little; never a second outline (owner).
         val o = if (picked) 1.dp.toPx() else 0f
@@ -168,6 +170,7 @@ object CtrControls {
                 while (y + hole < size.height) { drawRoundRect(Color.White, Offset(x + (band - hole) / 2, y), Size(hole, hole * 0.8f), CornerRadius(1.dp.toPx())); y += hole * 1.9f }
             }
         }
+        if (a < 1f) drawContext.canvas.restore()
     }.padding(4.dp)
 
     /** A white panel: cards and settings groups. */
@@ -329,10 +332,16 @@ object CtrControls {
     }
 }
 
-/** A finished picture is on screen (viewer, 3D photo, combine): the 3DS music plays its whole band while it is. */
+/**
+ * A finished picture is on screen (viewer, 3D photo, combine): the 3DS music builds up while it is; [print] (the print
+ * view, a step further) brings the whole band.
+ */
 @Composable
-fun ShowingPicture(vm: CamViewModel) {
-    androidx.compose.runtime.DisposableEffect(Unit) { vm.showingPicture++; onDispose { vm.showingPicture-- } }
+fun ShowingPicture(vm: CamViewModel, print: Boolean = false) {
+    androidx.compose.runtime.DisposableEffect(print) {
+        if (print) vm.showingPrint++ else vm.showingPicture++
+        onDispose { if (print) vm.showingPrint-- else vm.showingPicture-- }
+    }
 }
 
 /**

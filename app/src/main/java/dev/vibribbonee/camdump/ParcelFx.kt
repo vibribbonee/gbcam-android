@@ -154,6 +154,7 @@ private fun DrawScope.drawParcel(kind: Bundle, shades: List<Color>, cell: Float,
         val aside = if (home.y <= clear) g else ((cy + hop - clear) / (home.y - clear)).coerceIn(0f, 1f).let { it * (2f - it) }
         if (out == (cy + hop >= clear || g >= 1f)) drawPhoto(d.img, Offset(from.x + (home.x - from.x) * aside, cy), sz, cell, shades[3])
     }
-    if (away < 1f) drawBundle(kind, shades, at, ww, hh, cell, open = ((t - TURNED) / (OPEN - TURNED - 40f)).coerceIn(0f, 1f) * (1f - away), down = turn >= 0.5f, full = full, front = turn < 0.5f) { photos(false) }
+    if (away < 1f) drawBundle(kind, shades, at, ww, hh, cell, open = ((t - TURNED) / (OPEN - TURNED - 40f)).coerceIn(0f, 1f) * (1f - away), down = turn >= 0.5f, full = full, front = turn < 0.5f,
+        built = (t / IN).coerceIn(0f, 1f), apart = if (FxLook.glass) away else 0f) { photos(false) }
     photos(true)
 }
