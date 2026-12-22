@@ -48,6 +48,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
@@ -262,6 +263,10 @@ private fun CtrTile(icon: ImageVector, label: String, picked: Boolean, tint: Col
             .drawBehind {
                 with(CtrLook) { panel(10.dp.toPx()) }
                 // A band of the page's colour along the bottom, like an app's tile.
+                // In the dark the whole tile takes its page's hue, as bright as the plain grey tile (owner).
+                if (CtrLook.dark) { val i = 1.dp.toPx(); val f = CtrLook.face; val c = androidx.compose.ui.graphics.lerp(f, tint, 0.5f)
+                    val k = f.luminance() / c.luminance(); fun ch(v: Float) = Math.pow(Math.min(1.0, Math.pow(v.toDouble(), 2.2) * k), 1 / 2.2).toFloat()
+                    drawRoundRect(Color(ch(c.red), ch(c.green), ch(c.blue)), Offset(i, i), Size(size.width - 2 * i, size.height - 2 * i), CornerRadius(10.dp.toPx() - i)) }
                 drawRoundRect(tint.copy(alpha = if (CtrLook.dark) 0.45f else 0.16f), Offset(3.dp.toPx(), size.height * 0.62f), Size(size.width - 6.dp.toPx(), size.height * 0.38f - 3.dp.toPx()), CornerRadius(7.dp.toPx()))
                 if (grow > 0.01f) with(CtrLook) { brackets(beat, grow = grow) }
             }, contentAlignment = Alignment.Center) {
