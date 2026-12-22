@@ -656,7 +656,7 @@ private fun BitsOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset>)
 
 private fun DrawScope.drawBit(pic: ImageBitmap, sx: Int, sy: Int, sw: Int, sh: Int, at: Offset, w: Float, h: Float, alpha: Float) {
     // The Player look: each piece a little glass block, tumbling as it goes.
-    if (FxLook.glass) { drawGlassBit(pic, sx, sy, sw, sh, at, w, h, alpha, (at.x + at.y) / (w * 3f)); return }
+    if (FxLook.glass) { drawGlassBit(pic, sx, sy, sw, sh, at, w, h, alpha, (at.x + at.y) / (w * 12f)); return }
     drawImage(pic, IntOffset(sx, sy), IntSize(sw, sh), IntOffset(at.x.toInt(), at.y.toInt()), IntSize(w.toInt(), h.toInt()),
         alpha = alpha, filterQuality = FilterQuality.Low)
 }

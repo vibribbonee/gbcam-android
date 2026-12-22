@@ -745,7 +745,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                         val out2 = Offset(tx - 1.5f, ty - 1.5f) * (pw * 0.18f) + Offset(kotlin.math.cos(ang), kotlin.math.sin(ang)) * (pw * 0.25f * speed)
                         val pos = home + out2 * (1f - (1f - q) * (1f - q)) + Offset(0f, q * q * size.height * 0.6f)
                         val s = 1f - 0.35f * q
-                        drawGlassBit(bmp, tx * tw, ty * th, tw, th, pos, pw / 4 * s, ph / 4 * s, (1f - q * q), (if (k % 2 == 0) 1f else -1f) * q * speed * 9f)
+                        drawGlassBit(bmp, tx * tw, ty * th, tw, th, pos, pw / 4 * s, ph / 4 * s, (1f - q * q), (if (k % 2 == 0) 1f else -1f) * q * speed * 3.5f)
                     }
                 }
             }

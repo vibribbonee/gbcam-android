@@ -154,8 +154,8 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
                 val home = from(k) ?: Rect(Offset(size.width / 2f - iw / 2f, size.height * 0.3f), Size(iw, ih))
                 val out = (e / (off + UP)).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
                 val fall = ((e - off - UP) / (DROP + BUMP)).coerceIn(0f, 1f)
-                val k2 = 1f + 0.3f * out - 0.45f * fall
-                val c = home.center + Offset(home.width * 0.18f * out, -home.height * 0.35f * out + fall * fall * (size.height - home.center.y + home.height * 2f))
+                val k2 = (1f + 0.12f * out - 0.4f * fall) * PlayerLook.CUBE_K
+                val c = home.center + Offset(home.width * 0.12f * out, -home.height * 0.25f * out + fall * fall * (size.height - home.center.y + home.height * 2f))
                 val pk = pics.getOrNull(k) ?: continue
                 drawGlassCube(pk, 0, 0, pk.width, pk.height, c, home.width * PlayerLook.PHOTO_K * k2, home.height * PlayerLook.PHOTO_K * k2,
                     0.35f * out + fall * 2.2f, 0.5f * out + fall * 3f, 1f - fall * fall * 0.3f)

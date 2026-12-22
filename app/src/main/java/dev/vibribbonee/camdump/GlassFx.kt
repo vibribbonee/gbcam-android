@@ -75,7 +75,7 @@ internal fun DrawScope.drawGlassFront(pos: Offset, w: Float, h: Float, open: Flo
 }
 
 /**
- * A little glass block carrying a piece of a picture ([pic]'s [sx], [sy], [sw] × [sh]) on its front, at [at] ([w] × [h]):
+ * A little glass block carrying a piece of a picture ([pic]'s [sx], [sy], [sw] × [sh]) inside it, at [at] ([w] × [h]):
  * the pieces a photo turns into in the Player look. [turn] (radians) tips it: 0 faces you flat, more tumbles it.
  */
 internal fun DrawScope.drawGlassBit(pic: androidx.compose.ui.graphics.ImageBitmap, sx: Int, sy: Int, sw: Int, sh: Int, at: Offset, w: Float, h: Float, alpha: Float, turn: Float = 0f) =
@@ -84,7 +84,7 @@ internal fun DrawScope.drawGlassBit(pic: androidx.compose.ui.graphics.ImageBitma
 /**
  * A real glass cube in perspective, its middle at [c], [w] × [h] across (as deep as the smaller), turned [rx] about the
  * level and [ry] about the upright (radians): its 8 corners turned and projected, the faces that face you drawn as
- * glass, lit from the top left, and its picture ([pic]'s [sx], [sy], [sw] × [sh], or none) warped onto its front.
+ * in the photo blocks' glass, and its picture ([pic]'s [sx], [sy], [sw] × [sh], or none) just behind the front glass, inside it.
  */
 internal fun DrawScope.drawGlassCube(pic: androidx.compose.ui.graphics.ImageBitmap?, sx: Int, sy: Int, sw: Int, sh: Int, c: Offset, w: Float, h: Float, rx: Float, ry: Float, alpha: Float) {
     if (alpha <= 0.01f || w < 1f || h < 1f) return
@@ -106,18 +106,43 @@ internal fun DrawScope.drawGlassCube(pic: androidx.compose.ui.graphics.ImageBitm
         return ((m[0] * mid[0] + m[1] * mid[1] + m[2] * (mid[2] + eye)) < 0f) to (0.5f + 0.5f * (-0.5f * m[0] - 0.7f * m[1] - 0.5f * m[2])).coerceIn(0f, 1f)
     }
     val seen = faces.map { (f, n) -> Triple(f, n, facing(f, n)) }
-    // The far faces first, faint through the glass, then the near ones.
-    for ((f, _, fc) in seen) if (!fc.first) drawPath(path(f), deep.copy(alpha = 0.45f * alpha))
-    for ((f, n, fc) in seen) { if (!fc.first) continue
-        val lit = fc.second
-        if (n[2] < 0f && pic != null) {
-            val m = android.graphics.Matrix()
-            m.setPolyToPoly(floatArrayOf(sx.toFloat(), sy.toFloat(), (sx + sw).toFloat(), sy.toFloat(), (sx + sw).toFloat(), (sy + sh).toFloat(), sx.toFloat(), (sy + sh).toFloat()), 0,
-                floatArrayOf(p[f[0]].x, p[f[0]].y, p[f[1]].x, p[f[1]].y, p[f[2]].x, p[f[2]].y, p[f[3]].x, p[f[3]].y), 0, 4)
-            drawContext.canvas.nativeCanvas.let { nc -> nc.save(); nc.clipPath(path(f).asAndroidPath()); nc.concat(m)
-                nc.drawBitmap(pic.asAndroidBitmap(), 0f, 0f, android.graphics.Paint().apply { this.alpha = (255 * alpha).toInt(); isFilterBitmap = false }); nc.restore() }
-            drawPath(path(f), Color.White.copy(alpha = 0.12f * lit * alpha))
-        } else drawPath(path(f), androidx.compose.ui.graphics.lerp(blue, Color(0xFFC8D8FF), lit).copy(alpha = (0.35f + 0.35f * lit) * alpha))
-        drawPath(path(f), rim.copy(alpha = (0.5f + 0.45f * lit) * alpha), style = Stroke(maxOf(1f, minOf(w, h) * 0.05f)))
+    // The same glass as the photo blocks (PlayerLook.cube): a deep blue back, walls light where they meet the front and
+    // deep at the back, thin bright edges, a faint front with a reflection, a band of light and a bright rim.
+    val line = maxOf(1f, minOf(w, h) * 0.012f)
+    fun mid(f: IntArray, front: Boolean) = f.filter { (it < 4) == front }.let { e -> Offset(e.sumOf { p[it].x.toDouble() }.toFloat() / e.size, e.sumOf { p[it].y.toDouble() }.toFloat() / e.size) }
+    fun face(f: IntArray, n: FloatArray, near: Boolean) {
+        val a = alpha * if (near) 1f else 0.7f
+        when {
+            n[2] > 0f -> drawPath(path(f), Brush.linearGradient(listOf(blue.copy(alpha = 0.55f * a), deep.copy(alpha = 0.7f * a)), p[f[0]], p[f[2]]))
+            n[2] < 0f -> if (near) {
+                drawPath(path(f), Color(0xFF2848FF).copy(alpha = 0.04f * a))
+                val o = p[f[0]]; val r = p[f[1]] - o; val d = p[f[3]] - o
+                drawPath(Path().apply { moveTo(o.x, o.y); lineTo(o.x + r.x * 0.62f, o.y + r.y * 0.62f); lineTo(o.x + d.x * 0.62f, o.y + d.y * 0.62f); close() },
+                    Brush.linearGradient(listOf(Color.White.copy(alpha = 0.16f * a), Color.White.copy(alpha = 0.02f * a)), o, o + (r + d) * 0.31f))
+                drawPath(path(f), Brush.linearGradient(0f to Color.Transparent, 0.42f to Color.Transparent, 0.5f to Color.White.copy(alpha = 0.10f * a), 0.58f to Color.Transparent, start = o, end = p[f[2]]))
+                drawPath(path(f), Brush.linearGradient(listOf(Color(0xFFC8D8FF).copy(alpha = a), Color(0xFF5878FF).copy(alpha = a), Color(0xFF2840E0).copy(alpha = a)), o, p[f[2]]), style = Stroke(line * 2.5f))
+            }
+            else -> {
+                val light = when { n[1] < 0f -> Color(0xFFA8C0FF); n[1] > 0f -> Color(0xFF3050E8); n[0] < 0f -> Color(0xFF7C9CFF); else -> Color(0xFF4868F0) }
+                drawPath(path(f), Brush.linearGradient(listOf(light.copy(alpha = 0.62f * a), Color(0xFF1430E0).copy(alpha = 0.5f * a), deep.copy(alpha = 0.7f * a)), mid(f, true), mid(f, false)))
+                drawPath(path(f), Color(0xFF8CA8FF).copy(alpha = 0.55f * a), style = Stroke(line))
+            }
+        }
     }
+    // The far faces, then the picture just behind the front glass, inside the block, then the near faces over it.
+    for ((f, n, fc) in seen) if (!fc.first && n[2] >= 0f) face(f, n, false)
+    for ((f, n, fc) in seen) if (!fc.first && n[2] < 0f) face(f, n, false)
+    if (pic != null) {
+        val k = PlayerLook.PHOTO_K; val z = -hz * 0.55f
+        val q = Array(4) { j -> val t = turn(if (j == 0 || j == 3) -hx * k else hx * k, if (j < 2) -hy * k else hy * k, z); val e = eye / (eye + t[2]); floatArrayOf(c.x + t[0] * e, c.y + t[1] * e) }
+        val m = android.graphics.Matrix()
+        m.setPolyToPoly(floatArrayOf(sx.toFloat(), sy.toFloat(), (sx + sw).toFloat(), sy.toFloat(), (sx + sw).toFloat(), (sy + sh).toFloat(), sx.toFloat(), (sy + sh).toFloat()), 0,
+            floatArrayOf(q[0][0], q[0][1], q[1][0], q[1][1], q[2][0], q[2][1], q[3][0], q[3][1]), 0, 4)
+        drawContext.canvas.nativeCanvas.let { nc -> nc.save(); nc.concat(m)
+            nc.clipRect(sx.toFloat(), sy.toFloat(), (sx + sw).toFloat(), (sy + sh).toFloat())
+            nc.drawBitmap(pic.asAndroidBitmap(), 0f, 0f, android.graphics.Paint().apply { this.alpha = (255 * alpha).toInt(); isFilterBitmap = false }); nc.restore() }
+    }
+    // Walls and back before the front, so the front's rim lies on top.
+    for ((f, n, fc) in seen) if (fc.first && n[2] >= 0f) face(f, n, true)
+    for ((f, n, fc) in seen) if (fc.first && n[2] < 0f) face(f, n, true)
 }

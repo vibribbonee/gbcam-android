@@ -14,6 +14,7 @@ import java.io.File
 import kotlin.math.*
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.activity.compose.setContent
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.foundation.background
@@ -758,14 +759,21 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
   fun surveyGBA() = survey(IntroStyle.GBA)
   fun surveySGB() = survey(IntroStyle.SGB)
   fun surveyGBP() = survey(IntroStyle.GBP)
-  /** Player: photos turning into little glass blocks: sent as Blocks, flying in, and a block breaking. */
+  /** Player: glass cubes at set turns (a photo on the front), then photos turning into them: sent as Blocks, broken, flying in, copied. */
+  fun glassCubes() { start(); val pic = PhotoRenderer.render(photos[0], vm.palette).asImageBitmap()
+    r.runOnUiThread { act.setContent { androidx.compose.foundation.Canvas(androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color(0xFF050818))) {
+      val turns = listOf(0f to 0f, 0f to 0.5f, 0.4f to 0.6f, 0.9f to 1.2f, 1.6f to 2.2f, -0.5f to -0.8f, 2.5f to 0.3f, 0.2f to 3.1f, 3f to 3f)
+      turns.forEachIndexed { k, (a, b) -> drawGlassCube(pic, 0, 0, pic.width, pic.height, androidx.compose.ui.geometry.Offset(size.width * (0.2f + 0.3f * (k % 3)), size.height * (0.15f + 0.22f * (k / 3))), 220f, 192f, a, b, 1f)
+        drawGlassBit(pic, 32 * (k % 4), 28 * (k / 4 % 4), 32, 28, androidx.compose.ui.geometry.Offset(size.width * (0.08f + 0.1f * k), size.height * 0.8f), 70f, 61f, 1f, k * 0.45f) } } } }
+    step(300); got += "cubes" to front(); board("glassCubes", 2, 1) }
   fun playerBits() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
-    many(12); r.runOnUiThread { vm.pickTheme(IntroStyle.GBP); vm.pickSendLook(SendLook.BITS) }; step(1200); vm.message = null
-    r.runOnUiThread { vm.previewSend() }; for (k in 1..4) { step(220); snap("send $k") }; step(3000)
-    r.runOnUiThread { vm.deletePhotos(vm.save!!.photos.filter { !it.deleted && !it.empty }.take(1)) }; step(3000); r.runOnUiThread { vm.toggleShowDeleted() }; step(600); vm.message = null
-    r.runOnUiThread { vm.forgetPhotos(vm.save!!.photos.filter { it.deleted && !it.empty }.take(1)) }; for (k in 1..4) { step(130); snap("break $k") }; step(3000)
-    vm.live = null; readIn(LoadEffect.FLY, 6); for (k in 1..4) { step(160); snap("fly $k") }; step(3000)
-    r.runOnUiThread { vm.pickSaveStyle(SaveStyle.FOLDER); vm.previewSave() }; for (k in 1..6) { step(150); snap("copy $k") }; board("playerBits", 3, 6) }
+    fun peek(name: String, ms: Long) { step(ms); got += name to front() }
+    many(12); r.runOnUiThread { vm.pickTheme(IntroStyle.GBP); vm.pickSendLook(SendLook.BITS); vm.pickSaveStyle(SaveStyle.FOLDER) }; step(1200); vm.message = null
+    r.runOnUiThread { vm.deletePhotos(vm.save!!.photos.filter { !it.empty }.take(1)) }; step(3000); r.runOnUiThread { vm.toggleShowDeleted() }; step(800); vm.message = null
+    r.runOnUiThread { vm.forgetPhotos(vm.save!!.photos.filter { it.deleted && !it.empty }.take(1)) }; for (k in 1..4) peek("break $k", 110); step(3000); vm.message = null
+    r.runOnUiThread { kotlinx.coroutines.MainScope().launch { vm.playSend(vm.save!!.photos.filter { !it.deleted && !it.empty }.take(1), move = false) } }; for (k in 1..4) peek("send $k", 200); step(3000)
+    r.runOnUiThread { kotlinx.coroutines.MainScope().launch { vm.playSave(SaveFx.Kind.PHOTO, vm.save!!.photos.filter { !it.deleted && !it.empty }.drop(2).take(2)) } }; for (k in 1..6) peek("copy $k", 140); step(3000)
+    vm.live = null; readIn(LoadEffect.FLY, 6); for (k in 1..4) peek("fly $k", 160); board("playerBits", 3, 6) }
   /** Player: a switch caught mid-roll (seen from above), then frames and borders in their glass blocks. */
   fun playerControls() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     withBorders(); vm.framesCame(fakeRom()); step(4000); r.runOnUiThread { vm.pickTheme(IntroStyle.GBP) }; step(800)
