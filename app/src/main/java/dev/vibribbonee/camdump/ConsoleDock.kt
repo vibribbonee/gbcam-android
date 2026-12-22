@@ -197,7 +197,7 @@ private fun PlayerDock(page: Page, go: (Page) -> Unit, placed: (Page, androidx.c
 @Composable
 private fun PlayerButton(icon: ImageVector, label: String, picked: Boolean, cyan: Color, onClick: () -> Unit) {
     val grow by animateFloatAsState(if (picked) 1f else 0f, spring(dampingRatio = 0.55f, stiffness = 420f), label = "button")
-    val side = 42.dp + 30.dp * grow
+    val side = 42.dp + 18.dp * grow
     val beat = androidx.compose.animation.core.rememberInfiniteTransition(label = "rings")
     val spread by beat.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1500, easing = androidx.compose.animation.core.LinearEasing)), label = "spread")
     // The picked one's name sits above its ball, as on the console.
@@ -211,10 +211,10 @@ private fun PlayerButton(icon: ImageVector, label: String, picked: Boolean, cyan
             // The picked one: rings spreading out from its rim and fading, three at a time; the halo blinks dimmer twice a beat.
             if (grow > 0.01f) {
                 val blink = if ((spread * 3f).toInt() % 2 == 0) 1f else 0.72f
-                drawCircle(Brush.radialGradient(listOf(cyan.copy(alpha = 0.5f * grow * blink), cyan.copy(alpha = 0.16f * grow * blink), Color.Transparent), center, r * 1.5f), r * 1.5f)
+                drawCircle(Brush.radialGradient(listOf(cyan.copy(alpha = 0.5f * grow * blink), cyan.copy(alpha = 0.16f * grow * blink), Color.Transparent), center, r * 1.25f), r * 1.25f)
                 for (k in 0 until 3) {
                     val f = (spread + k / 3f) % 1f
-                    drawCircle(cyan.copy(alpha = (1f - f) * 0.7f * grow * blink), r * (1f + 0.6f * f), style = Stroke((2.5.dp - 1.5.dp * f).toPx()))
+                    drawCircle(cyan.copy(alpha = (1f - f) * 0.7f * grow * blink), r * (0.95f + 0.3f * f), style = Stroke((2.dp - 1.dp * f).toPx()))
                 }
             }
             // The others: only a soft glow round the rim.

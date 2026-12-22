@@ -75,7 +75,7 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
     // The card may have been put in or taken out since.
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.scanCard() }
     // Songs play only while the page is open.
-    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { vm.stopSong() } }
+    androidx.compose.runtime.DisposableEffect(Unit) { vm.lsdjTouched(); onDispose { vm.stopSong(); vm.lsdjTouched() } }
     val romPick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) vm.useLsdjRom(u) }
     androidx.compose.runtime.LaunchedEffect(vm.lsdjRomWanted) { if (vm.lsdjRomWanted) { vm.lsdjRomWanted = false; romPick.launch(arrayOf("*/*")) } }
     var deleting by remember { mutableStateOf<LsdjSave.Song?>(null) }

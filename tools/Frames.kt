@@ -323,6 +323,9 @@ abstract class AnimBase {
       if (gb) { r.runOnUiThread { vm.keepTake(true) }; for (k in 1..30) { Thread.sleep(300); step(100); if (vm.audioProgress == null && vm.take == null) break }; println("REC saved: ${vm.message} take=${vm.take}") } else r.runOnUiThread { vm.dropTake() }
       r.runOnUiThread { vm.stopSong() }; step(300); back() }
     board("songRecord", 2, 4) }
+  /** The Player theme's menu music as a WAV (one whole loop, played twice so the seam can be heard). */
+  fun menuMusic() { val t0 = System.nanoTime(); val p = MenuMusic.render(); println("MENU ${p.size / 2 / MenuMusic.RATE} s in ${(System.nanoTime() - t0) / 1_000_000} ms, peak ${p.maxOf { kotlin.math.abs(it.toInt()) }}")
+    File(out, "menuMusic.wav").writeBytes(GbApu.wav(p + p, MenuMusic.RATE)) }
   /** The Player theme's own sounds, in stereo, one after another (playerSounds.wav), to compare by ear. */
   fun playerSounds() { val order = listOf(Sfx.CLICK, Sfx.CLICK, Sfx.OPEN, Sfx.CLOSE, Sfx.POP, Sfx.SAVED, Sfx.DELETED, Sfx.DETECTED, Sfx.HEAVENLY, Sfx.SHUTTER, Sfx.PRINT, Sfx.WARNING, Sfx.ERROR, Sfx.STAMP, Sfx.EXPLODE, Sfx.LAND, Sfx.SWISH)
     val gap = ShortArray(PlayerSounds.RATE / 3 * 2); val pcm = order.flatMap { PlayerSounds.sound(it)!!.toList() + gap.toList() }
@@ -331,9 +334,7 @@ abstract class AnimBase {
     pcm.forEach { b.putShort(it) }; File(out, "playerSounds.wav").writeBytes(b.array())
     order.distinct().forEach { s -> val p = PlayerSounds.sound(s)!!; println("PSND $s ${p.size / 2 * 1000 / PlayerSounds.RATE}ms peak ${p.maxOf { kotlin.math.abs(it.toInt()) }} rms ${kotlin.math.sqrt(p.sumOf { it.toDouble() * it } / p.size).toInt()}") } }
   /** The Player intro's sound as a WAV, to listen to without a phone. */
-  fun playerSound() { val pcm = SoundFx().synth(Sfx.BOOT_GBP); val b = java.nio.ByteBuffer.allocate(44 + pcm.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
-    b.put("RIFF".toByteArray()).putInt(36 + pcm.size * 2).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(1).putInt(22050).putInt(44100).putShort(2).putShort(16).put("data".toByteArray()).putInt(pcm.size * 2)
-    pcm.forEach { b.putShort(it) }; File(out, "playerSound.wav").writeBytes(b.array()) }
+  fun playerSound() { File(out, "playerSound.wav").writeBytes(GbApu.wav(PlayerBoot.render(), PlayerBoot.RATE)) }
   /** The print dialog (one photo, three photos) and the printers list, in Retro mode and plain. */
   fun printPanel() { for (gb in listOf(true, false)) { start("gbMode" to gb); hit("Later"); epson(); vm.addPrinter(SavedPrinter(PrinterModel.QL, "Label printer", "192.0.2.11", 9100, PrinterModel.QL.media.first().id)); step(200)
     hit(photos[0].title, last = false); hit("Print"); Thread.sleep(500); snap("print $gb"); back(); back()
@@ -767,6 +768,14 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     for (e in listOf(LoadEffect.FLY, LoadEffect.BITS, LoadEffect.PARCEL)) { vm.live = null; step(200); readIn(e, 9); for (k in 1..4) { step(500); snap("${e.label} $k") } }
     many(30); step(800); drag(400f); step(700); snap("curve"); board("playerFill", 2, 7) }
   /** Player: bigger blocks, a picked one come near, a stamp and an explosion moving the whole block; Advance's letters. */
+  /** Player: three blocks picked, caught a beat apart: they sway and drift together, each a little behind the one before. */
+  fun playerWave() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    many(12); r.runOnUiThread { vm.pickTheme(IntroStyle.GBP) }; step(900)
+    fun tile(i: Int) = r.onAllNodes(hasContentDescription(vm.save!!.photos.first { it.index == i }.title) and hasClickAction()).onFirst().fetchSemanticsNode().boundsInRoot.center
+    val ps = vm.save!!.photos.filter { !it.deleted && !it.empty }
+    val at = tile(ps[0].index); r.onRoot().performTouchInput { down(at) }; step(900); r.onRoot().performTouchInput { up() }; step(500)
+    for (k in listOf(1, 4)) { val c = tile(ps[k].index); r.onRoot().performTouchInput { click(c) }; step(500) }
+    for (k in 1..6) { step(450); got += "beat $k" to front() }; board("playerWave", 2, 6) }
   fun playerCubes() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     many(12); r.runOnUiThread { vm.pickTheme(IntroStyle.GBP) }; step(900); snap("blocks")
     fun tile(i: Int) = r.onAllNodes(hasContentDescription(vm.save!!.photos.first { it.index == i }.title) and hasClickAction()).onFirst().fetchSemanticsNode().boundsInRoot.center

@@ -284,8 +284,10 @@ object PlayerLook {
      */
     internal const val CUBE_K = 0.84f      // the block's size in its tile
     /** How far back in its block the photo sits: 0 at the front glass .. 1 at the back. In the middle, as on the console. */
-    internal const val PHOTO_DEPTH = 0.5f
-    internal const val PHOTO_K = 0.78f     // the photo's size in the block
+    internal const val PHOTO_DEPTH = 0.4f
+    internal const val PHOTO_K = 1.0f     // the photo's size in the block
+    /** How big the photo looks in its tile: block, glass band and depth together. */
+    internal const val PHOTO_SHOWN = CUBE_K * PHOTO_K * (1f - 0.1f * PHOTO_DEPTH)
     /** The depth of a block at [at] (-1..1 across and down from the screen's middle), for a block [w] wide. */
     private fun depthShift(at: Offset, w: Float) = Offset(at.x.coerceIn(-1f, 1f), at.y.coerceIn(-1f, 1f)) * (w * 0.17f)
 
@@ -308,7 +310,7 @@ object PlayerLook {
     @androidx.compose.runtime.Composable
     fun Modifier.cube(on: Boolean, seed: Int, near: () -> Float = { 0f }): Modifier {
         if (!on) return this
-        // Each block turns a little on its own, slowly, out of step with its neighbours.
+        // A clock to redraw picked blocks by, every frame they move; still ones don't read it.
         val t by androidx.compose.animation.core.rememberInfiniteTransition(label = "tilt").animateFloat(0f, 1f,
             androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(7000, easing = androidx.compose.animation.core.LinearEasing)), label = "tilt")
         // Where the tile is on screen: -1..1 across and down from the middle; read only while drawing.
@@ -321,55 +323,60 @@ object PlayerLook {
         }.graphicsLayer {
             val n = near()
             scaleX = k * (1f + 0.5f * n); scaleY = scaleX
-            val a = (t + (seed * 0.37f) % 1f) * 2f * Math.PI.toFloat()
-            rotationY = 9f * kotlin.math.sin(a) + n * 13f * kotlin.math.sin(a * 4.7f)
-            rotationX = 5f * kotlin.math.sin(a * 2f + seed) + n * 9f * kotlin.math.sin(a * 4.7f + 1.6f); cameraDistance = 9f * density
+            // Still, as on the console, until picked: then it tilts, sways and drifts, all picked ones together on one shared
+            // clock, each a beat behind the one before it, so the motion flows through them as a wave.
+            if (n > 0.01f) {
+                t
+                val a = (flow() - seed * 0.06f) * 2f * Math.PI.toFloat()
+                rotationY = n * (9f * kotlin.math.sin(a) + 9f * kotlin.math.sin(a * 2f))
+                rotationX = n * (5f * kotlin.math.sin(a * 2f + 1f) + 6f * kotlin.math.sin(a * 2f + 1.6f)); cameraDistance = 9f * density
+                translationX = n * size.width * 0.03f * kotlin.math.sin(a * 1.3f)
+                translationY = n * size.height * 0.032f * kotlin.math.sin(a * 0.9f + 0.7f)
+            }
         }.drawWithContent {
             val w = size.width; val h = size.height
             // The back is the front shrunk a little and shifted toward the screen's middle: evenly more the further the
             // block is from it, as deep as the console's (about a sixth of its width) only at the screen's edges, so the
             // sides turn slowly and steadily while scrolling instead of flipping near the middle.
             val c0 = Offset(w / 2, h / 2); val at = toCentre.value
-            // Picked, it comes toward you turned: its back further up and to the right, swaying, so its top and right walls show.
-            val n0 = near(); val sway = (t + (seed * 0.37f) % 1f) * 2f * Math.PI.toFloat() * 4.7f
-            val shift = depthShift(at, w) + Offset(w * (0.1f + 0.05f * kotlin.math.sin(sway)), -h * (0.1f + 0.04f * kotlin.math.sin(sway + 1.6f))) * n0
+            // Picked, it comes toward you turned, its back swinging with the shared sway, so its walls show in turn.
+            val n0 = near(); val sway = if (n0 > 0.01f) { t; (flow() - seed * 0.06f) * 2f * Math.PI.toFloat() * 2f } else 0f
+            val shift = depthShift(at, w) + Offset(w * 0.1f * kotlin.math.sin(sway), h * 0.08f * kotlin.math.sin(sway + 1.6f)) * n0
             fun back(p: Offset, d: Float = 1f) = p + ((c0 + (p - c0) * 0.9f + shift) - p) * d
             val tl = Offset(0f, 0f); val tr = Offset(w, 0f); val br = Offset(w, h); val bl = Offset(0f, h)
             fun quad(a: Offset, b: Offset, c: Offset, d: Offset) = androidx.compose.ui.graphics.Path().apply { moveTo(a.x, a.y); lineTo(b.x, b.y); lineTo(c.x, c.y); lineTo(d.x, d.y); close() }
             val line = 1.dp.toPx()
             // A soft blue glow round the block, as the console's glass gives off.
-            for (g in 3 downTo 1) drawRoundRect(Color(0xFF2458FF).copy(alpha = 0.07f * (4 - g)), Offset(-g * line * 2.5f, -g * line * 2.5f),
+            for (g in 3 downTo 1) drawRoundRect(androidx.compose.ui.graphics.lerp(Color(0xFF2458FF), Color(0xFF5CD0FF), n0).copy(alpha = 0.07f * (4 - g)), Offset(-g * line * 2.5f, -g * line * 2.5f),
                 Size(w + g * line * 5f, h + g * line * 5f), CornerRadius(3.dp.toPx() + g * line * 2.5f))
             // The back of the block, then its four walls: saturated blue glass.
             drawPath(quad(back(tl), back(tr), back(br), back(bl)), Brush.linearGradient(
-                listOf(Color(0xFF1C40F0).copy(alpha = 0.8f), Color(0xFF0A18A0).copy(alpha = 0.9f)), back(tl), back(br)))
+                listOf(androidx.compose.ui.graphics.lerp(Color(0xFF1C40F0), Color(0xFF7CD8FF), n0).copy(alpha = 0.8f - 0.5f * n0), androidx.compose.ui.graphics.lerp(Color(0xFF0A18A0), Color(0xFF3CA8E8), n0).copy(alpha = 0.9f - 0.55f * n0)), back(tl), back(br)))
             // Each wall glass: light where it meets the front, deep blue at the back; lit from the top left.
             // Picked, the glass (not the photo) turns light cyan.
-            fun wall(a: Offset, b: Offset, light: Color) = quad(a, b, back(b), back(a)) to Brush.linearGradient(
-                listOf(androidx.compose.ui.graphics.lerp(light, Color(0xFFB8F0FF), n0).copy(alpha = 0.85f),
-                    androidx.compose.ui.graphics.lerp(Color(0xFF2048FF), Color(0xFF48B8F0), n0).copy(alpha = 0.75f), Color(0xFF0C1CB0).copy(alpha = 0.85f)),
-                (a + b) / 2f, (back(a) + back(b)) / 2f)
+            fun wall(a: Offset, b: Offset, light: Color) = Triple(quad(a, b, back(b, 0.5f), back(a, 0.5f)), quad(back(a, 0.5f), back(b, 0.5f), back(b), back(a)), Brush.linearGradient(
+                listOf(androidx.compose.ui.graphics.lerp(light, Color(0xFFC8F4FF), n0).copy(alpha = 0.85f - 0.3f * n0),
+                    androidx.compose.ui.graphics.lerp(Color(0xFF2048FF), Color(0xFF6CD0F8), n0).copy(alpha = 0.75f - 0.3f * n0), androidx.compose.ui.graphics.lerp(Color(0xFF0C1CB0), Color(0xFF3CA8E8), n0).copy(alpha = 0.85f - 0.4f * n0)),
+                (a + b) / 2f, (back(a) + back(b)) / 2f))
             val walls = listOf(
                 wall(tl, tr, Color(0xFF8CB0FF)),   // top
                 wall(bl, br, Color(0xFF2448F8)),   // bottom
                 wall(tl, bl, Color(0xFF5C84FF)),   // left
                 wall(tr, br, Color(0xFF3860FF)),   // right
             )
-            for ((path, brush) in walls) drawPath(path, brush)
-            // The photo, in the middle of the block (shrunk and shifted halfway to the back), filling most of it.
-            // Picked, it comes up near the front glass and fills more of it, as on the console.
-            val pk = (PHOTO_K + (0.9f - PHOTO_K) * n0) * (1f - 0.1f * PHOTO_DEPTH * (1f - n0))
-            withTransform({ translate(shift.x * PHOTO_DEPTH * (1f - n0), shift.y * PHOTO_DEPTH * (1f - n0)); scale(pk, pk, c0) }) {
+            // The walls' back halves, behind the photo.
+            for ((_, rear, brush) in walls) drawPath(rear, brush)
+            // The photo, in the middle of the block (shrunk and shifted halfway to the back), filling most of it; picked, a little more.
+            val pk = PHOTO_K * (1f - 0.1f * PHOTO_DEPTH)
+            withTransform({ translate(shift.x * PHOTO_DEPTH, shift.y * PHOTO_DEPTH); scale(pk, pk, c0) }) {
                 this@drawWithContent.drawContent()
             }
+            // The walls' front halves, over the photo's edges and see-through: it sits inside the glass, not on it.
+            for ((front, _, brush) in walls) drawPath(front, brush, alpha = 0.55f)
             // The edges where the walls meet, catching the light.
-            for ((path, _) in walls) drawPath(path, Color(0xFFA8C4FF).copy(alpha = 0.7f), style = Stroke(line))
-            // The front glass: a faint blue, a reflection across its top left, a bright rim.
-            drawRect(Color(0xFF2848FF).copy(alpha = 0.04f))
-            drawPath(androidx.compose.ui.graphics.Path().apply { moveTo(0f, 0f); lineTo(w * 0.62f, 0f); lineTo(0f, h * 0.62f); close() },
-                Brush.linearGradient(listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.02f)), Offset.Zero, Offset(w * 0.31f, h * 0.31f)))
-            // The glass shimmers: a soft band of light with a bright line in it sweeps across now and then, each block in its own time.
-            shimmer(((t + seed * 0.37f) % 1f) * 2.2f - 0.6f, Offset.Zero, Offset(w, h))
+            for ((front, rear, _) in walls) { drawPath(front, Color(0xFFA8C4FF).copy(alpha = 0.7f), style = Stroke(line)); drawPath(rear, Color(0xFFA8C4FF).copy(alpha = 0.5f), style = Stroke(line)) }
+            // The front glass: a faint blue and a bright rim.
+            drawRect(Color(0xFF2848FF).copy(alpha = 0.1f))
             // The rim: a soft wide blue glow inside a bright edge.
             drawRoundRect(Color(0xFF4878FF).copy(alpha = 0.45f), cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(line * 5f))
             drawRoundRect(Brush.linearGradient(listOf(Color(0xFFD8E6FF), Color(0xFF6C90FF), Color(0xFF3058FF)), Offset.Zero, Offset(w, h)),
@@ -383,14 +390,8 @@ object PlayerLook {
         }
     }
 
-    /** The glass's shimmer: a soft band of light with a bright line in it, at [at] (0..1) of the way from [from] to [to]; outside 0..1 none shows. */
-    fun androidx.compose.ui.graphics.drawscope.DrawScope.shimmer(at: Float, from: Offset, to: Offset, path: androidx.compose.ui.graphics.Path? = null, alpha: Float = 1f) {
-        if (at < -0.2f || at > 1.2f) return
-        fun c(k: Float) = (at + k).coerceIn(0f, 1f)
-        val b = Brush.linearGradient(0f to Color.Transparent, c(-0.14f) to Color.Transparent, c(-0.02f) to Color.White.copy(alpha = 0.12f * alpha), c(0f) to Color(0xFFE4F0FF).copy(alpha = 0.3f * alpha),
-            c(0.02f) to Color.White.copy(alpha = 0.12f * alpha), c(0.14f) to Color.Transparent, 1f to Color.Transparent, start = from, end = to)
-        if (path != null) drawPath(path, b) else drawRect(b)
-    }
+    /** The clock picked blocks share (one turn every 7 s): the same for all of them, so they move in step. */
+    private fun flow() = (android.os.SystemClock.uptimeMillis() % 7000L) / 7000f
 
     /** A free slot: an empty, dimmer glass block, as on the console's card screen. */
     @androidx.compose.runtime.Composable
@@ -401,15 +402,15 @@ object PlayerLook {
         }
     }
 
-    /** A window (dialog, message): a glass panel that tips up into place from lying back. */
+    /** A window (dialog, message): a glass panel that fades in, as the console's do. */
     @androidx.compose.runtime.Composable
     fun Modifier.window(animate: Boolean, quiet: Boolean = false): Modifier {
         if (!quiet) androidx.compose.runtime.DisposableEffect(Unit) { onDispose { UiSfx.play(Sfx.CLOSE) } }
         val f = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(if (animate) 0f else 1f) }
-        androidx.compose.runtime.LaunchedEffect(Unit) { f.animateTo(1f, androidx.compose.animation.core.tween(280, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+        androidx.compose.runtime.LaunchedEffect(Unit) { f.animateTo(1f, androidx.compose.animation.core.tween(220, easing = androidx.compose.animation.core.LinearOutSlowInEasing)) }
         return graphicsLayer {
             val g = f.value
-            rotationX = 70f * (1f - g); alpha = g; scaleX = 0.9f + 0.1f * g; scaleY = scaleX; cameraDistance = 10f * density
+            alpha = g
         }.panel(6.dp)
     }
 

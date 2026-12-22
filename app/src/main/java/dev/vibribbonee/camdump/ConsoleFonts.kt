@@ -24,32 +24,47 @@ class PxGlyph(val w: Int, val h: Int, val px: BooleanArray, val adv: Int) {
  */
 object ConsoleFonts {
     /** Bump when a drawing changes, so built fonts are made again. */
-    private const val VERSION = 5
+    private const val VERSION = 7
 
     /** The glyphs of [kind]'s font, [bold] or not. Game Boy's own is the res font; this builds it the same way. */
-    fun glyphs(kind: IntroStyle, bold: Boolean): Map<Int, PxGlyph> = withSmall(PixelFont.glyphs.filterKeys { it <= 0xFFFF }).mapValues { (_, b) ->
-        var g = PxGlyph(PixelFont.W, PixelFont.H, b, PixelFont.ADVANCE)
+    fun glyphs(kind: IntroStyle, bold: Boolean): Map<Int, PxGlyph> {
+        val base = withSmall(PixelFont.glyphs.filterKeys { it <= 0xFFFF }).mapValues { (_, b) -> PxGlyph(PixelFont.W, PixelFont.H, b, PixelFont.ADVANCE) }
+        // Rounded corners must not turn one letter into another (D into O, B into 8): those keep their square corners.
+        val round = if (kind == IntroStyle.GBC || kind == IntroStyle.GBP) distinct(base, ::rounded) else base
+        return base.mapValues { (cp, b) -> var g = b
         when (kind) {
-            IntroStyle.GBC -> g = rounded(g)
+            IntroStyle.GBC -> g = round.getValue(cp)
             IntroStyle.GBA -> g = proportional(g)
             IntroStyle.SGB -> g = heavy(g)
-            IntroStyle.GBP -> g = proportional(rounded(g))
+            IntroStyle.GBP -> g = proportional(round.getValue(cp))
             else -> {}
         }
         if (bold) g = chunky(g)
         // Advance too keeps whole, crisp font pixels (Scale2x at half size read as smooth type on a phone); its
         // sharper screen shows in its finer lines and outlines instead.
         g
+    } }
+
+    /** [style] on each glyph, except where that would make it the same as a different glyph (styled or not): that one stays as it was. */
+    internal fun distinct(base: Map<Int, PxGlyph>, style: (PxGlyph) -> PxGlyph): Map<Int, PxGlyph> {
+        val styled = base.mapValues { style(it.value) }
+        return styled.mapValues { (cp, g) -> val mine = base.getValue(cp)
+            val clash = base.any { (o, b) -> o != cp && !(b.px contentEquals mine.px) && (b.px contentEquals g.px || styled.getValue(o).px contentEquals g.px) }
+            if (clash) mine else g }
     }
 
     /** The 5×7 font has capitals only: small letters get the capital's drawing, like the res font. */
     internal fun <T> withSmall(m: Map<Int, T>): Map<Int, T> = m + m.entries.mapNotNull { (cp, g) ->
         val small = Character.toLowerCase(cp); if (small != cp && small !in m) small to g else null }
 
-    /** Lit corners where a stroke turns are cut off (both neighbours lit, the inside diagonal not). */
+    /**
+     * Lit corners where a stroke turns are cut off (both neighbours lit, the inside diagonal not). A straight stem down
+     * the left side keeps its corners: cut, B reads as 8 and D as O.
+     */
     fun rounded(g: PxGlyph): PxGlyph = PxGlyph(g.w, g.h, BooleanArray(g.w * g.h) { i ->
         val x = i % g.w; val y = i / g.w
         if (!g[x, y]) return@BooleanArray false
+        if (x == 0 && (0 until g.h).count { g[0, it] } >= g.h - 1) return@BooleanArray true
         val n = listOf(g[x, y - 1], g[x, y + 1], g[x - 1, y], g[x + 1, y])
         val vert = if (g[x, y - 1]) -1 else if (g[x, y + 1]) 1 else 0
         val hor = if (g[x - 1, y]) -1 else if (g[x + 1, y]) 1 else 0
@@ -64,9 +79,12 @@ object ConsoleFonts {
         return PxGlyph(w, g.h, BooleanArray(w * g.h) { g[l + it % w, it / w] }, w + 1)
     }
 
-    /** Each pixel once more below it: flat strokes two pixels thick, the same width (the last row goes into the descent). */
+    /**
+     * Flat strokes two pixels thick: a pixel with a lit one beside it is copied once below it; an upright stroke's lone
+     * pixels aren't, so openings (G, C, S) stay open. The same width; the last row goes into the descent.
+     */
     fun heavy(g: PxGlyph): PxGlyph = PxGlyph(g.w, g.h + 1, BooleanArray(g.w * (g.h + 1)) { i ->
-        val x = i % g.w; val y = i / g.w; g[x, y] || g[x, y - 1] }, g.adv)
+        val x = i % g.w; val y = i / g.w; g[x, y] || (g[x, y - 1] && (g[x - 1, y - 1] || g[x + 1, y - 1])) }, g.adv)
 
     /** Each pixel once more to its right: one wider. */
     fun chunky(g: PxGlyph): PxGlyph = PxGlyph(g.w + 1, g.h, BooleanArray((g.w + 1) * g.h) { i ->

@@ -34,7 +34,7 @@ import androidx.compose.ui.unit.dp
 /**
  * The menu of the themes with a dock (Super, Player): what isn't a page ([NavAction]) on a panel that rises out of
  * the dock, in the theme's own style, instead of the Game Boy's side menu. Super: a stepped box that pops up in
- * whole cells and settles with a bounce; Player: a glass panel that tips up. A tap outside or on an item closes it.
+ * whole cells and settles with a bounce; Player: a glass panel that fades in. A tap outside or on an item closes it.
  */
 @Composable
 fun DockMenu(kind: IntroStyle, open: Boolean, actions: List<NavAction>, onClose: () -> Unit) {
@@ -59,9 +59,8 @@ fun DockMenu(kind: IntroStyle, open: Boolean, actions: List<NavAction>, onClose:
             .graphicsLayer {
                 val r = rise.value
                 if (player) {
-                    // Tips up into place, like the Player's windows.
-                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
-                    rotationX = 70f * (1f - r); alpha = r.coerceIn(0f, 1f); cameraDistance = 12f * density
+                    // Fades in, like the Player's windows.
+                    alpha = r.coerceIn(0f, 1f)
                 } else {
                     // Out of the dock in whole cells.
                     translationY = kotlin.math.round((1f - r) * size.height / cell) * cell

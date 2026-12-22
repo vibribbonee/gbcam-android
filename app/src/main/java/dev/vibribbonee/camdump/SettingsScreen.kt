@@ -211,6 +211,9 @@ internal fun SettingsScreen(
                     SettingsPage.SOUND -> {
                         if (vm.gbMode) Group("Sounds") {
                             if (vm.gbMode) SettingRow("Sounds", icon = androidx.compose.material.icons.Icons.Default.MusicNote, subtitle = null) { PxSwitch(vm.gbSounds, { vm.toggleGbSounds() }) }
+                            if (vm.gbMode && vm.gbSounds && vm.playerOpen) SettingRow("Menu music", icon = Icons.Default.MusicNote, subtitle = "Player theme") {
+                                PxSwitch(vm.menuMusic, { vm.toggleMenuMusic() })
+                            }
                             if (vm.gbMode && vm.gbSounds) SettingRow("Sounds in silent mode", icon = Icons.Default.MusicNote, subtitle = null) {
                                 PxSwitch(vm.soundsInSilent, { vm.toggleSoundsInSilent() })
                             }

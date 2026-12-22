@@ -399,19 +399,22 @@ fun CamScreen(vm: CamViewModel) {
     vm.saveAsk?.let { list -> SaveAllDialog(vm, list, onChangeLook = { p -> vm.saveAsk = null; viewing = p }) }
     // Gone to the Library while something was on its way there: the rest plays from that side.
     LaunchedEffect(page) { vm.libraryPage(page == Page.LIBRARY); vm.onFramesPage = page == Page.FRAMES; if (page != Page.ALBUM) vm.letGo() }
-    SendOverlay(vm, centers)
-    CombineOverlay(vm, centers)
-    ArrivalOverlay(vm, centers, onLibrary = page == Page.LIBRARY && !navOpen)
-    SaveOverlay(vm, inside = false, centers)
-    PrintOverlay(vm)
-    ShotOverlay(vm)
-    ExtraOverlay(vm)
-    FramesOutOverlay(vm, inside = false)
-    WipeOverlay(vm, centers)
-    SplitOverlay(vm, centers)
-    androidx.compose.runtime.SideEffect { vm.tileAt = { centers[it] } }
-    FlyInOverlay(vm)
-    ParcelOverlay(vm)
+    // Super draws its effects as a paint program does: outlined, with a hard shadow.
+    Box(Modifier.fillMaxSize().paintInk(LocalSuper.current?.kind == IntroStyle.SGB, (LocalScreenGrid.current?.cellPx ?: vm.gridCell).toFloat())) {
+        SendOverlay(vm, centers)
+        CombineOverlay(vm, centers)
+        ArrivalOverlay(vm, centers, onLibrary = page == Page.LIBRARY && !navOpen)
+        SaveOverlay(vm, inside = false, centers)
+        PrintOverlay(vm)
+        ShotOverlay(vm)
+        ExtraOverlay(vm)
+        FramesOutOverlay(vm, inside = false)
+        WipeOverlay(vm, centers)
+        SplitOverlay(vm, centers)
+        androidx.compose.runtime.SideEffect { vm.tileAt = { centers[it] } }
+        FlyInOverlay(vm)
+        ParcelOverlay(vm)
+    }
     PlugLight(vm)
     // Plain look: no send animations, so a thin bar under the top bar shows a cartridge or print job is running
     // (the Cartridge page's card has its own).
@@ -734,22 +737,24 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
             .drawWithContent {
                 drawContent()
                 if (out == DeleteLook.EXPLODE && t >= 0.3f) {
-                    // It breaks into 4 × 4 little glass blocks, each carrying its piece of the photo, thrown out from where
-                    // they were, tumbling, falling and fading.
+                    // It breaks into 4 × 4 little glass blocks, each carrying its piece of the photo: they start as the photo
+                    // itself, split along its lines, grow their glass round them, and are thrown out, tumbling, falling, fading.
                     val q = (t - 0.3f) / 0.7f
-                    val pw = size.width * 0.72f; val ph = size.height * 0.72f; val o = Offset((size.width - pw) / 2, (size.height - ph) / 2)
+                    val pw = size.width * PlayerLook.PHOTO_SHOWN; val ph = size.height * PlayerLook.PHOTO_SHOWN; val o = Offset((size.width - pw) / 2, (size.height - ph) / 2)
+                    val e = (q * 3f).coerceAtMost(1f); val inset = 1f + (PlayerLook.PHOTO_K - 1f) * e
                     val tw = bmp.width / 4; val th = bmp.height / 4
                     for (k in 0 until 16) { val (ang, speed, _, _) = shards[k]
                         val tx = k % 4; val ty = k / 4
                         val home = o + Offset(tx * pw / 4, ty * ph / 4)
                         val out2 = Offset(tx - 1.5f, ty - 1.5f) * (pw * 0.18f) + Offset(kotlin.math.cos(ang), kotlin.math.sin(ang)) * (pw * 0.25f * speed)
                         val pos = home + out2 * (1f - (1f - q) * (1f - q)) + Offset(0f, q * q * size.height * 0.6f)
-                        val s = 1f - 0.35f * q
-                        drawGlassBit(bmp, tx * tw, ty * th, tw, th, pos, pw / 4 * s, ph / 4 * s, (1f - q * q), (if (k % 2 == 0) 1f else -1f) * q * speed * 3.5f)
+                        // The cube grows round its piece, so the piece stays its size while the glass comes.
+                        val s = (1f - 0.35f * q) / inset; val cw = pw / 4 * s; val ch = ph / 4 * s
+                        drawGlassBit(bmp, tx * tw, ty * th, tw, th, pos + Offset(pw / 8 - cw / 2, ph / 8 - ch / 2), cw, ch, (1f - q * q), (if (k % 2 == 0) 1f else -1f) * q * speed * 3.5f, inset, e)
                     }
                 }
             }
-            .graphicsLayer { if (out == DeleteLook.EXPLODE && t > 0.3f) { val q = ((t - 0.3f) / 0.3f).coerceIn(0f, 1f); alpha = 1f - q; scaleX = 1f + 0.25f * q; scaleY = scaleX } }
+            .graphicsLayer { if (out == DeleteLook.EXPLODE && t > 0.3f) { val q = ((t - 0.3f) / 0.2f).coerceIn(0f, 1f); alpha = 1f - q; scaleX = 1f + 0.15f * q; scaleY = scaleX } }
             .then(with(PlayerLook) { Modifier.cube(true, p.index, near) }))
         .drawWithContent {
             drawContent()

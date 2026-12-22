@@ -78,11 +78,11 @@ internal object PlayerSounds {
     fun render(notes: List<Note>, echo: Echo?, gain: Double = 1.0): ShortArray {
         if (notes.isEmpty()) return ShortArray(2)
         val tail = echo?.let { (it.ms * 6) } ?: 60
-        val n = (notes.maxOf { it.at + it.len } + tail) * RATE / 1000
+        val n = ((notes.maxOf { it.at + it.len } + tail).toLong() * RATE / 1000).toInt()
         val l = DoubleArray(n); val r = DoubleArray(n)
         val rnd = java.util.Random(7)
         for (nt in notes) {
-            val start = nt.at * RATE / 1000; val len = nt.len * RATE / 1000; val att = maxOf(1, nt.attack * RATE / 1000)
+            val start = (nt.at.toLong() * RATE / 1000).toInt(); val len = (nt.len.toLong() * RATE / 1000).toInt(); val att = maxOf(1, nt.attack * RATE / 1000)
             // Two voices a few cents apart, one each side, for a wide note; one otherwise.
             val voices = if (nt.wide) listOf(-1.0 to 0.997, 1.0 to 1.003) else listOf(0.0 to 1.0)
             for ((side, det) in voices) {

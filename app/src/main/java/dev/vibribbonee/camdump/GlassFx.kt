@@ -11,6 +11,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 
 /*
  * The Player look's effects are glass, like its photo blocks: what the pixel looks draw as paper, cardboard or a
@@ -57,10 +59,8 @@ internal fun DrawScope.drawGlassFront(pos: Offset, w: Float, h: Float, open: Flo
     drawPath(quad(tr, b(tr), b(br), br), Brush.linearGradient(listOf(Color(0xFF4868F0).copy(alpha = 0.55f * alpha), deep.copy(alpha = 0.6f * alpha)), tr, b(br)))
     drawPath(quad(tl, b(tl), b(tr), tr), Brush.linearGradient(listOf(Color(0xFFA8C0FF).copy(alpha = 0.55f * alpha), blue.copy(alpha = 0.4f * alpha)), tl, b(tr)))
     for (p in listOf(quad(tr, b(tr), b(br), br), quad(tl, b(tl), b(tr), tr))) drawPath(p, rim.copy(alpha = 0.5f * alpha), style = Stroke(1.5f))
-    // The front glass: faint blue, a reflection across its top left, a bright rim.
+    // The front glass: faint blue and a bright rim.
     drawRoundRect(Color(0xFF2848FF).copy(alpha = 0.08f * alpha), pos, Size(w, h), r)
-    drawPath(Path().apply { moveTo(pos.x, pos.y); lineTo(pos.x + w * 0.6f, pos.y); lineTo(pos.x, pos.y + h * 0.6f); close() },
-        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.18f * alpha), Color.White.copy(alpha = 0.02f * alpha)), pos, pos + Offset(w * 0.3f, h * 0.3f)))
     drawRoundRect(Brush.linearGradient(listOf(Color(0xFFC8D8FF).copy(alpha = alpha), Color(0xFF5878FF).copy(alpha = alpha), Color(0xFF2840E0).copy(alpha = alpha)), pos, pos + Offset(w, h)),
         pos, Size(w, h), r, style = Stroke(w * 0.025f))
     // The lid over its mouth: in place when shut, lifting away and fading as it opens.
@@ -78,15 +78,17 @@ internal fun DrawScope.drawGlassFront(pos: Offset, w: Float, h: Float, open: Flo
  * A little glass block carrying a piece of a picture ([pic]'s [sx], [sy], [sw] × [sh]) inside it, at [at] ([w] × [h]):
  * the pieces a photo turns into in the Player look. [turn] (radians) tips it: 0 faces you flat, more tumbles it.
  */
-internal fun DrawScope.drawGlassBit(pic: androidx.compose.ui.graphics.ImageBitmap, sx: Int, sy: Int, sw: Int, sh: Int, at: Offset, w: Float, h: Float, alpha: Float, turn: Float = 0f) =
-    drawGlassCube(pic, sx, sy, sw, sh, at + Offset(w / 2f, h / 2f), w, h, turn * 0.7f, turn, alpha)
+internal fun DrawScope.drawGlassBit(pic: androidx.compose.ui.graphics.ImageBitmap, sx: Int, sy: Int, sw: Int, sh: Int, at: Offset, w: Float, h: Float, alpha: Float, turn: Float = 0f,
+    inset: Float = PlayerLook.PHOTO_K, glass: Float = 1f) =
+    drawGlassCube(pic, sx, sy, sw, sh, at + Offset(w / 2f, h / 2f), w, h, turn * 0.7f, turn, alpha, inset, glass)
 
 /**
  * A real glass cube in perspective, its middle at [c], [w] × [h] across (as deep as the smaller), turned [rx] about the
  * level and [ry] about the upright (radians): its 8 corners turned and projected, the faces that face you drawn as
  * in the photo blocks' glass, and its picture ([pic]'s [sx], [sy], [sw] × [sh], or none) in its middle, as in the photo blocks.
  */
-internal fun DrawScope.drawGlassCube(pic: androidx.compose.ui.graphics.ImageBitmap?, sx: Int, sy: Int, sw: Int, sh: Int, c: Offset, w: Float, h: Float, rx: Float, ry: Float, alpha: Float) {
+internal fun DrawScope.drawGlassCube(pic: androidx.compose.ui.graphics.ImageBitmap?, sx: Int, sy: Int, sw: Int, sh: Int, c: Offset, w: Float, h: Float, rx: Float, ry: Float, alpha: Float,
+    inset: Float = PlayerLook.PHOTO_K, glass: Float = 1f) {
     if (alpha <= 0.01f || w < 1f || h < 1f) return
     val hx = w / 2f; val hy = h / 2f; val hz = minOf(w, h) / 2f
     val cx = kotlin.math.cos(rx); val sx_ = kotlin.math.sin(rx); val cy = kotlin.math.cos(ry); val sy_ = kotlin.math.sin(ry)
@@ -107,19 +109,17 @@ internal fun DrawScope.drawGlassCube(pic: androidx.compose.ui.graphics.ImageBitm
     }
     val seen = faces.map { (f, n) -> Triple(f, n, facing(f, n)) }
     // The same glass as the photo blocks (PlayerLook.cube): a deep blue back, walls light where they meet the front and
-    // deep at the back, thin bright edges, a faint front with a reflection, a band of light and a bright rim.
+    // deep at the back, thin bright edges, a faint front and a bright rim.
     val line = maxOf(1f, minOf(w, h) * 0.012f)
     fun mid(f: IntArray, front: Boolean) = f.filter { (it < 4) == front }.let { e -> Offset(e.sumOf { p[it].x.toDouble() }.toFloat() / e.size, e.sumOf { p[it].y.toDouble() }.toFloat() / e.size) }
     fun face(f: IntArray, n: FloatArray, near: Boolean) {
-        val a = alpha * if (near) 1f else 0.7f
+        val a = alpha * glass * if (near) 1f else 0.7f
+        if (a <= 0.01f) return
         when {
             n[2] > 0f -> drawPath(path(f), Brush.linearGradient(listOf(Color(0xFF1C40F0).copy(alpha = 0.8f * a), Color(0xFF0A18A0).copy(alpha = 0.9f * a)), p[f[0]], p[f[2]]))
             n[2] < 0f -> if (near) {
-                drawPath(path(f), Color(0xFF2848FF).copy(alpha = 0.04f * a))
+                drawPath(path(f), Color(0xFF2848FF).copy(alpha = 0.1f * a))
                 val o = p[f[0]]; val r = p[f[1]] - o; val d = p[f[3]] - o
-                drawPath(Path().apply { moveTo(o.x, o.y); lineTo(o.x + r.x * 0.62f, o.y + r.y * 0.62f); lineTo(o.x + d.x * 0.62f, o.y + d.y * 0.62f); close() },
-                    Brush.linearGradient(listOf(Color.White.copy(alpha = 0.16f * a), Color.White.copy(alpha = 0.02f * a)), o, o + (r + d) * 0.31f))
-                with(PlayerLook) { shimmer(0.5f + 0.45f * (kotlin.math.sin(ry) + kotlin.math.sin(rx)), o, p[f[2]], path(f), a) }
                 drawPath(path(f), Color(0xFF4878FF).copy(alpha = 0.45f * a), style = Stroke(line * 5f))
                 drawPath(path(f), Brush.linearGradient(listOf(Color(0xFFD8E6FF).copy(alpha = a), Color(0xFF6C90FF).copy(alpha = a), Color(0xFF3058FF).copy(alpha = a)), o, p[f[2]]), style = Stroke(line * 2f))
             }
@@ -134,7 +134,7 @@ internal fun DrawScope.drawGlassCube(pic: androidx.compose.ui.graphics.ImageBitm
     for ((f, n, fc) in seen) if (!fc.first && n[2] >= 0f) face(f, n, false)
     for ((f, n, fc) in seen) if (!fc.first && n[2] < 0f) face(f, n, false)
     if (pic != null) {
-        val k = PlayerLook.PHOTO_K; val z = -hz * (1f - 2f * PlayerLook.PHOTO_DEPTH)
+        val k = inset; val z = -hz * (1f - 2f * PlayerLook.PHOTO_DEPTH)
         val q = Array(4) { j -> val t = turn(if (j == 0 || j == 3) -hx * k else hx * k, if (j < 2) -hy * k else hy * k, z); val e = eye / (eye + t[2]); floatArrayOf(c.x + t[0] * e, c.y + t[1] * e) }
         val m = android.graphics.Matrix()
         m.setPolyToPoly(floatArrayOf(sx.toFloat(), sy.toFloat(), (sx + sw).toFloat(), sy.toFloat(), (sx + sw).toFloat(), (sy + sh).toFloat(), sx.toFloat(), (sy + sh).toFloat()), 0,
@@ -147,3 +147,18 @@ internal fun DrawScope.drawGlassCube(pic: androidx.compose.ui.graphics.ImageBitm
     for ((f, n, fc) in seen) if (fc.first && n[2] >= 0f) face(f, n, true)
     for ((f, n, fc) in seen) if (fc.first && n[2] < 0f) face(f, n, true)
 }
+
+/**
+ * Super's effects as a paint program draws them: everything in this layer gets a one-cell [ink] outline and a hard
+ * shadow two cells down and right. Off (no cost) in the other looks.
+ */
+internal fun androidx.compose.ui.Modifier.paintInk(on: Boolean, cell: Float, ink: Color = Color(0xFF181020)): androidx.compose.ui.Modifier =
+    if (!on) this else this.then(androidx.compose.ui.Modifier.drawWithContent {
+        val bounds = androidx.compose.ui.geometry.Rect(Offset.Zero, size)
+        fun tinted(c: Color) = androidx.compose.ui.graphics.Paint().apply { colorFilter = androidx.compose.ui.graphics.ColorFilter.tint(c, androidx.compose.ui.graphics.BlendMode.SrcIn) }
+        drawIntoCanvas { canvas ->
+            canvas.saveLayer(bounds, tinted(ink.copy(alpha = 0.35f))); canvas.translate(cell * 2, cell * 2); drawContent(); canvas.restore()
+            for ((dx, dy) in listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)) { canvas.saveLayer(bounds, tinted(ink)); canvas.translate(dx * cell, dy * cell); drawContent(); canvas.restore() }
+        }
+        drawContent()
+    })

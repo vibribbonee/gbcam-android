@@ -12,11 +12,31 @@ class ConsoleFontsTest {
     private fun glyph(c: Char) = PxGlyph(PixelFont.W, PixelFont.H, PixelFont.glyphs[c.code]!!, PixelFont.ADVANCE)
 
     @Test fun roundedCutsOnlyTurningCorners() {
-        val e = ConsoleFonts.rounded(glyph('E'))
-        assertFalse(e[0, 0]); assertTrue(e[1, 0]); assertTrue(e[0, 1])
+        val z = ConsoleFonts.rounded(glyph('Z'))
+        assertFalse(z[4, 0]); assertTrue(z[3, 0])
+        // A straight left stem keeps its corners: B and D stay B and D, not 8 and O.
+        for (c in "BDE") assertTrue("$c", ConsoleFonts.rounded(glyph(c))[0, 0])
         // T's arm ends have one neighbour: they stay.
         val t = ConsoleFonts.rounded(glyph('T'))
         assertTrue(t[0, 0]); assertTrue(t[4, 0])
+    }
+
+    /** Styling never makes two different letters or digits look the same (Color's D was an O, its B an 8). */
+    @Test fun stylingKeepsLettersApart() {
+        val chars = ('A'..'Z') + ('0'..'9')
+        for (kind in IntroStyle.entries) {
+            val g = ConsoleFonts.glyphs(kind, false)
+            for (a in chars) for (b in chars) if (a < b) assertFalse("$kind: $a looks like $b", g.getValue(a.code).px contentEquals g.getValue(b.code).px && g.getValue(a.code).w == g.getValue(b.code).w)
+        }
+        val c = ConsoleFonts.glyphs(IntroStyle.GBC, false)
+        assertTrue("Color's D keeps its square corner", c.getValue('D'.code)[0, 0])
+    }
+
+    /** Super's heavy strokes thicken flat runs only: G stays open on the right, so it doesn't read as B. */
+    @Test fun heavyKeepsOpeningsOpen() {
+        val g = glyph('G'); val h = ConsoleFonts.heavy(g)
+        for (y in 0 until g.h) if (!g[g.w - 1, y] && (y == 0 || !g[g.w - 2, y - 1] || !g[g.w - 1, y - 1])) assertEquals("row $y", g[g.w - 1, y] || (y > 0 && g[g.w - 1, y - 1] && g[g.w - 2, y - 1]), h[g.w - 1, y])
+        assertTrue(h[1, 1])   // the top bar is two thick
     }
 
     @Test fun proportionalLettersAreAsWideAsTheirInk() {

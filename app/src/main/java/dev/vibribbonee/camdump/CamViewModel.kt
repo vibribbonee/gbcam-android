@@ -875,6 +875,46 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var theme by mutableStateOf(IntroStyle.entries.firstOrNull { it.name == prefs.getString("theme", null) }
         ?: (if (prefs.getBoolean("superColors", false)) IntroStyle.entries.firstOrNull { it != IntroStyle.OFF && it.name == prefs.getString("intro", null) } else null)
         ?: IntroStyle.DMG); private set
+    // ----- menu music (Player theme) -----
+    /** The Player theme's menu music (off by default). */
+    var menuMusic by mutableStateOf(prefs.getBoolean("menuMusic", false)); private set
+    fun toggleMenuMusic() { menuMusic = !menuMusic; prefs.edit().putBoolean("menuMusic", menuMusic).apply(); sfx(Sfx.CLICK) }
+    /** When LSDj last did something (a song playing, recording, making audio, the Songs page opened). */
+    @Volatile private var lsdjAt = 0L
+    fun lsdjTouched() { lsdjAt = android.os.SystemClock.uptimeMillis() }
+    private val musicWanted get() = menuMusic && sounds && theme == IntroStyle.GBP && CartService.onScreen &&
+        android.os.SystemClock.uptimeMillis() - lsdjAt > MUSIC_BACK_MS
+    init {
+        // One loop: renders the music the first time it's wanted, fades out quickly when it isn't, back in slowly.
+        viewModelScope.launch(Dispatchers.Default) {
+            var pcm: ShortArray? = null; var track: android.media.AudioTrack? = null; var pos = 0; var gain = 0.0
+            val chunk = MenuMusic.RATE / 10 * 2; val buf = ShortArray(chunk)
+            try {
+                while (isActive) {
+                    if (playingSong != null || recording || audioProgress != null) lsdjTouched()
+                    val want = musicWanted
+                    if (!want && gain <= 0.0) { if (track?.playState == android.media.AudioTrack.PLAYSTATE_PLAYING) track.pause(); kotlinx.coroutines.delay(250); continue }
+                    val p = pcm ?: MenuMusic.render().also { pcm = it }
+                    val t = track ?: android.media.AudioTrack.Builder()
+                        .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_GAME).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                        .setAudioFormat(android.media.AudioFormat.Builder().setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).setSampleRate(MenuMusic.RATE)
+                            .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_STEREO).build())
+                        .setTransferMode(android.media.AudioTrack.MODE_STREAM).setBufferSizeInBytes(chunk * 2 * 3).build().also { track = it }
+                    if (t.playState != android.media.AudioTrack.PLAYSTATE_PLAYING) t.play()
+                    // Out in 1.5 s, in over 8 s; quiet under the app (0.7 at most).
+                    val step = if (want) 0.1 / 8 else -0.1 / 1.5
+                    for (i in 0 until chunk / 2) {
+                        gain = (gain + step / (chunk / 2)).coerceIn(0.0, 1.0)
+                        val g = 0.7 * gain * gain
+                        for (k in 0..1) buf[2 * i + k] = (p[pos + k] * g).toInt().toShort()
+                        pos = (pos + 2) % p.size
+                    }
+                    t.write(buf, 0, chunk)
+                }
+            } finally { track?.release() }
+        }
+    }
+
     fun pickTheme(t: IntroStyle) { theme = t; fx.era = t; prefs.edit().putString("theme", t.name).apply(); sfx(Sfx.CLICK) }
     // The sounds are in the theme's console's voice (SoundFx.era), however the theme changed.
     init { viewModelScope.launch { androidx.compose.runtime.snapshotFlow { theme }.collect { fx.era = it } } }
@@ -3143,3 +3183,6 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (list.isEmpty()) { sfx(Sfx.ERROR); message = "There are no photos to print." } else print(list, printer)
     }
 }
+
+/** How long after LSDj last did something the menu music comes back. */
+private const val MUSIC_BACK_MS = 30_000L
