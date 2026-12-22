@@ -168,11 +168,13 @@ object CtrControls {
 
     /** A settings group: a white panel with its title in a blue pill. */
     @Composable
-    fun Group(title: String, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    fun Group(title: String, modifier: Modifier, icon: ImageVector? = null, content: @Composable ColumnScope.() -> Unit) {
         Column(modifier.buildBounce().panel().padding(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            // A plain bold title in the page's colour: only buttons have depth (owner: titles looked like buttons).
-            Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = CtrLook.accent,
-                modifier = Modifier.padding(start = 4.dp))
+            // As on the 3DS: a small grey icon and grey words, never a pill (only buttons have depth).
+            Row(Modifier.padding(start = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                icon?.let { androidx.compose.material3.Icon(it, null, Modifier.size(16.dp), tint = Color(0xFF8A8A8A)) }
+                Text(title, style = MaterialTheme.typography.titleSmall, color = Color(0xFF6E6E6E), modifier = Modifier.padding(start = if (icon != null) 5.dp else 0.dp))
+            }
             content()
         }
     }
