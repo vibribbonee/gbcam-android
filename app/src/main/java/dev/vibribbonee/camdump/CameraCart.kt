@@ -27,7 +27,7 @@ interface CartIo {
 class NotACamera(val title: String, val sgb: Boolean, type: Int, /** Its save's size (GameSaves.size), 0 if none the reader can do. */ val saveSize: Int = 0) : IOException("\"$title\" isn't a Game Boy Camera (cartridge type 0x%02X).".format(type))
 
 /** A flash cart that keeps games and saves on an SD card (only its loader shows in the reader). */
-class SdFlashCart : IOException("Flash cart with an SD card. Open its card on the Songs page.")
+class SdFlashCart : IOException("Flash cart with an SD card." + if (MenuPages.songs) " Open its card on the Songs page." else "")
 
 /** An opened backup (.sav) as a cartridge: jobs read and write these bytes; nothing to check or verify. */
 class FileCart(val data: ByteArray) : CartIo {

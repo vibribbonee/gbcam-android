@@ -80,7 +80,7 @@ class GbApu(val rate: Int = 44100) {
         vol[c] = v and 15
     }
 
-    private fun envReg(c: Int) = reg[intArrayOf(0x12, 0x17, 0, 0x21)[c] - 0x10]
+    private fun envReg(c: Int) = reg[when (c) { 0 -> 0x02; 1 -> 0x07; else -> 0x11 }]
     private fun dacOn(c: Int) = if (c == 2) reg[0x1A - 0x10] and 0x80 != 0 else envReg(c) and 0xF8 != 0
 
     private fun trigger(c: Int) {
@@ -106,7 +106,7 @@ class GbApu(val rate: Int = 44100) {
         return n
     }
 
-    private fun noisePeriod(): Int { val n = reg[0x22 - 0x10]; val d = intArrayOf(8, 16, 32, 48, 64, 80, 96, 112)[n and 7]; return d shl (n shr 4) }
+    private fun noisePeriod(): Int { val n = reg[0x22 - 0x10]; val d = (n and 7).let { if (it == 0) 8 else it * 16 }; return d shl (n shr 4) }
 
     private fun sequencer() {
         if (seqStep % 2 == 0) for (c in 0..3) if (lengthOn[c] && length[c] > 0 && --length[c] == 0) enabled[c] = false
@@ -119,7 +119,8 @@ class GbApu(val rate: Int = 44100) {
                 }
             }
         }
-        if (seqStep == 7) for (c in intArrayOf(0, 1, 3)) {
+        if (seqStep == 7) for (c in 0..3) {
+            if (c == 2) continue
             val e = envReg(c); val p = e and 7
             if (p != 0 && --envTimer[c] <= 0) {
                 envTimer[c] = p
@@ -129,45 +130,62 @@ class GbApu(val rate: Int = 44100) {
         seqStep = (seqStep + 1) and 7
     }
 
-    /** Runs the chip for [cycles] clock ticks (4194304 a second). */
-    fun tick(cycles: Int) {
-        if (!on) { mix(cycles, 0, 0, 0, 0); return }
-        seqClock += cycles
-        while (seqClock >= 8192) { seqClock -= 8192; sequencer() }
-        for (c in 0..1) { timer[c] -= cycles; while (timer[c] <= 0) { timer[c] += (2048 - freq[c]) * 4; dutyPos[c] = (dutyPos[c] + 1) and 7 } }
-        timer[2] -= cycles
-        while (timer[2] <= 0) { timer[2] += (2048 - freq[2]) * 2; wavePos = (wavePos + 1) and 31; val b = waveByte(wavePos / 2); waveSample = if (wavePos % 2 == 0) b shr 4 else b and 15 }
-        timer[3] -= cycles
-        while (timer[3] <= 0) {
-            timer[3] += noisePeriod()
-            val x = (lfsr xor (lfsr shr 1)) and 1
-            lfsr = (lfsr shr 1) or (x shl 14)
-            if (reg[0x22 - 0x10] and 8 != 0) lfsr = (lfsr and 0x40.inv()) or (x shl 6)
-        }
-        val d0 = if (enabled[0] && DUTY[reg[1] shr 6][dutyPos[0]] == 1) vol[0] else 0
-        val d1 = if (enabled[1] && DUTY[reg[6] shr 6][dutyPos[1]] == 1) vol[1] else 0
-        val d2 = if (enabled[2]) when ((reg[0x1C - 0x10] shr 5) and 3) { 0 -> 0; 1 -> waveSample; 2 -> waveSample shr 1; else -> waveSample shr 2 } else 0
-        val d3 = if (enabled[3] && lfsr and 1 == 0) vol[3] else 0
-        mix(cycles, d0, d1, d2, d3)
-    }
     private val dutyPos = IntArray(2)
 
-    private fun mix(cycles: Int, d0: Int, d1: Int, d2: Int, d3: Int) {
+    /**
+     * Runs the chip for [cycles] clock ticks (4194304 a second), from one change of a channel's output to the next, so
+     * every edge lands on its own tick however long the stretch (and nothing is made that has to be cleared up).
+     */
+    fun tick(cycles: Int) {
+        if (!on) { mix(cycles); return }
+        var left = cycles
+        while (left > 0) {
+            var n = minOf(left, 8192 - seqClock)
+            for (c in 0..3) if (enabled[c] && timer[c] in 1 until n) n = timer[c]
+            mix(n); left -= n
+            for (c in 0..1) { timer[c] -= n; if (timer[c] <= 0) { val p = (2048 - freq[c]) * 4; val k = -timer[c] / p + 1; timer[c] += k * p; dutyPos[c] = (dutyPos[c] + k) and 7 } }
+            timer[2] -= n
+            if (timer[2] <= 0) { val p = (2048 - freq[2]) * 2; val k = -timer[2] / p + 1; timer[2] += k * p; wavePos = (wavePos + k) and 31
+                val b = waveByte(wavePos / 2); waveSample = if (wavePos % 2 == 0) b shr 4 else b and 15 }
+            timer[3] -= n
+            while (timer[3] <= 0) {
+                timer[3] += noisePeriod()
+                // The two highest shifts stop its clock.
+                if (!enabled[3] || reg[0x22 - 0x10] shr 4 >= 14) continue
+                val x = (lfsr xor (lfsr shr 1)) and 1
+                lfsr = (lfsr shr 1) or (x shl 14)
+                if (reg[0x22 - 0x10] and 8 != 0) lfsr = (lfsr and 0x40.inv()) or (x shl 6)
+            }
+            seqClock += n; if (seqClock >= 8192) { seqClock -= 8192; sequencer() }
+        }
+    }
+
+    /** What channel [c] puts out now, 0..15. */
+    private fun digital(c: Int): Int = if (!enabled[c]) 0 else when (c) {
+        0 -> if (DUTY[reg[1] shr 6][dutyPos[0]] == 1) vol[0] else 0
+        1 -> if (DUTY[reg[6] shr 6][dutyPos[1]] == 1) vol[1] else 0
+        2 -> when ((reg[0x1C - 0x10] shr 5) and 3) { 0 -> 0; 1 -> waveSample; 2 -> waveSample shr 1; else -> waveSample shr 2 }
+        else -> if (lfsr and 1 == 0) vol[3] else 0
+    }
+
+    /** [cycles] ticks of what's put out now, into the samples. */
+    private fun mix(cycles: Int) {
         // Each DAC: 0..15 to -1..1, silent when off. NR51 picks the sides, NR50 their volume.
-        val d = intArrayOf(d0, d1, d2, d3); val pan = reg[0x25 - 0x10]; val nr50 = reg[0x24 - 0x10]
+        val pan = reg[0x25 - 0x10]; val nr50 = reg[0x24 - 0x10]
         var l = 0.0; var r = 0.0
-        for (c in 0..3) if (on && dacOn(c)) { val a = 1.0 - d[c] / 7.5; if (pan and (0x10 shl c) != 0) l += a; if (pan and (1 shl c) != 0) r += a }
+        if (on) for (c in 0..3) if (dacOn(c)) { val a = 1.0 - digital(c) / 7.5; if (pan and (0x10 shl c) != 0) l += a; if (pan and (1 shl c) != 0) r += a }
         l *= ((nr50 shr 4) and 7) + 1; r *= (nr50 and 7) + 1
-        accL += l * cycles; accR += r * cycles; accN += cycles
-        while (accN >= perSample) {
-            // The share of this tick that belongs to the next sample stays for it.
-            val over = accN - perSample; val k = over / cycles
-            val sl = (accL - l * cycles * k) / perSample; val sr = (accR - r * cycles * k) / perSample
-            accL = l * cycles * k; accR = r * cycles * k; accN = over
+        var left = cycles.toDouble()
+        while (accN + left >= perSample) {
+            // What of this stretch belongs to the sample being made; the rest is for the next.
+            val part = perSample - accN; left -= part
+            val sl = (accL + l * part) / perSample; val sr = (accR + r * part) / perSample
+            accL = 0.0; accR = 0.0; accN = 0.0
             val ol = sl - capL; capL = sl - ol * charge; val or = sr - capR; capR = sr - or * charge
             if (samples * 2 + 2 > out.size) out = out.copyOf(out.size * 2)
             out[samples * 2] = clip(ol); out[samples * 2 + 1] = clip(or); samples++
         }
+        accL += l * left; accR += r * left; accN += left
     }
     // At most 4 channels × 8 (master volume) a side: full scale with a little headroom.
     private fun clip(x: Double) = (x / 32.0 * 32767 * 0.8).coerceIn(-32767.0, 32767.0).toInt().toShort()

@@ -450,12 +450,17 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var lsdj by mutableStateOf<LsdjSave?>(null); private set
     var songsUri by mutableStateOf<Uri?>(null); private set
     private var lsdjNext: Boolean? = null
-    /** The Songs page shows up in the menu once LSDj has been seen. */
-    init { MenuPages.songs = prefs.getBoolean("songsOpen", false) }
+    /** The Songs page is hidden until the owner opens their LSDj game file (owner's wish), and stays from then on. */
+    init { MenuPages.songs = prefs.getBoolean("songsUnlocked", false) || lsdjRomFile.exists() }
+    private fun unlockSongs() {
+        if (MenuPages.songs) return
+        MenuPages.songs = true; prefs.edit().putBoolean("songsUnlocked", true).apply()
+        wantPage = Page.SONGS; sfx(Sfx.HEAVENLY); message = "LSDj unlocked Songs."
+    }
     private fun showSongs(s: LsdjSave, uri: Uri?, go: Boolean) {
         lsdj = s; songsUri = uri
-        if (!MenuPages.songs) { MenuPages.songs = true; prefs.edit().putBoolean("songsOpen", true).apply() }
-        if (go) wantPage = Page.SONGS
+        if (!MenuPages.songs) message = "That's LSDj. Open its game file (.gb) here to see its songs."
+        else if (go) wantPage = Page.SONGS
     }
 
     fun readSongs(auto: Boolean = false) = runOp("Reading songs…", quiet = auto, onFile = false) { cam ->
@@ -589,11 +594,36 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (lsdjMachine != null) return@launch
         val rom = lsdjRom() ?: run { message = "Pick your LSDj game file first."; lsdjRomWanted = true; return@launch }
         stopSong(); lsdjTouched()
-        val start = song?.let { LsdjSave.empty(it.song).bytes } ?: lsdj?.bytes?.copyOf() ?: LsdjSave.empty().bytes
+        val start = song?.let { LsdjSave.empty(it.song).bytes } ?: lsdj?.bytes?.let { b ->
+            // No song being worked on: an empty one, or LSDj would first test the whole cartridge.
+            if (LsdjSave.songLooksRight(b.copyOf(LsdjSave.SONG))) b.copyOf() else freshLsdj(rom).copyOf(LsdjSave.SONG) + b.copyOfRange(LsdjSave.SONG, b.size)
+        } ?: freshLsdj(rom)
+        if (lsdjMachine != null) return@launch
         machineStart = start; machineSong = song ?: if (lsdj == null) LsdjSave.SongFile("NEW", 0, ByteArray(0)) else null
         lsdjMachine = LsdjMachine(rom, start, songHum) { pcm -> recordChunk(pcm); lsdjTouched() }
         sfx(Sfx.OPEN)
     }
+
+    /** A new save as this LSDj makes it (it tests the cartridge first, so it's made once and kept). */
+    private suspend fun freshLsdj(rom: ByteArray): ByteArray {
+        val f = java.io.File(ctx.filesDir, "lsdj-new-${romTitle(rom).filter { it.isLetterOrDigit() }}.sav")
+        withContext(Dispatchers.IO) { f.takeIf { it.length() == LsdjSave.SIZE.toLong() }?.readBytes() }?.let { return it }
+        message = "Setting up LSDj…"
+        val b = withContext(Dispatchers.Default) { lsdjPlayer(rom).fresh { !isActive } } ?: return LsdjSave.empty().bytes
+        withContext(Dispatchers.IO) { f.writeBytes(b) }
+        message = null
+        return b
+    }
+    private fun lsdjPlayer(rom: ByteArray) = LsdjPlayer(rom.size / 0x4000, SgbBorder.Header(rom).type) { n -> rom.copyOfRange(n * 0x4000, n * 0x4000 + 0x4000) }
+
+    /** Work in LSDj while GBCam is in the background: Android may close the app there, and it would be gone. */
+    private val parked get() = java.io.File(ctx.filesDir, "lsdj-open.sav")
+    fun parkLsdj() { if (lsdjChanged()) lsdjMachine?.save()?.let { b -> runCatching { parked.writeBytes(b) } } }
+    init { viewModelScope.launch {
+        val b = withContext(Dispatchers.IO) { parked.takeIf { it.exists() }?.readBytes() } ?: return@launch
+        try { withContext(Dispatchers.IO) { Storage.saveDownload(ctx, b, "LSDj-${Storage.stamp()}.sav", "LSDj"); parked.delete() }; message = "LSDj was closed. Your work is in Download/GBCam/LSDj." }
+        catch (e: Exception) { message = e.message }
+    } }
 
     /** Whether LSDj changed anything since it opened (it's stopped first). */
     fun lsdjChanged(): Boolean { val m = lsdjMachine ?: return false; m.stop(); return !m.save().contentEquals(machineStart) }
@@ -603,6 +633,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val m = lsdjMachine ?: return
         m.stop(); val now = m.save(); val start = machineStart; val song = machineSong
         lsdjMachine = null; machineSong = null; machineStart = null
+        viewModelScope.launch(Dispatchers.IO) { parked.delete() }
         if (recording) toggleRecord()
         sfx(Sfx.CLOSE)
         if (!keep || start == null || now.contentEquals(start)) return
@@ -614,9 +645,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             // No cartridge to write to: the work isn't lost.
             try { withContext(Dispatchers.IO) { Storage.saveDownload(ctx, now, "LSDj-${Storage.stamp()}.sav", "LSDj") }; sfx(Sfx.WARNING); message = "No cartridge in. Saved a backup to Download/GBCam/LSDj." }
             catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
-        } else changeSongs("Writing songs…", if (songsUri != null) "Saved to the backup." else "Saved to the cartridge.") { _ ->
+        } else changeSongs("Writing songs…", if (songsUri != null) "Saved to the backup." else "Saved to the cartridge.") { old ->
             // Only the parts that changed (512 bytes at a time).
-            val ranges = (0 until LsdjSave.SIZE step 0x200).filter { o -> (o until o + 0x200).any { now[it] != start[it] } }.map { it until it + 0x200 }
+            val ranges = (0 until LsdjSave.SIZE step 0x200).filter { o -> (o until o + 0x200).any { now[it] != old.bytes[it] } }.map { it until it + 0x200 }
             edited to ranges
         }
     }
@@ -634,7 +665,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     /** 3D photos: a 3DS's SD card (or any folder) picked once, searched for `.MPO` files; the 3D page shows them. */
     /** [flat]: a 2D photo (a DSi's, or a 3DS's 2D shot): it opens as Add a picture…. */
-    class StereoFile(val name: String, val uri: Uri, val date: Long, val flat: Boolean = false)
+    class StereoFile(val name: String, val uri: Uri, val date: Long, val flat: Boolean = false, val size: Long = 0)
     var stereoTree by mutableStateOf(prefs.getString("stereoTree", null)?.let(Uri::parse)); private set
     var stereoFiles by mutableStateOf<List<StereoFile>>(emptyList()); private set
     var stereoOpen by mutableStateOf<StereoFile?>(null)
@@ -653,7 +684,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (!MenuPages.stereo) { MenuPages.stereo = true; prefs.edit().putBoolean("stereoOpen", true).apply() }
         return false
     }
-    private fun showStereo() { if (!MenuPages.stereo) { MenuPages.stereo = true; prefs.edit().putBoolean("stereoOpen", true).apply() }; wantPage = Page.STEREO }
+    private fun showStereo(go: Boolean = true) { if (!MenuPages.stereo) { MenuPages.stereo = true; prefs.edit().putBoolean("stereoOpen", true).apply() }; if (go) wantPage = Page.STEREO }
     fun useStereoTree(tree: Uri) {
         // Write too, so photos can be deleted from the card.
         runCatching { ctx.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
@@ -719,7 +750,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             val uri = withContext(Dispatchers.IO) { Storage.saveDownload(ctx, mpo, name, "3D") }
             sfx(Sfx.SAVED)
             // Opened where it was taken; the DS photos page has it too.
-            openStereoFiles(listOf(uri), go = false)
+            stereoFiles = listOf(StereoFile(name, uri, System.currentTimeMillis())) + stereoFiles
+            showStereo(go = false); stereoOpen = stereoFiles.first(); unlock(IntroStyle.CTR)
             if (turnedBy > 4f) message = "Keep the phone straight as it slides."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
         finally { busy = null }
@@ -731,7 +763,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteStereo(files: List<StereoFile>) = viewModelScope.launch {
         val r = ctx.contentResolver; val tree = stereoTree
         val gone = withContext(Dispatchers.IO) { files.filter { f ->
-            val ok = runCatching { android.provider.DocumentsContract.deleteDocument(r, f.uri) }.getOrDefault(false) ||
+            val ok = f.uri.scheme == "file" && runCatching { java.io.File(f.uri.path!!).delete() }.getOrDefault(false) ||
+                runCatching { android.provider.DocumentsContract.deleteDocument(r, f.uri) }.getOrDefault(false) ||
                 runCatching { r.delete(f.uri, null, null) > 0 }.getOrDefault(false)
             if (ok && !f.flat && tree != null) runCatching {
                 val id = android.provider.DocumentsContract.getDocumentId(f.uri)
@@ -742,28 +775,45 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (gone.size < files.size) { sfx(Sfx.ERROR); message = "Couldn't delete ${files.size - gone.size}. Pick the SD card again to allow it." }
         else { sfx(Sfx.DELETED); message = if (gone.size == 1) "Deleted." else "Deleted ${gone.size}." }
     }
-    /** Files picked one by one (no folder): shown until the next scan. */
-    fun openStereoFiles(uris: List<Uri>, go: Boolean = true) {
+    // ----- DS photos kept in GBCam -----
+    /** Photos opened one by one, copied here: where they came from may only be ours to read this once. */
+    private val stereoDir get() = java.io.File(ctx.filesDir, "stereo").apply { mkdirs() }
+    /** What GBCam has itself, newest first: the 3D photos it took (Download/GBCam/3D) and the ones opened in it. */
+    private fun ownStereo(): List<StereoFile> = (Storage.taken3d(ctx).map { (n, u, at, size) -> StereoFile(n, u, at, size = size) } +
+        stereoDir.listFiles().orEmpty().filter { it.isFile && !it.name.startsWith(".") }.map { f ->
+            StereoFile(f.name, Uri.fromFile(f), f.lastModified(), flat = !f.name.endsWith(".mpo", true), size = f.length()) }).sortedByDescending { it.date }
+
+    /** Photos picked one by one: copied into GBCam, so they are still there next time. The same one twice is kept once. */
+    fun openStereoFiles(uris: List<Uri>) = viewModelScope.launch {
         val r = ctx.contentResolver
-        fun nameOf(u: Uri) = runCatching { r.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull()
-            ?: u.lastPathSegment?.substringAfterLast('/') ?: "Photo"
-        stereoFiles = uris.map { u -> nameOf(u).let { n -> StereoFile(n, u, 0L, flat = !n.endsWith(".mpo", true)) } } + stereoFiles
-        if (go) showStereo() else if (!MenuPages.stereo) { MenuPages.stereo = true; prefs.edit().putBoolean("stereoOpen", true).apply() }
-        if (uris.size == 1) stereoFiles.first().let { if (it.flat) startConvert(it.uri) else stereoOpen = it }
-        if (stereoFiles.any { !it.flat }) unlock(IntroStyle.CTR)
+        val got = withContext(Dispatchers.IO) { uris.mapNotNull { u -> runCatching {
+            val name = (runCatching { r.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull()
+                ?: u.lastPathSegment?.substringAfterLast('/') ?: "Photo").replace(Regex("[/\\\\:]"), "_").trimStart('.').ifEmpty { "Photo" }
+            StereoKeep.keep(stereoDir, name, r.openInputStream(u)!!.use { it.readBytes() })
+        }.getOrNull() } }
+        if (got.size < uris.size) { sfx(Sfx.ERROR); message = "Couldn't open ${if (uris.size == 1) "it" else "${uris.size - got.size} of them"}." }
+        if (got.isEmpty()) return@launch
+        val kept = got.map { f -> StereoFile(f.name, Uri.fromFile(f), f.lastModified(), flat = !f.name.endsWith(".mpo", true), size = f.length()) }
+        stereoFiles = kept + stereoFiles.filter { o -> kept.none { it.uri == o.uri } }
+        showStereo()
+        if (kept.size == 1) kept.first().let { if (it.flat) startConvert(it.uri) else stereoOpen = it }
+        if (kept.any { !it.flat }) unlock(IntroStyle.CTR)
     }
     /**
      * Every `.MPO` in the folder (4 levels down, so DCIM/100NIN03 on a 3DS card), newest first; and the `.JPG`s in a
-     * DS camera's folders (`…NIN0x`: DSi and 3DS), except the flat copy a 3DS keeps next to each `.MPO`.
+     * DS camera's folders (`…NIN0x`: DSi and 3DS), except the flat copy a 3DS keeps next to each `.MPO`. GBCam's own
+     * ([ownStereo]) come first, without the ones that are on the card too.
      */
     fun scanStereo(said: Boolean = false) = viewModelScope.launch {
-        val tree = stereoTree ?: return@launch
-        val found = withContext(Dispatchers.IO) {
+        val tree = stereoTree
+        val own = withContext(Dispatchers.IO) { ownStereo() }
+        val found = if (tree == null) emptyList() else withContext(Dispatchers.IO) {
             val r = ctx.contentResolver; val out = ArrayList<StereoFile>(); var seen = 0
             fun walk(doc: String, depth: Int, ds: Boolean) {
                 val kids = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, doc)
                 val cols = arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID, android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                    android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE, android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                    android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE, android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+                    android.provider.DocumentsContract.Document.COLUMN_SIZE)
                 val dirs = ArrayList<Pair<String, Boolean>>()
                 runCatching { r.query(kids, cols, null, null, null) }.getOrNull()?.use { c ->
                     while (c.moveToNext() && seen < 8000) {
@@ -771,7 +821,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                         val id = c.getString(0); val name = c.getString(1) ?: continue
                         if (c.getString(2) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) { if (!name.startsWith(".") && depth < 4) dirs += id to Regex("^\\d{3}NIN\\d\\d$").matches(name.uppercase()); continue }
                         val flat = ds && (name.endsWith(".jpg", ignoreCase = true) || name.endsWith(".jpeg", ignoreCase = true))
-                        if (flat || name.endsWith(".mpo", ignoreCase = true)) out += StereoFile(name, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id), c.getLong(3), flat)
+                        if (flat || name.endsWith(".mpo", ignoreCase = true)) out += StereoFile(name, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id), c.getLong(3), flat, if (c.isNull(4)) 0L else c.getLong(4))
                     }
                 }
                 dirs.forEach { (d, nin) -> walk(d, depth + 1, nin) }
@@ -782,7 +832,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             out.removeAll { it.flat && it.name.substringBeforeLast('.').uppercase() in pairs }
             out.sortedWith(compareByDescending<StereoFile> { it.name.substringBeforeLast('.') }.thenByDescending { it.date })
         }
-        stereoFiles = found
+        // A copy of the same photo has the same size to the byte.
+        val there = found.map { it.size }.toSet()
+        stereoFiles = own.filter { it.size == 0L || it.size !in there } + found
         if (said) message = if (found.isEmpty()) "No DS photos there." else null
         // 3D photos from a 3DS bring its theme.
         if (found.any { !it.flat }) unlock(IntroStyle.CTR)
@@ -928,19 +980,26 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     private var cardRoms: List<Uri> = emptyList()
 
     /** The newest LSDj there is: on the card (kept from then on) or kept from before. */
-    private suspend fun lsdjRom(): ByteArray? = withContext(Dispatchers.IO) {
+    private suspend fun lsdjRom(): ByteArray? = romHeld?.takeIf { it.first == cardRoms }?.second ?: withContext(Dispatchers.IO) {
+        val on = cardRoms
         fun version(b: ByteArray) = String(b, 0x134, 11, Charsets.US_ASCII)
         val kept = lsdjRomFile.takeIf { it.exists() }?.readBytes()?.takeIf(LsdjPlayer::isLsdjRom)
         val card = cardRoms.mapNotNull { u -> runCatching { bytes(u) }.getOrNull()?.takeIf(LsdjPlayer::isLsdjRom) }.maxByOrNull(::version)
         if (card != null && (kept == null || version(card) > version(kept))) { lsdjRomFile.writeBytes(card); card } else kept
-    }
+    }?.also { romHeld = cardRoms to it }
+    /** The game file read last and the card's files it was picked from, so each Play doesn't read them all again. */
+    private var romHeld: Pair<List<Uri>, ByteArray>? = null
 
     /** The user picked their LSDj game file: kept, then the song they wanted plays. */
     fun useLsdjRom(uri: Uri) = viewModelScope.launch {
         val b = runCatching { withContext(Dispatchers.IO) { bytes(uri) } }.getOrNull()
         if (b == null || !LsdjPlayer.isLsdjRom(b)) { sfx(Sfx.ERROR); message = "That isn't LSDj."; pendingPlay = null; return@launch }
-        withContext(Dispatchers.IO) { lsdjRomFile.writeBytes(b) }
+        keepLsdjRom(b)
+    }
+    private suspend fun keepLsdjRom(b: ByteArray) {
+        withContext(Dispatchers.IO) { lsdjRomFile.writeBytes(b) }; romHeld = null
         lsdjRomName = romTitle(b)
+        if (!MenuPages.songs) { unlockSongs(); return }
         pendingPlay?.let { (k, f) -> pendingPlay = null; playSong(k, f) } ?: run { sfx(Sfx.SAVED); message = "LSDj added." }
     }
 
@@ -948,7 +1007,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var lsdjRomName by mutableStateOf<String?>(null); private set
     private fun romTitle(b: ByteArray) = String(b, 0x134, 15, Charsets.US_ASCII).trimEnd('\u0000', ' ').filter { it in ' '..'~' }
     init { viewModelScope.launch(Dispatchers.IO) { lsdjRomFile.takeIf { it.exists() }?.readBytes()?.takeIf(LsdjPlayer::isLsdjRom)?.let { lsdjRomName = romTitle(it) } } }
-    fun forgetLsdjRom() { stopSong(); lsdjRomFile.delete(); lsdjRomName = null; sfx(Sfx.CLOSE) }
+    fun forgetLsdjRom() { stopSong(); lsdjRomFile.delete(); romHeld = null; ctx.filesDir.listFiles { f -> f.name.startsWith("lsdj-new-") }?.forEach { it.delete() }; lsdjRomName = null; sfx(Sfx.CLOSE) }
 
     // What plays next: the page's list in order (saved songs, then the working one).
     private var playQueue: List<Pair<String, LsdjSave.SongFile>> = emptyList()
@@ -965,47 +1024,55 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val (k, f) = playQueue[j]; stopSong(); playSong(k, f)
     }
 
-    /** Plays [f] the way LSDj does (the user's LSDj on the built-in Game Boy), as it's made; again = stop. */
+    @Volatile private var songTrack: android.media.AudioTrack? = null
+
+    /**
+     * Plays [f] the way LSDj does (the user's LSDj on the built-in Game Boy), as it's made; again = stop. One job does
+     * all of it, the game file's reading too, so [stopSong] always stops it, and it waits for the one before to be gone.
+     */
     fun playSong(key: String, f: LsdjSave.SongFile, queue: List<Pair<String, LsdjSave.SongFile>>? = null) {
         if (queue != null) playQueue = queue
         if (playingSong == key) { stopSong(); return }
-        stopSong()
-        viewModelScope.launch {
-            val rom = lsdjRom() ?: run { pendingPlay = key to f; message = "Pick your LSDj game file to play songs."; lsdjRomWanted = true; return@launch }
-            playingSong = key; playingName = f.name.ifBlank { "(no name)" }; playedSecs = 0.0
-            playJob = launch(Dispatchers.Default) {
-                var ended = false
-                val rate = 44100
-                val track = android.media.AudioTrack.Builder()
-                    .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
-                    .setAudioFormat(android.media.AudioFormat.Builder().setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate)
-                        .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_STEREO).build())
-                    .setTransferMode(android.media.AudioTrack.MODE_STREAM)
-                    .setBufferSizeInBytes(rate * 4 / 2).build()
-                try {
-                    val type = SgbBorder.Header(rom).type
-                    val p = LsdjPlayer(rom.size / 0x4000, type) { n -> rom.copyOfRange(n * 0x4000, n * 0x4000 + 0x4000) }
-                    track.play()
-                    // Writing waits while the buffer is full, so it plays in time however fast it's made.
-                    p.stream(LsdjSave.empty(f.song).bytes, cancel = { !isActive }, hum = songHum) { pcm, t ->
-                        track.write(pcm, 0, pcm.size); recordChunk(pcm); playedSecs = (t - 0.5).coerceAtLeast(0.0) }
-                    if (isActive) { kotlinx.coroutines.delay(500); ended = true }
-                } catch (e: Exception) {
-                    if (e !is kotlinx.coroutines.CancellationException) withContext(Dispatchers.Main) { sfx(Sfx.ERROR); message = "Couldn't play ${f.name}." }
-                } finally {
-                    runCatching { track.stop() }; track.release()
-                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) { if (playingSong == key) playingSong = null }
+        val before = playJob; stopSong()
+        playingSong = key; playingName = f.name.ifBlank { "(no name)" }; playedSecs = 0.0
+        lateinit var me: kotlinx.coroutines.Job
+        me = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            var ended = false
+            try {
+                before?.join()
+                val rom = lsdjRom() ?: run { pendingPlay = key to f; message = "Pick your LSDj game file to play songs."; lsdjRomWanted = true; return@launch }
+                withContext(Dispatchers.Default) {
+                    val rate = 44100
+                    val track = android.media.AudioTrack.Builder()
+                        .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                        .setAudioFormat(android.media.AudioFormat.Builder().setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate)
+                            .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_STEREO).build())
+                        .setTransferMode(android.media.AudioTrack.MODE_STREAM)
+                        .setBufferSizeInBytes(rate * 4 / 2).build()
+                    songTrack = track
+                    try {
+                        track.play()
+                        // Writing waits while the buffer is full, so it plays in time however fast it's made.
+                        lsdjPlayer(rom).stream(LsdjSave.empty(f.song).bytes, cancel = { !isActive }, hum = { songHum }) { pcm, t ->
+                            track.write(pcm, 0, pcm.size); if (isActive) { recordChunk(pcm); playedSecs = (t - 0.5).coerceAtLeast(0.0) } }
+                        kotlinx.coroutines.delay(500)
+                    } finally { songTrack = null; runCatching { track.stop() }; track.release() }
                 }
-                // A song that played to its end goes on to the next one.
-                if (ended) withContext(Dispatchers.Main) {
-                    val i = playQueue.indexOfFirst { it.first == key }
-                    if (i >= 0 && i + 1 < playQueue.size && playingSong == null) { val (k, nf) = playQueue[i + 1]; playSong(k, nf) }
-                }
+                ended = true
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: Exception) { sfx(Sfx.ERROR); message = "Couldn't play ${f.name}."
+            } finally { if (playJob === me) { playJob = null; playingSong = null } }
+            // A song that played to its end goes on to the next one.
+            if (ended && playJob == null) {
+                val i = playQueue.indexOfFirst { it.first == key }
+                if (i >= 0 && i + 1 < playQueue.size) { val (k, nf) = playQueue[i + 1]; playSong(k, nf) }
             }
         }
+        playJob = me; me.start()
     }
 
-    fun stopSong() { playJob?.cancel(); playJob = null; playingSong = null }
+    /** Stops what's playing at once, or what was about to. */
+    fun stopSong() { playJob?.cancel(); playJob = null; playingSong = null; songTrack?.let { runCatching { it.pause(); it.flush() } } }
 
     /** How far making an audio file is (0..1), or null when none is being made. */
     var audioProgress by mutableStateOf<Float?>(null); private set
@@ -1023,7 +1090,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             audioProgress = 0f
             try {
                 val pcm = withContext(Dispatchers.Default) {
-                    val p = LsdjPlayer(rom.size / 0x4000, SgbBorder.Header(rom).type) { n -> rom.copyOfRange(n * 0x4000, n * 0x4000 + 0x4000) }
+                    val p = lsdjPlayer(rom)
                     val once = seconds <= 0; val max = if (once) 600 else seconds
                     p.render(LsdjSave.empty(f.song).bytes, maxSeconds = max, hum = songHum, onePass = once,
                         progress = { audioProgress = it * if (wav) 1f else 0.8f }, cancel = { !isActive })
@@ -1086,12 +1153,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** The Game Boy's own hum under songs played (off by default); changing it restarts what's playing. */
+    /** The Game Boy's own hum under songs played (off by default), heard at once. */
     var songHum by mutableStateOf(prefs.getBoolean("songHum", false)); private set
     fun toggleSongHum() {
         songHum = !songHum; prefs.edit().putBoolean("songHum", songHum).apply()
-        // Heard from the start of the song again, with or without.
-        playQueue.firstOrNull { it.first == playingSong }?.let { (k, f) -> stopSong(); playSong(k, f) }
     }
 
     private fun noCamera(e: Exception) = e.message?.let { "No cartridge found" in it || "Can't read this cartridge" in it || "Flash cart with an SD card" in it || "isn't a Game Boy Camera" in it } == true
@@ -2992,7 +3057,6 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 if (noCamera(e)) cartIn = false
                 // LSDj in the reader: its songs instead.
                 if (e is NotACamera && LsdjSave.isLsdj(e.title) && label.startsWith("Reading photos")) { lsdjNext = quiet; return@launch }
-                if (e is SdFlashCart && !MenuPages.songs) { MenuPages.songs = true; prefs.edit().putBoolean("songsOpen", true).apply() }
                 if (!quiet) { if (e is NotACamera && (e.sgb || e.saveSize > 0)) { sfx(Sfx.WARNING); gameOffer = GameOffer(e.title, e.sgb, e.saveSize) } else { sfx(Sfx.ERROR); message = e.message ?: e.toString() } }
             } finally {
                 watch.cancel()
@@ -3425,6 +3489,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             }
             val data = bytes(uri)
             if (LsdjSave.looksLike(data)) { openSongsFile(uri, data); return@launch }
+            if (LsdjPlayer.isLsdjRom(data)) { keepLsdjRom(data); return@launch }
             // An Advance game: only what it unlocks.
             if (Consoles.advance(data)) { if (IntroStyle.GBA in unlocked) message = "No borders or frames in that game."; unlock(IntroStyle.GBA); return@launch }
             // A game's file: its Super Game Boy borders and frames.

@@ -3,12 +3,12 @@ package dev.vibribbonee.camdump
 import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -71,25 +71,38 @@ internal object Pad {
         val start = Offset(w * 0.63f, h * 0.84f)
         val pill = Size(r * 1.0f, r * 0.34f)
 
-        /** The buttons a finger at [p] holds: the cross has diagonals (a finger between two arms holds both). */
-        fun at(p: Offset): Int {
-            val d = p - cross
-            if (d.getDistance() < r * 1.6f && d.getDistance() > r * 0.12f) {
-                val ang = Math.toDegrees(kotlin.math.atan2(d.y.toDouble(), d.x.toDouble()))
-                var m = 0
-                if (ang > -67.5 && ang < 67.5) m = m or RIGHT
-                if (ang > 112.5 || ang < -112.5) m = m or LEFT
-                if (ang > 22.5 && ang < 157.5) m = m or DOWN
-                if (ang < -22.5 && ang > -157.5) m = m or UP
-                return m
+        /**
+         * The buttons a finger at [p] holds. The cross gives one direction at a time (LSDj has no use for two, and a
+         * thumb a little off would move both ways). A finger that already held something ([was]) stays with that part
+         * of the pad, wherever it slides: it can turn on the cross and roll between B and A, but not let go by accident.
+         */
+        fun at(p: Offset, was: Int = 0): Int {
+            val d = p - cross; val far = d.getDistance()
+            if (was and 0xF0 != 0 || was == 0 && far < r * 1.6f && far > r * 0.12f) {
+                if (far < r * 0.12f) return was
+                val x = kotlin.math.abs(d.x); val y = kotlin.math.abs(d.y)
+                // Near a diagonal it keeps the way it had.
+                val across = if (was and (LEFT or RIGHT) != 0) x > y * 0.7f else if (was and (UP or DOWN) != 0) x > y * 1.4f else x > y
+                return if (across) { if (d.x > 0) RIGHT else LEFT } else if (d.y > 0) DOWN else UP
             }
             // Between A and B: both (LSDj's B+A).
             val da = (p - a).getDistance(); val db = (p - b).getDistance()
-            if (da < ab * 1.5f || db < ab * 1.5f) return if (kotlin.math.abs(da - db) < ab * 0.5f) A or B else if (da < db) A else B
+            if (da < ab * 1.5f || db < ab * 1.5f) { if (was == 0 || was and (A or B) != 0) return if (kotlin.math.abs(da - db) < ab * 0.5f) A or B else if (da < db) A else B }
+            if (was != 0) return was
             fun inPill(c: Offset) = kotlin.math.abs(p.x - c.x) < pill.width * 0.75f && kotlin.math.abs(p.y - c.y) < pill.height * 2.2f
             if (inPill(select)) return SELECT
             if (inPill(start)) return START
             return 0
+        }
+    }
+
+    /** Every finger on the pad, by its number: what each holds, and all of them together. */
+    class Fingers {
+        private val on = HashMap<Long, Int>()
+        fun move(l: Layout, down: List<Pair<Long, Offset>>): Int {
+            on.keys.retainAll(down.map { it.first }.toSet())
+            down.forEach { (id, p) -> on[id] = l.at(p, on[id] ?: 0) }
+            return on.values.fold(0) { m, b -> m or b }
         }
     }
 }
@@ -103,12 +116,15 @@ fun LsdjDialog(vm: CamViewModel) {
     // Runs only while GBCam is on screen; stops for the question.
     val owner = LocalLifecycleOwner.current
     DisposableEffect(m, owner, asking) {
-        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) m.stop() else if (e == Lifecycle.Event.ON_START && !asking) m.start() }
+        val obs = LifecycleEventObserver { _, e -> if (e == Lifecycle.Event.ON_STOP) { m.stop(); vm.parkLsdj() } else if (e == Lifecycle.Event.ON_START && !asking) m.start() }
         owner.lifecycle.addObserver(obs)
         if (!asking && owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) m.start()
         onDispose { owner.lifecycle.removeObserver(obs) }
     }
     Dialog(onDismissRequest = { leave() }, properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+        // The phone going to sleep would stop the song.
+        val view = androidx.compose.ui.platform.LocalView.current
+        DisposableEffect(view) { view.keepScreenOn = true; onDispose { view.keepScreenOn = false } }
         val bg = MaterialTheme.colorScheme.surface; val ink = MaterialTheme.colorScheme.onSurface
         androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = bg, contentColor = ink) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -121,8 +137,14 @@ fun LsdjDialog(vm: CamViewModel) {
                 }
             }
             if (m.failed) Text("LSDj stopped. Is it the right game file?", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
-            LsdjPicture(m, vm.palette.colors, Modifier.fillMaxWidth().padding(horizontal = 8.dp))
-            PadArea(m, ink, Modifier.fillMaxWidth().weight(1f))
+            // On a wide window the picture leaves room for the buttons.
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
+                val high = minOf((maxWidth - 16.dp) * (144f / 160f), maxHeight * 0.6f)
+                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    LsdjPicture(m, vm.palette.colors, Modifier.size(high * (160f / 144f), high))
+                    PadArea(m, ink, Modifier.fillMaxWidth().weight(1f))
+                }
+            }
         }
         }
     }
@@ -144,10 +166,10 @@ fun LsdjDialog(vm: CamViewModel) {
 private fun LsdjPicture(m: LsdjMachine, colors: List<Int>, modifier: Modifier) {
     val bmp = remember { Bitmap.createBitmap(160, 144, Bitmap.Config.ARGB_8888) }
     val px = remember { IntArray(160 * 144) }
-    Canvas(modifier.aspectRatio(160f / 144f)) {
+    Canvas(modifier) {
         m.frames
         val pal = IntArray(4) { colors.getOrElse(it) { 0xFF000000.toInt() } or 0xFF000000.toInt() }
-        for (i in px.indices) px[i] = pal[m.picture[i].toInt() and 3]
+        synchronized(m.picture) { for (i in px.indices) px[i] = pal[m.picture[i].toInt() and 3] }
         bmp.setPixels(px, 0, 160, 0, 0, 160, 144)
         val k = maxOf(1, minOf((size.width / 160).toInt(), (size.height / 144).toInt()))
         val w = 160 * k; val h = 144 * k
@@ -160,16 +182,22 @@ private fun LsdjPicture(m: LsdjMachine, colors: List<Int>, modifier: Modifier) {
 private fun PadArea(m: LsdjMachine, ink: Color, modifier: Modifier) {
     val haptic = LocalHapticFeedback.current
     var shown by remember { mutableIntStateOf(0) }
-    Box(modifier.pointerInput(m) {
+    // Leaving mid-press lets go.
+    DisposableEffect(m) { onDispose { m.press(0) } }
+    Box(modifier
+        // The phone's swipe back from the edge starts right beside the cross: not there.
+        .systemGestureExclusion { c -> val l = Pad.Layout(c.size.width.toFloat(), c.size.height.toFloat()); androidx.compose.ui.geometry.Rect(0f, l.cross.y - l.r * 1.3f, l.cross.x, l.cross.y + l.r * 1.3f) }
+        .pointerInput(m) {
+        val fingers = Pad.Fingers()
         awaitPointerEventScope {
             while (true) {
                 val e = awaitPointerEvent()
-                val lay = Pad.Layout(size.width.toFloat(), size.height.toFloat())
-                var mask = 0
-                e.changes.forEach { c -> if (c.pressed) mask = mask or lay.at(c.position); c.consume() }
-                if (mask != m.held) {
-                    if (mask and m.held.inv() != 0) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                    m.held = mask; shown = mask
+                val was = m.held
+                val mask = fingers.move(Pad.Layout(size.width.toFloat(), size.height.toFloat()), e.changes.filter { it.pressed }.map { it.id.value to it.position })
+                e.changes.forEach { it.consume() }
+                if (mask != was) {
+                    if (mask and was.inv() != 0) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    m.press(mask); shown = mask
                 }
             }
         }

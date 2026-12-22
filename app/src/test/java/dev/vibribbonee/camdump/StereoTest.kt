@@ -142,4 +142,14 @@ class StereoTest {
         // A slide with a little turn keeps most of it.
         assertTrue(Stereo.netSlide(0.06f, 1f) in 0.044f..0.048f)
     }
+
+    @Test fun openedPhotosAreKeptOnce() {
+        val dir = java.nio.file.Files.createTempDirectory("ds").toFile()
+        try {
+            val a = StereoKeep.keep(dir, "HNI_0001.MPO", byteArrayOf(1, 2, 3))
+            org.junit.Assert.assertEquals(a, StereoKeep.keep(dir, "HNI_0001.MPO", byteArrayOf(1, 2, 3)))
+            org.junit.Assert.assertEquals("HNI_0001 (2).MPO", StereoKeep.keep(dir, "HNI_0001.MPO", byteArrayOf(9, 2, 3)).name)
+            org.junit.Assert.assertEquals(2, dir.listFiles()!!.size)
+        } finally { dir.deleteRecursively() }
+    }
 }

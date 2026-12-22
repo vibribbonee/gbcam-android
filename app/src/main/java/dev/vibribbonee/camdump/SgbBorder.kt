@@ -36,7 +36,7 @@ object SgbBorder {
      * later on, so once there is one it goes on for up to [seconds] of game time or [more] ms on the clock.
      */
     fun find(header: Header, seconds: Int = 240, more: Long = 8000, cancelled: () -> Boolean = { false }, bank: (Int) -> ByteArray): Found {
-        val gb = MiniGb(header.banks, header.type, bank)
+        val gb = MiniGb(header.banks, header.type, bank = bank)
         val found = ArrayList<IntArray>()
         val tiles = ByteArray(8192)
         // The four palettes in use, the 512 it can pick from, and for how long each was the screen's main one.

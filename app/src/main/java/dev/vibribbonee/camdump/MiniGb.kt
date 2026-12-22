@@ -4,9 +4,10 @@ package dev.vibribbonee.camdump
  * Just enough of a Game Boy (with a Super Game Boy around it) to run the start of a game without picture or sound:
  * processor, timer, screen timing, bank switching and the packets a game sends to the Super Game Boy. [SgbBorder] uses it
  * to catch the border a game sends. [bank] hands over 16 KB ROM banks when the game first asks for them, so only
- * those are read from a cartridge.
+ * those are read from a cartridge. With [superGb] off it's a plain Game Boy (LSDj). The inner loop makes no objects:
+ * it runs some million instructions a second, and clearing up after it would make the sound stutter on a phone.
  */
-class MiniGb(private val bankCount: Int, private val type: Int, private val bank: (Int) -> ByteArray) {
+class MiniGb(private val bankCount: Int, private val type: Int, private val superGb: Boolean = true, private val bank: (Int) -> ByteArray) {
     private val banks = arrayOfNulls<ByteArray>(bankCount)
     private fun rom(n: Int): ByteArray { val k = n % bankCount; return banks[k] ?: bank(k).also { require(it.size == 0x4000); banks[k] = it } }
     /** How many banks the game has asked for so far. */
@@ -71,7 +72,7 @@ class MiniGb(private val bankCount: Int, private val type: Int, private val bank
 
     private fun readIo(r: Int): Int = when (r) {
         0x00 -> joypad()
-        in 0x10..0x3F -> apu?.read(r) ?: io[r]
+        in 0x10..0x3F -> { hear(); apu?.read(r) ?: io[r] }
         0x04 -> (div shr 8) and 0xFF
         0x0F -> iff or 0xE0
         0x41 -> (io[0x41] and 0x78) or 0x80 or (if (line == io[0x45]) 4 else 0) or lcdMode()
@@ -102,7 +103,7 @@ class MiniGb(private val bankCount: Int, private val type: Int, private val bank
             0x0F -> iff = v and 0x1F
             0x40 -> { val was = io[0x40]; io[0x40] = v; if (was and 0x80 != 0 && v and 0x80 == 0) { line = 0; dot = 0 } }
             0x44 -> {}
-            in 0x10..0x3F -> { io[r] = v; apu?.write(r, v) }
+            in 0x10..0x3F -> { hear(); io[r] = v; apu?.write(r, v) }
             0x46 -> { io[0x46] = v; val from = v shl 8; for (i in 0 until 0xA0) oam[i] = read((from + i) and 0xFFFF).toByte() }
             else -> io[r] = v
         }
@@ -152,7 +153,7 @@ class MiniGb(private val bankCount: Int, private val type: Int, private val bank
     }
     private fun command(p: ByteArray) {
         // MLT_REQ: how games find out there's a Super Game Boy at all.
-        if ((p[0].toInt() and 0xFF) shr 3 == 0x11) { players = intArrayOf(1, 2, 1, 4)[p[1].toInt() and 3]; player = 0 }
+        if (superGb && (p[0].toInt() and 0xFF) shr 3 == 0x11) { players = intArrayOf(1, 2, 1, 4)[p[1].toInt() and 3]; player = 0 }
         onPacket(p)
     }
 
@@ -161,20 +162,31 @@ class MiniGb(private val bankCount: Int, private val type: Int, private val bank
     /** Clock ticks so far (4194304 a second). */
     var clock = 0L; private set
     private fun lcdMode() = if (io[0x40] and 0x80 == 0) 0 else if (line >= 144) 1 else if (dot < 80) 2 else if (dot < 252) 3 else 0
+    private var unheard = 0
+    private fun hear() { if (unheard > 0) { val n = unheard; unheard = 0; apu?.tick(n) } }
+    /** How long nothing can happen while the processor sleeps: to the next change of the screen, timer or serial line. */
+    private fun quiet(): Int {
+        var n = if (io[0x40] and 0x80 == 0) 64 else (if (dot < 80) 80 else if (dot < 252) 252 else 456) - dot
+        if (io[7] and 4 != 0) { val size = when (io[7] and 3) { 0 -> 1024; 1 -> 16; 2 -> 64; else -> 256 }; n = minOf(n, size - (div and (size - 1))) }
+        if (serial > 0) n = minOf(n, serial)
+        return maxOf(4, n and 3.inv())
+    }
     private fun tick(cycles: Int) {
         clock += cycles
-        apu?.tick(cycles)
+        // The sound chip catches up a line at a time, or as soon as it's touched.
+        if (apu != null) { unheard += cycles; if (unheard >= 456) hear() }
         val was = div; div = (div + cycles) and 0xFFFF
         if (io[7] and 4 != 0) {
-            val shift = intArrayOf(10, 4, 6, 8)[io[7] and 3]
+            val shift = when (io[7] and 3) { 0 -> 10; 1 -> 4; 2 -> 6; else -> 8 }
             var n = ((was + cycles) shr shift) - (was shr shift)
             while (n-- > 0) { if (io[5] == 0xFF) { io[5] = io[6]; iff = iff or 4 } else io[5]++ }
         }
         if (serial > 0) { serial -= cycles; if (serial <= 0) { io[1] = 0xFF; io[2] = io[2] and 0x7F; iff = iff or 8 } }
         if (io[0x40] and 0x80 == 0) { statLine = false; return }
-        dot += cycles
+        val from = dot; dot += cycles
+        // Drawn as the line's picture part ends, before its interrupt: what a game changes then is for the next line.
+        if (draws && from < 252 && dot >= 252 && line < 144) drawLine(line)
         if (dot >= 456) {
-            if (draws && line < 144) drawLine(line)
             dot -= 456; line++
             if (line == 144) { iff = iff or 1; winLine = 0; onFrame() }
             if (line > 153) line = 0
@@ -192,6 +204,7 @@ class MiniGb(private val bankCount: Int, private val type: Int, private val bank
     val screen = ByteArray(160 * 144)
     private var winLine = 0
     private val bgIndex = IntArray(160)
+    private val seen = IntArray(10)
 
     private fun tilePixel(tile: Int, x: Int, y: Int, low: Boolean): Int {
         // Tile data at 0x8000 by number (sprites, or LCDC bit 4), else 0x9000 signed.
@@ -205,30 +218,35 @@ class MiniGb(private val bankCount: Int, private val type: Int, private val bank
         val c = io[0x40]; val row = y * 160
         val bgOn = c and 1 != 0; val low = c and 0x10 != 0
         val wx = io[0x4B] - 7; val wy = io[0x4A]; val winOn = bgOn && c and 0x20 != 0 && y >= wy && wx < 160
-        for (x in 0 until 160) {
-            var ci = 0
-            if (bgOn) {
-                if (winOn && x >= wx) {
-                    val map = if (c and 0x40 != 0) 0x1C00 else 0x1800
-                    val tx = x - wx; val t = vram[map + (winLine / 8) * 32 + tx / 8].toInt() and 0xFF
-                    ci = tilePixel(t, tx and 7, winLine and 7, low)
-                } else {
-                    val map = if (c and 0x08 != 0) 0x1C00 else 0x1800
-                    val sx = (x + io[0x43]) and 0xFF; val sy = (y + io[0x42]) and 0xFF
-                    val t = vram[map + (sy / 8) * 32 + sx / 8].toInt() and 0xFF
-                    ci = tilePixel(t, sx and 7, sy and 7, low)
+        val bgp = io[0x47]
+        if (!bgOn) for (x in 0 until 160) { bgIndex[x] = 0; screen[row + x] = 0 }
+        else {
+            // A tile (8 pixels) at a time.
+            fun stretch(from: Int, to: Int, map: Int, x0: Int, py: Int) {
+                var x = from
+                while (x < to) {
+                    val sx = (x + x0) and 0xFF; val t = vram[map + (py shr 3) * 32 + (sx shr 3)].toInt() and 0xFF
+                    val base = (if (low) t * 16 else 0x1000 + t.toByte() * 16) + (py and 7) * 2
+                    val l = vram[base].toInt(); val h = vram[base + 1].toInt()
+                    var b = 7 - (sx and 7)
+                    while (b >= 0 && x < to) { val ci = ((l shr b) and 1) or (((h shr b) and 1) shl 1); bgIndex[x] = ci; screen[row + x] = ((bgp shr (ci * 2)) and 3).toByte(); b--; x++ }
                 }
             }
-            bgIndex[x] = ci
-            screen[row + x] = ((io[0x47] shr (ci * 2)) and 3).toByte()
+            val edge = if (winOn) maxOf(0, wx) else 160
+            stretch(0, edge, if (c and 0x08 != 0) 0x1C00 else 0x1800, io[0x43], (y + io[0x42]) and 0xFF)
+            if (winOn) stretch(edge, 160, if (c and 0x40 != 0) 0x1C00 else 0x1800, -wx, winLine)
         }
         if (winOn) winLine++
         if (c and 2 == 0) return
         // Sprites: ten a line at most, the leftmost (then the first) on top.
         val tall = c and 4 != 0; val h = if (tall) 16 else 8
-        val on = ArrayList<Int>(10)
-        for (i in 0 until 40) { val sy = (oam[i * 4].toInt() and 0xFF) - 16; if (y >= sy && y < sy + h) { on += i; if (on.size == 10) break } }
-        on.sortedWith(compareByDescending<Int> { oam[it * 4 + 1].toInt() and 0xFF }.thenByDescending { it }).forEach { i ->
+        var n = 0
+        for (i in 0 until 40) { val sy = (oam[i * 4].toInt() and 0xFF) - 16; if (y >= sy && y < sy + h) {
+            // Kept in drawing order: the rightmost first, of equals the later one first.
+            val px = oam[i * 4 + 1].toInt() and 0xFF; var k = n
+            while (k > 0 && (oam[seen[k - 1] * 4 + 1].toInt() and 0xFF) <= px) { seen[k] = seen[k - 1]; k-- }
+            seen[k] = i; if (++n == 10) break } }
+        for (o in 0 until n) { val i = seen[o]
             val sy = (oam[i * 4].toInt() and 0xFF) - 16; val sx = (oam[i * 4 + 1].toInt() and 0xFF) - 8
             var t = oam[i * 4 + 2].toInt() and 0xFF; val f = oam[i * 4 + 3].toInt()
             var ty = y - sy; if (f and 0x40 != 0) ty = h - 1 - ty
@@ -244,8 +262,8 @@ class MiniGb(private val bankCount: Int, private val type: Int, private val bank
     }
 
     // ----- processor -----
-    // As a Super Game Boy hands over to the game.
-    private val g = intArrayOf(0x00, 0x14, 0x00, 0x00, 0xC0, 0x60, 0, 0x01)  // B C D E H L - A
+    // As a Super Game Boy, or a plain one, hands over to the game.
+    private val g = if (superGb) intArrayOf(0x00, 0x14, 0x00, 0x00, 0xC0, 0x60, 0, 0x01) else intArrayOf(0x00, 0x13, 0x00, 0xD8, 0x01, 0x4D, 0, 0x01)  // B C D E H L - A
     private var fz = false; private var fn = false; private var fh = false; private var fc = false
     private var pc = 0x100; private var sp = 0xFFFE
     private var ime = false; private var imeNext = false; private var halted = false
@@ -288,7 +306,7 @@ class MiniGb(private val bankCount: Int, private val type: Int, private val bank
                 iff = iff and (1 shl n).inv(); ime = false; push(pc); pc = 0x40 + n * 8; tick(20); return
             }
         }
-        if (halted) { tick(4); return }
+        if (halted) { tick(quiet()); return }
         if (imeNext) { ime = true; imeNext = false }
         tick(run(next()))
     }

@@ -9,13 +9,28 @@ class LsdjPlayer(private val banks: Int, private val type: Int, private val rom:
     val rate = 44100
     private val second = 4194304L
 
-    /** Starts LSDj with [save] in its save RAM and lets it come up. */
-    fun boot(save: ByteArray, seconds: Double = BOOT_S): MiniGb {
-        val gb = MiniGb(banks, type, rom)
+    /** Starts LSDj with [save] in its save RAM and lets it come up ([cancel]: gives up early). */
+    fun boot(save: ByteArray, seconds: Double = BOOT_S, cancel: () -> Boolean = { false }): MiniGb {
+        val gb = MiniGb(banks, type, superGb = false, rom)
         gb.apu = GbApu(rate)
         save.copyInto(gb.saveRam, 0, 0, minOf(save.size, gb.saveRam.size))
-        run(gb, seconds)
+        var t = 0.0; while (t < seconds && !cancel()) { run(gb, 0.25); t += 0.25 }
         return gb
+    }
+
+    /**
+     * A save LSDj has made itself. On one without a song it first tests the whole cartridge (some 25 s) and only then
+     * writes an empty song: here that runs as fast as it goes, so a new song opens at once and Start isn't pressed in
+     * the middle of the test. Null if it never got there.
+     */
+    fun fresh(cancel: () -> Boolean = { false }): ByteArray? {
+        val gb = boot(LsdjSave.empty().bytes, 1.0, cancel)
+        for (i in 0 until 120) {
+            if (cancel() || !run(gb, 1.0)) return null
+            gb.apu!!.drain()
+            if (LsdjSave.songLooksRight(gb.saveRam.copyOf(LsdjSave.SONG))) { run(gb, 2.0); return gb.saveRam.copyOf(LsdjSave.SIZE) }
+        }
+        return null
     }
 
     /** Runs [gb] for [seconds] of Game Boy time. False if it hit an instruction that doesn't exist. */
@@ -37,7 +52,7 @@ class LsdjPlayer(private val banks: Int, private val type: Int, private val rom:
                onePass: Boolean = false): ShortArray {
         val out = java.io.ByteArrayOutputStream()
         val loops = if (onePass) LoopFinder(rate) else null; var looped: Int? = null
-        stream(save, maxSeconds, quiet, { cancel() || looped != null }, hum) { pcm, t ->
+        stream(save, maxSeconds, quiet, { cancel() || looped != null }, { hum }) { pcm, t ->
             val b = java.nio.ByteBuffer.allocate(pcm.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN); pcm.forEach { b.putShort(it) }
             out.write(b.array()); progress((t / maxSeconds).toFloat())
             loops?.let { it.add(pcm); looped = it.passEnd() }
@@ -52,11 +67,13 @@ class LsdjPlayer(private val banks: Int, private val type: Int, private val rom:
 
     /**
      * The same as [render], handing over each quarter second as it's made ([onChunk] gets the stereo samples and the time
-     * played so far): for playing while it runs.
+     * played so far): for playing while it runs. [hum] can change while it plays. A song that makes no sound at all ends
+     * after [NOTHING_S].
      */
-    fun stream(save: ByteArray, maxSeconds: Int = 600, quiet: Double = 3.0, cancel: () -> Boolean = { false }, hum: Boolean = false, onChunk: (ShortArray, Double) -> Unit) {
-        val buzz = if (hum) Hum(rate) else null
-        val gb = boot(save)
+    fun stream(save: ByteArray, maxSeconds: Int = 600, quiet: Double = 3.0, cancel: () -> Boolean = { false }, hum: () -> Boolean = { false }, onChunk: (ShortArray, Double) -> Unit) {
+        val buzz = Hum(rate)
+        val gb = boot(save, cancel = cancel)
+        if (cancel()) return
         gb.apu!!.drain()
         press(gb, START)
         gb.apu!!.drain()
@@ -66,9 +83,9 @@ class LsdjPlayer(private val banks: Int, private val type: Int, private val rom:
             val pcm = gb.apu!!.drain()
             val peak = pcm.maxOfOrNull { kotlin.math.abs(it.toInt()) } ?: 0
             if (peak > 300) { played = true; silent = 0.0 } else if (played) silent += chunk
-            buzz?.add(pcm)
+            if (hum()) buzz.add(pcm)
             t += chunk; onChunk(pcm, t)
-            if (played && silent >= quiet) break
+            if (played && silent >= quiet || !played && t >= NOTHING_S) break
         }
     }
 
@@ -148,5 +165,6 @@ class LsdjPlayer(private val banks: Int, private val type: Int, private val rom:
         fun isLsdjRom(b: ByteArray) = b.size >= 0x8000 && b.size % 0x4000 == 0 && LsdjSave.isLsdj(String(b, 0x134, 11, Charsets.US_ASCII))
         const val START = 0x08
         const val BOOT_S = 4.0
+        const val NOTHING_S = 15.0
     }
 }

@@ -232,3 +232,17 @@ object Stereo {
     /** Wiggle speeds: time per eye. */
     val SPEEDS = listOf("Slow" to 250, "Normal" to 140, "Fast" to 80)
 }
+
+/** Photos kept in a folder of the app's own. */
+internal object StereoKeep {
+    /** [data] in [dir] as [name]; there already = that one; another photo with the name = "name (2)". */
+    fun keep(dir: java.io.File, name: String, data: ByteArray): java.io.File {
+        dir.listFiles().orEmpty().firstOrNull { it.length() == data.size.toLong() && it.readBytes().contentEquals(data) }?.let { return it }
+        val stem = name.substringBeforeLast('.'); val ext = name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+        var f = java.io.File(dir, name); var n = 2
+        while (f.exists()) f = java.io.File(dir, "$stem (${n++})$ext")
+        val part = java.io.File(dir, ".part"); part.writeBytes(data)
+        if (!part.renameTo(f)) throw java.io.IOException("Couldn't keep the photo.")
+        return f
+    }
+}

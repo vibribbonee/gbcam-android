@@ -68,6 +68,16 @@ object Storage {
         return uri
     }
 
+    data class Taken(val name: String, val uri: Uri, val at: Long, val size: Long)
+    /** The 3D photos GBCam took (Download/GBCam/3D, `.MPO`): ones thrown away with another app are gone from it. */
+    fun taken3d(context: Context): List<Taken> = runCatching {
+        val c = MediaStore.Downloads.EXTERNAL_CONTENT_URI
+        context.contentResolver.query(c, arrayOf(MediaStore.Downloads._ID, MediaStore.Downloads.DISPLAY_NAME, MediaStore.Downloads.DATE_ADDED, MediaStore.Downloads.SIZE),
+            "${MediaStore.Downloads.RELATIVE_PATH} = ?", arrayOf("${Environment.DIRECTORY_DOWNLOADS}/$FOLDER/3D/"), null)?.use { q -> buildList {
+            while (q.moveToNext()) { val n = q.getString(1) ?: continue
+                if (n.endsWith(".mpo", true)) add(Taken(n, android.content.ContentUris.withAppendedId(c, q.getLong(0)), q.getLong(2) * 1000, q.getLong(3))) } } }
+    }.getOrNull().orEmpty()
+
     /** Several PNGs for one share sheet; replaces whatever was shared before. */
     fun shareFiles(context: Context, items: List<Pair<String, Bitmap>>): List<File> {
         val dir = File(context.cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } }

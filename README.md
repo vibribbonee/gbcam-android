@@ -55,9 +55,9 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 - Only the QL-710W has been tried so far
 
 **LSDj songs**
-- Put LSDj in the reader: a **Songs** page lists the songs in its save
+- Hidden until you open your own LSDj game file (`.gb`) through **Open a backup…**. Then the **Songs** page shows up: put LSDj in the reader and it lists the songs in its save
 - Save or share songs as `.lsdsng`, add `.lsdsng` songs into free slots, delete songs, back up the whole save
-- **Play**: plays a song the way LSDj does, on GBCam's built-in Game Boy. It needs your own LSDj game file: found on the SD card, or picked once (Settings → LSDj). The music bar skips between songs and can add the Game Boy's own hum. **Audio** saves or shares a song as M4A or WAV (**Once** stops a looping song where it starts over); **Record** on the music bar keeps what you hear, skips included, to share or save. In the Player theme there's optional **Menu music** (Settings → Sounds), which steps aside while LSDj plays
+- **Play**: plays a song the way LSDj does, on GBCam's built-in Game Boy. It uses the LSDj game file you opened, kept only on the phone. The music bar skips between songs and can add the Game Boy's own hum. **Audio** saves or shares a song as M4A or WAV (**Once** stops a looping song where it starts over); **Record** on the music bar keeps what you hear, skips included, to share or save. In the Player theme there's optional **Menu music** (Settings → Sounds), which steps aside while LSDj plays
 - **LSDj**: runs your own LSDj right in GBCam, with on-screen Game Boy buttons: edit songs exactly as on the console, hear them live, record while you play. Leaving writes your changes back to the cartridge or backup. A kept or SD card song opens on its own and is kept in GBCam
 - **Kept in GBCam**: keep songs in the app, play or share them from there, put them back on a cartridge with one tap
 - **SD card…**: allow a flash cart's microSD card (EZ-Flash Junior, EverDrive) once, and its LSDj saves are found by themselves: whole saves (`.sav`, `.srm`), one-song saves (32 KB) and song files (`.lsdsng`, `.lsdprj`). One-song files can be saved, shared or added to the open save
@@ -67,6 +67,7 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 **DS photos**
 - Hidden until you open a DS photo: a 3D photo (`.MPO`) or a DSi / 3DS camera photo (`HNI_0001.JPG`) through **Open a backup…** or Add a picture…. Then the **DS photos** page shows up: pick the 3DS or DSi's SD card there and it lists its 3D photos and its flat photos; a flat one opens in Add a picture
 - The 3DS theme has its own controls (pill buttons, On / Off pills, a grey Settings page with a Back tab), a page of squares drifting diagonally, light or dark (Settings → Look → Dark mode) and its own menu music (Settings → Sounds → Menu music) that follows what you do: each page its own mix, instruments joining as you take colour shots, drums while you slide for a 3D photo, its own tune while something is being made.
+- Photos you take in 3D or open one by one stay on the page: taken ones are in Download/GBCam/3D, opened ones are copied into GBCam
 - DS photos is a tab of the Library. Hold a photo to pick it, then Delete removes it from the card (a 3D photo's flat copy too).
 - In the 3DS theme the Camera page has **3D**: Shoot (after a 3-2-1, which you can turn off) and slide the phone right about a hand's width. While it shoots the picture wiggles so you see the depth, a bar fills to "enough" and it stops by itself. GBCam picks the two frames best apart where the phone stayed straightest, levels out any tilt and saves a 3D photo (`HNI_nnnn.MPO`) to Download/GBCam/3D; copy it into `DCIM/100NIN03` on the 3DS's card to see it there.
 - **Wiggle GIF**: the two eyes take turns. Tap what should stay still; three speeds; in color or as a Game Boy photo (keep it in the library like any animation)
