@@ -55,5 +55,14 @@ class DrawTest {
         assertEquals(0.toByte(), px[5]); assertEquals(0.toByte(), px[10]); assertEquals(3.toByte(), px[0])
     }
 
+    @Test fun textStampHasLettersAndAnEdge() {
+        val s = Draw.textStamp("Hi", 3, outline = true)!!
+        assertEquals(2 * PixelFont.ADVANCE - 1 + 2, s.w); assertEquals(PixelFont.H + 2, s.h)
+        // Lower case falls back to the capitals; dark letters get a light edge; the rest stays see-through.
+        assertEquals(true, s.px.any { it == 3 }); assertEquals(true, s.px.any { it == 0 }); assertEquals(true, s.px.any { it == -1 })
+        assertEquals(null, Draw.textStamp("", 3, true))
+        assertEquals(false, Draw.textStamp("A", 1, false)!!.px.any { it == 0 || it == 3 })
+    }
+
     @Test fun ownStampsAreSquare() { Draw.OWN.forEach { assertEquals(it.w * it.h, it.px.size) } }
 }

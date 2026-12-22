@@ -5,7 +5,28 @@ package dev.vibribbonee.camdump
  * sizes, a fill, stamps, and mirror tricks. Works on a copy of the photo's pixels; [DrawDialog] keeps the result.
  */
 object Draw {
-    enum class Tool(val label: String) { PEN("Pen"), FILL("Fill"), STAMP("Stamp") }
+    enum class Tool(val label: String) { PEN("Pen"), FILL("Fill"), STAMP("Stamp"), TEXT("Text") }
+
+    /**
+     * [text] in GBCam's own 5 × 7 letters as a stamp in [shade] (letters it hasn't got are left as a gap), with a
+     * one-pixel edge in the opposite shade when [outline], so it reads on any part of a photo.
+     */
+    fun textStamp(text: String, shade: Int, outline: Boolean): Stamp? {
+        val cps = text.codePoints().toArray().map { c -> if (PixelFont.glyphs.containsKey(c)) c else Character.toUpperCase(c) }
+        if (cps.isEmpty()) return null
+        val m = if (outline) 1 else 0
+        val w = cps.size * PixelFont.ADVANCE - 1 + 2 * m; val h = PixelFont.H + 2 * m
+        val ink = BooleanArray(w * h)
+        cps.forEachIndexed { k, c -> val g = PixelFont.glyphs[c] ?: return@forEachIndexed
+            for (y in 0 until PixelFont.H) for (x in 0 until PixelFont.W) if (g[y * PixelFont.W + x]) ink[(y + m) * w + k * PixelFont.ADVANCE + x + m] = true }
+        val edge = if (shade >= 2) 0 else 3
+        return Stamp(w, h, IntArray(w * h) { i -> val x = i % w; val y = i / w
+            when {
+                ink[i] -> shade
+                outline && (-1..1).any { dy -> (-1..1).any { dx -> val a = x + dx; val b = y + dy; a in 0 until w && b in 0 until h && ink[b * w + a] } } -> edge
+                else -> -1
+            } })
+    }
 
     /**
      * What's being drawn: a photo's pixels, or a border's with the screen's place ([hole]) kept clear, where a photo

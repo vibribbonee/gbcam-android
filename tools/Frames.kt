@@ -747,8 +747,10 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     val pic = r.onAllNodes(hasContentDescription("Drawing")).onFirst()
     pic.performTouchInput { down(androidx.compose.ui.geometry.Offset(width * 0.1f, height * 0.2f)); moveTo(androidx.compose.ui.geometry.Offset(width * 0.5f, height * 0.5f)); moveTo(androidx.compose.ui.geometry.Offset(width * 0.4f, height * 0.8f)); up() }; step(300); snap("pen")
     hit("Stamp"); step(300); hit("×2"); pic.performTouchInput { down(androidx.compose.ui.geometry.Offset(width * 0.7f, height * 0.3f)); moveTo(androidx.compose.ui.geometry.Offset(width * 0.75f, height * 0.35f)); up() }; step(300); snap("stamp")
+    hit("Text"); step(300); r.onAllNodes(androidx.compose.ui.test.hasSetTextAction()).onFirst().performTextInput("Hello!"); step(300)
+    pic.performTouchInput { down(androidx.compose.ui.geometry.Offset(width * 0.5f, height * 0.85f)); up() }; step(300); snap("text")
     hit("Mirror"); step(300); snap("mirror"); hit("Undo"); step(300); snap("undo")
-    r.onAllNodes(hasText("Keep in library")).onFirst().performClick(); step(16); sheet("drawKeep", 12, 60, 6); board("drawTool", 3, 2) }
+    r.onAllNodes(hasText("Keep in library")).onFirst().performClick(); step(16); sheet("drawKeep", 12, 60, 6); board("drawTool", 3, 3) }
   /** Your own picture as a border (covering, then repeated), and a drawn border. */
   fun myBorders() { val app = RuntimeEnvironment.getApplication(); val pic = Bitmap.createScaledBitmap(shotPicture(), 48, 30, false); KeptFrames.write(app, 7L, pic)
     KeptFrames.store(app, listOf(KeptFrame(7, "Pic", false))); start(); hit("Later"); toPage("Frames"); step(900)

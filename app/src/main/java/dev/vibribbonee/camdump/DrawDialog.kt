@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.FormatColorFill
+import androidx.compose.material.icons.filled.TextFields
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +59,9 @@ fun DrawDialog(vm: CamViewModel, job: Draw.Job, onDismiss: () -> Unit) {
     var shade by remember { mutableIntStateOf(3) }
     var pen by remember { mutableIntStateOf(1) }
     var picked by remember { mutableIntStateOf(0) }
+    var words by remember { mutableStateOf("") }
+    var outline by remember { mutableStateOf(true) }
+    val wordStamp = remember(words, shade, outline) { Draw.textStamp(words, shade, outline) }
     val stamps = vm.stamps
     val pal = vm.palette
     // Read through [steps], so the buttons follow the lists.
@@ -78,7 +82,7 @@ fun DrawDialog(vm: CamViewModel, job: Draw.Job, onDismiss: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Image(bmp, "Drawing", Modifier.fillMaxWidth().pictureSize(w / h.toFloat()).noGrid()
                     .onGloballyPositioned { vm.drawAt = it.boundsInRoot() }
-                    .pointerInput(tool, shade, pen, picked, stamps.size) {
+                    .pointerInput(tool, shade, pen, picked, stamps.size, wordStamp) {
                         awaitEachGesture {
                             val down = awaitFirstDown(); down.consume()
                             fun at(o: Offset) = (o.x / size.width * w).toInt().coerceIn(0, w - 1) to (o.y / size.height * h).toInt().coerceIn(0, h - 1)
@@ -89,6 +93,7 @@ fun DrawDialog(vm: CamViewModel, job: Draw.Job, onDismiss: () -> Unit) {
                                     Draw.Tool.PEN -> Draw.line(px.copyOf(), w, h, lx, ly, x, y, pen, shade)
                                     Draw.Tool.FILL -> Draw.fill(base.copyOf(), w, h, x, y, shade)
                                     Draw.Tool.STAMP -> stamps.getOrNull(picked)?.let { Draw.stamp(base.copyOf(), w, h, it, x, y, pen) } ?: px
+                                    Draw.Tool.TEXT -> wordStamp?.let { Draw.stamp(base.copyOf(), w, h, it, x, y, pen) } ?: px
                                 }.let { Draw.clear(it, w, hole) }
                                 lx = x; ly = y
                             }
@@ -99,13 +104,13 @@ fun DrawDialog(vm: CamViewModel, job: Draw.Job, onDismiss: () -> Unit) {
                                 if (!c.pressed) break
                                 c.consume(); val (x, y) = at(c.position); if (x != lx || y != ly) put(x, y)
                             }
-                            if (tool == Draw.Tool.STAMP) vm.sfx(Sfx.LAND)
+                            if (tool == Draw.Tool.STAMP || tool == Draw.Tool.TEXT) vm.sfx(Sfx.LAND)
                         }
                     }, filterQuality = FilterQuality.Low)
                 ChipRow {
                     Draw.Tool.entries.forEach { t ->
                         PxChip(tool == t, { vm.sfx(Sfx.CLICK); tool = t }, { Text(t.label) }, icon = when (t) {
-                            Draw.Tool.PEN -> Icons.Default.Brush; Draw.Tool.FILL -> Icons.Default.FormatColorFill; Draw.Tool.STAMP -> Icons.Default.EmojiEmotions })
+                            Draw.Tool.PEN -> Icons.Default.Brush; Draw.Tool.FILL -> Icons.Default.FormatColorFill; Draw.Tool.STAMP -> Icons.Default.EmojiEmotions; Draw.Tool.TEXT -> Icons.Default.TextFields })
                     }
                 }
                 // The four shades of the photo's palette.
@@ -117,8 +122,12 @@ fun DrawDialog(vm: CamViewModel, job: Draw.Job, onDismiss: () -> Unit) {
                     }
                 }
                 if (tool != Draw.Tool.FILL) ChipRow {
-                    (1..3).forEach { n -> PxChip(pen == n, { vm.sfx(Sfx.CLICK); pen = n }, { Text(if (tool == Draw.Tool.STAMP) "×$n" else "$n px") }) }
+                    (1..3).forEach { n -> PxChip(pen == n, { vm.sfx(Sfx.CLICK); pen = n }, { Text(if (tool == Draw.Tool.PEN) "$n px" else "×$n") }) }
+                    if (tool == Draw.Tool.TEXT) PxChip(outline, { vm.sfx(Sfx.CLICK); outline = !outline }, { Text("Outline") })
                 }
+                // Type, then tap or drag on the picture to place it.
+                if (tool == Draw.Tool.TEXT) androidx.compose.material3.OutlinedTextField(words, { words = it.take(40) }, Modifier.fillMaxWidth(), singleLine = true,
+                    placeholder = { Text("Text") })
                 if (tool == Draw.Tool.STAMP) ScrollRow(gap = 6.dp) {
                     stamps.forEachIndexed { i, s ->
                         val thumb = remember(s, pal) {
