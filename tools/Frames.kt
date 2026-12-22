@@ -999,12 +999,14 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     r.runOnUiThread { vm.pickTheme(IntroStyle.SGB) }; step(600); r.runOnUiThread { vm.message = "Couldn't read the cartridge." }; step(1200); snap("Super error")
     board("playerControls", 2, 6) }
   /** The 3DS theme: Cartridge, Library, a photo, the dock's menu, Settings, DS photos. */
-  fun ctrTheme() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
-    many(12); r.runOnUiThread { vm.pickTheme(IntroStyle.CTR) }; step(1200); vm.message = null; snap("cartridge")
+  fun ctrTheme() = ctrPages("ctrTheme", CtrDark.LIGHT)
+  fun ctrDark() = ctrPages("ctrDark", CtrDark.DARK)
+  private fun ctrPages(name: String, look: CtrDark) { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    many(12); r.runOnUiThread { vm.pickTheme(IntroStyle.CTR); vm.pickCtrDark(look) }; step(1200); vm.message = null; snap("cartridge")
     hit(photos[0].title, last = false); step(900); snap("viewer"); back(); step(600)
     hit("Menu"); step(600); snap("menu"); back(); step(400)
-    hit("Settings"); step(800); snap("settings"); hit("Look"); step(700); snap("look"); back(); back(); step(400)
-    hit("Library"); step(800); snap("library"); board("ctrTheme", 3, 3) }
+    hit("Settings"); step(800); snap("settings"); hit("Look"); step(700); snap("look"); back(); step(400); hit("Sound & feel"); step(500); snap("sound"); back(); back(); step(400)
+    hit("Library"); step(800); snap("library"); step(3000); snap("library 3 s on"); hit("Camera"); step(800); snap("camera"); board(name, 3, 5) }
   /** The camera's symbols as stamps, from the owner's camera.gb next to the output folder (never in the repo). */
   fun camSymbols() { val rom = File(out, "../camera.gb").readBytes(); fun bank(n: Int) = rom.copyOfRange(n * 0x4000, (n + 1) * 0x4000)
     val pics = CartPics.find(bank(CartPics.BANK)); println("PICS ${pics.size}")

@@ -60,6 +60,12 @@ class MainActivity : ComponentActivity() {
             val player = gb && console == IntroStyle.GBP
             val ctr = gb && console == IntroStyle.CTR
             val pixels = gb && !player && !ctr
+            CtrLook.dark = vm.ctrDark.on(dark)
+            // The clock and battery on the theme's own page: Player is always dark, 3DS as picked.
+            val darkBars = if (player) true else if (ctr) CtrLook.dark else dark
+            androidx.compose.runtime.LaunchedEffect(darkBars) {
+                androidx.core.view.WindowCompat.getInsetsController(window, window.decorView).run { isAppearanceLightStatusBars = !darkBars; isAppearanceLightNavigationBars = !darkBars }
+            }
             val ctx = androidx.compose.ui.platform.LocalContext.current
             val camFont = vm.cameraFontPicked
             val family = androidx.compose.runtime.remember(console, camFont) {

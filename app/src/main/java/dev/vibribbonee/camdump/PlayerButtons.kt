@@ -120,14 +120,14 @@ fun AppSlider(value: Float, onValueChange: (Float) -> Unit, modifier: Modifier =
 }
 
 /**
- * Every drop-down menu goes through here, so each theme draws its own: 3DS a rounded white panel. Use it for new
+ * Every drop-down menu goes through here, so each theme draws its own: 3DS a rounded panel. Use it for new
  * menus instead of DropdownMenu.
  */
 @Composable
 fun AppMenu(open: Boolean, onDismiss: () -> Unit, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
     if (LocalCtrLook.current) androidx.compose.material3.DropdownMenu(open, onDismiss,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(CtrLook.CORNER), containerColor = androidx.compose.ui.graphics.Color.White,
-        border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.ui.graphics.Color(0xFFD6D2C6)), shadowElevation = 6.dp, content = content)
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(CtrLook.CORNER), containerColor = CtrLook.face,
+        border = androidx.compose.foundation.BorderStroke(1.dp, CtrLook.line), shadowElevation = 6.dp, content = content)
     else androidx.compose.material3.DropdownMenu(open, onDismiss, content = content)
 }
 

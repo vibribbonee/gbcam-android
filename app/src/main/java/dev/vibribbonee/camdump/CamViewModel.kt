@@ -1202,6 +1202,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var theme by mutableStateOf(IntroStyle.entries.firstOrNull { it.name == prefs.getString("theme", null) }
         ?: (if (prefs.getBoolean("superColors", false)) IntroStyle.entries.firstOrNull { it != IntroStyle.OFF && it.name == prefs.getString("intro", null) } else null)
         ?: IntroStyle.DMG); private set
+    /** The 3DS theme light or dark: as the phone, or picked. */
+    var ctrDark by mutableStateOf(CtrDark.entries.firstOrNull { it.name == prefs.getString("ctrDark", null) } ?: CtrDark.AUTO); private set
+    fun pickCtrDark(d: CtrDark) { ctrDark = d; prefs.edit().putString("ctrDark", d.name).apply(); sfx(Sfx.CLICK) }
     // ----- menu music (Player theme) -----
     /** The Player theme's menu music (off by default). */
     var menuMusic by mutableStateOf(prefs.getBoolean("menuMusic", true)); private set

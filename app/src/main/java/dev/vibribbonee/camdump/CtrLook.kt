@@ -71,15 +71,19 @@ import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.sin
 
-/** The 3DS look is on (Retro mode, 3DS theme): light, rounded, not pixels. */
+/** The 3DS look is on (Retro mode, 3DS theme): rounded, not pixels, light or dark ([CtrLook.dark]). */
 val LocalCtrLook = staticCompositionLocalOf { false }
 
 /**
  * The 3DS theme: our own drawing in the style of its HOME menu and camera app. A light grey page with rows of
- * rounded squares in it, white rounded panels, white buttons with a grey rim (the main one blue), and the blue
- * corner brackets that mark what's picked. Never the console maker's art, logo or sounds.
+ * rounded squares in it, white rounded panels, white buttons with a grey rim (the main one blue), and the
+ * corner brackets that mark what's picked. [dark]: the same in charcoal and black with thin light outlines, white
+ * icons and mint brackets. Never the console maker's art, logo or sounds.
  */
 object CtrLook {
+    /** Dark mode (MainActivity: the phone's, or as picked in Settings). Every colour below follows it. */
+    var dark by androidx.compose.runtime.mutableStateOf(false)
+    private fun c(light: Long, night: Long) = Color(if (dark) night else light)
     val blue = Color(0xFF2AA6E0)
     /**
      * The colour of main and picked buttons, switches' chosen pill and group titles: the page's own (its dock
@@ -89,11 +93,31 @@ object CtrLook {
     fun accentFor(p: Page): Color = when (p.home) { Page.SETTINGS -> blue; else -> tint(p.home) }
     val deepBlue = Color(0xFF1784C2)
     val orange = Color(0xFFF59A23)
-    val ink = Color(0xFF3E3E3E)
-    private val paper = Color(0xFFE6E6E6)
-    private val rim = Color(0xFFB9B9B9)
+    val ink get() = c(0xFF3E3E3E, 0xFFE9EBED)
+    /** Quieter words and icons: group titles. */
+    val soft get() = c(0xFF6E6E6E, 0xFFB4B8BD)
+    /** Words on something that can't be pressed now. */
+    val faint get() = c(0xFFAAAAAA, 0xFF6C6F73)
+    /** Panels and menus, and the line round them. */
+    val face get() = c(0xFFFFFFFF, 0xFF242527)
+    val line get() = c(0xFFCDCDCD, 0xFF5B5E63)
+    /** A slider's empty track. */
+    val groove get() = c(0xFFD9D9D9, 0xFF111213)
+    /** The brackets round what's picked. */
+    val cursor get() = c(0xFF2AA6E0, 0xFF46DDB0)
+    /** The page's plain colour under a page's own tint. */
+    val page get() = c(0xFFEDEDED, 0xFF212223)
 
-    fun scheme() = lightColorScheme(
+    fun scheme() = if (dark) androidx.compose.material3.darkColorScheme(
+        primary = Color(0xFF5CC0EE), onPrimary = Color(0xFF06222F), primaryContainer = Color(0xFF17445A), onPrimaryContainer = Color(0xFFD5EDFA),
+        secondary = orange, onSecondary = Color(0xFF2E1A00), secondaryContainer = Color(0xFF5A3A0C), onSecondaryContainer = Color(0xFFFDE4C2),
+        tertiary = Color(0xFF46DDB0), onTertiary = Color(0xFF00281C),
+        background = Color.Transparent, onBackground = ink,
+        surface = face, onSurface = ink, surfaceVariant = Color(0xFF34363A), onSurfaceVariant = soft,
+        surfaceContainerLowest = Color(0xFF161718), surfaceContainerLow = Color(0xFF1F2022), surfaceContainer = Color(0xFF242527),
+        surfaceContainerHigh = Color(0xFF2A2B2E), surfaceContainerHighest = Color(0xFF34363A),
+        outline = Color(0xFF7A7E84), outlineVariant = Color(0xFF45484C), inverseSurface = Color(0xFFE9EBED), inverseOnSurface = Color(0xFF242527), inversePrimary = deepBlue,
+    ) else lightColorScheme(
         primary = blue, onPrimary = Color.White, primaryContainer = Color(0xFFD5EDFA), onPrimaryContainer = Color(0xFF0B3A52),
         secondary = orange, onSecondary = Color.White, secondaryContainer = Color(0xFFFDE4C2), onSecondaryContainer = Color(0xFF4A2A00),
         tertiary = Color(0xFF5DBB46), onTertiary = Color.White,
@@ -102,7 +126,7 @@ object CtrLook {
         surface = Color.White, onSurface = ink, surfaceVariant = Color(0xFFEDEDED), onSurfaceVariant = Color(0xFF6A6A6A),
         surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF8F8F8), surfaceContainer = Color(0xFFF3F3F3),
         surfaceContainerHigh = Color(0xFFFBFBFB), surfaceContainerHighest = Color(0xFFF0F0F0),
-        outline = rim, outlineVariant = Color(0xFFD8D8D8), inverseSurface = Color(0xFF4A4A4A), inverseOnSurface = Color.White, inversePrimary = Color(0xFF8FD3F3),
+        outline = Color(0xFFB9B9B9), outlineVariant = Color(0xFFD8D8D8), inverseSurface = Color(0xFF4A4A4A), inverseOnSurface = Color.White, inversePrimary = Color(0xFF8FD3F3),
     )
 
     /** A plain round sans, titles a bit heavier, as on its menus. */
@@ -124,49 +148,40 @@ object CtrLook {
         large = RoundedCornerShape(14.dp), extraLarge = RoundedCornerShape(18.dp))
     val buttonShape = RoundedCornerShape(8.dp)
 
-    /** The page: light grey, with rows of slightly lighter rounded squares, a little lighter toward the top. */
-    fun Modifier.backdrop(): Modifier = drawBehind { pattern() }
-    fun DrawScope.pattern() {
-        drawRect(Brush.verticalGradient(listOf(Color(0xFFF0F0F0), paper)))
-        val step = 46.dp.toPx(); val side = 36.dp.toPx(); val r = CornerRadius(9.dp.toPx())
-        val ox = (size.width % step) / 2 - step / 2; var y = -step / 3
-        while (y < size.height) { var x = ox
-            while (x < size.width) { drawRoundRect(Color.White.copy(alpha = 0.42f), Offset(x + (step - side) / 2, y + (step - side) / 2), Size(side, side), r); x += step }
-            y += step }
-    }
-
-    /** The top bar: white to light grey, a grey line under it. */
-    fun DrawScope.bar() {
-        drawRect(Brush.verticalGradient(listOf(Color.White, Color(0xFFF1F1F1))))
-        drawRect(Color(0xFFC9C9C9), Offset(0f, size.height - 1.dp.toPx()), Size(size.width, 1.dp.toPx()))
-    }
-
     /** A white rounded panel with a grey rim and a soft shadow under it. */
     fun DrawScope.panel(radius: Float) {
         val s = 2.dp.toPx()
-        drawRoundRect(Color.Black.copy(alpha = 0.10f), Offset(0f, s), size, CornerRadius(radius))
-        drawRoundRect(Color.White, cornerRadius = CornerRadius(radius))
-        drawRoundRect(Color(0xFFCDCDCD), cornerRadius = CornerRadius(radius), style = Stroke(1.dp.toPx()))
+        drawRoundRect(Color.Black.copy(alpha = if (dark) 0.35f else 0.10f), Offset(0f, s), size, CornerRadius(radius))
+        drawRoundRect(face, cornerRadius = CornerRadius(radius))
+        drawRoundRect(line, cornerRadius = CornerRadius(radius), style = Stroke(1.dp.toPx()))
     }
+    /** The bubble a title sits in: pale with dark words, in the dark too. */
+    fun DrawScope.bubble() {
+        if (!dark) { panel(size.height / 2); return }
+        drawRoundRect(Color.Black.copy(alpha = 0.35f), Offset(0f, 2.dp.toPx()), size, CornerRadius(size.height / 2))
+        drawRoundRect(Color(0xFFECEEF0), cornerRadius = CornerRadius(size.height / 2))
+    }
+    val bubbleInk = Color(0xFF3E3E3E)
 
     /**
      * A button's face, as on its settings screens: a rounded bar (not a full half-circle at the ends) whose face goes
-     * from white to a warm cream, standing on a darker lip along the bottom with a soft shadow under it, so it reads as
+     * from white to a light grey (charcoal to black in the dark), standing on a darker lip along the bottom with a soft shadow under it, so it reads as
      * something to press. [main] = blue with white letters. Content should leave [LIP] free at the bottom.
      */
     fun DrawScope.button(main: Boolean, enabled: Boolean, radius: Float) {
         val r = CornerRadius(radius); val lip = LIP.toPx(); val face = Size(size.width, size.height - lip)
         drawRoundRect(Color.Black.copy(alpha = if (enabled) 0.13f else 0.05f), Offset(0f, lip + 1.5.dp.toPx()), face, r)
         val (top, bottom, edge) = when {
-            !enabled -> Triple(Color(0xFFF7F6F2), Color(0xFFEAE8E2), Color(0xFFD2CFC6))
+            !enabled -> Triple(c(0xFFF6F6F6, 0xFF292A2C), c(0xFFE9E9E9, 0xFF222325), c(0xFFD0D0D0, 0xFF36383B))
             main -> Triple(androidx.compose.ui.graphics.lerp(accent, Color.White, 0.42f), accent, androidx.compose.ui.graphics.lerp(accent, Color.Black, 0.38f))
-            else -> Triple(Color.White, Color(0xFFF0ECE0), Color(0xFFB9B2A2))
+            else -> Triple(c(0xFFFFFFFF, 0xFF3C3E41), c(0xFFECECEC, 0xFF26272A), c(0xFFB4B4B4, 0xFF6A6E73))
         }
-        drawRoundRect(edge, Offset(0f, lip), face, r)
+        // In the dark the lip is black and only the outline is light.
+        drawRoundRect(if (dark && !(main && enabled)) Color(0xFF0B0C0D) else edge, Offset(0f, lip), face, r)
         drawRoundRect(Brush.verticalGradient(listOf(top, bottom), endY = face.height), size = face, cornerRadius = r)
         // A shine over the upper half.
         val s = 1.5.dp.toPx()
-        drawRoundRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = if (main) 0.35f else 0.8f), Color.Transparent), endY = face.height * 0.55f),
+        drawRoundRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = if (main && enabled) 0.35f else if (dark) 0.07f else 0.8f), Color.Transparent), endY = face.height * 0.55f),
             Offset(s, s), Size(size.width - 2 * s, face.height * 0.5f), CornerRadius(maxOf(0f, radius - s)))
         drawRoundRect(edge.copy(alpha = 0.55f), size = face, cornerRadius = r, style = Stroke(1.dp.toPx()))
     }
@@ -178,15 +193,16 @@ object CtrLook {
 
     /**
      * The cursor: four corner brackets round what's picked, breathing in and out ([beat] 0..1 goes round once a
-     * second or so). [color] blue by default.
+     * second or so). [color] [cursor] by default.
      */
-    fun DrawScope.brackets(beat: Float, color: Color = blue, grow: Float = 1f, w: Float = size.width, h: Float = size.height) {
+    fun DrawScope.brackets(beat: Float, color: Color = cursor, grow: Float = 1f, w: Float = size.width, h: Float = size.height) {
         val out = (2.dp.toPx() + 2.dp.toPx() * sin(beat * 2 * PI.toFloat())) * grow
         val arm = minOf(w, h) * 0.26f; val t = 3.5.dp.toPx() * grow
         val l = -out; val tp = -out; val r = w + out; val b = h + out
+        val halo = if (dark) Color.Black else Color.White
         fun corner(x: Float, y: Float, dx: Float, dy: Float) {
-            drawRoundRect(Color.White.copy(alpha = 0.8f * grow), Offset(minOf(x, x + dx * arm) - 1, minOf(y, y + dy * t) - 1), Size(arm + 2, t + 2), CornerRadius(t))
-            drawRoundRect(Color.White.copy(alpha = 0.8f * grow), Offset(minOf(x, x + dx * t) - 1, minOf(y, y + dy * arm) - 1), Size(t + 2, arm + 2), CornerRadius(t))
+            drawRoundRect(halo.copy(alpha = 0.8f * grow), Offset(minOf(x, x + dx * arm) - 1, minOf(y, y + dy * t) - 1), Size(arm + 2, t + 2), CornerRadius(t))
+            drawRoundRect(halo.copy(alpha = 0.8f * grow), Offset(minOf(x, x + dx * t) - 1, minOf(y, y + dy * arm) - 1), Size(t + 2, arm + 2), CornerRadius(t))
             drawRoundRect(color.copy(alpha = grow), Offset(minOf(x, x + dx * arm), minOf(y, y + dy * t)), Size(arm, t), CornerRadius(t / 2))
             drawRoundRect(color.copy(alpha = grow), Offset(minOf(x, x + dx * t), minOf(y, y + dy * arm)), Size(t, arm), CornerRadius(t / 2))
         }
@@ -200,6 +216,10 @@ object CtrLook {
     }
 }
 
+/** Settings → Look, 3DS theme: light or dark. */
+enum class CtrDark(val label: String) { AUTO("Auto"), LIGHT("Light"), DARK("Dark");
+    fun on(phone: Boolean) = when (this) { AUTO -> phone; LIGHT -> false; DARK -> true } }
+
 /** A breathing beat for the cursor brackets, one round a second. */
 @Composable
 fun ctrBeat(): Float {
@@ -209,16 +229,17 @@ fun ctrBeat(): Float {
 }
 
 /**
- * The 3DS dock along the bottom: a light strip with a rounded white tile per page (its icon in the page's colour) and
+ * The 3DS dock along the bottom: a light strip (black in the dark, its icons white) with a rounded white tile per page (its icon in the page's colour) and
  * the menu. The picked one has the cursor round it and its name in a bubble above, as the HOME menu shows a title.
  */
 @Composable
 internal fun CtrDock(page: Page, go: (Page) -> Unit, placed: (Page, androidx.compose.ui.layout.LayoutCoordinates) -> Unit, onMenu: () -> Unit) {
     val click = LocalClick.current
     Box(Modifier.fillMaxWidth().then(with(CtrControls) { Modifier.buildDock() }).drawBehind {
-        drawRect(Brush.verticalGradient(listOf(Color(0xFFF7F7F7), Color(0xFFE9E9E9))))
-        drawRect(Color(0xFFC6C6C6), Offset.Zero, Size(size.width, 1.dp.toPx()))
-        drawRect(Color.White, Offset(0f, 1.dp.toPx()), Size(size.width, 1.dp.toPx()))
+        val dark = CtrLook.dark
+        drawRect(Brush.verticalGradient(if (dark) listOf(Color(0xFF1B1C1D), Color(0xFF0C0C0D)) else listOf(Color(0xFFF7F7F7), Color(0xFFE9E9E9))))
+        drawRect(if (dark) CtrLook.line else Color(0xFFC6C6C6), Offset.Zero, Size(size.width, 1.dp.toPx()))
+        if (!dark) drawRect(Color.White, Offset(0f, 1.dp.toPx()), Size(size.width, 1.dp.toPx()))
     }.windowInsetsPadding(WindowInsets.navigationBars).padding(top = 22.dp, bottom = 10.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Bottom) {
             Box(with(CtrControls) { Modifier.buildTile(0) }) { CtrTile(Icons.Default.Menu, "Menu", false, Color(0xFF7A7A7A)) { onMenu() } }
@@ -239,19 +260,19 @@ private fun CtrTile(icon: ImageVector, label: String, picked: Boolean, tint: Col
             .drawBehind {
                 with(CtrLook) { panel(10.dp.toPx()) }
                 // A band of the page's colour along the bottom, like an app's tile.
-                drawRoundRect(tint.copy(alpha = 0.16f), Offset(3.dp.toPx(), size.height * 0.62f), Size(size.width - 6.dp.toPx(), size.height * 0.38f - 3.dp.toPx()), CornerRadius(7.dp.toPx()))
+                drawRoundRect(tint.copy(alpha = if (CtrLook.dark) 0.45f else 0.16f), Offset(3.dp.toPx(), size.height * 0.62f), Size(size.width - 6.dp.toPx(), size.height * 0.38f - 3.dp.toPx()), CornerRadius(7.dp.toPx()))
                 if (grow > 0.01f) with(CtrLook) { brackets(beat, grow = grow) }
             }, contentAlignment = Alignment.Center) {
-            Icon(icon, null, Modifier.size(24.dp), tint = tint)
+            Icon(icon, null, Modifier.size(24.dp), tint = if (CtrLook.dark) Color.White else tint)
         }
         // The picked one's name in a bubble above it.
-        if (grow > 0.05f) Text(label, maxLines = 1, softWrap = false, color = CtrLook.ink,
+        if (grow > 0.05f) Text(label, maxLines = 1, softWrap = false, color = CtrLook.bubbleInk,
             style = MaterialTheme.typography.labelMedium,
             modifier = Modifier.align(Alignment.TopCenter)
                 // Takes no room: placed centred above the tile, whatever its width.
                 .layout { m, _ -> val pl = m.measure(androidx.compose.ui.unit.Constraints()); layout(0, 0) { pl.place(-pl.width / 2, -pl.height - 10.dp.roundToPx()) } }
                 .graphicsLayer { alpha = grow; translationY = (1f - grow) * 8.dp.toPx() }
-                .drawBehind { with(CtrLook) { panel(size.height / 2) } }.padding(horizontal = 10.dp, vertical = 3.dp))
+                .drawBehind { with(CtrLook) { bubble() } }.padding(horizontal = 10.dp, vertical = 3.dp))
     }
 }
 

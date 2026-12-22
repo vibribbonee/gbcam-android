@@ -54,7 +54,8 @@ import androidx.compose.ui.unit.dp
 /**
  * The 3DS theme's own controls, after its System Settings (pictures the owner sent): white pill buttons, the picked
  * thing a blue pill, two-choice On / Off white pills (both pressable) with the breathing cursor round the chosen one instead of switches,
- * settings in white panels under a blue title pill, a cream page, a grey Back tab in the bottom-left corner.
+ * settings in white panels under a small grey title, a grey page, a grey Back tab in the bottom-left corner. All of it
+ * in charcoal when [CtrLook.dark].
  * The shared controls ([PxChip], [PxSwitch], [PxCheckbox], [AppButton]…, [AppCard]) hand over to these when
  * [LocalCtrLook] is on. Our own drawing, never the console's art.
  */
@@ -70,7 +71,7 @@ object CtrControls {
 
     @Composable
     fun Button(onClick: () -> Unit, modifier: Modifier, enabled: Boolean, main: Boolean, contentPadding: PaddingValues, content: @Composable RowScope.() -> Unit) {
-        val ink = when { !enabled -> Color(0xFFAAAAAA); main -> Color.White; else -> CtrLook.ink }
+        val ink = when { !enabled -> CtrLook.faint; main -> Color.White; else -> CtrLook.ink }
         Row(modifier.buildBounce().defaultMinSize(minHeight = 42.dp).pill(main, enabled).clip(shape)
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(bottom = CtrLook.LIP).padding(contentPadding),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
@@ -100,7 +101,7 @@ object CtrControls {
                 val f = ((st.value - st.valueRange.start) / (st.valueRange.endInclusive - st.valueRange.start).coerceAtLeast(1e-6f)).coerceIn(0f, 1f)
                 Canvas(Modifier.fillMaxWidth().height(10.dp)) {
                     val r = CornerRadius(size.height / 2)
-                    drawRoundRect(Color(0xFFDCD8CC), cornerRadius = r)
+                    drawRoundRect(CtrLook.groove, cornerRadius = r)
                     drawRoundRect(Color.Black.copy(alpha = 0.10f), Offset.Zero, Size(size.width, size.height * 0.45f), r)
                     if (f > 0f) drawRoundRect(Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(CtrLook.accent, Color.White, 0.3f), CtrLook.accent)),
                         size = Size(maxOf(size.height, size.width * f), size.height), cornerRadius = r)
@@ -172,8 +173,8 @@ object CtrControls {
         Column(modifier.buildBounce().panel().padding(horizontal = 12.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             // As on the 3DS: a small grey icon and grey words, never a pill (only buttons have depth).
             Row(Modifier.padding(start = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                icon?.let { androidx.compose.material3.Icon(it, null, Modifier.size(16.dp), tint = Color(0xFF8A8A8A)) }
-                Text(title, style = MaterialTheme.typography.titleSmall, color = Color(0xFF6E6E6E), modifier = Modifier.padding(start = if (icon != null) 5.dp else 0.dp))
+                icon?.let { androidx.compose.material3.Icon(it, null, Modifier.size(16.dp), tint = CtrLook.soft) }
+                Text(title, style = MaterialTheme.typography.titleSmall, color = CtrLook.soft, modifier = Modifier.padding(start = if (icon != null) 5.dp else 0.dp))
             }
             content()
         }
@@ -185,7 +186,7 @@ object CtrControls {
         Box(modifier.drawBehind {
             val r = 22.dp.toPx()
             drawRoundRect(Color.Black.copy(alpha = 0.12f), Offset(0f, -2.dp.toPx()), Size(size.width + 1.dp.toPx(), size.height + r), CornerRadius(r))
-            drawRoundRect(Brush.verticalGradient(listOf(Color(0xFF9C9C9C), Color(0xFF7A7A7A))), Offset(-r, 0f), Size(size.width + r, size.height + r), CornerRadius(r))
+            drawRoundRect(Brush.verticalGradient(if (CtrLook.dark) listOf(Color(0xFF3C3E41), Color(0xFF26272A)) else listOf(Color(0xFF9C9C9C), Color(0xFF7A7A7A))), Offset(-r, 0f), Size(size.width + r, size.height + r), CornerRadius(r))
             drawRect(Color.White.copy(alpha = 0.25f), Offset(0f, 1.dp.toPx()), Size(size.width - r / 2, 1.dp.toPx()))
         }.clickable(onClick = onBack).padding(start = 18.dp, end = 26.dp, top = 12.dp, bottom = 12.dp)) {
             Text("Back", style = MaterialTheme.typography.titleMedium, color = Color.White)
@@ -194,28 +195,32 @@ object CtrControls {
 
     /**
      * The page behind it all: a set of big soft rounded squares scrolling slowly up and to the left over the page's
-     * own pale colour (each page its dock tile's colour; Settings cream, as its System Settings), with a second,
-     * fainter set of bigger ones drifting the other way behind. Still with effects off.
+     * own pale colour (each page its dock tile's colour; Settings grey), with a second, fainter set of the same ones
+     * standing still behind. In the dark, charcoal squares on near-black. Still with effects off.
      */
     @Composable
     fun Backdrop(page: Page, moving: Boolean) {
-        val t = if (moving) androidx.compose.animation.core.rememberInfiniteTransition(label = "ctrDrift")
-            .animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(60_000, easing = androidx.compose.animation.core.LinearEasing)), label = "drift")
-            else null
+        // Its own frame clock, not an animation: the system's "remove animations" setting would otherwise stop it.
+        val t = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+        if (moving) androidx.compose.runtime.LaunchedEffect(Unit) {
+            val start = androidx.compose.runtime.withFrameMillis { it } - (t.floatValue * 60_000f).toLong()
+            while (true) androidx.compose.runtime.withFrameMillis { now -> t.floatValue = ((now - start) % 60_000L) / 60_000f }
+        }
         val base = androidx.compose.animation.animateColorAsState(pageColor(page), androidx.compose.animation.core.tween(500), label = "page")
-        Canvas(Modifier.fillMaxSize()) { drift(base.value, t?.value ?: 0f) }
+        Canvas(Modifier.fillMaxSize()) { drift(base.value, t.floatValue) }
     }
 
-    /** Each page's pale colour behind it. */
-    fun pageColor(p: Page): Color = if (p.home == Page.SETTINGS) Color(0xFFF6EBBE)
-        else androidx.compose.ui.graphics.lerp(CtrLook.tint(p.home), Color(0xFFEDEDED), 0.84f)
+    /** Each page's colour behind it: a hint of its dock tile's (Settings' is grey). */
+    fun pageColor(p: Page): Color = androidx.compose.ui.graphics.lerp(CtrLook.tint(p.home), CtrLook.page, if (CtrLook.dark) 0.93f else 0.84f)
 
     private fun DrawScope.drift(base: Color, t: Float) {
-        drawRect(Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(base, Color.White, 0.5f), base)))
+        val dark = CtrLook.dark
+        drawRect(Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(base, if (dark) Color.Black else Color.White, if (dark) 0.25f else 0.5f), base)))
         // Two sets of the same squares (the owner: exactly the same size) on a gently curved wall, in the same
-        // columns: the still one behind, fainter and half a step lower; the front one scrolling up, a step every 10 s.
-        layer(alpha = 0.18f, dy = 0.5f)
-        layer(alpha = 0.36f, dy = -6 * t)
+        // columns: the still one behind, fainter and half a step lower; the front one scrolling up and to the left, a
+        // step every 10 s (whole steps a round, so it goes on without a jump).
+        layer(alpha = if (dark) 0.035f else 0.18f, dx = 0f, dy = 0.5f)
+        layer(alpha = if (dark) 0.065f else 0.36f, dx = -6 * t, dy = -6 * t)
     }
 
     /**
@@ -223,14 +228,14 @@ object CtrControls {
      * nearest, toward the sides they turn away, narrower and a little smaller, the curve starting and ending just
      * past the screen's edges. [dx] / [dy] scroll it in steps.
      */
-    private fun DrawScope.layer(alpha: Float, dy: Float) {
+    private fun DrawScope.layer(alpha: Float, dx: Float, dy: Float) {
         // Screen x = middle + r·sin(θ); the edge of the screen is at 58°, so the curve's ends sit just outside it.
         val edge = 1.01f; val r = size.width / 2 / kotlin.math.sin(edge)
         // Columns about 124 dp apart, a column in the middle, spaced so the outermost square on each side is half
         // past the screen's edge (owner): the edge (arc r·edge) falls through its middle.
         val n = kotlin.math.round(r * edge / 124.dp.toPx()).coerceAtLeast(1f)
         val step = r * edge / n; val side = step * 104f / 124f
-        val ox = 0f; val oy = ((dy * step) % step + step) % step
+        val ox = ((dx * step) % step + step) % step; val oy = ((dy * step) % step + step) % step
         val cy = size.height / 2; val m = (step - side) / 2
         val cols = (r * 1.5f / step).toInt() + 2
         for (c in -cols..cols) {

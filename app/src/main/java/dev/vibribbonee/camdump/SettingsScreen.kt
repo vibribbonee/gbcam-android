@@ -133,7 +133,7 @@ internal fun SettingsScreen(
             val current = page
             if (current == null) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    // 3DS: each a big white pill on the cream page, as its System Settings lists them.
+                    // 3DS: each a big pill on the grey page, as its System Settings lists them.
                     val ctr = LocalCtrLook.current
                     if (ctr) androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
                     SettingsPage.entries.forEach { pg ->
@@ -190,6 +190,10 @@ internal fun SettingsScreen(
                                     ChipRow { (listOf(IntroStyle.DMG) + vm.unlocked.filter { it != IntroStyle.DMG }.sortedBy { it.ordinal }).forEach { t ->
                                         PxChip(vm.theme == t, { vm.pickTheme(t) }, label = { Text(t.label) }, modifier = Modifier.chosen(vm.theme == t)) } }
                                 }
+                            }
+                            if (vm.ctrLook) Column {
+                                SettingRow("Dark mode", icon = Icons.Default.DarkMode, subtitle = null) {}
+                                ChipRow { CtrDark.entries.forEach { d -> PxChip(vm.ctrDark == d, { vm.pickCtrDark(d) }, label = { Text(d.label) }, modifier = Modifier.chosen(vm.ctrDark == d)) } }
                             }
                             // Only the pixel themes draw the grid; Player and 3DS have their own page.
                             if (vm.gbMode && !vm.playerLook && !vm.ctrLook) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = null) { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
