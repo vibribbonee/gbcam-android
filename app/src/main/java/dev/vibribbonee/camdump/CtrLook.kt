@@ -238,6 +238,8 @@ internal fun CtrDock(page: Page, go: (Page) -> Unit, placed: (Page, androidx.com
     Box(Modifier.fillMaxWidth().then(with(CtrControls) { Modifier.buildDock() }).drawBehind {
         val dark = CtrLook.dark
         drawRect(Brush.verticalGradient(if (dark) listOf(Color(0xFF1B1C1D), Color(0xFF0C0C0D)) else listOf(Color(0xFFF7F7F7), Color(0xFFE9E9E9))))
+        // Goes on below its edge: popping in it rises past its place ([CtrControls.buildDock]), and the page mustn't show under it.
+        drawRect(if (dark) Color(0xFF0C0C0D) else Color(0xFFE9E9E9), Offset(0f, size.height), Size(size.width, size.height / 2))
         drawRect(if (dark) CtrLook.line else Color(0xFFC6C6C6), Offset.Zero, Size(size.width, 1.dp.toPx()))
         if (!dark) drawRect(Color.White, Offset(0f, 1.dp.toPx()), Size(size.width, 1.dp.toPx()))
     }.windowInsetsPadding(WindowInsets.navigationBars).padding(top = 22.dp, bottom = 10.dp)) {
@@ -263,7 +265,8 @@ private fun CtrTile(icon: ImageVector, label: String, picked: Boolean, tint: Col
                 drawRoundRect(tint.copy(alpha = if (CtrLook.dark) 0.45f else 0.16f), Offset(3.dp.toPx(), size.height * 0.62f), Size(size.width - 6.dp.toPx(), size.height * 0.38f - 3.dp.toPx()), CornerRadius(7.dp.toPx()))
                 if (grow > 0.01f) with(CtrLook) { brackets(beat, grow = grow) }
             }, contentAlignment = Alignment.Center) {
-            Icon(icon, null, Modifier.size(24.dp), tint = if (CtrLook.dark) Color.White else tint)
+            // In the page's colour in the dark too, a touch lighter so it stands out on black.
+            Icon(icon, null, Modifier.size(24.dp), tint = if (CtrLook.dark) androidx.compose.ui.graphics.lerp(tint, Color.White, 0.2f) else tint)
         }
         // The picked one's name in a bubble above it.
         if (grow > 0.05f) Text(label, maxLines = 1, softWrap = false, color = CtrLook.bubbleInk,
@@ -413,15 +416,12 @@ internal object CtrSounds {
 
     /**
      * The start-up ([CtrIntro], from the moment the card is there): under the name a soft chord, and with every pair
-     * of bands flying in (one each 430 ms) a breath of air from both sides and a warm note; a rush as the card smears away.
+     * of bands flying in (one each 430 ms) a warm note. No noise: breaths and a rush there were loud swooshes (owner).
      */
     fun boot(): ShortArray {
         val notes = listOf("C4", "G4", "D5", "E5", "G5")
-        return PlayerSounds.render(notes.indices.flatMap { k -> val at = k * 430
-            listOf(Note(at, 0.0, 420, attack = 170, vol = 0.11, pan = -0.9, toPan = -0.1, noise = true), Note(at, 0.0, 420, attack = 170, vol = 0.11, pan = 0.9, toPan = 0.1, noise = true),
-                Note(at + 150, hz(notes[k]), 900, attack = 40, vol = 0.17, bright = 0.2, wide = true)) } +
-            listOf(Note(0, hz("C3"), 1900, attack = 90, vol = 0.2, wide = true), Note(0, hz("E4"), 1700, attack = 120, vol = 0.09, wide = true),
-                Note(1960, 0.0, 300, attack = 90, vol = 0.3, pan = -0.6, toPan = 0.8, noise = true)), room)
+        return PlayerSounds.render(notes.indices.map { k -> Note(k * 430 + 150, hz(notes[k]), 900, attack = 40, vol = 0.17, bright = 0.2, wide = true) } +
+            listOf(Note(0, hz("C3"), 1900, attack = 90, vol = 0.2, wide = true), Note(0, hz("E4"), 1700, attack = 120, vol = 0.09, wide = true)), room)
     }
 
     /**
