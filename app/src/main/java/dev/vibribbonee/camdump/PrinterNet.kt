@@ -24,6 +24,8 @@ data class SavedPrinter(val model: PrinterModel, val serviceName: String?, val h
     val id get() = serviceName ?: "$host:$port"
     /** Plugged in by USB rather than on the network; [serviceName] is then "usb:vendor:product". */
     val isUsb get() = serviceName?.startsWith("usb:") == true
+    /** The same printer reached another way: one added by address that's also found on the Wi-Fi. */
+    fun samePlace(o: SavedPrinter) = !isUsb && !o.isUsb && host == o.host && port == o.port
     val media: PrintMedia get() = model.media.firstOrNull { it.id == mediaId } ?: model.media.first()
 
     fun encode() = listOf(model.name, serviceName ?: "", host, port, mediaId).joinToString("\t")

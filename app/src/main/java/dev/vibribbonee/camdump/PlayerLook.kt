@@ -348,6 +348,8 @@ object PlayerLook {
         return androidx.compose.ui.geometry.Rect(c + s - Offset(tile.width * k / 2f, tile.height * k / 2f), androidx.compose.ui.geometry.Size(tile.width * k, tile.height * k))
     }
 
+    /** For a side-by-side only: a closed glass front, no lines round the middle, no bright rim. */
+    internal var closedFront = false
     /**
      * [near] (0..1, read while drawing): the block comes toward you, as the console's picked save does: bigger, swaying
      * further and quicker, lit up light blue.
@@ -421,23 +423,36 @@ object PlayerLook {
             // The walls' front halves, over the photo's edges and see-through: it sits inside the glass, not on it.
             for ((front, _, brush) in walls) drawPath(front, brush, alpha = 0.4f)
             // The edges where the walls meet, catching the light.
-            for ((front, rear, _) in walls) { drawPath(front, Color(0xFFA8C4FF).copy(alpha = 0.7f), style = Stroke(line)); drawPath(rear, Color(0xFFA8C4FF).copy(alpha = 0.5f), style = Stroke(line)) }
+            // Only the real edges: each corner from front to back, and round the back. (Each wall is drawn in two halves,
+            // round the photo; outlining the halves drew a ring halfway back that isn't an edge.)
+            for (c in listOf(tl, tr, br, bl)) {
+                drawLine(Color(0xFFA8C4FF).copy(alpha = 0.7f), c, back(c, 0.5f), line)
+                drawLine(Color(0xFFA8C4FF).copy(alpha = 0.5f), back(c, 0.5f), back(c), line)
+            }
+            drawPath(quad(back(tl), back(tr), back(br), back(bl)), Color(0xFFA8C4FF).copy(alpha = 0.5f), style = Stroke(line))
             // The front glass: a faint blue pane with its thickness showing as a lighter band round its edge, so the block
             // has a front you can see, then a bright rim.
-            drawRect(Color(0xFF2848FF).copy(alpha = 0.06f))
+            drawRect(Color(0xFF2848FF).copy(alpha = if (closedFront) 0.13f else 0.06f))
+            if (closedFront) {
+                // The pane catching the light: a soft sheen from the top left corner, and one thin streak across it.
+                drawPath(quad(tl, Offset(w * 0.62f, 0f), Offset(w * 0.2f, h), Offset(0f, h)), Brush.linearGradient(
+                    listOf(Color.White.copy(alpha = 0.2f), Color.White.copy(alpha = 0.05f), Color.Transparent), tl, Offset(w * 0.5f, h * 0.6f)))
+                drawLine(Brush.linearGradient(listOf(Color.White.copy(alpha = 0f), Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0f)), Offset(w * 0.72f, 0f), Offset(w * 0.3f, h)),
+                    Offset(w * 0.72f, 0f), Offset(w * 0.3f, h), line * 1.5f)
+            }
             val slab = minOf(w, h) * 0.06f
             drawPath(androidx.compose.ui.graphics.Path().apply { fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
                 addRect(androidx.compose.ui.geometry.Rect(0f, 0f, w, h)); addRect(androidx.compose.ui.geometry.Rect(slab, slab, w - slab, h - slab)) },
                 androidx.compose.ui.graphics.lerp(Color(0xFF8CB4FF), Color(0xFFC8F4FF), n0).copy(alpha = 0.28f))
-            drawRect(androidx.compose.ui.graphics.lerp(Color(0xFFB8D0FF), Color(0xFFE8FCFF), n0).copy(alpha = 0.55f), Offset(slab, slab), Size(w - 2 * slab, h - 2 * slab), style = Stroke(line))
+            if (!closedFront) drawRect(androidx.compose.ui.graphics.lerp(Color(0xFFB8D0FF), Color(0xFFE8FCFF), n0).copy(alpha = 0.55f), Offset(slab, slab), Size(w - 2 * slab, h - 2 * slab), style = Stroke(line))
             // The rim: a soft wide blue glow inside a bright edge.
-            drawRoundRect(Color(0xFF4878FF).copy(alpha = 0.45f), cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(line * 5f))
-            drawRoundRect(Brush.linearGradient(listOf(Color(0xFFD8E6FF), Color(0xFF6C90FF), Color(0xFF3058FF)), Offset.Zero, Offset(w, h)),
+            if (!closedFront) drawRoundRect(Color(0xFF4878FF).copy(alpha = 0.45f), cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(line * 5f))
+            if (!closedFront) drawRoundRect(Brush.linearGradient(listOf(Color(0xFFD8E6FF), Color(0xFF6C90FF), Color(0xFF3058FF)), Offset.Zero, Offset(w, h)),
                 cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(line * 2f))
             // Picked: a light cyan rim and a faint cyan front, the photo still clear through it.
             if (n0 > 0.01f) {
-                drawRect(Color(0xFF8CE0FF).copy(alpha = 0.06f * n0))
-                drawRoundRect(Brush.linearGradient(listOf(Color(0xFFE8FCFF), Color(0xFF8CE0FF), Color(0xFF48A8E8)), Offset.Zero, Offset(w, h)), alpha = n0,
+                drawRect(Color(0xFF8CE0FF).copy(alpha = (if (closedFront) 0.14f else 0.06f) * n0))
+                if (!closedFront) drawRoundRect(Brush.linearGradient(listOf(Color(0xFFE8FCFF), Color(0xFF8CE0FF), Color(0xFF48A8E8)), Offset.Zero, Offset(w, h)), alpha = n0,
                     cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(line * 2.5f))
             }
         }

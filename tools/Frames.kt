@@ -374,17 +374,26 @@ abstract class AnimBase {
   fun printPanel() { for (gb in listOf(true, false)) { start("gbMode" to gb); hit("Later"); epson(); vm.addPrinter(SavedPrinter(PrinterModel.QL, "Label printer", "192.0.2.11", 9100, PrinterModel.QL.media.first().id)); step(200)
     hit(photos[0].title, last = false); hit("Print"); Thread.sleep(500); snap("print $gb"); back(); back()
     toPage("SETTINGS"); hit("Printers"); Thread.sleep(400); snap("printers $gb"); back(); back() }; board("printPanel", 2, 4) }
-  /** The printer screens in every look: Print for a photo, the Printers list, Settings → Printers, the Game Boy Printer adapter. */
+  /** The printer screens in every look: Print for a photo, the Printers list, Settings → Printers. */
   fun printLooks() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
-    fun closeAll() { r.runOnUiThread { org.robolectric.shadows.ShadowDialog.getShownDialogs().forEach { runCatching { it.dismiss() } } }; step(300) }
     for (look in listOf("OFF", "DMG", "GBC", "SGB", "GBA", "GBP", "CTR")) {
-      closeAll()
       start("gbMode" to (look != "OFF"), "intro" to look, "theme" to (if (look == "OFF") "DMG" else look)); hit("Later"); epson()
       vm.addPrinter(SavedPrinter(PrinterModel.QL, "Label printer", "192.0.2.11", 9100, PrinterModel.QL.media.first().id)); step(200)
       hit(photos[0].title, last = false); step(300); hit("Print"); Thread.sleep(500); step(600); snap("print $look")
-      hit("Printers…"); Thread.sleep(400); step(600); snap("printers $look"); closeAll()
-      toPage("SETTINGS"); hit("Printers"); Thread.sleep(400); step(600); snap("settings $look"); closeAll() }
+      hit("Printers…"); Thread.sleep(400); step(600); snap("printers $look"); scen.close(); step(200)
+      start("gbMode" to (look != "OFF"), "intro" to look, "theme" to (if (look == "OFF") "DMG" else look)); hit("Later"); epson(); step(200)
+      toPage("SETTINGS"); step(500); hit("Printers"); Thread.sleep(400); step(900); snap("settings $look"); scen.close(); step(200) }
     board("printLooks", 3, 7) }
+  /** The Player look's photo cubes: with the old ring halfway back, and without. */
+  fun cubeRing() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    fun save(b: Bitmap, name: String) = java.io.FileOutputStream(File(out, name)).use { o -> b.compress(Bitmap.CompressFormat.PNG, 100, o) }
+    for ((closed, name) in listOf(false to "now", true to "closed")) { PlayerLook.closedFront = closed
+      start("gbMode" to true, "intro" to "GBP", "theme" to "GBP"); hit("Later"); step(1200); snap(name)
+      save(frame(), "cube-$name.png")
+      hit(photos[0].title, last = false, long = true); step(200)
+      File(out, "pick-$name").mkdirs(); repeat(40) { k -> step(48); save(frame(), "pick-$name/%03d.png".format(k)) }
+      scen.close(); step(200) }
+    PlayerLook.closedFront = false; board("cubeRing", 2, 1) }
   /** The Songs page with a made-up LSDj save, in each look. */
   /** 3D photos: the owner's own .MPO files next to the output folder (3ds/, never in the repo): the page, the dialog, every output. */
   /** The 3DS Back tab: coming up as a page opens; held and let go on it; held, slid off and let go (stays); then the way out. */

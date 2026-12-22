@@ -4309,7 +4309,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun savePrinter(p: SavedPrinter) = storePrinters(printers.filter { it.id != p.id } + p)
     fun removePrinter(p: SavedPrinter) { sfx(Sfx.DELETED); storePrinters(printers.filter { it.id != p.id }) }
     /** Adding a printer by hand (not the quiet updates when it moves or its roll is detected). */
-    fun addPrinter(p: SavedPrinter) { sfx(Sfx.SAVED); savePrinter(p) }
+    fun addPrinter(p: SavedPrinter) { sfx(Sfx.SAVED); storePrinters(printers.filter { it.id != p.id && !it.samePlace(p) } + p) }
 
     fun startDiscovery() {
         if (discoverJob?.isActive == true) return

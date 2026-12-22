@@ -533,13 +533,16 @@ fun CamScreen(vm: CamViewModel) {
         LaunchedEffect(action) { vm.sfx(Sfx.WARNING) }
             val take: () -> Unit = {
                 confirm = null
+                // Done once it's said yes to, on every page alike (the shelves' selection too, where a deleted photo
+                // can stay in the list, marked: the SD card's since its bin).
+                picked = emptySet(); vm.selectionDone++
                 when (action) {
                     is ConfirmAction.DeleteOne -> { viewing = null; vm.deletePhoto(action.photo) }
-                    is ConfirmAction.DeleteMany -> { picked = emptySet(); vm.deletePhotos(action.photos) }
+                    is ConfirmAction.DeleteMany -> vm.deletePhotos(action.photos)
                     ConfirmAction.EraseAll -> vm.eraseEverything(eraseBackup)
-                    is ConfirmAction.Forget -> { picked = emptySet(); vm.selectionDone++; vm.forgetPhotos(action.photos) }
+                    is ConfirmAction.Forget -> vm.forgetPhotos(action.photos)
                     is ConfirmAction.Restore -> vm.restoreSave(action.uri)
-                    is ConfirmAction.PutOnCamera -> { viewing = null; vm.selectionDone++; vm.putOnCamera(action.photos) }
+                    is ConfirmAction.PutOnCamera -> { viewing = null; vm.putOnCamera(action.photos) }
                 }
             }
         AlertDialog(
@@ -1351,7 +1354,7 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                     val binned = pickedPhotos.filter { it.deleted }; val kept = pickedPhotos.filter { !it.deleted }
                     if (binned.isNotEmpty()) {
                         AppButton(shape = btnShape(), onClick = { onRecover(binned); picked = emptySet() }) { GbIcon(Icons.Default.Restore); Text("Recover") }
-                        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { onForget(binned); picked = emptySet() },
+                        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { onForget(binned) },
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete forever…") }
                     }
                     if (shelf == Shelf.CARD) { if (kept.isNotEmpty()) AppButton(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
@@ -1993,7 +1996,7 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                     HorizontalDivider()
                 }
                 Text("On this Wi-Fi", style = MaterialTheme.typography.titleSmall)
-                val fresh = vm.found.filter { f -> vm.printers.none { it.serviceName == f.serviceName } }
+                val fresh = vm.found.filter { f -> vm.printers.none { it.serviceName == f.serviceName || !it.isUsb && it.host == f.host && it.port == f.port } }
                 if (fresh.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(Modifier.width(80.dp)) { PxProgress(null) }
                     Text("Looking for printers…", style = MaterialTheme.typography.bodySmall)
