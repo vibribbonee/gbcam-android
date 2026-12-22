@@ -283,12 +283,15 @@ private fun CtrTile(icon: ImageVector, label: String, picked: Boolean, tint: Col
  * tiles drop onto it one after another, the cursor closing round the middle one. A tap ends it.
  */
 @Composable
-fun CtrIntro(title: String, sub: String, startedAt: Long, sfx: (Sfx) -> Unit, onReady: () -> Unit = {}, onBuild: () -> Unit = {}, onDone: () -> Unit) {
+fun CtrIntro(title: String, sub: String, startedAt: Long, sfx: (Sfx) -> Unit, onReady: () -> Unit = {}, onHold: () -> Unit = {}, onBuild: () -> Unit = {}, onDone: () -> Unit) {
     val done by rememberUpdatedState(onDone)
     var t by remember { mutableLongStateOf(0L) }
     var exitAt by remember { mutableStateOf<Long?>(null) }
     var rang by remember { mutableStateOf(false) }
-    var popped by remember { mutableStateOf(false) }
+    var held by remember { mutableStateOf(false) }
+    val hold by rememberUpdatedState(onHold); val build by rememberUpdatedState(onBuild)
+    // However it ends, the app never stays hidden.
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { if (held) build() } }
     val total = IntroStyle.CTR.ms
     LaunchedEffect(startedAt) {
         onReady()
@@ -297,8 +300,8 @@ fun CtrIntro(title: String, sub: String, startedAt: Long, sfx: (Sfx) -> Unit, on
             t = android.os.SystemClock.uptimeMillis() - startedAt
             if (!rang && t >= IntroStyle.CTR.soundAt) { rang = true; sfx(Sfx.BOOT_CTR) }
             if (exitAt == null && t >= total - CTR_EXIT) exitAt = total - CTR_EXIT
-            // As the card goes, the app builds itself up under it (CtrControls.build*).
-            if (exitAt != null && !popped) { popped = true; onBuild() }
+            // As the card goes there's only the empty page under it; the app builds itself up once it's gone (owner).
+            if (exitAt != null && !held) { held = true; hold() }
             val e = exitAt
             if (e != null && t >= e + CTR_EXIT) break
         }
@@ -355,10 +358,9 @@ fun CtrIntro(title: String, sub: String, startedAt: Long, sfx: (Sfx) -> Unit, on
         }
     }
 }
-/** The name card cuts in, starts smearing, the card goes and the app builds itself up under it (ms from the start). */
+/** The name card cuts in and starts smearing (ms from the start); how long the dark takes to go at the end. */
 private const val CTR_CARD = 250L
 private const val CTR_SMEAR = 2250L
-private const val CTR_PAGE = 2750L
 private const val CTR_EXIT = 380L
 
 /**
@@ -423,23 +425,16 @@ internal object CtrSounds {
     }
 
     /**
-     * The app building itself up, [tiles] on the dock, on the same clock as the drawing ([BuildTimes]): the dock pops
-     * up with a soft knock; each tile rushes in from the right and rings the next note up as it lands, from left to
-     * right; then the panels patter down the page, the last with a little boing. In C, as the menu music that follows.
+     * The app building itself up, [tiles] on the dock, on the same clock as the drawing ([BuildTimes]): a soft knock as
+     * the dock pops up, a little pop a tile as it lands, each a note higher, and light taps as the panels do. Nothing
+     * rushes: a burst of noise a tile was a row of loud wooshes (owner). Well under the start-up's chime.
      */
     fun build(tiles: Int): ShortArray {
         val up = listOf("C5", "D5", "E5", "G5", "A5", "C6", "D6", "E6", "G6"); val out = ArrayList<Note>()
-        out += Note(0, 120.0, 170, toHz = 230.0, attack = 20, vol = 0.34, bright = 0.12); out += Note((BuildTimes.DOCK * BuildTimes.REACH).toInt(), 210.0, 90, toHz = 140.0, attack = 1, vol = 0.36, bright = 0.12)
-        for (i in 0 until tiles) {
-            val go = BuildTimes.tileLeaves(i); val land = BuildTimes.tileLands(i); val pan = if (tiles < 2) 0.0 else -0.7 + 1.4 * i / (tiles - 1)
-            out += Note(go, 0.0, land - go + 30, attack = land - go - 20, vol = 0.12, pan = 0.9, toPan = pan, noise = true)
-            out += Note(land, hz(up[i.coerceAtMost(up.size - 1)]), 300, attack = 2, vol = 0.2, bright = 0.35, pan = pan); out += Note(land, 260.0, 40, toHz = 180.0, attack = 1, vol = 0.18, pan = pan)
-        }
-        val rows = listOf(90f, 230f, 370f, 510f, 650f)
-        rows.forEachIndexed { k, y -> out += Note(BuildTimes.rowLands(y), 300.0 - 22 * k, 80, toHz = 190.0 - 12 * k, attack = 1, vol = 0.24 - 0.02 * k, bright = 0.1, pan = if (k % 2 == 0) -0.25 else 0.25) }
-        val last = BuildTimes.rowLands(rows.last())
-        out += Note(last + 40, 330.0, 130, toHz = 470.0, attack = 6, vol = 0.14); out += Note(last + 170, 450.0, 150, toHz = 380.0, attack = 6, vol = 0.09)
-        for (n in listOf("C5", "E5", "G5")) out += Note(last + 60, hz(n), 700, attack = 12, vol = 0.09, bright = 0.2, wide = true)
+        out += Note((BuildTimes.DOCK * BuildTimes.REACH).toInt(), 200.0, 80, toHz = 150.0, attack = 3, vol = 0.07, bright = 0.1)
+        for (i in 0 until tiles) { val f = hz(up[i.coerceAtMost(up.size - 1)])
+            out += Note(BuildTimes.tileLands(i), f * 0.8, 110, toHz = f, attack = 3, vol = 0.055, bright = 0.12, pan = if (tiles < 2) 0.0 else -0.6 + 1.2 * i / (tiles - 1)) }
+        listOf(90f, 230f, 370f, 510f, 650f).forEachIndexed { k, y -> out += Note(BuildTimes.rowLands(y), 300.0 - 22 * k, 60, toHz = 210.0 - 12 * k, attack = 2, vol = 0.045 - 0.004 * k, bright = 0.1, pan = if (k % 2 == 0) -0.25 else 0.25) }
         return PlayerSounds.render(out, room)
     }
 

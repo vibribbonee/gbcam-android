@@ -401,6 +401,12 @@ abstract class AnimBase {
     for (look in listOf("DMG", "GBC", "GBA", "SGB", "GBP", "CTR", null)) { start("gbMode" to (look != null), "theme" to (look ?: "DMG"), "songsUnlocked" to true); hit("Later"); vm.message = null; step(1500)
       if (!vm.docked) { hit("MENU", last = false); step(600) }; snap(look ?: "plain"); scen.close() }
     board("menuOrder", 2, 7) }
+  /** The 3DS start-up going, then the app building up after it; and when each is heard. */
+  fun ctrOpening() { many(9); r.runOnUiThread { vm.pickTheme(IntroStyle.CTR); vm.pickCtrDark(CtrDark.LIGHT) }; step(2500); vm.message = null; step(300)
+    fun run(name: String, n: Int, ms: Long) = repeat(n) { step(ms); got += "$name intro=${vm.introStartedAt != null} t=${vm.buildT}" to front() }
+    r.runOnUiThread { vm.playIntro() }; for (k in 0..80) { step(50); if (vm.buildT == 0L) break }; run("goes", 6, 80); run("builds", 12, 150); step(1500); run("done", 1, 100)
+    board("ctrOpening", 3, 10); fun peak(p: ShortArray) = p.maxOf { kotlin.math.abs(it.toInt()) }
+    File(out, "ctrOpening.txt").writeText("peak: build ${peak(CtrSounds.build(7))}, start-up ${peak(CtrSounds.boot())}") }
   /** A tap on a song: its actions, and LSDj opened from there. */
   fun songTap() { val rom = File(out, "../lsdj.gb"); val f = File(out, "../prj").listFiles()!!.first(); rom.copyTo(File(RuntimeEnvironment.getApplication().filesDir, "lsdj.gb"), overwrite = true)
     start("nosave" to true, "gbMode" to true); vm.message = null

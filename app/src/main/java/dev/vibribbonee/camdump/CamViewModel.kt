@@ -1349,6 +1349,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     private val buildTiles get() = 1 + MenuPages.shown.size
     /** Makes the build-up's sound while the intro still plays. */
     fun readyBuild() { val n = buildTiles; if (sounds) viewModelScope.launch(Dispatchers.Default) { fx.readyBuild(n) } }
+    /** Nothing of the app yet, only its empty page: while the intro goes. */
+    fun holdBuild() { buildT = 0L; buildAt = null }
     /** The app builds itself up from now, drawn and heard on one clock. */
     fun startBuild() { val at = android.os.SystemClock.uptimeMillis(); buildT = 0L; buildAt = at; val n = buildTiles
         if (sounds) viewModelScope.launch(Dispatchers.Default) { fx.playBuild(n) { android.os.SystemClock.uptimeMillis() - at } }
