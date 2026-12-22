@@ -40,6 +40,7 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 
 **Combine**
 - **Color**: three shots through red, green and blue filters become one color picture
+- **Game saves**: put any game in the reader (nanoloop, Pokémon, …) to back up its save, or put a backup on it
 - **Merge**: double exposure, HDR, panorama (finds where the photos overlap) or a looping GIF. Lighter-and-darker runs of one shot (Photo!'s bracketing) are offered as an HDR set
 - Everything can be edited or split again later
 

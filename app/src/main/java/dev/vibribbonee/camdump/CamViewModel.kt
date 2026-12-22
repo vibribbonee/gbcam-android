@@ -216,7 +216,32 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Another game is in the reader, and it has a Super Game Boy border: asks whether to get it. */
-    var borderOffer by mutableStateOf<String?>(null)
+    /** A game in the reader that isn't a camera, and what it has: a Super Game Boy border, a save (bytes). */
+    class GameOffer(val title: String, val border: Boolean, val saveSize: Int)
+    var gameOffer by mutableStateOf<GameOffer?>(null)
+    /** Copies the game's save in the reader to Download/GBCam/Saves. */
+    fun backUpGame() {
+        if (!readerPresent) { sfx(Sfx.WARNING); message = "Plug in the reader first."; return }
+        runOp("Copying the save…", onFile = false) { cart ->
+            val (title, data) = (cart as CameraCart).readGameSave(CameraCart.Progress { d, t -> progress = d.toFloat() / t })
+            withContext(Dispatchers.IO) { Storage.saveDownload(ctx, data, GameSaves.fileName(title, Storage.stamp()), "Saves") }
+            sfx(Sfx.SAVED); message = "Saved to Download/GBCam/Saves."
+        }
+    }
+    /** Writes a backup over the game's save, after copying the save that's there. */
+    fun restoreGame(uri: Uri) {
+        if (!readerPresent) { sfx(Sfx.WARNING); message = "Plug in the reader first."; return }
+        viewModelScope.launch {
+            val data = runCatching { bytes(uri) }.getOrNull() ?: run { sfx(Sfx.ERROR); message = "Couldn't open that file."; return@launch }
+            runOp("Writing the save…", onFile = false) { cart ->
+                val cam = cart as CameraCart
+                val (title, before) = cam.readGameSave(CameraCart.Progress { d, t -> progress = d.toFloat() / t / 3 })
+                withContext(Dispatchers.IO) { Storage.saveDownload(ctx, before, GameSaves.fileName("$title before", Storage.stamp()), "Saves") }
+                cam.writeGameSave(data, CameraCart.Progress { d, t -> progress = 1f / 3 + d.toFloat() / t * 2 / 3 })
+                sfx(Sfx.SAVED); message = "Written. The old save is in Download/GBCam/Saves."
+            }
+        }
+    }
     /** Gets the border off the game in the reader (its start is run on the phone, see [SgbBorder]). */
     fun readBorder() {
         if (!readerPresent) { sfx(Sfx.WARNING); message = "Plug in the reader first."; return }
@@ -2601,7 +2626,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 // LSDj in the reader: its songs instead.
                 if (e is NotACamera && LsdjSave.isLsdj(e.title) && label.startsWith("Reading photos")) { lsdjNext = quiet; return@launch }
                 if (e is SdFlashCart && !MenuPages.songs) { MenuPages.songs = true; prefs.edit().putBoolean("songsOpen", true).apply() }
-                if (!quiet) { if (e is NotACamera && e.sgb) { sfx(Sfx.WARNING); borderOffer = e.title } else { sfx(Sfx.ERROR); message = e.message ?: e.toString() } }
+                if (!quiet) { if (e is NotACamera && (e.sgb || e.saveSize > 0)) { sfx(Sfx.WARNING); gameOffer = GameOffer(e.title, e.sgb, e.saveSize) } else { sfx(Sfx.ERROR); message = e.message ?: e.toString() } }
             } finally {
                 watch.cancel()
                 CartService.stop(ctx, when {

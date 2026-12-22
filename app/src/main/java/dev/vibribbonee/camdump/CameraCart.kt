@@ -24,7 +24,7 @@ interface CartIo {
 }
 
 /** The cartridge in the reader is some other game; [sgb]: it has a Super Game Boy border. */
-class NotACamera(val title: String, val sgb: Boolean, type: Int) : IOException("\"$title\" isn't a Game Boy Camera (cartridge type 0x%02X).".format(type))
+class NotACamera(val title: String, val sgb: Boolean, type: Int, /** Its save's size (GameSaves.size), 0 if none the reader can do. */ val saveSize: Int = 0) : IOException("\"$title\" isn't a Game Boy Camera (cartridge type 0x%02X).".format(type))
 
 /** A flash cart that keeps games and saves on an SD card (only its loader shows in the reader). */
 class SdFlashCart : IOException("Flash cart with an SD card. Open its card on the Songs page.")
@@ -73,7 +73,7 @@ class CameraCart(private val cart: GbxCart) : CartIo {
             if (title.isBlank() || !SgbBorder.Header(header).valid) throw IOException("Can't read this cartridge. Reseat it.")
             // The EZ-Flash Junior's own loader: its games and saves live on its microSD card, out of the reader's reach.
             if (title == "GBOS") throw SdFlashCart()
-            throw NotACamera(title, SgbBorder.Header(header).let { it.valid && it.sgb }, type)
+            throw NotACamera(title, SgbBorder.Header(header).let { it.valid && it.sgb }, type, GameSaves.size(type, header[0x149].toInt() and 0xFF))
         }
         onCamera?.invoke()
         return header.copyOfRange(0x134, 0x144).toString(Charsets.US_ASCII).trimEnd('\u0000', ' ')
@@ -247,6 +247,57 @@ class CameraCart(private val cart: GbxCart) : CartIo {
             for (k in 0 until count) { selectRom(first + k); cart.readRom(ROM_WINDOW, ROM_BANK_SIZE).copyInto(out, k * ROM_BANK_SIZE) }
             return out
         } finally { selectRom(1) }
+    }
+
+    /** Any game's save, as big as its header says, read bank by bank the way its cartridge switches them. */
+    fun readGameSave(progress: Progress): Pair<String, ByteArray> {
+        val h = game().first; val raw = cart.readRom(0, 0x150)
+        val size = GameSaves.size(h.type, raw[0x149].toInt() and 0xFF)
+        val mbc = GameSaves.mbc(h.type)
+        if (size == 0 || mbc == null) throw IOException("\"${h.title}\" has no save the reader can copy.")
+        val out = ByteArray(size)
+        cart.beginRamAccess()
+        try {
+            gameBanks(mbc, size) { bank, from, n -> var pos = 0
+                while (pos < n) { val k = minOf(CHUNK, n - pos); cart.readRam(pos, k).copyInto(out, from + pos); pos += k; progress.update(from + pos, size) } }
+        } finally { endGameBanks(mbc); cart.endRamAccess() }
+        return h.title to out
+    }
+
+    /** Writes [save] over the game's save and reads it back to check. It must be the size the header says. */
+    fun writeGameSave(given: ByteArray, progress: Progress) {
+        val h = game().first; val raw = cart.readRom(0, 0x150)
+        val size = GameSaves.size(h.type, raw[0x149].toInt() and 0xFF)
+        val mbc = GameSaves.mbc(h.type) ?: throw IOException("\"${h.title}\" has no save the reader can write.")
+        // Emulators put a clock's state after an MBC3 save (44 or 48 bytes): the cartridge keeps that itself.
+        val save = if (given.size - size in 1..48 && mbc == GameSaves.Mbc.MBC3) given.copyOf(size) else given
+        if (save.size != size) throw IOException("That backup is ${save.size / 1024.0} KB; \"${h.title}\" takes ${size / 1024.0} KB.".replace(".0 KB", " KB"))
+        cart.beginRamAccess()
+        try {
+            gameBanks(mbc, size) { _, from, n -> var pos = 0
+                while (pos < n) { val k = minOf(CHUNK, n - pos); cart.writeRam(pos, save.copyOfRange(from + pos, from + pos + k)); pos += k; progress.update(from + pos, size * 2) } }
+            gameBanks(mbc, size) { _, from, n -> var pos = 0
+                while (pos < n) { val k = minOf(CHUNK, n - pos); val got = cart.readRam(pos, k)
+                    // MBC2 keeps only the low four bits.
+                    for (i in 0 until k) { val a = got[i].toInt(); val b = save[from + pos + i].toInt(); if ((if (mbc == GameSaves.Mbc.MBC2) (a xor b) and 0x0F else a xor b) != 0)
+                        throw IOException("Verify failed at 0x%05X. Clean the contacts.".format(from + pos + i)) }
+                    pos += k; progress.update(size + from + pos, size * 2) } }
+        } finally { endGameBanks(mbc); cart.endRamAccess() }
+    }
+
+    /** Calls [each] (bank, offset in the save, bytes in it) with that bank switched in at 0xA000. */
+    private fun gameBanks(mbc: GameSaves.Mbc, size: Int, each: (Int, Int, Int) -> Unit) {
+        val banks = maxOf(1, size / BANK_SIZE)
+        // MBC1 switches save banks only in its second mode.
+        if (mbc == GameSaves.Mbc.MBC1 && banks > 1) cart.cartWrite(0x6000, 1)
+        for (b in 0 until banks) {
+            if (mbc != GameSaves.Mbc.NONE && mbc != GameSaves.Mbc.MBC2) cart.selectRamBank(b)
+            each(b, b * BANK_SIZE, minOf(BANK_SIZE, size))
+        }
+    }
+    private fun endGameBanks(mbc: GameSaves.Mbc) {
+        if (mbc != GameSaves.Mbc.NONE && mbc != GameSaves.Mbc.MBC2) cart.selectRamBank(0)
+        if (mbc == GameSaves.Mbc.MBC1) cart.cartWrite(0x6000, 0)
     }
 
     override fun checkLsdj(): String {

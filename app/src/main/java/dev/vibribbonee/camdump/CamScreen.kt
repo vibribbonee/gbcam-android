@@ -198,11 +198,26 @@ fun CamScreen(vm: CamViewModel) {
         }
     }
 
-    vm.borderOffer?.let { game ->
-        AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { vm.borderOffer = null }, title = { Text(game) },
-            text = { Text("Not a camera, but it has a Super Game Boy border.") },
-            confirmButton = { AppButton(shape = btnShape(), onClick = { vm.borderOffer = null; vm.readBorder() }) { Text("Get the border") } },
-            dismissButton = { TextButton(shape = btnShape(), onClick = { vm.borderOffer = null }) { Text("Cancel") } })
+    // A game that isn't a camera: its border, its save.
+    var gameRestore by remember { mutableStateOf<Pair<String, android.net.Uri>?>(null) }
+    val pickGameSave = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> val g = vm.gameOffer; vm.gameOffer = null; if (uri != null && g != null) gameRestore = g.title to uri }
+    vm.gameOffer?.let { game ->
+        AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { vm.gameOffer = null }, title = { Text(game.title) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(if (game.saveSize > 0) "Not a camera. ${if (game.saveSize < 1024) "${game.saveSize} byte" else "${game.saveSize / 1024} KB"} save." else "Not a camera.")
+                    if (game.border) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.gameOffer = null; vm.readBorder() }) { Text("Get the border") }
+                    if (game.saveSize > 0) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { pickGameSave.launch(arrayOf("*/*")) }) { Text("Put a backup on it…") }
+                }
+            },
+            confirmButton = { if (game.saveSize > 0) AppButton(shape = btnShape(), onClick = { vm.gameOffer = null; vm.backUpGame() }) { Text("Back up save") } },
+            dismissButton = { TextButton(shape = btnShape(), onClick = { vm.gameOffer = null }) { Text("Close") } })
+    }
+    gameRestore?.let { (title, uri) ->
+        AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { gameRestore = null }, title = { Text("Write over $title's save?") },
+            text = { Text("The save on it is copied first.") },
+            confirmButton = { AppButton(shape = btnShape(), onClick = { gameRestore = null; vm.restoreGame(uri) }) { Text("Write") } },
+            dismissButton = { TextButton(shape = btnShape(), onClick = { gameRestore = null }) { Text("Cancel") } })
     }
 
     val navActions = listOf(
