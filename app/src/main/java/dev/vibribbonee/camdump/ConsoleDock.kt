@@ -55,12 +55,12 @@ import androidx.compose.ui.unit.dp
  * Super: tan tiles with a bevel and a dark outline on a wooden strip, in whole cells; the page you're on is white.
  * Player: round dark buttons with a glowing cyan ring on black; the page you're on is bigger with its name above it.
  */
-fun dockFor(kind: IntroStyle?, gbMode: Boolean): Boolean = gbMode && (kind == IntroStyle.SGB || kind == IntroStyle.GBP)
+fun dockFor(kind: IntroStyle?, gbMode: Boolean): Boolean = gbMode && (kind == IntroStyle.SGB || kind == IntroStyle.GBP || kind == IntroStyle.CTR)
 
 @Composable
 fun ConsoleDock(kind: IntroStyle, page: Page, onGo: (Page) -> Unit, placed: (Page, androidx.compose.ui.layout.LayoutCoordinates) -> Unit = { _, _ -> }, bump: Pair<Page, Int> = Page.LIBRARY to 0, onMenu: () -> Unit) {
     androidx.compose.runtime.CompositionLocalProvider(LocalDockBump provides bump) {
-        if (kind == IntroStyle.GBP) PlayerDock(page, onGo, placed, onMenu) else SuperDock(page, onGo, placed, onMenu)
+        when (kind) { IntroStyle.GBP -> PlayerDock(page, onGo, placed, onMenu); IntroStyle.CTR -> CtrDock(page, onGo, placed, onMenu); else -> SuperDock(page, onGo, placed, onMenu) }
     }
 }
 
@@ -235,7 +235,7 @@ private val LocalDockBump = androidx.compose.runtime.compositionLocalOf { Page.L
 
 /** The button a photo lands on is knocked down into the dock and springs back. */
 @Composable
-private fun Modifier.knocked(p: Page): Modifier {
+internal fun Modifier.knocked(p: Page): Modifier {
     val (page, n) = LocalDockBump.current
     val knock = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
     val seen = androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(n) }

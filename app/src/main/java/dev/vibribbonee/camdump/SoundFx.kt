@@ -11,7 +11,7 @@ import kotlin.math.pow
 /** Sounds for parts of the UI that don't hold the view model (set by it); same rules as `vm.sfx`. */
 object UiSfx { @Volatile var play: (Sfx) -> Unit = {} }
 
-enum class Sfx { POP, LAND, SWISH, CLICK, OPEN, CLOSE, SHUTTER, SAVED, DELETED, STAMP, EXPLODE, HEAVENLY, DETECTED, PRINT, WARNING, ERROR, BOOT_DMG, BOOT_GBC, BOOT_GBA, BOOT_SGB, BOOT_GBP }
+enum class Sfx { POP, LAND, SWISH, CLICK, OPEN, CLOSE, SHUTTER, SAVED, DELETED, STAMP, EXPLODE, HEAVENLY, DETECTED, PRINT, WARNING, ERROR, BOOT_DMG, BOOT_GBC, BOOT_GBA, BOOT_SGB, BOOT_GBP, BOOT_CTR }
 
 private const val CHARGE_STEPS = 24
 
@@ -58,7 +58,7 @@ class SoundFx {
     /** [parts] in [era]'s voice. */
     private fun voiced(parts: List<Tone>): ShortArray = when (era) {
         IntroStyle.GBA -> soft(parts, player = false)
-        IntroStyle.GBP -> soft(parts, player = true)
+        IntroStyle.GBP, IntroStyle.CTR -> soft(parts, player = true)
         else -> render(parts)
     }
 
@@ -107,6 +107,9 @@ class SoundFx {
             // The boot chimes play on their own; the Player has no channels to share.
             // The Player's own sounds, in stereo.
             if (era == IntroStyle.GBP && s !in BOOTS) { PlayerSounds.sound(s)?.let { pcm -> start(tracks.getOrPut(s) { build(pcm, stereo = true) }) }; return }
+            // The 3DS theme's own, in stereo too.
+            if (era == IntroStyle.CTR && s !in BOOTS) { CtrSounds.sound(s)?.let { pcm -> start(tracks.getOrPut(s) { build(pcm, stereo = true) }) }; return }
+            if (s == Sfx.BOOT_CTR) { start(tracks.getOrPut(s) { build(CtrSounds.boot(), stereo = true) }); return }
             if (s == Sfx.BOOT_GBP) { start(tracks.getOrPut(s) { build(PlayerBoot.render(), stereo = true) }); return }
             if (!gbChannels || s in BOOTS) { start(tracks.getOrPut(s) { build(synth(s)) }); return }
             stem(s, noise = false)?.let { claim(if (s == Sfx.HEAVENLY) 2 else pulse(), it); start(it) }
@@ -121,7 +124,7 @@ class SoundFx {
         runCatching {
             val step = (level.coerceIn(0f, 1f) * (CHARGE_STEPS - 1)).toInt()
             val t = chargeTracks.getOrPut(step) {
-                if (era == IntroStyle.GBP) return@getOrPut build(PlayerSounds.charge(step / (CHARGE_STEPS - 1.0)), stereo = true)
+                if (era == IntroStyle.GBP || era == IntroStyle.CTR) return@getOrPut build(PlayerSounds.charge(step / (CHARGE_STEPS - 1.0)), stereo = true)
                 val hz = 220.0 * Math.pow(2.0, step * 3.0 / (CHARGE_STEPS - 1)) // three octaves up
                 build(voiced(listOf(Tone(22, hz, hz * 1.06, duty = 0.125, vol = 0.12 + 0.14 * step / (CHARGE_STEPS - 1), fade = 1.0))))
             }
@@ -181,7 +184,8 @@ class SoundFx {
     /** One sound part: a square wave (duty 0.125–0.5) or noise, with a frequency sweep and a volume fade. */
     private class Tone(val ms: Int, val hz: Double, val toHz: Double = hz, val duty: Double = 0.5, val vol: Double = 0.5, val fade: Double = 1.0, val noise: Boolean = false)
 
-    internal fun synth(s: Sfx): ShortArray = if (era == IntroStyle.GBP && s !in BOOTS) PlayerSounds.sound(s)?.let(PlayerSounds::mono) ?: ShortArray(1) else when (s) { Sfx.BOOT_GBA -> bling(); Sfx.BOOT_SGB -> twinkle(); Sfx.BOOT_GBP -> PlayerSounds.mono(PlayerBoot.render()); else -> voiced(parts(s)) }
+    internal fun synth(s: Sfx): ShortArray = if (era == IntroStyle.GBP && s !in BOOTS) PlayerSounds.sound(s)?.let(PlayerSounds::mono) ?: ShortArray(1)
+        else if (era == IntroStyle.CTR && s !in BOOTS) CtrSounds.sound(s)?.let(PlayerSounds::mono) ?: ShortArray(1) else when (s) { Sfx.BOOT_CTR -> PlayerSounds.mono(CtrSounds.boot()); Sfx.BOOT_GBA -> bling(); Sfx.BOOT_SGB -> twinkle(); Sfx.BOOT_GBP -> PlayerSounds.mono(PlayerBoot.render()); else -> voiced(parts(s)) }
     private fun parts(s: Sfx): List<Tone> = when (s) {
         Sfx.CLICK -> listOf(Tone(28, 1760.0, 1320.0, duty = 0.25, vol = 0.35))
         // A photo has landed: a quick upward chirp.
@@ -279,7 +283,7 @@ class SoundFx {
             Tone(85, 784.0, duty = 0.5, vol = 0.30, fade = 0.3),
             Tone(850, 1568.0, duty = 0.5, vol = 0.30, fade = 1.0),
         )
-        Sfx.BOOT_GBA, Sfx.BOOT_SGB, Sfx.BOOT_GBP -> emptyList()
+        Sfx.BOOT_GBA, Sfx.BOOT_SGB, Sfx.BOOT_GBP, Sfx.BOOT_CTR -> emptyList()
         Sfx.ERROR -> listOf(
             Tone(110, 330.0, duty = 0.5, vol = 0.32, fade = 0.5),
             Tone(220, 233.0, 196.0, duty = 0.5, vol = 0.32, fade = 1.0),
@@ -348,7 +352,7 @@ class SoundFx {
     }
 
     companion object {
-        private val BOOTS = setOf(Sfx.BOOT_DMG, Sfx.BOOT_GBC, Sfx.BOOT_GBA, Sfx.BOOT_SGB, Sfx.BOOT_GBP)
+        private val BOOTS = setOf(Sfx.BOOT_DMG, Sfx.BOOT_GBC, Sfx.BOOT_GBA, Sfx.BOOT_SGB, Sfx.BOOT_GBP, Sfx.BOOT_CTR)
         /** The DMG's output capacitor: charge factor per 4.194304 MHz cycle (about a 28 Hz high-pass). */
         private const val DMG_CHARGE = 0.999958
         private const val CPU_HZ = 4194304.0

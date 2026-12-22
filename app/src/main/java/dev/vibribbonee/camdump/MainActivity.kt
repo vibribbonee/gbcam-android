@@ -58,7 +58,8 @@ class MainActivity : ComponentActivity() {
             // Retro mode's console look: its font, or (Player) not pixels at all but the console's own menus (PlayerLook).
             val console = vm.introOnce ?: vm.theme
             val player = gb && console == IntroStyle.GBP
-            val pixels = gb && !player
+            val ctr = gb && console == IntroStyle.CTR
+            val pixels = gb && !player && !ctr
             val ctx = androidx.compose.ui.platform.LocalContext.current
             val family = androidx.compose.runtime.remember(console, vm.cameraFont, vm.cameraFontData) {
                 runCatching { ConsoleFonts.family(ctx, console, vm.cameraFontData.takeIf { vm.cameraFont }) }.getOrDefault(PixelFamily) }
@@ -73,25 +74,27 @@ class MainActivity : ComponentActivity() {
                 // Recorded so the GB mode switch can break the screen into blocks (ModeSwitchOverlay).
                 Box(Modifier.fillMaxSize().drawWithContent { screen.record { this@drawWithContent.drawContent() }; drawLayer(screen) }) {
                     FxLook.glass = player
-                    CompositionLocalProvider(LocalGbLook provides pixels, LocalPlayerLook provides player, LocalExtras provides vm.extrasOn, LocalClick provides { vm.sfx(Sfx.CLICK) },
+                    CompositionLocalProvider(LocalGbLook provides pixels, LocalPlayerLook provides player, LocalCtrLook provides ctr, LocalExtras provides vm.extrasOn, LocalClick provides { vm.sfx(Sfx.CLICK) },
                         androidx.compose.foundation.LocalOverscrollFactory provides if (gb) null else androidx.compose.foundation.LocalOverscrollFactory.current) {
                         MaterialTheme(
                             colorScheme = when {
                                 player -> PlayerLook.scheme()
+                                ctr -> CtrLook.scheme()
                                 gb && console == IntroStyle.SGB -> SuperLook.scheme(dark)
                                 gb && (console == IntroStyle.GBC || console == IntroStyle.GBA) ->
                                     consoleWindows(gameBoyScheme(vm.palette, dark), SuperColors.of(console, vm.gameInks, dark)?.bar?.primary ?: Color.Gray)
                                 gb -> gameBoyScheme(vm.palette, dark)
                                 else -> paletteAccentScheme(SuperColors.accent(vm.theme, vm.gameInks) ?: vm.palette, dark)
                             },
-                            typography = if (pixels) pixelTypography(unitPx / (dens.density * dens.fontScale), family) else if (player) PlayerLook.typography() else Typography(),
-                            shapes = if (pixels) SquareShapes else if (player) PlayerLook.shapes else Shapes(),
+                            typography = if (pixels) pixelTypography(unitPx / (dens.density * dens.fontScale), family) else if (player) PlayerLook.typography() else if (ctr) CtrLook.typography() else Typography(),
+                            shapes = if (pixels) SquareShapes else if (player) PlayerLook.shapes else if (ctr) CtrLook.shapes else Shapes(),
                         ) {
                             CompositionLocalProvider(LocalScreenGrid provides if (gb) GridSpec(cell.toInt(), dark || player, show = vm.gbGrid && pixels, fine = fine) else null,
                                 LocalSuper provides if (gb) SuperColors.of(console, vm.gameInks, dark || player) else null) {
-                                Box(Modifier.fillMaxSize().then(if (player) with(PlayerLook) { Modifier.backdrop() } else Modifier).screenGrid()) { CamScreen(vm) }
+                                Box(Modifier.fillMaxSize().then(if (player) with(PlayerLook) { Modifier.backdrop() } else if (ctr) with(CtrLook) { Modifier.backdrop() } else Modifier).screenGrid()) { CamScreen(vm) }
                             }
                             if (!gb) vm.introStartedAt?.let { PlainIntro(APP_NAME, it) { vm.introStartedAt = null } }
+                            else if ((vm.introOnce ?: vm.introStyle) == IntroStyle.CTR) vm.introStartedAt?.let { CtrIntro(vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }) { vm.introStartedAt = null } }
                             else vm.introStartedAt?.let { IntroScreen(vm.introOnce ?: vm.introStyle, vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }, ladder = vm::introLadder, place = vm.introPlace,
                                 palette = if (vm.introPalette) List(4) { i -> androidx.compose.ui.graphics.Color(vm.palette.argb(i)) } else null) { vm.introStartedAt = null } }
                         }

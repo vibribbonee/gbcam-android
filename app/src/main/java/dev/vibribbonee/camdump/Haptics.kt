@@ -80,6 +80,7 @@ class Haptics(context: Context) {
         Sfx.WARNING -> VibrationEffect.createWaveform(longArrayOf(0, 60, 60, 60), intArrayOf(0, 200, 0, 200), -1)
         Sfx.BOOT_DMG, Sfx.BOOT_GBC, Sfx.BOOT_GBA, Sfx.BOOT_SGB -> VibrationEffect.createWaveform(longArrayOf(0, 40, 80, 60), intArrayOf(0, 60, 0, 120), -1)
         Sfx.BOOT_GBP -> playerSteps()
+        Sfx.BOOT_CTR -> VibrationEffect.createWaveform(longArrayOf(0, 30, 90, 40), intArrayOf(0, 90, 0, 140), -1)
         Sfx.ERROR -> VibrationEffect.createWaveform(longArrayOf(0, 160), intArrayOf(0, 255), -1)
     }
 }

@@ -68,6 +68,8 @@ enum class IntroStyle(val label: String, val w: Int, val h: Int, val ms: Long, v
     SGB("Super", 256, 224, 3900, SGB_WRITE, Sfx.BOOT_SGB),
     /** On a TV: a little cube drops in and rolls round a square, leaving its tiles; the name rises under it; fade. */
     GBP("Player", 256, 224, 6400, 0, Sfx.BOOT_GBP),
+    /** Not pixels ([CtrIntro]): the name on a dark card that smears away, then rounded tiles drop onto a light page. */
+    CTR("3DS", 400, 240, 4300, 250, Sfx.BOOT_CTR),
 }
 
 /** Lit pixels of each letter of [text] in font units, with the letter's left edge. */
@@ -239,7 +241,7 @@ fun IntroScreen(
                     IntroStyle.GBA -> s.gba(name, sub, shown, colors)
                     IntroStyle.SGB -> s.sgb(name, sub, shown, colors)
                     IntroStyle.GBP -> s.gbp(name, sub, shown, colors)
-                    IntroStyle.OFF -> {}
+                    IntroStyle.OFF, IntroStyle.CTR -> {}
                 }
                 s.grid()
             }

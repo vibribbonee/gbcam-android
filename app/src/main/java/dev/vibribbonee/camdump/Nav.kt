@@ -83,7 +83,7 @@ enum class Page(val label: String, val icon: ImageVector, val hint: String) {
     LIBRARY("Library", Icons.Default.PhotoLibrary, "Photos kept on this phone"),
     FRAMES("Frames", Icons.Default.CropOriginal, "What goes around your photos"),
     SONGS("Songs", Icons.Default.LibraryMusic, "LSDj songs"),
-    STEREO("3D photos", Icons.Default.ViewInAr, "From a 3DS"),
+    STEREO("DS photos", Icons.Default.ViewInAr, "From a 3DS or DSi"),
     CAMERA("Camera", Icons.Default.PhotoCamera, "See what the camera sees"),
     SETTINGS("Settings", Icons.Default.Settings, "Pictures, printing, app, cartridge"),
 }
@@ -99,7 +99,8 @@ class NavAction(val label: String, val icon: ImageVector, val enabled: Boolean =
 @Composable
 fun NavShell(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Unit, page: Page, onGo: (Page) -> Unit,
              actions: List<NavAction>, content: @Composable () -> Unit) {
-    val kind = LocalSuper.current?.kind
+    // The 3DS theme has no Super colours of its own, but its dock all the same.
+    val kind = LocalSuper.current?.kind ?: IntroStyle.CTR.takeIf { LocalCtrLook.current }
     val shell = @Composable {
         if (LocalGbLook.current) GbNav(vm, open, onOpenChange, page, onGo, actions, content)
         else PlainNav(vm.menuRight, open, onOpenChange, page, onGo, actions, content)

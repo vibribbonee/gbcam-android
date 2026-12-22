@@ -20,7 +20,7 @@ object LauncherIcon {
     private val ALL = listOf(MODERN) + BY_THEME.values
 
     /** Which entry fits: plain look = the modern one, Retro mode = [theme]'s. */
-    fun entryFor(retro: Boolean, theme: IntroStyle): String = if (!retro) MODERN else BY_THEME[theme] ?: BY_THEME.getValue(IntroStyle.DMG)
+    fun entryFor(retro: Boolean, theme: IntroStyle): String = if (!retro || theme == IntroStyle.CTR) MODERN else BY_THEME[theme] ?: BY_THEME.getValue(IntroStyle.DMG)
 
     fun apply(ctx: Context, retro: Boolean, theme: IntroStyle) {
         val pm = ctx.packageManager

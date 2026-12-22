@@ -629,7 +629,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var cardTree by mutableStateOf(prefs.getString("lsdjTree", null)?.let(Uri::parse)); private set
 
     /** 3D photos: a 3DS's SD card (or any folder) picked once, searched for `.MPO` files; the 3D page shows them. */
-    class StereoFile(val name: String, val uri: Uri, val date: Long)
+    /** [flat]: a 2D photo (a DSi's, or a 3DS's 2D shot): it opens as Add a picture…. */
+    class StereoFile(val name: String, val uri: Uri, val date: Long, val flat: Boolean = false)
     var stereoTree by mutableStateOf(prefs.getString("stereoTree", null)?.let(Uri::parse)); private set
     var stereoFiles by mutableStateOf<List<StereoFile>>(emptyList()); private set
     var stereoOpen by mutableStateOf<StereoFile?>(null)
@@ -643,34 +644,46 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Files picked one by one (no folder): shown until the next scan. */
     fun openStereoFiles(uris: List<Uri>) {
         val r = ctx.contentResolver
-        stereoFiles = uris.map { u -> StereoFile(r.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: u.lastPathSegment?.substringAfterLast('/') ?: "3D photo", u, 0L) } + stereoFiles
-        showStereo(); if (uris.size == 1) stereoOpen = stereoFiles.first()
+        fun nameOf(u: Uri) = runCatching { r.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull()
+            ?: u.lastPathSegment?.substringAfterLast('/') ?: "Photo"
+        stereoFiles = uris.map { u -> nameOf(u).let { n -> StereoFile(n, u, 0L, flat = !n.endsWith(".mpo", true)) } } + stereoFiles
+        showStereo(); if (uris.size == 1) stereoFiles.first().let { if (it.flat) startConvert(it.uri) else stereoOpen = it }
+        if (stereoFiles.any { !it.flat }) unlock(IntroStyle.CTR)
     }
-    /** Every `.MPO` in the folder (4 levels down, so DCIM/100NIN03 on a 3DS card), newest first. */
+    /**
+     * Every `.MPO` in the folder (4 levels down, so DCIM/100NIN03 on a 3DS card), newest first; and the `.JPG`s in a
+     * DS camera's folders (`…NIN0x`: DSi and 3DS), except the flat copy a 3DS keeps next to each `.MPO`.
+     */
     fun scanStereo(said: Boolean = false) = viewModelScope.launch {
         val tree = stereoTree ?: return@launch
         val found = withContext(Dispatchers.IO) {
             val r = ctx.contentResolver; val out = ArrayList<StereoFile>(); var seen = 0
-            fun walk(doc: String, depth: Int) {
+            fun walk(doc: String, depth: Int, ds: Boolean) {
                 val kids = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, doc)
                 val cols = arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID, android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
                     android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE, android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED)
-                val dirs = ArrayList<String>()
+                val dirs = ArrayList<Pair<String, Boolean>>()
                 runCatching { r.query(kids, cols, null, null, null) }.getOrNull()?.use { c ->
                     while (c.moveToNext() && seen < 8000) {
                         seen++
                         val id = c.getString(0); val name = c.getString(1) ?: continue
-                        if (c.getString(2) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) { if (!name.startsWith(".") && depth < 4) dirs += id; continue }
-                        if (name.endsWith(".mpo", ignoreCase = true)) out += StereoFile(name, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id), c.getLong(3))
+                        if (c.getString(2) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) { if (!name.startsWith(".") && depth < 4) dirs += id to Regex("^\\d{3}NIN\\d\\d$").matches(name.uppercase()); continue }
+                        val flat = ds && (name.endsWith(".jpg", ignoreCase = true) || name.endsWith(".jpeg", ignoreCase = true))
+                        if (flat || name.endsWith(".mpo", ignoreCase = true)) out += StereoFile(name, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id), c.getLong(3), flat)
                     }
                 }
-                dirs.forEach { walk(it, depth + 1) }
+                dirs.forEach { (d, nin) -> walk(d, depth + 1, nin) }
             }
-            runCatching { walk(android.provider.DocumentsContract.getTreeDocumentId(tree), 0) }
+            runCatching { walk(android.provider.DocumentsContract.getTreeDocumentId(tree), 0, false) }
+            // A 3DS also saves the left eye as a .JPG with the same name: that one isn't a photo of its own.
+            val pairs = out.filter { !it.flat }.map { it.name.substringBeforeLast('.').uppercase() }.toSet()
+            out.removeAll { it.flat && it.name.substringBeforeLast('.').uppercase() in pairs }
             out.sortedWith(compareByDescending<StereoFile> { it.name.substringBeforeLast('.') }.thenByDescending { it.date })
         }
         stereoFiles = found
-        if (said) message = if (found.isEmpty()) "No 3D photos there." else null
+        if (said) message = if (found.isEmpty()) "No DS photos there." else null
+        // 3D photos from a 3DS bring its theme.
+        if (found.any { !it.flat }) unlock(IntroStyle.CTR)
     }
     /** The two eyes of an MPO, decoded (left, right), or null with a message. */
     suspend fun stereoPair(f: StereoFile): Pair<android.graphics.Bitmap, android.graphics.Bitmap>? = withContext(Dispatchers.IO) {
@@ -1317,7 +1330,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         pageTurn?.swap(); pageSwap?.swap()
         if (!gbMode || pageLook == PageLook.OFF) { change(); return }
         // The Player look moves between pages with its bottom buttons only, as on the console: no turn.
-        if (playerLook) { change(); return }
+        if (playerLook || ctrLook) { change(); return }
         val turn = PageTurn(pageLook, forward, steps = if (theme == IntroStyle.GBA) 16 else 4, change = change)
         if (menu && pageLook == PageLook.SLIDE) pageSwap = turn else { menuShut = menu; pageTurn = turn }
     }
@@ -1385,6 +1398,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     init { viewModelScope.launch { cameraStamps = withContext(Dispatchers.IO) { CartStamps.load(ctx) } } }
     /** Retro mode in the Player theme: not pixels but the console's own menus ([PlayerLook]). */
     val playerLook: Boolean get() = gbMode && (introOnce ?: theme) == IntroStyle.GBP
+    /** The 3DS theme: light and rounded, with a dock. */
+    val ctrLook: Boolean get() = gbMode && (introOnce ?: theme) == IntroStyle.CTR
     /** The camera's own lettering ([CartFont]), once read off a cartridge or ROM file; Retro mode uses it with [cameraFont] on. */
     var cameraFontData by mutableStateOf<ByteArray?>(null); private set
     var cameraFont by mutableStateOf(prefs.getBoolean("cameraFont", false)); private set

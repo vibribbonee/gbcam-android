@@ -1315,9 +1315,9 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                                 AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { fromPrinter = true }) {
                                     GbIcon(Icons.Default.Print); Text("From printer…")
                                 }
-                                // A 3DS's 3D photos: its SD card once, then the 3D photos page.
+                                // A 3DS or DSi's photos: its SD card once, then the DS photos page.
                                 if (!MenuPages.stereo) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); pickStereo.launch(null) }) {
-                                    GbIcon(Icons.Default.ViewInAr); Text("3D photos…")
+                                    GbIcon(Icons.Default.ViewInAr); Text("DS photos…")
                                 }
                             }
                         })

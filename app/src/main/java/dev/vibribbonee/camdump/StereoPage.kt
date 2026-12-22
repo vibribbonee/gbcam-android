@@ -61,7 +61,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** 3D photos from a 3DS's SD card: a grid of them; tap one to make a wiggle, a VR picture or a red / cyan one. */
+/** Photos from a 3DS or DSi's SD card: 3D ones make a wiggle, a VR picture or a red / cyan one; 2D ones open as Add a picture…. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun StereoScreen(vm: CamViewModel, onMenu: () -> Unit) {
@@ -78,7 +78,9 @@ fun StereoScreen(vm: CamViewModel, onMenu: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item(span = { GridItemSpan(maxLineSpan) }, key = "top") {
                 AppCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp, 12.dp)) {
-                    Text(when { vm.stereoFiles.isNotEmpty() -> "${vm.stereoFiles.size} 3D photos"; vm.stereoTree != null -> "No 3D photos found"; else -> "Pick the 3DS's SD card" },
+                    Text(when { vm.stereoFiles.isNotEmpty() -> vm.stereoFiles.count { !it.flat }.let { d3 -> listOfNotNull(if (d3 > 0) "$d3 in 3D" else null,
+                            (vm.stereoFiles.size - d3).takeIf { it > 0 }?.let { "$it in 2D" }).joinToString(" · ") }
+                        vm.stereoTree != null -> "No DS photos found"; else -> "Pick the 3DS or DSi's SD card" },
                         style = MaterialTheme.typography.titleSmall)
                     ChipRow(Modifier.padding(top = 4.dp)) {
                         AppButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); tree.launch(vm.stereoTree) }) { GbIcon(Icons.Default.SdCard); Text(if (vm.stereoTree == null) "SD card…" else "Other SD card…") }
@@ -87,7 +89,13 @@ fun StereoScreen(vm: CamViewModel, onMenu: () -> Unit) {
                     }
                 } }
             }
-            items(vm.stereoFiles, key = { it.uri.toString() }) { f -> StereoTile(vm, f) }
+            // 3D first; 2D ones (DSi, a 3DS's flat shots) open as Add a picture….
+            for (flat in listOf(false, true)) {
+                val list = vm.stereoFiles.filter { it.flat == flat }
+                if (list.isEmpty()) continue
+                item(span = { GridItemSpan(maxLineSpan) }, key = "label$flat") { GroupLabel(if (flat) "2D" else "3D") }
+                items(list, key = { it.uri.toString() }) { f -> StereoTile(vm, f) }
+            }
         }
     }
     vm.stereoOpen?.let { f -> StereoDialog(vm, f) { vm.stereoOpen = null } }
@@ -99,11 +107,11 @@ private fun StereoTile(vm: CamViewModel, f: CamViewModel.StereoFile) {
     val context = LocalContext.current
     val thumb by produceState<ImageBitmap?>(null, f.uri) {
         value = withContext(Dispatchers.IO) {
-            // An MPO starts with the left eye's JPEG, so the file decodes as that.
+            // An MPO starts with the left eye's JPEG, so the file decodes as that. Small: a quarter of 640 × 480.
             runCatching { context.contentResolver.openInputStream(f.uri)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }) }?.asImageBitmap() }.getOrNull()
         }
     }
-    Column(Modifier.clickable { vm.sfx(Sfx.OPEN); vm.stereoOpen = f }) {
+    Column(Modifier.clickable { vm.sfx(Sfx.OPEN); if (f.flat) vm.startConvert(f.uri) else vm.stereoOpen = f }) {
         Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).noGrid(), contentAlignment = Alignment.Center) {
             thumb?.let { Image(it, f.name, Modifier.fillMaxSize(), filterQuality = FilterQuality.Low) }
         }

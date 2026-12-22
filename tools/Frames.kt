@@ -977,6 +977,19 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     r.runOnUiThread { vm.message = null }; step(5000); r.runOnUiThread { vm.message = "Saved 9 photos." }; step(1000); snap("message")
     r.runOnUiThread { vm.pickTheme(IntroStyle.SGB) }; step(600); r.runOnUiThread { vm.message = "Couldn't read the cartridge." }; step(1200); snap("Super error")
     board("playerControls", 2, 6) }
+  /** The 3DS theme: Cartridge, Library, a photo, the dock's menu, Settings, DS photos. */
+  fun ctrTheme() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    many(12); r.runOnUiThread { vm.pickTheme(IntroStyle.CTR) }; step(1200); vm.message = null; snap("cartridge")
+    hit(photos[0].title, last = false); step(900); snap("viewer"); back(); step(600)
+    hit("Menu"); step(600); snap("menu"); back(); step(400)
+    hit("Settings"); step(800); snap("settings"); hit("Look"); step(700); snap("look"); back(); back(); step(400)
+    hit("Library"); step(800); snap("library"); board("ctrTheme", 3, 3) }
+  fun ctrIntro() { start("nosave" to true, "introOn" to true, "intro" to "CTR", "theme" to "CTR"); r.runOnUiThread { vm.playIntro() }; sheet("ctrIntro", 30, 150, 6, k = 2) }
+  fun ctrSounds() { val all = Sfx.entries.filter { it.name.startsWith("BOOT").not() }.mapNotNull { CtrSounds.sound(it) } + listOf(CtrSounds.boot())
+    val gap = ShortArray(PlayerSounds.RATE / 3 * 2); val pcm = all.flatMap { it.toList() + gap.toList() }
+    val b = java.nio.ByteBuffer.allocate(44 + pcm.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+    b.put("RIFF".toByteArray()).putInt(36 + pcm.size * 2).put("WAVEfmt ".toByteArray()).putInt(16).putShort(1).putShort(2).putInt(PlayerSounds.RATE).putInt(PlayerSounds.RATE * 4).putShort(4).putShort(16).put("data".toByteArray()).putInt(pcm.size * 2)
+    pcm.forEach { b.putShort(it) }; File(out, "ctrSounds.wav").writeBytes(b.array()) }
   fun consoleDocks() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     start(); hit("Later"); r.runOnUiThread { vm.pickTheme(IntroStyle.SGB) }; step(500); snap("Super")
     r.runOnUiThread { vm.pickTheme(IntroStyle.GBP) }; step(500); snap("Player"); hit("Settings"); step(900); snap("Player settings"); hit("Look"); step(700); snap("Player look"); board("consoleDocks", 2, 4) }

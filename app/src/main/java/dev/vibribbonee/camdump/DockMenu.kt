@@ -28,6 +28,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 
@@ -44,21 +45,24 @@ fun DockMenu(kind: IntroStyle, open: Boolean, actions: List<NavAction>, onClose:
     var was by remember { mutableStateOf(open) }
     LaunchedEffect(open) {
         if (open != was) { UiSfx.play(if (open) Sfx.OPEN else Sfx.CLOSE); was = open }
-        if (open) { shown = true; rise.animateTo(1f, if (kind == IntroStyle.GBP) tween(260) else spring(dampingRatio = 0.55f, stiffness = 500f)) }
+        if (open) { shown = true; rise.animateTo(1f, if (kind == IntroStyle.GBP) tween(260) else if (kind == IntroStyle.CTR) spring(dampingRatio = 0.7f, stiffness = 600f) else spring(dampingRatio = 0.55f, stiffness = 500f)) }
         else { rise.animateTo(0f, tween(160)); shown = false }
     }
     if (!shown) return
-    val player = kind == IntroStyle.GBP
+    val player = kind == IntroStyle.GBP; val ctr = kind == IntroStyle.CTR
     val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat()
     Box(Modifier.fillMaxSize()
         .background(Color.Black.copy(alpha = 0.35f * rise.value.coerceIn(0f, 1f)))
         .clickable(remember { MutableInteractionSource() }, null) { onClose() },
         contentAlignment = Alignment.BottomCenter) {
-        val panel = if (player) with(PlayerLook) { Modifier.panel(6.dp) } else Modifier.consoleFrame(Modifier.background(MaterialTheme.colorScheme.surface))
+        val panel = if (player) with(PlayerLook) { Modifier.panel(6.dp) } else if (ctr) Modifier.drawBehind { with(CtrLook) { panel(14.dp.toPx()) } } else Modifier.consoleFrame(Modifier.background(MaterialTheme.colorScheme.surface))
         Column(Modifier.padding(12.dp).widthIn(max = 420.dp).fillMaxWidth()
             .graphicsLayer {
                 val r = rise.value
-                if (player) {
+                if (ctr) {
+                    // Pops up from the dock, a little springy.
+                    translationY = (1f - r) * size.height * 0.4f; alpha = r.coerceIn(0f, 1f)
+                } else if (player) {
                     // Fades in, like the Player's windows.
                     alpha = r.coerceIn(0f, 1f)
                 } else {
