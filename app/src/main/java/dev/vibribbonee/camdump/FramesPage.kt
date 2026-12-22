@@ -75,7 +75,7 @@ internal fun SavedPreview(vm: CamViewModel) {
     val bmp by produceState<ImageBitmap?>(null, photo, vm.lookKey) { value = withContext(Dispatchers.Default) { vm.exportBitmap(photo).asImageBitmap() } }
     val tall = (LocalConfiguration.current.screenHeightDp * 0.3f).coerceIn(110f, 240f).dp
     Row(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant).clipToBounds().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-        TextButton(shape = btnShape(), onClick = { step(-1) }, enabled = choices.size > 1) { Text("<", style = MaterialTheme.typography.titleLarge) }
+        AppTextButton(shape = btnShape(), onClick = { step(-1) }, enabled = choices.size > 1) { Text("<", style = MaterialTheme.typography.titleLarge) }
         Box(Modifier.weight(1f).height(tall), contentAlignment = Alignment.Center) {
             val b = bmp
             if (b == null) PxProgress(null)
@@ -83,7 +83,7 @@ internal fun SavedPreview(vm: CamViewModel) {
             else Image(b, "Preview of a saved picture. Tap for the next photo.", Modifier.fillMaxSize().noGrid().clickable(enabled = choices.size > 1) { step(1) },
                 contentScale = ContentScale.Fit, filterQuality = FilterQuality.Medium)
         }
-        TextButton(shape = btnShape(), onClick = { step(1) }, enabled = choices.size > 1) { Text(">", style = MaterialTheme.typography.titleLarge) }
+        AppTextButton(shape = btnShape(), onClick = { step(1) }, enabled = choices.size > 1) { Text(">", style = MaterialTheme.typography.titleLarge) }
     }
 }
 
@@ -136,8 +136,8 @@ internal fun FramesScreen(vm: CamViewModel, onMenu: () -> Unit, onEditBorder: ()
                 Column(Modifier.navigationBarsPadding().padding(16.dp, 8.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("${held.size} selected", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); held = vm.kept.map { it.id }.toSet() }) { Text("All") }
-                        TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); held = emptySet() }) { Text("Cancel") }
+                        AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); held = vm.kept.map { it.id }.toSet() }) { Text("All") }
+                        AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); held = emptySet() }) { Text("Cancel") }
                     }
                     ChipRow {
                         val l = vm.kept.filter { it.id in held }

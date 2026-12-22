@@ -142,7 +142,7 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
             }
             if (vm.guided) {
                 // Which shot is next sits on the viewfinder (ShotBlocks); here only a way to start over.
-                if (vm.rgbShots.isNotEmpty()) TextButton(shape = btnShape(), onClick = { vm.restartShots() }) { Text("Start over") }
+                if (vm.rgbShots.isNotEmpty()) AppTextButton(shape = btnShape(), onClick = { vm.restartShots() }) { Text("Start over") }
                 SettingRow("Brightness shot", icon = Icons.Default.Tune, subtitle = null) { PxSwitch(vm.brightShot, { vm.toggleBrightShot() }) }
             }
             SettingRow("Stream", icon = Icons.Default.Tv, subtitle = vm.streamUrl ?: "Use it as a camera on a computer") {
@@ -193,7 +193,7 @@ private fun Float.roundToInt() = kotlin.math.round(this).toInt()
 internal fun LevelLabel(text: String, moved: Boolean, onReset: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.weight(1f)) { GroupLabel(text) }
-        if (moved) TextButton(shape = btnShape(), onClick = onReset, contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp, 0.dp), modifier = Modifier.height(32.dp)) { Text("Reset") }
+        if (moved) AppTextButton(shape = btnShape(), onClick = onReset, contentPadding = androidx.compose.foundation.layout.PaddingValues(8.dp, 0.dp), modifier = Modifier.height(32.dp)) { Text("Reset") }
     }
 }
 

@@ -211,13 +211,13 @@ fun CamScreen(vm: CamViewModel) {
                 }
             },
             confirmButton = { if (game.saveSize > 0) AppButton(shape = btnShape(), onClick = { vm.gameOffer = null; vm.backUpGame() }) { Text("Back up save") } },
-            dismissButton = { TextButton(shape = btnShape(), onClick = { vm.gameOffer = null }) { Text("Close") } })
+            dismissButton = { AppTextButton(shape = btnShape(), onClick = { vm.gameOffer = null }) { Text("Close") } })
     }
     gameRestore?.let { (title, uri) ->
         AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { gameRestore = null }, title = { Text("Write over $title's save?") },
             text = { Text("The save on it is copied first.") },
             confirmButton = { AppButton(shape = btnShape(), onClick = { gameRestore = null; vm.restoreGame(uri) }) { Text("Write") } },
-            dismissButton = { TextButton(shape = btnShape(), onClick = { gameRestore = null }) { Text("Cancel") } })
+            dismissButton = { AppTextButton(shape = btnShape(), onClick = { gameRestore = null }) { Text("Cancel") } })
     }
 
     val navActions = listOf(
@@ -528,7 +528,7 @@ fun CamScreen(vm: CamViewModel) {
                     }
                 }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text(action.button) }
             },
-            dismissButton = { TextButton(shape = btnShape(), onClick = { confirm = null }) { Text("Cancel") } },
+            dismissButton = { AppTextButton(shape = btnShape(), onClick = { confirm = null }) { Text("Cancel") } },
         )
     }
 }
@@ -836,7 +836,9 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
         // Picked photos shrink a little, except in GB mode, where the ring and tick say it (shrinking mixes pixel sizes).
         .graphicsLayer { if (picked && !gb) { scaleX = 0.86f; scaleY = 0.86f } }
         // Player look: the photo sits in its glass block, no outline of its own.
-        .then(if (LocalPlayerLook.current) Modifier.clip(RoundedCornerShape(2.dp)) else Modifier.clip(pxShape(6.dp)).border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp)))
+        // 3DS: square, inside its print frame (CtrControls.print).
+        .then(if (LocalPlayerLook.current) Modifier.clip(RoundedCornerShape(2.dp)) else if (LocalCtrLook.current) Modifier.clipToBounds()
+            else Modifier.clip(pxShape(6.dp)).border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp)))
         .combinedClickable(onLongClickLabel = onLongClick?.let { "Select" }, onLongClick = onLongClick, onClick = onClick)) {
         Image(
             bmp, p.title,
@@ -1005,15 +1007,15 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                         var text by remember { mutableStateOf(p.title.substringBefore(" · ")) }
                         AlertDialog(onDismissRequest = { renaming = false }, shape = pxShape(28.dp), title = { Text("Name") },
                             text = { androidx.compose.material3.OutlinedTextField(text, { text = it.take(40) }, singleLine = true) },
-                            confirmButton = { TextButton(shape = btnShape(), enabled = text.isNotBlank(), onClick = {
+                            confirmButton = { AppTextButton(shape = btnShape(), enabled = text.isNotBlank(), onClick = {
                                 vm.renameLibrary(p, text); name = text.trim() + p.title.substringAfter(" · ", "").let { if (it.isEmpty()) "" else " · $it" }; renaming = false
                             }) { Text("Rename") } },
-                            dismissButton = { TextButton(shape = btnShape(), onClick = { renaming = false }) { Text("Cancel") } })
+                            dismissButton = { AppTextButton(shape = btnShape(), onClick = { renaming = false }) { Text("Cancel") } })
                     }
                     if (at >= 0 && around.size > 1) {
-                        TextButton(shape = btnShape(), enabled = at > 0, onClick = { go(-1) }) { Text("<") }
+                        AppTextButton(shape = btnShape(), enabled = at > 0, onClick = { go(-1) }) { Text("<") }
                         Text("${at + 1} / ${around.size}", style = MaterialTheme.typography.bodySmall)
-                        TextButton(shape = btnShape(), enabled = at < around.size - 1, onClick = { go(1) }) { Text(">") }
+                        AppTextButton(shape = btnShape(), enabled = at < around.size - 1, onClick = { go(1) }) { Text(">") }
                     }
                     Spacer(Modifier.width(40.dp))
                 }
@@ -1203,7 +1205,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     }
                 }
                 // The untouched picture, for archiving or other tools.
-                TextButton(shape = btnShape(), onClick = { vm.saveOriginal(p) }, contentPadding = PaddingValues(horizontal = 4.dp)) {
+                AppTextButton(shape = btnShape(), onClick = { vm.saveOriginal(p) }, contentPadding = PaddingValues(horizontal = 4.dp)) {
                     Text("Save original (${p.width} × ${p.height})", style = MaterialTheme.typography.bodySmall)
                 }
                 // The saved file's real size.
@@ -1342,10 +1344,10 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(dayLabel(day), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                         Text("${list.size}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        TextButton(shape = btnShape(), enabled = vm.busy == null && list.any { !it.deleted }, onClick = { vm.askSaveAll(list.filter { !it.deleted }) }) {
+                        AppTextButton(shape = btnShape(), enabled = vm.busy == null && list.any { !it.deleted }, onClick = { vm.askSaveAll(list.filter { !it.deleted }) }) {
                             GbIcon(Icons.Default.Download); Text("Save")
                         }
-                        TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); picked = picked + list.map { it.fileStem } }) { Text("Select") }
+                        AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); picked = picked + list.map { it.fileStem } }) { Text("Select") }
                     }
                 }
                 items(list, key = { it.fileStem }) { p ->
@@ -1417,7 +1419,7 @@ private fun SaveAllDialog(vm: CamViewModel, list: List<CameraSave.Photo>, onChan
             }
         },
         confirmButton = { AppButton(shape = btnShape(), onClick = { val l = list; vm.saveAsk = null; vm.pickDone++; if (l.size == 1) vm.savePhoto(l[0]) else vm.saveAll(l) }) { Text("Save") } },
-        dismissButton = { TextButton(shape = btnShape(), onClick = { onChangeLook(p) }) { Text("Change look") } },
+        dismissButton = { AppTextButton(shape = btnShape(), onClick = { onChangeLook(p) }) { Text("Change look") } },
     )
 }
 
@@ -1467,11 +1469,21 @@ internal fun GridThumb(vm: CamViewModel, p: CameraSave.Photo, picked: Boolean, s
     val cellPx = (LocalScreenGrid.current?.cellPx ?: 1).toFloat()
     val hash = remember(p.pixels) { p.pixels.contentHashCode() }
     val elsewhere = hash in if (p.inLibrary) vm.cartHashes else vm.libraryHashes
-    Thumb(p, vm.palette, exploding = playful && boomAt >= 0, out = vm.outLook, back = vm.reviveLook, stayInPlace = vm.showDeleted, elsewhere = elsewhere, shove = { (if (playful) shove() else Offset.Zero) - Offset(0f, hop.value.times(3f).roundToInt() * cellPx) },
+    // 3DS: each photo a print in a white frame; picked = a red frame round it; animations on a strip of film.
+    if (vm.ctrLook) Box(with(CtrControls) { Modifier.print(picked, film = p.frames != null) }) { CtrThumb(vm, p, boomAt, playful, elsewhere, shove, hop, cellPx, onPlaced, picked, onLongClick, tap, near) }
+    else Thumb(p, vm.palette, exploding = playful && boomAt >= 0, out = vm.outLook, back = vm.reviveLook, stayInPlace = vm.showDeleted, elsewhere = elsewhere, shove = { (if (playful) shove() else Offset.Zero) - Offset(0f, hop.value.times(3f).roundToInt() * cellPx) },
         onPlaced = onPlaced, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = playful && p.index in vm.reviving,
         picked = picked, onLongClick = onLongClick, onClick = tap, cubed = vm.playerLook, near = { near.value })
     }
 }
+
+@Composable
+private fun CtrThumb(vm: CamViewModel, p: CameraSave.Photo, boomAt: Int, playful: Boolean, elsewhere: Boolean, shove: () -> Offset,
+                     hop: androidx.compose.animation.core.Animatable<Float, *>, cellPx: Float, onPlaced: (Offset) -> Unit, picked: Boolean,
+                     onLongClick: (() -> Unit)?, tap: () -> Unit, near: androidx.compose.animation.core.Animatable<Float, *>) =
+    Thumb(p, vm.palette, exploding = playful && boomAt >= 0, out = vm.outLook, back = vm.reviveLook, stayInPlace = vm.showDeleted, elsewhere = elsewhere, shove = { (if (playful) shove() else Offset.Zero) - Offset(0f, hop.value.times(3f).roundToInt() * cellPx) },
+        onPlaced = onPlaced, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = playful && p.index in vm.reviving,
+        picked = picked, onLongClick = onLongClick, onClick = tap, cubed = false, near = { near.value })
 
 /** Where a photo was until it was deleted just now: its place stays empty, so the others stay where they are. */
 @Composable
@@ -1545,7 +1557,7 @@ private fun ColorDialog(initial: Int, onDismiss: () -> Unit, onPick: (Int) -> Un
             }
         },
         confirmButton = { AppButton(shape = btnShape(), onClick = { onPick(rgb) }) { Text("Use") } },
-        dismissButton = { TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { AppTextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") } },
     )
 }
 
@@ -1607,7 +1619,7 @@ private fun BorderEditor(vm: CamViewModel, photo: CameraSave.Photo? = null, onDi
                     Text("Add a symbol ${if (editingTop) "above" else "below"}:", style = MaterialTheme.typography.bodySmall)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                         PixelFont.symbols.forEach { c ->
-                            TextButton(shape = btnShape(), contentPadding = PaddingValues(horizontal = 6.dp), modifier = Modifier.defaultMinSize(minWidth = 40.dp), onClick = {
+                            AppTextButton(shape = btnShape(), contentPadding = PaddingValues(horizontal = 6.dp), modifier = Modifier.defaultMinSize(minWidth = 40.dp), onClick = {
                                 vm.sfx(Sfx.CLICK)
                                 spec = if (editingTop) { if (PixelFont.length(spec.top) < max) spec.copy(top = spec.top + c) else spec }
                                     else { if (PixelFont.length(spec.bottom) < max) spec.copy(bottom = spec.bottom + c) else spec }
@@ -1648,9 +1660,9 @@ private fun BorderEditor(vm: CamViewModel, photo: CameraSave.Photo? = null, onDi
                     Text("Follows the palette.", style = MaterialTheme.typography.bodySmall)
                 }
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
-                    TextButton(shape = btnShape(), onClick = { spec = FrameSpec() }) { Text("Reset") }
+                    AppTextButton(shape = btnShape(), onClick = { spec = FrameSpec() }) { Text("Reset") }
                     Spacer(Modifier.weight(1f))
-                    TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") }
+                    AppTextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") }
                     AppButton(shape = btnShape(), onClick = { vm.updateFrameSpec(spec); onDismiss() }) { Text("Use border") }
                 }
             }
@@ -1744,10 +1756,10 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                 // One line per choice; the full lists only open when asked for.
                 if (vm.printers.size == 1) Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(printer?.let { printerName(vm, it) } ?: "", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-                    TextButton(shape = btnShape(), onClick = onManage) { Text("Printers…") }
+                    AppTextButton(shape = btnShape(), onClick = onManage) { Text("Printers…") }
                 } else Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { ChipRow { vm.printers.forEach { p -> PxChip(p.id == printer?.id, { chosen = p.id }, { Text(printerName(vm, p)) }) } } }
-                    TextButton(shape = btnShape(), onClick = onManage) { Text("Printers…") }
+                    AppTextButton(shape = btnShape(), onClick = onManage) { Text("Printers…") }
                 }
                 if (printer != null) {
                     val d = detected
@@ -1766,7 +1778,7 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                                 style = MaterialTheme.typography.bodySmall,
                             )
                         }
-                        TextButton(shape = btnShape(), onClick = { pickSize = !pickSize }) { Text(if (pickSize) "Done" else "Change") }
+                        AppTextButton(shape = btnShape(), onClick = { pickSize = !pickSize }) { Text(if (pickSize) "Done" else "Change") }
                     }
                     if (pickSize) ChipRow {
                         printer.model.media.forEach { m ->
@@ -1802,7 +1814,7 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
         confirmButton = {
             Button(shape = btnShape(), enabled = printer != null && vm.busy == null, onClick = { printer?.let { vm.print(photos, it) }; onPrinted(); onDismiss() }) { Text("Print") }
         },
-        dismissButton = { TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); onDismiss() }) { Text("Cancel") } },
+        dismissButton = { AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); onDismiss() }) { Text("Cancel") } },
     )
 }
 
@@ -1845,7 +1857,7 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                                     else -> "${p.host}:${p.port}"
                                 }, style = MaterialTheme.typography.bodySmall)
                             }
-                            TextButton(shape = btnShape(), onClick = { vm.removePrinter(p) }) { Text("Remove") }
+                            AppTextButton(shape = btnShape(), onClick = { vm.removePrinter(p) }) { Text("Remove") }
                         }
                         PrinterCalibrate(vm, p)
                     }
@@ -1977,7 +1989,7 @@ internal fun UpdateCard(vm: CamViewModel, r: Release, progress: Float?, onUpdate
             } else if (progress != null) PxProgress(progress)
             else Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 AppButton(shape = btnShape(), onClick = onUpdate) { GbIcon(Icons.Default.SystemUpdate); Text("Update") }
-                if (onLater != null) TextButton(shape = btnShape(), onClick = onLater) { Text("Later") }
+                if (onLater != null) AppTextButton(shape = btnShape(), onClick = onLater) { Text("Later") }
             }
         }
     }
@@ -2371,7 +2383,7 @@ private fun ConvertDialog(vm: CamViewModel, src: android.graphics.Bitmap) {
             }
         },
         confirmButton = { AppButton(shape = btnShape(), onClick = { vm.keepConverted() }) { Text("Keep in library") } },
-        dismissButton = { TextButton(shape = btnShape(), onClick = { vm.cancelConvert() }) { Text("Cancel") } },
+        dismissButton = { AppTextButton(shape = btnShape(), onClick = { vm.cancelConvert() }) { Text("Cancel") } },
     )
 }
 
@@ -2457,10 +2469,10 @@ private fun CombineDialog(vm: CamViewModel, job: Combine, onDismiss: () -> Unit)
                         }
                     }
                 }
-                if (job.fresh) TextButton(shape = btnShape(), onClick = { vm.keepShots(photos); onDismiss() }) {
+                if (job.fresh) AppTextButton(shape = btnShape(), onClick = { vm.keepShots(photos); onDismiss() }) {
                     GbIcon(Icons.Default.LibraryAdd); Text("Keep the shots instead")
                 }
-                if (job.editing != null) TextButton(shape = btnShape(), onClick = { vm.splitColor(job.editing); onDismiss() }) {
+                if (job.editing != null) AppTextButton(shape = btnShape(), onClick = { vm.splitColor(job.editing); onDismiss() }) {
                     GbIcon(Icons.Default.Layers); Text("Split into photos")
                 }
             }
@@ -2470,7 +2482,7 @@ private fun CombineDialog(vm: CamViewModel, job: Combine, onDismiss: () -> Unit)
                 GbIcon(Icons.Default.LibraryAdd); Text(if (job.editing != null) "Done" else "Keep in library")
             }
         },
-        dismissButton = { TextButton(shape = btnShape(), onClick = onDismiss) { Text(if (job.fresh) "Discard" else "Cancel") } },
+        dismissButton = { AppTextButton(shape = btnShape(), onClick = onDismiss) { Text(if (job.fresh) "Discard" else "Cancel") } },
     )
 }
 
@@ -2482,7 +2494,7 @@ private fun AppSnackbar(data: SnackbarData) {
         modifier = Modifier.padding(12.dp).gridCover(),
         shape = if (LocalGbLook.current) androidx.compose.ui.graphics.RectangleShape else androidx.compose.material3.SnackbarDefaults.shape,
         // In the bar's own text colour: the theme's button colour is the bar's colour in GB mode (Undo was invisible).
-        action = data.visuals.actionLabel?.let { label -> { TextButton(shape = btnShape(), onClick = { data.performAction() }) {
+        action = data.visuals.actionLabel?.let { label -> { AppTextButton(shape = btnShape(), onClick = { data.performAction() }) {
             Text(label, color = if (LocalGbLook.current) MaterialTheme.colorScheme.inverseOnSurface else androidx.compose.material3.SnackbarDefaults.actionColor,
                 fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
         } } },
@@ -2521,7 +2533,7 @@ private fun CameraAlbumDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                 GbIcon(Icons.Default.LibraryAdd); Text(if (picked.size > 1) "Keep ${picked.size}" else "Keep")
             }
         },
-        dismissButton = { TextButton(shape = btnShape(), onClick = onDismiss) { Text("Close") } },
+        dismissButton = { AppTextButton(shape = btnShape(), onClick = onDismiss) { Text("Close") } },
     )
 }
 
@@ -2553,6 +2565,6 @@ private fun PrinterAdapterDialog(vm: CamViewModel, onDismiss: () -> Unit) {
             if (vm.printerListening) AppButton(shape = btnShape(), onClick = { vm.stopPrinter() }) { GbIcon(Icons.Default.Stop); Text("Stop") }
             else AppButton(shape = btnShape(), onClick = { vm.listenPrinter() }) { GbIcon(Icons.Default.Usb); Text("Listen") }
         },
-        dismissButton = { TextButton(shape = btnShape(), onClick = onDismiss) { Text("Close") } },
+        dismissButton = { AppTextButton(shape = btnShape(), onClick = onDismiss) { Text("Close") } },
     )
 }

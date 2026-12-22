@@ -191,7 +191,8 @@ internal fun SettingsScreen(
                                         PxChip(vm.theme == t, { vm.pickTheme(t) }, label = { Text(t.label) }, modifier = Modifier.chosen(vm.theme == t)) } }
                                 }
                             }
-                            if (vm.gbMode) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = null) { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
+                            // Only the pixel themes draw the grid; Player and 3DS have their own page.
+                            if (vm.gbMode && !vm.playerLook && !vm.ctrLook) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = null) { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
                             // The camera's own lettering, once read off a cartridge or ROM file.
                             if (vm.gbMode && vm.cameraFonts.isNotEmpty()) Column {
                                 SettingRow("Font", icon = Icons.Default.TextFields, subtitle = "Camera fonts: experimental") {}
@@ -208,7 +209,7 @@ internal fun SettingsScreen(
                             val introOn = if (vm.gbMode) vm.introWanted else vm.plainIntro
                             SettingRow("Intro", icon = Icons.Default.Movie, subtitle = if (vm.gbMode) vm.theme.label else null) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (introOn) TextButton(shape = btnShape(), onClick = { vm.playIntro() }) { Text("Play") }
+                                    if (introOn) AppTextButton(shape = btnShape(), onClick = { vm.playIntro() }) { Text("Play") }
                                     PxSwitch(introOn, { if (vm.gbMode) vm.toggleIntro() else vm.togglePlainIntro() })
                                 }
                             }

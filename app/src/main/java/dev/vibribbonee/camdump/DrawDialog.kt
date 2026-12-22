@@ -161,7 +161,7 @@ fun DrawDialog(vm: CamViewModel, job: Draw.Job, onDismiss: () -> Unit) {
             }
         },
         confirmButton = { AppButton(shape = btnShape(), enabled = canUndo, onClick = { job.keep(px); onDismiss() }) { Text(job.keepLabel) } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { AppTextButton(onClick = onDismiss) { Text("Cancel") } },
     )
 }
 

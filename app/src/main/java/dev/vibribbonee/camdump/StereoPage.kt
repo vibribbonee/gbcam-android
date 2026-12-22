@@ -89,9 +89,9 @@ fun StereoScreen(vm: CamViewModel, onMenu: () -> Unit) {
             .navigationBarsPadding().padding(12.dp, 8.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("${picked.size} picked", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
-            TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); picked = vm.stereoFiles.map { it.uri.toString() }.toSet() }) { Text("All") }
+            AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); picked = vm.stereoFiles.map { it.uri.toString() }.toSet() }) { Text("All") }
             AppButton(shape = btnShape(), onClick = { vm.sfx(Sfx.WARNING); askDelete = true }) { GbIcon(Icons.Default.Delete); Text("Delete") }
-            TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); picked = emptySet() }) { Text("Cancel") }
+            AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); picked = emptySet() }) { Text("Cancel") }
         }
     }, topBar = {
         TopAppBar(title = { BarTitle(vm, Page.LIBRARY.label) }, navigationIcon = { if (!vm.menuRight) NavButton(vm, onMenu) },
@@ -130,7 +130,7 @@ fun StereoScreen(vm: CamViewModel, onMenu: () -> Unit) {
         title = { Text(if (pickedFiles.size == 1) "Delete this photo?" else "Delete ${pickedFiles.size} photos?") },
         text = { Text("From the card. This can't be undone.") },
         confirmButton = { AppButton(shape = btnShape(), onClick = { askDelete = false; vm.deleteStereo(pickedFiles); picked = emptySet() }) { Text("Delete") } },
-        dismissButton = { TextButton(shape = btnShape(), onClick = { askDelete = false }) { Text("Cancel") } })
+        dismissButton = { AppTextButton(shape = btnShape(), onClick = { askDelete = false }) { Text("Cancel") } })
 }
 
 /** One 3D photo: its left eye, small. */
@@ -265,7 +265,7 @@ fun StereoDialog(vm: CamViewModel, f: CamViewModel.StereoFile, onDismiss: () -> 
                 }
             }
         },
-        confirmButton = { TextButton(shape = btnShape(), onClick = onDismiss) { Text("Close") } },
+        confirmButton = { AppTextButton(shape = btnShape(), onClick = onDismiss) { Text("Close") } },
     )
 }
 

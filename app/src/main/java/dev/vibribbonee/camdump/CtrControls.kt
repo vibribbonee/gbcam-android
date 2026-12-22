@@ -113,6 +113,32 @@ object CtrControls {
         }
     }
 
+    /**
+     * A photo tile as a print, as its album shows them: a white frame round the picture with a soft shadow; [picked]
+     * puts a red rounded frame round it; [film] (an animation) gets black sprocket strips down both sides instead.
+     */
+    fun Modifier.print(picked: Boolean, film: Boolean): Modifier = drawBehind {
+        val m = 4.dp.toPx()
+        if (picked) {
+            val o = 3.dp.toPx(); val r = CornerRadius(7.dp.toPx())
+            drawRoundRect(Color(0xFFD8343C), Offset(-o, -o), Size(size.width + 2 * o, size.height + 2 * o), r)
+            drawRect(Color.White, Offset(-o + 3.dp.toPx(), -o + 3.dp.toPx()), Size(size.width + 2 * o - 6.dp.toPx(), size.height + 2 * o - 6.dp.toPx()))
+        } else {
+            // Square, like a print.
+            drawRect(Color.Black.copy(alpha = 0.14f), Offset(0f, 1.5.dp.toPx()), size)
+            drawRect(Color.White, size = size)
+            drawRect(Color(0xFFD6D6D6), size = size, style = androidx.compose.ui.graphics.drawscope.Stroke(1f))
+        }
+        if (film) {
+            val band = m * 2.2f
+            for (x in listOf(-band + m, size.width - m)) {
+                drawRect(Color(0xFF1E1E1E), Offset(x, 0f), Size(band, size.height))
+                val hole = band * 0.42f; var y = hole * 0.8f
+                while (y + hole < size.height) { drawRoundRect(Color.White, Offset(x + (band - hole) / 2, y), Size(hole, hole * 0.8f), CornerRadius(1.dp.toPx())); y += hole * 1.9f }
+            }
+        }
+    }.padding(4.dp)
+
     /** A white panel: cards and settings groups. */
     fun Modifier.panel(): Modifier = drawBehind { with(CtrLook) { panel(16.dp.toPx()) } }
 

@@ -56,7 +56,7 @@ internal fun LineUpControls(vm: CamViewModel, line: LineUp, photos: List<CameraS
     Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Line up", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
-            TextButton(shape = btnShape(), onClick = {
+            AppTextButton(shape = btnShape(), onClick = {
                 vm.sfx(Sfx.CLICK)
                 scope.launch {
                     val r = photos[ref]
@@ -64,7 +64,7 @@ internal fun LineUpControls(vm: CamViewModel, line: LineUp, photos: List<CameraS
                     vm.sfx(Sfx.SAVED)
                 }
             }) { Text("Auto") }
-            if (line.shifts.any { it != 0 to 0 }) TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); line.shifts = List(photos.size) { 0 to 0 } }) { Text("Reset") }
+            if (line.shifts.any { it != 0 to 0 }) AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); line.shifts = List(photos.size) { 0 to 0 } }) { Text("Reset") }
         }
         ChipRow { photos.indices.forEach { k -> PxChip(line.moving == k, { vm.sfx(Sfx.CLICK); line.moving = if (line.moving == k) null else k }, { Text(names[k]) }) } }
         if (line.moving != null) Text("Drag the picture to move it.", style = MaterialTheme.typography.bodySmall)

@@ -206,7 +206,7 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
             text = { Text("From GBCam.") },
             confirmButton = { AppButton(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 onClick = { forgetting = null; vm.forgetKept(k) }) { Text("Remove") } },
-            dismissButton = { TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); forgetting = null }) { Text("Cancel") } })
+            dismissButton = { AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); forgetting = null }) { Text("Cancel") } })
     }
     LsdjDialog(vm)
     deleting?.let { song ->
@@ -215,7 +215,7 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
             text = { Text(if (vm.songsUri != null) "From the backup." else "From the cartridge.") },
             confirmButton = { AppButton(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 onClick = { deleting = null; vm.deleteSong(song.slot) }) { Text("Delete") } },
-            dismissButton = { TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); deleting = null }) { Text("Cancel") } })
+            dismissButton = { AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); deleting = null }) { Text("Cancel") } })
     }
 }
 
@@ -241,7 +241,7 @@ private fun SongAudioDialog(vm: CamViewModel, f: LsdjSave.SongFile, onShare: (an
             AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.songAudio(f, wav, minutes * 60, onShare) }) { Text("Share") }
             AppButton(shape = btnShape(), onClick = { vm.songAudio(f, wav, minutes * 60); onDone() }) { Text("Save") }
         } },
-        dismissButton = { TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); if (making != null) vm.cancelSongAudio(); onDone() }) { Text("Cancel") } })
+        dismissButton = { AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); if (making != null) vm.cancelSongAudio(); onDone() }) { Text("Cancel") } })
 }
 
 /** A finished recording: M4A or WAV, share, save or throw away. */
@@ -259,7 +259,7 @@ private fun TakeDialog(vm: CamViewModel, seconds: Int, onShare: (android.net.Uri
             AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.keepTake(wav, onShare) }) { Text("Share") }
             AppButton(shape = btnShape(), onClick = { vm.keepTake(wav) }) { Text("Save") }
         } },
-        dismissButton = { TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); if (making != null) vm.cancelSongAudio() else vm.dropTake() }) { Text(if (making != null) "Cancel" else "Delete") } })
+        dismissButton = { AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); if (making != null) vm.cancelSongAudio() else vm.dropTake() }) { Text(if (making != null) "Cancel" else "Delete") } })
 }
 
 /** What's playing: name, time, previous / stop / next and the Game Boy hum. */

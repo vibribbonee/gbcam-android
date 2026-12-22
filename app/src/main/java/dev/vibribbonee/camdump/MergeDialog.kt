@@ -218,7 +218,7 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
                     AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.saveGif(lined, delays[speed]); onDismiss() }) { Text("Save GIF") }
                 }
                 // Cancel here too: as the dialog's own dismiss button it landed on top of this column.
-                TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") }
+                AppTextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") }
             } else AppButton(shape = btnShape(), enabled = result != null, onClick = {
                 val (px, rw, rh) = result ?: return@AppButton
                 // A montage's pieces fly into their own parts of the picture.
@@ -236,7 +236,7 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
                     pieces?.map { it.first })
             }) { Text("Keep in library") }
         },
-        dismissButton = if (mode == Merge.Mode.ANIMATION) null else ({ TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") } }),
+        dismissButton = if (mode == Merge.Mode.ANIMATION) null else ({ AppTextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") } }),
     )
 }
 

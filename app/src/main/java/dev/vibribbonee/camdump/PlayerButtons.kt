@@ -3,6 +3,7 @@ package dev.vibribbonee.camdump
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -56,6 +57,18 @@ fun AppTonalButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: 
     if (LocalPlayerLook.current) androidx.compose.material3.FilledTonalButton(clicked(onClick), modifier.metal(false, enabled), enabled, metalShape, metalColors(), null, null, contentPadding, interactionSource, metalLabel(content))
     else if (LocalCtrLook.current) CtrControls.Button(onClick, modifier, enabled, false, contentPadding, content)
     else androidx.compose.material3.FilledTonalButton(onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
+}
+
+/**
+ * A text button (Cancel, Close, Select…): in the 3DS look a white pill like its other buttons, plain elsewhere.
+ * Every text button goes through this one.
+ */
+@Composable
+fun AppTextButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, shape: Shape = btnShape(),
+                  colors: ButtonColors = ButtonDefaults.textButtonColors(), contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding,
+                  content: @Composable RowScope.() -> Unit) {
+    if (LocalCtrLook.current) CtrControls.Button(onClick, modifier.padding(horizontal = 2.dp), enabled, false, PaddingValues(horizontal = 14.dp, vertical = 6.dp), content)
+    else androidx.compose.material3.TextButton(onClick, modifier, enabled, shape, colors, contentPadding = contentPadding, content = content)
 }
 
 /** The Player's metal buttons click when pressed (the other looks' buttons are their actions' sounds). */

@@ -144,8 +144,8 @@ fun SelectionBar(
         .padding(16.dp, 8.dp, 16.dp, 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${photos.size} selected", style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.weight(1f))
-            TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); onAll() }) { Text("All") }
-            TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); onCancel() }) { Text("Cancel") }
+            AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); onAll() }) { Text("All") }
+            AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); onCancel() }) { Text("Cancel") }
         }
         Text("Tap to add or remove.", style = MaterialTheme.typography.bodySmall)
         // One row that scrolls sideways, not several lines of buttons. What opens a pop-up keeps the photos picked until
