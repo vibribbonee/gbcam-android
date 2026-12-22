@@ -1021,6 +1021,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var stereoWiggle by mutableStateOf(prefs.getBoolean("stereoWiggle", true)); private set
     /** 3D video tiles play a few moments of the video (on by default). */
     var stereoPlay by mutableStateOf(prefs.getBoolean("stereoPlay", true)); private set
+    /** Cross-eyed exports can get a dot over each half, to line the eyes up on (off by default, owner: optional). */
+    var crossDots by mutableStateOf(prefs.getBoolean("crossDots", false)); private set
+    fun turnCrossDots(on: Boolean) { crossDots = on; prefs.edit().putBoolean("crossDots", on).apply(); sfx(Sfx.CLICK) }
     /** The 3D viewer shows its still point as a small cross (on by default; it draws the eye, so it can be turned off). */
     var stereoPoint by mutableStateOf(prefs.getBoolean("stereoPoint", true)); private set
     fun turnStereoPoint(on: Boolean) { stereoPoint = on; prefs.edit().putBoolean("stereoPoint", on).apply(); sfx(Sfx.CLICK) }
@@ -1040,9 +1043,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     private var depthBefore by mutableStateOf<Map<String, Long?>>(emptyMap())
     private fun depthKey(f: StereoFile) = f.name.substringBeforeLast('.').replace(Regex(" \\(\\d+\\)$"), "").uppercase() + "|" + f.size
     fun stereoDepth(f: StereoFile): androidx.compose.ui.geometry.Offset? =
-        depths[depthKey(f)]?.let { androidx.compose.ui.geometry.Offset(it / 100000 / 10000f, it % 100000 / 10000f) }
-    fun setStereoDepth(f: StereoFile, p: androidx.compose.ui.geometry.Offset?) {
-        val k = depthKey(f); val v = p?.let { Math.round(it.x.coerceIn(0f, 1f) * 10000).toLong() * 100000 + Math.round(it.y.coerceIn(0f, 1f) * 10000) }
+        depths[depthKey(f)]?.let { it % DEPTH_FRAME }?.let { androidx.compose.ui.geometry.Offset(it / 100000 / 10000f, it % 100000 / 10000f) }
+    /** For a video: the picture the still point was tapped on (owner: pause and tap), 0 for photos and older points. */
+    fun stereoDepthFrame(f: StereoFile): Int = ((depths[depthKey(f)] ?: 0L) / DEPTH_FRAME).toInt()
+    fun setStereoDepth(f: StereoFile, p: androidx.compose.ui.geometry.Offset?, frame: Int = 0) {
+        val k = depthKey(f); val v = p?.let { Math.round(it.x.coerceIn(0f, 1f) * 10000).toLong() * 100000 + Math.round(it.y.coerceIn(0f, 1f) * 10000) + frame.coerceAtLeast(0) * DEPTH_FRAME }
         if (depths[k] == v) return
         depthBefore = depthBefore + (k to depths[k])
         depths = if (v == null) depths - k else depths + (k to v)
@@ -1055,6 +1060,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         depths = if (v == null) depths - k else depths + (k to v); sfx(Sfx.CLICK)
         runCatching { StereoBin.write(depthFile, depths) }
     }
+    /** A stored depth: x and y (×10000) below this, the video's picture above it. */
+    private val DEPTH_FRAME = 10_000_000_000L
     /** How many of the card's photos are read, newest first (0 = all): a full card can hold thousands. */
     var cardLimit by mutableStateOf(prefs.getInt("cardLimit", 100)); private set
     fun pickCardLimit(n: Int) { cardLimit = n; prefs.edit().putInt("cardLimit", n).apply(); sfx(Sfx.CLICK); scanStereo() }
@@ -1256,7 +1263,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      * lined up on the photo's depth) or a wiggle GIF; saved to Movies / Pictures GBCam/3D, or shared. Through [job],
      * so it has the busy line and bar and goes on with the screen off.
      */
-    fun exportVideo(f: StereoFile, layout: Stereo.Layout?, share: Boolean = false) = viewModelScope.launch {
+    /** [at] / [atFrame]: the still point as the viewer shows it (saved or not). */
+    fun exportVideo(f: StereoFile, layout: Stereo.Layout?, share: Boolean = false, at: androidx.compose.ui.geometry.Offset? = stereoDepth(f), atFrame: Int = stereoDepthFrame(f)) = viewModelScope.launch {
         val kind = layout
         if (busy != null) return@launch
         val b = stereoData(f) ?: run { sfx(Sfx.ERROR); message = "Can't read it. Is the SD card still in?"; return@launch }
@@ -1264,12 +1272,13 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val stem = f.name.substringBeforeLast('.')
         var made: Pair<java.io.File, String>? = null
         job(if (kind == null) "Making the GIF…" else "Making the video…") { runCatching { withContext(Dispatchers.Default) {
-            // Lined up where the photo's depth was set (else the middle), on its first picture.
-            val dx = Stereo.eyes(b)?.let { (l, r) -> val lb = android.graphics.BitmapFactory.decodeByteArray(l, 0, l.size); val rb = android.graphics.BitmapFactory.decodeByteArray(r, 0, r.size)
-                val p = stereoDepth(f); Stereo.align(luma(lb), luma(rb), lb.width, lb.height, p?.x, p?.y).first } ?: 0
+            // Lined up where the depth was set (else the middle), on the picture it was set on.
+            val k = atFrame.coerceIn(0, maxOf(0, a.frames - 1))
+            val dx = StereoVideo.frame(b, a, k, 0)?.let { lb -> StereoVideo.frame(b, a, k, 1)?.let { rb ->
+                Stereo.align(luma(lb), luma(rb), lb.width, lb.height, at?.x, at?.y).first } } ?: 0
             val dir = java.io.File(ctx.cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
             made = if (kind == null) java.io.File(dir, "$stem-wiggle.gif").also { it.writeBytes(StereoVideo.gif(b, a, dx, wiggleMs)) } to "image/gif"
-                else java.io.File(dir, Stereo.fileName(kind, stem, glasses, "mp4")).also { StereoVideo.mp4(b, a, kind, glasses, dx, it) { p -> progress = p } } to "video/mp4"
+                else java.io.File(dir, Stereo.fileName(kind, stem, glasses, "mp4")).also { StereoVideo.mp4(b, a, kind, glasses, dx, it, crossDots) { p -> progress = p } } to "video/mp4"
         } }.onFailure { sfx(Sfx.ERROR); message = "Couldn't make it." } }
         val (file, mime) = made ?: return@launch
         if (share) { shareFile = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file) to mime; return@launch }

@@ -118,7 +118,7 @@ internal object StereoVideo {
      * players and YouTube's side-by-side 3D want it), or red / cyan from the two lined up by [dx] (right eye moved
      * left by it, so the still point sits on the screen). [progress] 0..1.
      */
-    fun mp4(b: ByteArray, a: Avi, layout: Stereo.Layout, glasses: Stereo.Glasses, dx: Int, out: File, progress: (Float) -> Unit = {}) {
+    fun mp4(b: ByteArray, a: Avi, layout: Stereo.Layout, glasses: Stereo.Glasses, dx: Int, out: File, dots: Boolean = false, progress: (Float) -> Unit = {}) {
         val (lw, lh) = Stereo.size(layout, a.w, a.h); val w = lw and 15.inv(); val h = lh and 15.inv()
         val sound = pcm(b, a)
         // The sound first, kept until the picture's track is known: a muxer takes no track after it starts.
@@ -143,7 +143,7 @@ internal object StereoVideo {
                         if (i >= a.frames) { codec.queueInputBuffer(k, 0, 0, i * a.frameUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inDone = true }
                         else {
                             val l = frame(b, a, i, 0); val r = frame(b, a, i, 1)
-                            if (l != null && r != null) cv.drawBitmap(layOut(l, r, layout, glasses, dx), 0f, 0f, null)
+                            if (l != null && r != null) cv.drawBitmap(layOut(l, r, layout, glasses, dx, dots = dots), 0f, 0f, null)
                             canvasBmp.getPixels(px, 0, w, 0, 0, w, h)
                             val img = codec.getInputImage(k)!!
                             yuv(px, w, h, img)

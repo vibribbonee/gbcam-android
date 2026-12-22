@@ -278,14 +278,15 @@ object Stereo {
 
     /**
      * What a picture of both eyes is made into: side by side at full size (VR players), squeezed side by side or
-     * top and bottom in one picture's size (3D TVs), the two in coloured glasses' colours, or the left eye alone (2D).
+     * top and bottom in one picture's size (3D TVs), the two in coloured glasses' colours, the left eye alone (2D), or
+     * side by side swapped for looking at cross-eyed (the right eye's picture on the left, so crossed eyes each find theirs).
      */
-    enum class Layout(val label: String) { VR("For VR"), TV_SIDE("Side by side"), TV_TOP("Top and bottom"), GLASSES("3D glasses"), FLAT("2D") }
-    fun size(l: Layout, w: Int, h: Int) = if (l == Layout.VR) (w * 2) to h else w to h
+    enum class Layout(val label: String) { VR("For VR"), TV_SIDE("TV side by side"), TV_TOP("TV top and bottom"), GLASSES("3D glasses"), FLAT("2D"), CROSS("Cross-eyed") }
+    fun size(l: Layout, w: Int, h: Int) = if (l == Layout.VR || l == Layout.CROSS) (w * 2) to h else w to h
     /** The file name each makes (3D TVs and players go by ".3D.HSBS" / ".3D.HTAB"; VR ones by "_SBS_LR"). */
     fun fileName(l: Layout, stem: String, g: Glasses, ext: String) = when (l) {
         Layout.VR -> "${stem}_SBS_LR.$ext"; Layout.TV_SIDE -> "$stem.3D.HSBS.$ext"; Layout.TV_TOP -> "$stem.3D.HTAB.$ext"
-        Layout.GLASSES -> "$stem-${g.file}.$ext"; Layout.FLAT -> "$stem-2D.$ext"
+        Layout.GLASSES -> "$stem-${g.file}.$ext"; Layout.FLAT -> "$stem-2D.$ext"; Layout.CROSS -> "${stem}_cross.$ext"
     }
 
     /** The darkest and lightest brightness, leaving out the 1 % at each end (a glint, a black corner). */
