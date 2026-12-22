@@ -12,7 +12,8 @@ import kotlin.math.pow
 internal object CtrMusic {
     const val RATE = PlayerSounds.RATE
     enum class Tune { HOME, CAMERA, BUSY }
-    enum class Part { KEYS, BASS, LEAD, ARP, DRUMS }
+    /** [BEAT] = kick and shaker (a light pulse), [DRUMS] = the snare and extra kicks on top. */
+    enum class Part { KEYS, BASS, LEAD, ARP, BEAT, DRUMS }
 
     /** About 115 beats a minute; 8 bars of 4. */
     private const val BEAT = 520
@@ -85,14 +86,17 @@ internal object CtrMusic {
                     for (k in 0 until 8) out += Note(at + k * e, run[k % run.size], 200, attack = 3, vol = 0.07, decay = 2.0, bright = 0.1,
                         pan = -0.6 + 1.2 * k / 7)
                 }
-                // Kick (a quick drop in pitch), a soft snare on 2 and 4, shaker eighths.
-                Part.DRUMS -> {
-                    for (k in 0 until 4) {
-                        if (k == 0 || k == 2 || (k == 3 && b % 2 == 1 && t != Tune.BUSY)) out += Note(at + k * BEAT + (if (k == 3) e else 0), 130.0, 170, toHz = 42.0, attack = 2, vol = 0.55, decay = 1.6, bright = 0.0)
-                        if ((k == 1 || k == 3) && t != Tune.BUSY) out += Note(at + k * BEAT, 0.0, 150, attack = 2, vol = 0.22, decay = 2.2, noise = true)
-                    }
+                // The light pulse: kick on 1 and 3 (a quick drop in pitch), shaker eighths.
+                Part.BEAT -> {
+                    for (k in listOf(0, 2)) out += Note(at + k * BEAT, 130.0, 170, toHz = 42.0, attack = 2, vol = 0.5, decay = 1.6, bright = 0.0)
                     for (k in 0 until 8) out += Note(at + k * e, 0.0, 45, attack = 1, vol = if (k % 2 == 1) 0.09 else 0.05, decay = 3.0, noise = true,
                         pan = if (k % 2 == 1) 0.3 else -0.1)
+                }
+                // On top: a soft snare on 2 and 4, a push kick before the next bar every other bar, an open hat on the last "and".
+                Part.DRUMS -> if (t != Tune.BUSY) {
+                    for (k in listOf(1, 3)) out += Note(at + k * BEAT, 0.0, 150, attack = 2, vol = 0.22, decay = 2.2, noise = true)
+                    if (b % 2 == 1) out += Note(at + 3 * BEAT + e, 130.0, 150, toHz = 45.0, attack = 2, vol = 0.4, decay = 1.8, bright = 0.0)
+                    out += Note(at + 3 * BEAT + e, 0.0, 220, attack = 2, vol = 0.06, decay = 1.2, noise = true, pan = 0.4)
                 }
             }
         }
@@ -101,7 +105,7 @@ internal object CtrMusic {
 
     /** One part of one tune as stereo samples, exactly a loop long; what rings past the end is folded onto the start. */
     fun render(t: Tune, p: Part): ShortArray {
-        val echo = when (p) { Part.BASS, Part.DRUMS -> null; else -> PlayerSounds.Echo(ms = BEAT * 3 / 4, fb = 0.3, first = 0.22) }
+        val echo = when (p) { Part.BASS, Part.BEAT, Part.DRUMS -> null; else -> PlayerSounds.Echo(ms = BEAT * 3 / 4, fb = 0.3, first = 0.22) }
         val raw = PlayerSounds.render(notes(t, p), echo, gain = 0.8)
         val n = (loopMs.toLong() * RATE / 1000 * 2).toInt()
         val out = raw.copyOf(n)
@@ -110,16 +114,15 @@ internal object CtrMusic {
     }
 
     /**
-     * Plays the parts together: each one fades toward what [fill] is asked for (in over 2 s, out over 1 s), the tunes
-     * cross over the same way and keep time, as they share their bars. A tune is rendered on the side the first time
-     * it's wanted (all three stay, ~22 MB); until it's ready the one playing carries on, so the sound never stops.
+     * Plays the parts together. Changes wait for the next bar line, then parts come in at once and leave over a
+     * beat; the tunes keep time, as they share their bars. A tune is rendered on the side the first time
+     * it's wanted (all three stay, ~26 MB); until it's ready the one playing carries on, so the sound never stops.
      */
     class Mixer {
         private val stems = java.util.concurrent.ConcurrentHashMap<Tune, Array<ShortArray>>()
         private val making = java.util.Collections.synchronizedSet(mutableSetOf<Tune>())
         private val gain = Array(Tune.entries.size) { DoubleArray(Part.entries.size) }
         private var pos = 0
-        private var last: Tune? = null
         private fun ready(t: Tune): Boolean {
             if (stems.containsKey(t)) return true
             if (making.add(t)) Thread { stems[t] = Array(Part.entries.size) { render(t, Part.entries[it]) } }.apply { isDaemon = true; start() }
@@ -129,29 +132,43 @@ internal object CtrMusic {
         /** Renders [tunes] now (for scenes and tests, which can't wait). */
         fun warm(vararg tunes: Tune) = tunes.forEach { t -> making.add(t); stems.getOrPut(t) { Array(Part.entries.size) { render(t, Part.entries[it]) } } }
 
-        /** Fills [buf] (stereo) with the next part of the loop, mixed toward [tune] with [parts] on. */
+        /** What plays now; a new wish waits for the next bar line ([fill]). */
+        private var playingTune: Tune? = null
+        private var playingParts: Set<Part> = emptySet()
+        private val barFrames = (BEAT * 4L * RATE / 1000).toInt()
+
+        /**
+         * Fills [buf] (stereo) with the next part of the loop, toward [tune0] with [parts0] on. A change lands on the
+         * next bar line, like a band changing parts: what comes in is there within a tenth of a second of the
+         * downbeat, what goes fades over about a beat; a new tune takes over the same way.
+         */
         fun fill(buf: ShortArray, tune0: Tune, parts0: Set<Part>) {
-            val now = ready(tune0)
-            if (!now && last == null) { buf.fill(0); return }
-            val tune = if (now) tune0 else last!!; val parts = if (now) parts0 else Part.entries.filter { gain[tune.ordinal][it.ordinal] > 0 }.toSet()
-            last = tune
-            val frames = buf.size / 2; val inStep = 1.0 / (2.0 * RATE); val outStep = 1.0 / RATE
-            // The gains move once per chunk (a tenth of a second): smooth enough at these speeds.
-            val playing = Tune.entries.filter { t -> t == tune || gain[t.ordinal].any { it > 0 } }.filter { stems.containsKey(it) }
-            val from = playing.associateWith { gain[it.ordinal].copyOf() }
-            for (t in playing) for (p in Part.entries) {
-                val want = t == tune && p in parts
-                gain[t.ordinal][p.ordinal] = (gain[t.ordinal][p.ordinal] + frames * (if (want) inStep else -outStep)).coerceIn(0.0, 1.0)
+            val ok = ready(tune0)
+            if (playingTune == null) { if (!ok) { buf.fill(0); return }; playingTune = tune0; playingParts = parts0 }
+            val frames = buf.size / 2; var i = 0
+            while (i < frames) {
+                val changing = ok && (tune0 != playingTune || parts0 != playingParts)
+                val toBar = barFrames - (pos / 2) % barFrames
+                val seg = if (changing) minOf(frames - i, toBar) else frames - i
+                mix(buf, i, seg); i += seg
+                if (changing && (pos / 2) % barFrames == 0) { playingTune = tune0; playingParts = parts0 }
             }
-            val n = stems.getValue(tune)[0].size
-            for (i in 0 until frames) {
-                val f = i.toDouble() / frames
-                for (k in 0..1) {
-                    var s = 0.0
-                    for (t in playing) { val st = stems[t] ?: continue; val g0 = from.getValue(t); val g1 = gain[t.ordinal]
-                        for (p in st.indices) { val g = g0[p] + (g1[p] - g0[p]) * f; if (g > 0) s += st[p][(pos + k) % n] * g * g } }
-                    buf[2 * i + k] = s.toInt().coerceIn(-32767, 32767).toShort()
+        }
+
+        private fun mix(buf: ShortArray, from: Int, count: Int) {
+            val tune = playingTune ?: return; val parts = playingParts
+            val inStep = 1.0 / (0.1 * RATE); val outStep = 1.0 / (0.6 * RATE)
+            val playing = Tune.entries.filter { t -> (t == tune || gain[t.ordinal].any { it > 0 }) && stems.containsKey(t) }
+            val st = playing.map { stems.getValue(it) }; val g = playing.map { gain[it.ordinal] }
+            val want = playing.map { t -> BooleanArray(Part.entries.size) { t == tune && Part.entries[it] in parts } }
+            val n = st[0][0].size
+            for (i in from until from + count) {
+                var l = 0.0; var r = 0.0
+                for (k in playing.indices) for (p in st[k].indices) {
+                    val gg = (g[k][p] + if (want[k][p]) inStep else -outStep).coerceIn(0.0, 1.0); g[k][p] = gg
+                    if (gg > 0) { val a = gg * gg; l += st[k][p][pos] * a; r += st[k][p][pos + 1] * a }
                 }
+                buf[2 * i] = l.toInt().coerceIn(-32767, 32767).toShort(); buf[2 * i + 1] = r.toInt().coerceIn(-32767, 32767).toShort()
                 pos = (pos + 2) % n
             }
         }

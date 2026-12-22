@@ -337,13 +337,13 @@ abstract class AnimBase {
   fun menuMusic() { val t0 = System.nanoTime(); val p = MenuMusic.render(); println("MENU ${p.size / 2 / MenuMusic.RATE} s in ${(System.nanoTime() - t0) / 1_000_000} ms, peak ${p.maxOf { kotlin.math.abs(it.toInt()) }}")
     File(out, "menuMusic.wav").writeBytes(GbApu.wav(p + p, MenuMusic.RATE)) }
   /**
-   * The 3DS theme's music as you'd hear it going round the app (ctrMusic.wav): Library, Camera with a colour shot
-   * building up, the 3D slide's drums, something being made, back to the menu. Peak and loudness per stop.
+   * The 3DS theme's music as you'd hear it going round the app (ctrMusic.wav): Library, Camera, the camera on (the beat),
+   * a colour shot building up, the 3D slide's drums, something being made, back to the menu. Peak and loudness per stop.
    */
   fun ctrMusic() { val t0 = System.nanoTime()
-    val stops = listOf("library" to (CtrMusic.Tune.HOME to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.ARP)), "camera" to (CtrMusic.Tune.CAMERA to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP)),
-      "color 1" to (CtrMusic.Tune.CAMERA to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP, CtrMusic.Part.BASS, CtrMusic.Part.LEAD)), "color 2" to (CtrMusic.Tune.CAMERA to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.DRUMS)),
-      "busy" to (CtrMusic.Tune.BUSY to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.DRUMS)), "settings" to (CtrMusic.Tune.HOME to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS)))
+    val stops = listOf("library" to (CtrMusic.Tune.HOME to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.ARP)), "camera" to (CtrMusic.Tune.CAMERA to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP)), "camera on" to (CtrMusic.Tune.CAMERA to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP, CtrMusic.Part.BEAT)),
+      "color 1" to (CtrMusic.Tune.CAMERA to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP, CtrMusic.Part.BEAT, CtrMusic.Part.BASS, CtrMusic.Part.LEAD)), "color 2" to (CtrMusic.Tune.CAMERA to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP, CtrMusic.Part.BEAT, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.DRUMS)),
+      "busy" to (CtrMusic.Tune.BUSY to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.BEAT)), "settings" to (CtrMusic.Tune.HOME to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS)))
     val m = CtrMusic.Mixer().apply { warm(*CtrMusic.Tune.entries.toTypedArray()) }; val all = ArrayList<Short>(); val chunk = ShortArray(CtrMusic.RATE / 10 * 2)
     for ((name, mix) in stops) { val from = all.size
       repeat(80) { m.fill(chunk, mix.first, mix.second); chunk.forEach { all += it } }

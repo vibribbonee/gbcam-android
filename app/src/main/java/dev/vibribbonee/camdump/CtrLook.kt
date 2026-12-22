@@ -40,6 +40,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -224,7 +225,8 @@ internal fun CtrDock(page: Page, go: (Page) -> Unit, placed: (Page, androidx.com
 private fun CtrTile(icon: ImageVector, label: String, picked: Boolean, tint: Color, onClick: () -> Unit) {
     val grow by animateFloatAsState(if (picked) 1f else 0f, spring(dampingRatio = 0.5f, stiffness = 500f), label = "tile")
     val beat = ctrBeat()
-    Box(Modifier.semantics { contentDescription = label; selected = picked }
+    // Always 44 dp: growing, the cursor and the name bubble are drawn over the others, never pushing a tile aside.
+    Box(Modifier.size(44.dp).semantics { contentDescription = label; selected = picked }
         .clickable(remember { MutableInteractionSource() }, null, role = Role.Tab, onClick = onClick), contentAlignment = Alignment.BottomCenter) {
         Box(Modifier.size(44.dp).graphicsLayer { scaleX = 1f + 0.08f * grow; scaleY = 1f + 0.08f * grow }
             .drawBehind {
@@ -238,7 +240,10 @@ private fun CtrTile(icon: ImageVector, label: String, picked: Boolean, tint: Col
         // The picked one's name in a bubble above it.
         if (grow > 0.05f) Text(label, maxLines = 1, softWrap = false, color = CtrLook.ink,
             style = MaterialTheme.typography.labelMedium,
-            modifier = Modifier.padding(bottom = 54.dp).wrapContentWidth(unbounded = true).graphicsLayer { alpha = grow; translationY = (1f - grow) * 8.dp.toPx() }
+            modifier = Modifier.align(Alignment.TopCenter)
+                // Takes no room: placed centred above the tile, whatever its width.
+                .layout { m, _ -> val pl = m.measure(androidx.compose.ui.unit.Constraints()); layout(0, 0) { pl.place(-pl.width / 2, -pl.height - 10.dp.roundToPx()) } }
+                .graphicsLayer { alpha = grow; translationY = (1f - grow) * 8.dp.toPx() }
                 .drawBehind { with(CtrLook) { panel(size.height / 2) } }.padding(horizontal = 10.dp, vertical = 3.dp))
     }
 }

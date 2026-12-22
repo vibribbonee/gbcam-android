@@ -1164,15 +1164,15 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var stereoShot by mutableIntStateOf(0)
     /** What the 3DS music plays now: a tune and the parts in it (see [CtrMusic]). */
     private fun ctrMix(): Pair<CtrMusic.Tune, Set<CtrMusic.Part>> {
-        if (busy != null || combining != null || saving != null) return CtrMusic.Tune.BUSY to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.DRUMS)
-        val drums = if (stereoShot == 2 || stereoOpen != null) setOf(CtrMusic.Part.DRUMS) else emptySet()
+        if (busy != null || combining != null || saving != null) return CtrMusic.Tune.BUSY to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.BEAT)
+        val drums = if (stereoShot == 2 || stereoOpen != null) setOf(CtrMusic.Part.BEAT, CtrMusic.Part.DRUMS) else emptySet()
         if (shownPage == Page.CAMERA) {
             // Each colour shot brings an instrument in; the 3D slide brings the drums.
             val built = when {
                 stereoShot > 0 -> setOf(CtrMusic.Part.BASS, CtrMusic.Part.LEAD)
                 liveColorMode -> listOfNotNull(CtrMusic.Part.BASS, CtrMusic.Part.LEAD.takeIf { rgbShots.isNotEmpty() }, CtrMusic.Part.DRUMS.takeIf { rgbShots.size >= 2 }).toSet()
                 else -> emptySet()
-            }
+            } + (if (liveRunning || phoneOn || camera3d) setOf(CtrMusic.Part.BEAT) else emptySet())  // the camera running: the beat starts
             return CtrMusic.Tune.CAMERA to (setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP) + built + drums)
         }
         return CtrMusic.Tune.HOME to (when (shownPage) {
