@@ -215,7 +215,7 @@ object PhotoRenderer {
      * [pic] in the middle of the Game Boy's screen ([paper] around it), inside [border]. A Game Boy
      * Player border has the Advance's screen in black in its middle: the Game Boy's sits in it, or is stretched over it.
      */
-    private fun wrap(pic: Bitmap, border: Bitmap, paper: Int, stretch: Boolean = false): Bitmap = Bitmap.createBitmap(border.width, border.height, Bitmap.Config.ARGB_8888).also { out ->
+    internal fun wrap(pic: Bitmap, border: Bitmap, paper: Int, stretch: Boolean = false): Bitmap = Bitmap.createBitmap(border.width, border.height, Bitmap.Config.ARGB_8888).also { out ->
         val screen = Bitmap.createBitmap(160, 144, Bitmap.Config.ARGB_8888).also { s -> Canvas(s).apply { drawColor(paper); drawBitmap(pic, (160 - pic.width) / 2f, (144 - pic.height) / 2f, null) } }
         Canvas(out).apply {
             if (border.width == PlayerBorders.W) {

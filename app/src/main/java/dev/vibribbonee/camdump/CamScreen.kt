@@ -909,6 +909,18 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
     }
 }
 
+/** Which screen a picture is on: off, the consoles' own as they're unlocked ([ConsoleScreens.shown]), or a TV. For photos and LSDj. */
+@Composable
+internal fun ScreenChips(vm: CamViewModel, l: LcdSpec, onPick: (LcdSpec) -> Unit) = ChipRow {
+    PxChip(!l.enabled, { onPick(l.copy(enabled = false)) }, { Text("Off") })
+    ConsoleScreens.shown(vm.unlocked).forEach { k ->
+        PxChip(l.enabled && !l.crt && l.screen == k, { onPick(l.copy(enabled = true, crt = false, screen = k)) }, { Text(k.chip) },
+            icon = if (k == ScreenKind.DMG) Icons.Default.VideogameAsset else null)
+    }
+    // One CRT: a monitor or a living-room TV is its Cable and Glass (the owner: not two buttons).
+    PxChip(l.enabled && l.crt, { onPick(l.copy(enabled = true, crt = true)) }, { Text("CRT") }, icon = Icons.Default.Tv)
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List<CameraSave.Photo>, waitingTitle: String = "", entrance: Boolean = false, onGo: (CameraSave.Photo) -> Unit, onPrint: () -> Unit, onEditBorder: () -> Unit, onRecover: () -> Unit, onForget: () -> Unit, onUnkeep: () -> Unit = {}, onPut: () -> Unit = {}, onColors: () -> Unit = {}, onDelete: () -> Unit = {}, onDone: () -> Unit) {
@@ -1113,16 +1125,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     if (vm.frame == FrameMode.CUSTOM) FrameImageControls(vm)
                 }
                 GroupLabel("Screen look")
-                ChipRow {
-                    PxChip(!l.enabled, { vm.updateLcd(l.copy(enabled = false)) }, { Text("Off") })
-                    // The consoles' own screens come with their unlocks (ConsoleScreens.shown).
-                    ConsoleScreens.shown(vm.unlocked).forEach { k ->
-                        PxChip(l.enabled && !l.crt && l.screen == k, { vm.updateLcd(l.copy(enabled = true, crt = false, screen = k)) }, { Text(k.chip) },
-                            icon = if (k == ScreenKind.DMG) Icons.Default.VideogameAsset else null)
-                    }
-                    // One CRT: a monitor or a living-room TV is its Cable and Glass below (the owner: not two buttons).
-                    PxChip(l.enabled && l.crt, { vm.updateLcd(l.copy(enabled = true, crt = true)) }, { Text("CRT") }, icon = Icons.Default.Tv)
-                }
+                ScreenChips(vm, l) { vm.updateLcd(it) }
                 if (l.enabled && l.crt) {
                     fun pick(n: LcdSpec) { vm.sfx(Sfx.CLICK); vm.updateLcd(n) }
                     if (LocalGbLook.current) {

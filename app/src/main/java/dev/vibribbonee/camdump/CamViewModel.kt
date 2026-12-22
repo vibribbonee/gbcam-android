@@ -616,8 +616,33 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         } ?: freshLsdj(rom)
         if (lsdjMachine != null) return@launch
         machineStart = start; machineSong = song ?: if (lsdj == null) LsdjSave.SongFile("NEW", 0, ByteArray(0)) else null
-        lsdjMachine = LsdjMachine(rom, start, songHum) { pcm -> recordChunk(pcm); lsdjTouched() }
+        machineRom = rom; lsdjMachine = machine(rom, start, lsdjColor)
         sfx(Sfx.OPEN)
+    }
+    private var machineRom: ByteArray? = null
+    private fun machine(rom: ByteArray, save: ByteArray, color: Boolean) = LsdjMachine(rom, save, color, { songHum }) { pcm -> recordChunk(pcm); lsdjTouched() }
+
+    // The LSDj screen's look: the theme picks where it starts, a pick of your own stays.
+    private var lsdjLcdPick by mutableStateOf(prefs.getString("lsdjLcd", null)?.let(LcdSpec::decode))
+    val lsdjLcd: LcdSpec get() = lsdjLcdPick ?: LcdSpec().let { l -> if (!gbMode) l else when (theme) {
+        IntroStyle.DMG -> l.copy(enabled = true); IntroStyle.CTR -> l
+        // It played on a TV.
+        IntroStyle.GBP -> l.copy(enabled = true, crt = true)
+        else -> ConsoleScreens.forTheme(theme, l) ?: l } }
+    fun pickLsdjLcd(l: LcdSpec) { sfx(Sfx.CLICK); lsdjLcdPick = l; prefs.edit().putString("lsdjLcd", l.encode()).apply() }
+    /** -1 = the theme's: on Super and Player the border picked on the Frames page, or the first of theirs. */
+    private var lsdjBorderPick by mutableStateOf(prefs.getLong("lsdjBorder", -1L))
+    val lsdjBorder: KeptFrame? get() = if (lsdjBorderPick >= 0) borders.firstOrNull { it.id == lsdjBorderPick }
+        else if (gbMode && (theme == IntroStyle.SGB || theme == IntroStyle.GBP)) (theme == IntroStyle.GBP).let { tv -> pickedBorder?.takeIf { it.player == tv } ?: borders.firstOrNull { it.player == tv } ?: pickedBorder ?: borders.firstOrNull() } else null
+    fun pickLsdjBorder(id: Long) { sfx(Sfx.CLICK); lsdjBorderPick = id; prefs.edit().putLong("lsdjBorder", id).apply() }
+    /** LSDj as on a Game Boy Color: from the consoles that had colour. */
+    private var lsdjColorPick by mutableStateOf(if (prefs.contains("lsdjColor")) prefs.getBoolean("lsdjColor", false) else null)
+    val lsdjColor: Boolean get() = lsdjColorPick ?: (gbMode && theme in listOf(IntroStyle.GBC, IntroStyle.GBA, IntroStyle.GBP, IntroStyle.CTR))
+    /** Starts LSDj again as the other console, on the same song (it works in the save itself). */
+    fun toggleLsdjColor() {
+        val on = !lsdjColor; lsdjColorPick = on; prefs.edit().putBoolean("lsdjColor", on).apply(); sfx(Sfx.CLICK)
+        val m = lsdjMachine ?: return; val rom = machineRom ?: return
+        m.stop(); lsdjMachine = machine(rom, m.save(), on)
     }
 
     /** A new save as this LSDj makes it (it tests the cartridge first, so it's made once and kept). */
@@ -648,7 +673,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun closeLsdj(keep: Boolean) {
         val m = lsdjMachine ?: return
         m.stop(); val now = m.save(); val start = machineStart; val song = machineSong
-        lsdjMachine = null; machineSong = null; machineStart = null
+        lsdjMachine = null; machineSong = null; machineStart = null; machineRom = null
         viewModelScope.launch(Dispatchers.IO) { parked.delete() }
         if (recording) toggleRecord()
         sfx(Sfx.CLOSE)

@@ -5,9 +5,9 @@ package dev.vibribbonee.camdump
  * frame sequencer (length, sweep, envelope), panning and master volume, as Pan Docs describes them. Output is stereo
  * 16-bit at [rate], each sample the average over its clock ticks, then the DMG's output capacitor (a high-pass).
  * "Zombie" volume (writing a playing channel's volume register nudges its volume, as on the DMG) is copied: LSDj's
- * soft envelopes use it. Wave RAM corruption on retrigger isn't (LSDj turns the wave channel off before writing it).
+ * soft envelopes use it. As a [color] it has the Color's own rules for those. Wave RAM corruption on retrigger isn't (LSDj turns the wave channel off before writing it).
  */
-class GbApu(val rate: Int = 44100) {
+class GbApu(val rate: Int = 44100, private val color: Boolean = false) {
     private val reg = IntArray(0x30)
     private var on = true
 
@@ -24,6 +24,8 @@ class GbApu(val rate: Int = 44100) {
     private val perSample = 4194304.0 / rate
     private var accL = 0.0; private var accR = 0.0; private var accN = 0.0
     private var capL = 0.0; private var capR = 0.0
+    // One capacitor for both: Pan Docs gives the Color 0.998943, but that takes 12 dB off LSDj's kicks, and SameBoy
+    // (checked against real ones) uses the first Game Boy's for every model.
     private val charge = Math.pow(0.999958, perSample)
     private var out = ShortArray(rate * 2 * 4); var samples = 0; private set
 
@@ -43,7 +45,7 @@ class GbApu(val rate: Int = 44100) {
         if (r in 0x30..0x3F) { waveRam[r - 0x30] = v.toByte(); return }
         if (r == 0x26) {
             val was = on; on = v and 0x80 != 0
-            if (was && !on) { for (i in 0x10..0x25) reg[i - 0x10] = 0; enabled.fill(false) }
+            if (was && !on) { for (i in 0x10..0x25) reg[i - 0x10] = 0; enabled.fill(false); if (color) length.fill(0) }
             if (!was && on) seqStep = 0
             return
         }
@@ -74,10 +76,21 @@ class GbApu(val rate: Int = 44100) {
 
     /** DMG "zombie mode": the volume of a playing channel changes on a write to its envelope register (SameBoy's rules). */
     private fun zombie(c: Int, old: Int, new: Int) {
+        if (color) { zombieColor(c, old, new); return }
         var v = vol[c]
         if (old and 7 == 0 && !envDone[c]) v++ else if (old and 8 == 0) v += 2
         if ((old xor new) and 8 != 0) v = 16 - v
         vol[c] = v and 15
+    }
+
+    /** The later Colors': turning round the direction mirrors the volume, else it steps by one, only from a stopped envelope. */
+    private fun zombieColor(c: Int, old: Int, new: Int) {
+        val v = vol[c]; val going = !envDone[c]
+        val n = if ((old xor new) and 8 != 0) {
+            if (new and 8 == 0) 16 - v - (if (new and 7 != 0 && old and 7 == 0 && going) 1 else 0)
+            else if (old and 7 == 0 && going) 15 - v else 14 - v
+        } else if (going && (new and 7 != 0 && old and 7 == 0 || new and 15 == 8 && old and 15 == 8)) { if (new and 8 != 0) v + 1 else v - 1 } else v
+        vol[c] = n and 15
     }
 
     private fun envReg(c: Int) = reg[when (c) { 0 -> 0x02; 1 -> 0x07; else -> 0x11 }]

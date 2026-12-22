@@ -9,13 +9,15 @@ import androidx.compose.runtime.setValue
  * The owner's own LSDj running in [MiniGb], with picture and sound: the real thing, every screen and key as on a Game Boy.
  * It starts from [save] (a whole 128 KB save: LSDj's own file menu sees its songs); [save] after [stop] is what it holds
  * then. Runs on its own thread, kept in time by the sound (writing waits while the buffer is full). [onAudio] hears every
- * piece of sound it makes (for Record).
+ * piece of sound it makes (for Record); [hum] is asked for each, so it can be switched while it runs.
  */
-class LsdjMachine(rom: ByteArray, start: ByteArray, private val hum: Boolean, private val onAudio: (ShortArray) -> Unit = {}) {
-    private val gb = MiniGb(rom.size / 0x4000, SgbBorder.Header(rom).type, superGb = false) { n -> rom.copyOfRange(n * 0x4000, n * 0x4000 + 0x4000) }
+class LsdjMachine(rom: ByteArray, start: ByteArray, /** Runs as a Game Boy Color. */ val color: Boolean = false, private val hum: () -> Boolean, private val onAudio: (ShortArray) -> Unit = {}) {
+    private val gb = MiniGb(rom.size / 0x4000, SgbBorder.Header(rom).type, superGb = false, color = color) { n -> rom.copyOfRange(n * 0x4000, n * 0x4000 + 0x4000) }
     val rate = 44100
     /** The latest picture: 160 × 144 shades, 0 (lightest) to 3. Read it holding its lock, or it can be half of two. */
     val picture = ByteArray(160 * 144)
+    /** The same as 15-bit colours when it runs as a Color ([picture]'s lock too). */
+    val colors = IntArray(if (color) 160 * 144 else 0)
     /** Counts finished pictures: reading it redraws. */
     var frames by mutableIntStateOf(0); private set
     /** It ran into something it can't run (not LSDj, a bad file). */
@@ -29,9 +31,9 @@ class LsdjMachine(rom: ByteArray, start: ByteArray, private val hum: Boolean, pr
     private var thread: Thread? = null
 
     init {
-        gb.apu = GbApu(rate); gb.draws = true
+        gb.apu = GbApu(rate, color); gb.draws = true
         start.copyInto(gb.saveRam, 0, 0, minOf(start.size, gb.saveRam.size))
-        gb.onFrame = { synchronized(picture) { System.arraycopy(gb.screen, 0, picture, 0, picture.size) }; frames++ }
+        gb.onFrame = { synchronized(picture) { if (color) gb.colors.copyInto(colors) else gb.screen.copyInto(picture) }; frames++ }
     }
 
     fun start() {
@@ -65,7 +67,7 @@ class LsdjMachine(rom: ByteArray, start: ByteArray, private val hum: Boolean, pr
         track.setBufferSizeInFrames(wait)
         var late = 0
         this.track = track
-        val buzz = if (hum) LsdjPlayer.Hum(rate) else null
+        val buzz = LsdjPlayer.Hum(rate)
         try {
             track.play()
             while (running) {
@@ -74,7 +76,7 @@ class LsdjMachine(rom: ByteArray, start: ByteArray, private val hum: Boolean, pr
                 val end = gb.clock + 70224
                 while (gb.clock < end) { if (gb.stuck) { failed = true; running = false; break }; gb.step() }
                 val pcm = gb.apu!!.drain()
-                buzz?.add(pcm)
+                if (hum()) buzz.add(pcm)
                 onAudio(pcm)
                 track.write(pcm, 0, pcm.size)
                 val n = track.underrunCount

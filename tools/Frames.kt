@@ -388,6 +388,24 @@ abstract class AnimBase {
     tab.performTouchInput { up() }; for (k in 1..6) { step(64); shot("dropped ${k * 64}") }; step(900); shot("still here ${vm.settingsPage}")
     tab.performTouchInput { down(center) }; step(200); tab.performTouchInput { up() }; for (k in 1..5) { step(48); shot("out ${k * 48}") }; step(600); shot("gone ${vm.settingsPage}")
     println("HEARD $said"); File(out, "ctrBack.txt").writeText("$said\n"); board("ctrBack", 2, 7) }
+  /** A tap on a song: its actions, and LSDj opened from there. */
+  fun songTap() { val rom = File(out, "../lsdj.gb"); val f = File(out, "../prj").listFiles()!!.first(); rom.copyTo(File(RuntimeEnvironment.getApplication().filesDir, "lsdj.gb"), overwrite = true)
+    start("nosave" to true, "gbMode" to true); vm.message = null
+    r.runOnUiThread { vm.openSongsFile(Uri.parse("content://example/lsdj.sav"), LsdjSave.empty(LsdjSave.readFile(f.readBytes()).song).bytes) }; step(1500)
+    hit("Not saved yet"); snap("tapped"); hit("Open in LSDj Not saved yet"); for (k in 1..30) { Thread.sleep(100); step(50); if (vm.lsdjMachine != null) break }
+    Thread.sleep(3500); step(300); snap("opened"); r.runOnUiThread { vm.closeLsdj(false) }; step(300); board("songTap", 3, 2) }
+  /** LSDj on each theme's own screen, as the console it runs as, then its settings open; and tapping a song. */
+  fun lsdjLooks() { val rom = File(out, "../lsdj.gb"); val f = File(out, "../prj").listFiles()!!.first(); val app = RuntimeEnvironment.getApplication(); val log = StringBuilder()
+    app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    for (look in listOf("DMG", "SGB", "GBC", "GBA", "GBP", "CTR", null)) { rom.copyTo(File(app.filesDir, "lsdj.gb"), overwrite = true)
+      start("nosave" to true, "gbMode" to (look != null), "theme" to (look ?: "DMG")); hit("Later"); if (look == "SGB" || look == "GBP") { withBorders(); step(2500) }; vm.message = null
+      r.runOnUiThread { vm.openSongsFile(Uri.parse("content://example/lsdj.sav"), LsdjSave.empty(LsdjSave.readFile(f.readBytes()).song).bytes) }; step(1500)
+      r.runOnUiThread { vm.openLsdj() }; for (k in 1..30) { Thread.sleep(100); step(50); if (vm.lsdjMachine != null) break }
+      Thread.sleep(3500); step(300); snap("${look ?: "plain"}"); hit("Screen and sound"); Thread.sleep(300); step(300); if (look == "SGB" || look == "GBC" || look == null) snap("${look ?: "plain"} settings")
+      log.append("$look color=${vm.lsdjMachine!!.color} lcd=${vm.lsdjLcd.label} border=${vm.lsdjBorder?.name} failed=${vm.lsdjMachine!!.failed}\n")
+      if (look == "GBC") { r.runOnUiThread { vm.toggleLsdjColor() }; Thread.sleep(3500); step(300); snap("GBC as gray") ; r.runOnUiThread { vm.toggleLsdjColor() } }
+      r.runOnUiThread { vm.closeLsdj(false) }; step(400); scen.close() }
+    File(out, "lsdjLooks.txt").writeText(log.toString()); board("lsdjLooks", 2, 6) }
   /** Settings → Extras: hiding Songs and 3D, then deleting what they keep. */
   fun extras() { val app = RuntimeEnvironment.getApplication(); val p = app.getSharedPreferences("settings", 0); val log = StringBuilder()
     fun put() { File(app.filesDir, "songs").mkdirs(); for (n in listOf("ONE", "TWO")) File(app.filesDir, "songs/$n.lsdsng").writeBytes(LsdjSave.SongFile(n, 1, LsdjSave.empty(ByteArray(LsdjSave.SONG)).bytes.copyOf(LsdjSave.SONG)).bytes()); File(app.filesDir, "stereo").mkdirs(); File(app.filesDir, "stereo/HNI_0001.MPO").writeBytes(ByteArray(9)) }

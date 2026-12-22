@@ -3,6 +3,7 @@ package dev.vibribbonee.camdump
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Box
@@ -117,11 +118,11 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
     }
     // What every song can do from its ⋮ menu; [get] hands over the song when it's there.
     fun common(get: ((LsdjSave.SongFile) -> Unit) -> Unit, keep: Boolean = true, edit: Boolean = false) = listOfNotNull(
+        if (edit) RowAct("Open in LSDj", Icons.Default.VideogameAsset) { get { vm.openLsdj(it) } } else null,
         RowAct("Audio", Icons.Default.MusicNote) { get { vm.sfx(Sfx.CLICK); audioOf = it } },
         RowAct("Save", Icons.Default.Download) { get { vm.saveSong(it) } },
         RowAct("Share", Icons.Default.Share) { get { share(it) } },
-        if (keep) RowAct("Keep in GBCam", Icons.Default.LibraryAdd) { get { vm.keepSongs(listOf(it)) } } else null,
-        if (edit) RowAct("Open in LSDj", Icons.Default.VideogameAsset) { get { vm.openLsdj(it) } } else null)
+        if (keep) RowAct("Keep in GBCam", Icons.Default.LibraryAdd) { get { vm.keepSongs(listOf(it)) } } else null)
     Scaffold(topBar = {
         TopAppBar(title = { BarTitle(vm, Page.SONGS.label) }, navigationIcon = { if (!vm.menuRight) NavButton(vm, onMenu) },
             actions = { if (vm.menuRight) NavButton(vm, onMenu) }, modifier = Modifier.gridCover().barEdge(), colors = gbBarColors(vm.gbTheme))
@@ -170,13 +171,13 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
             if (s != null) {
                 item(key = "workingLabel") { GroupLabel("Working on") }
                 item(key = "working") { SongRow(vm, s.workingName ?: "Not saved yet", null, vm.playingSong == "working", { vm.playSong("working", s.working(), queue()) },
-                    common({ it(s.working()) })) }
+                    listOf(RowAct("Open in LSDj", Icons.Default.VideogameAsset) { vm.openLsdj() }) + common({ it(s.working()) })) }
                 item(key = "savedLabel") { GroupLabel("Saved songs") }
                 if (s.songs.isEmpty()) item(key = "none") { Text("None yet.", style = MaterialTheme.typography.bodyMedium) }
                 items(s.songs, key = { "song${it.slot}" }) { song ->
                     SongRow(vm, "%02d  %s".format(song.slot + 1, song.name.ifEmpty { "(no name)" }), "v.%02X · %d bl.".format(song.version, song.blocks.size),
                         vm.playingSong == "slot:${song.slot}", { vm.playSong("slot:${song.slot}", s.file(song.slot), queue()) },
-                        common({ it(s.file(song.slot)) }) + listOfNotNull(if (idle) RowAct("Delete", Icons.Default.Delete) { vm.sfx(Sfx.CLICK); deleting = song } else null))
+                        common({ it(s.file(song.slot)) }, edit = true) + listOfNotNull(if (idle) RowAct("Delete", Icons.Default.Delete) { vm.sfx(Sfx.CLICK); deleting = song } else null))
                 }
             }
             if (vm.keptSongs.isNotEmpty()) {
@@ -295,9 +296,11 @@ private class RowAct(val label: String, val icon: ImageVector, val onClick: () -
 /** A song: Play and Add (or Put back) in reach, the rest under ⋮. */
 @Composable
 private fun SongRow(vm: CamViewModel, name: String, sub: String?, playing: Boolean, onPlay: () -> Unit, more: List<RowAct>, add: RowAct? = null) {
+    var open by remember { mutableStateOf(false) }
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
+            // Tapped: what it can do, the same as ⋮.
+            Column(Modifier.weight(1f).clickable(onClickLabel = "Actions") { vm.sfx(Sfx.CLICK); open = true }.padding(vertical = 4.dp)) {
                 Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                 if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
@@ -306,7 +309,6 @@ private fun SongRow(vm: CamViewModel, name: String, sub: String?, playing: Boole
             // Add first, so Play and ⋮ line up down the page.
             add?.let { act(it.label, it.icon, it.onClick) }
             act(if (playing) "Stop" else "Play", if (playing) Icons.Default.Stop else Icons.Default.PlayArrow, onPlay)
-            var open by remember { mutableStateOf(false) }
             Box {
                 act("More", Icons.Default.MoreVert) { vm.sfx(Sfx.CLICK); open = true }
                 AppMenu(open, { open = false }) {

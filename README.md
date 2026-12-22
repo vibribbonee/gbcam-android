@@ -57,6 +57,7 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 **LSDj songs**
 - Hidden until you open your own LSDj game file (`.gb`) through **Open a backup…**. Settings → Extras hides it again or deletes its data; the same goes for 3D. Then the **Songs** page shows up: put LSDj in the reader and it lists the songs in its save
 - Save or share songs as `.lsdsng`, add `.lsdsng` songs into free slots, delete songs, back up the whole save
+- **Open in LSDj** (tap a song, or the **LSDj** button): the real LSDj on a built-in Game Boy or Game Boy Color, with a handheld or TV screen look and a border if you like
 - **Play**: plays a song the way LSDj does, on GBCam's built-in Game Boy. It uses the LSDj game file you opened, kept only on the phone. The music bar skips between songs and can add the Game Boy's own hum. **Audio** saves or shares a song as M4A or WAV (**Once** stops a looping song where it starts over); **Record** on the music bar keeps what you hear, skips included, to share or save. In the Player theme there's optional **Menu music** (Settings → Sounds), which steps aside while LSDj plays
 - **LSDj**: runs your own LSDj right in GBCam, with on-screen Game Boy buttons: edit songs exactly as on the console, hear them live, record while you play. Leaving writes your changes back to the cartridge or backup. A kept or SD card song opens on its own and is kept in GBCam
 - **Kept in GBCam**: keep songs in the app, play or share them from there, put them back on a cartridge with one tap

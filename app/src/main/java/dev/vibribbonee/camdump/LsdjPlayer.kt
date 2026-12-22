@@ -11,7 +11,7 @@ class LsdjPlayer(private val banks: Int, private val type: Int, private val rom:
 
     /** Starts LSDj with [save] in its save RAM and lets it come up ([cancel]: gives up early). */
     fun boot(save: ByteArray, seconds: Double = BOOT_S, cancel: () -> Boolean = { false }): MiniGb {
-        val gb = MiniGb(banks, type, superGb = false, rom)
+        val gb = MiniGb(banks, type, superGb = false, bank = rom)
         gb.apu = GbApu(rate)
         save.copyInto(gb.saveRam, 0, 0, minOf(save.size, gb.saveRam.size))
         var t = 0.0; while (t < seconds && !cancel()) { run(gb, 0.25); t += 0.25 }

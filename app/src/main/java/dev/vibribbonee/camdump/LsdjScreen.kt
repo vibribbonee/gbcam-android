@@ -18,7 +18,11 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.StopCircle
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material.icons.filled.VideogameAsset
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +45,11 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.nativeCanvas
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -111,7 +120,7 @@ internal object Pad {
 @Composable
 fun LsdjDialog(vm: CamViewModel) {
     val m = vm.lsdjMachine ?: return
-    var asking by remember { mutableStateOf(false) }
+    var asking by remember { mutableStateOf(false) }; var tuning by remember { mutableStateOf(false) }
     fun leave() { if (vm.lsdjChanged()) asking = true else vm.closeLsdj(false) }
     // Runs only while GBCam is on screen; stops for the question.
     val owner = LocalLifecycleOwner.current
@@ -131,17 +140,29 @@ fun LsdjDialog(vm: CamViewModel) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { leave() }, modifier = Modifier.semantics { contentDescription = "Close LSDj" }) { SmallIcon(Icons.Default.Close) }
                 Text(vm.machineSong?.name?.ifBlank { null } ?: "LSDj", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                IconButton(onClick = { vm.sfx(Sfx.CLICK); tuning = !tuning }, modifier = Modifier.semantics { contentDescription = "Screen and sound" }) { SmallIcon(Icons.Default.Tune, if (tuning) MaterialTheme.colorScheme.primary else ink) }
                 if (vm.recording) Text("%d:%02d".format(vm.recordedSecs.toInt() / 60, vm.recordedSecs.toInt() % 60), style = MaterialTheme.typography.bodyMedium)
                 IconButton(onClick = { vm.toggleRecord() }, modifier = Modifier.semantics { contentDescription = if (vm.recording) "Stop recording" else "Record" }) {
                     SmallIcon(if (vm.recording) Icons.Default.StopCircle else Icons.Default.FiberManualRecord, if (vm.recording) MaterialTheme.colorScheme.error else ink)
                 }
             }
+            if (tuning) Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                ScreenChips(vm, vm.lsdjLcd) { vm.pickLsdjLcd(it) }
+                ChipRow {
+                    // "Console", so it isn't mistaken for the Color screen above.
+                    MenuChip("Console: " + if (m.color) "Color" else "Game Boy", Icons.Default.VideogameAsset, listOf("Game Boy", "Color"), if (m.color) 1 else 0) { if ((it == 1) != m.color) vm.toggleLsdjColor() }
+                    PxChip(vm.songHum, { vm.sfx(Sfx.CLICK); vm.toggleSongHum() }, { Text("Hum") }, icon = Icons.Default.MusicNote)
+                    if (vm.borders.isNotEmpty()) MenuChip("Border: ${vm.lsdjBorder?.name ?: "None"}", Icons.Default.Tv, listOf("None") + vm.borders.map { it.name }, vm.borders.indexOfFirst { it.id == vm.lsdjBorder?.id } + 1) { i ->
+                        vm.pickLsdjBorder(if (i == 0) 0L else vm.borders[i - 1].id) }
+                }
+            }
             if (m.failed) Text("LSDj stopped. Is it the right game file?", color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(16.dp))
             // On a wide window the picture leaves room for the buttons.
             androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().weight(1f)) {
-                val high = minOf((maxWidth - 16.dp) * (144f / 160f), maxHeight * 0.6f)
+                val border = vm.lsdjBorder; val shape = border?.let(::borderRatio) ?: (160f / 144f)
+                val high = minOf((if (border != null) maxWidth else maxWidth - 16.dp) / shape, maxHeight * 0.6f)
                 Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
-                    LsdjPicture(m, vm.palette.colors, Modifier.size(high * (160f / 144f), high))
+                    LsdjPicture(vm, m, border, Modifier.size(high * shape, high))
                     PadArea(m, ink, Modifier.fillMaxWidth().weight(1f))
                 }
             }
@@ -161,19 +182,25 @@ fun LsdjDialog(vm: CamViewModel) {
     }
 }
 
-/** The picture, in whole pixels as big as fits, in [colors] (lightest first). */
+/** The picture, in whole pixels as big as fits, on the picked screen and in its border ([LiveScreen]). */
 @Composable
-private fun LsdjPicture(m: LsdjMachine, colors: List<Int>, modifier: Modifier) {
-    val bmp = remember { Bitmap.createBitmap(160, 144, Bitmap.Config.ARGB_8888) }
-    val px = remember { IntArray(160 * 144) }
-    Canvas(modifier) {
-        m.frames
-        val pal = IntArray(4) { colors.getOrElse(it) { 0xFF000000.toInt() } or 0xFF000000.toInt() }
-        synchronized(m.picture) { for (i in px.indices) px[i] = pal[m.picture[i].toInt() and 3] }
-        bmp.setPixels(px, 0, 160, 0, 0, 160, 144)
-        val k = maxOf(1, minOf((size.width / 160).toInt(), (size.height / 144).toInt()))
-        val w = 160 * k; val h = 144 * k
-        drawImage(bmp.asImageBitmap(), dstOffset = IntOffset(((size.width - w) / 2).toInt(), ((size.height - h) / 2).toInt()), dstSize = IntSize(w, h), filterQuality = FilterQuality.None)
+private fun LsdjPicture(vm: CamViewModel, m: LsdjMachine, border: KeptFrame?, modifier: Modifier) {
+    val w = if (border?.player == true) PlayerBorders.W else if (border != null) SgbBorder.W else 160
+    val h = if (border != null) SgbBorder.H else 144
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier) {
+        val k = maxOf(1, minOf(constraints.maxWidth / w, constraints.maxHeight / h))
+        val lcd = vm.lsdjLcd; val colors = vm.palette.colors
+        // Plain until the screen is worked out.
+        val live by androidx.compose.runtime.produceState<LiveScreen?>(null, lcd, border, colors, m.color, k) {
+            val b = border?.let { vm.keptPicture(it) }?.takeIf { it.width == w && it.height == h }
+            if (value == null) value = withContext(Dispatchers.Default) { LiveScreen.make(LcdSpec(), b, colors, m.color, k) }
+            if (lcd.enabled) value = withContext(Dispatchers.Default) { LiveScreen.make(lcd, b, colors, m.color, k) } else value = withContext(Dispatchers.Default) { LiveScreen.make(LcdSpec(), b, colors, m.color, k) }
+        }
+        Canvas(Modifier.fillMaxSize()) {
+            val s = live ?: return@Canvas
+            s.take(m, m.frames)
+            translate(kotlin.math.floor((size.width - s.width * k) / 2), kotlin.math.floor((size.height - s.height * k) / 2)) { drawIntoCanvas { s.draw(it.nativeCanvas) } }
+        }
     }
 }
 
