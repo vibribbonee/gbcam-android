@@ -194,7 +194,10 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
                     }
                 }
             }
-            drawMix(c.mix, c.channels, pics, places.map { (at, sz) ->
+            // Player: each shot is a glass block, turning a little as it flies (they meet in the flash).
+            if (FxLook.glass) places.forEachIndexed { i, (at, sz) -> val q = (t / 1000f + i * 0.37f) * 2f * PI.toFloat()
+                drawGlassCube(pics[i], 0, 0, pics[i].width, pics[i].height, at, sz.width, sz.height, 0.25f * sin(q), 0.35f * cos(q * 0.8f), 1f) }
+            else drawMix(c.mix, c.channels, pics, places.map { (at, sz) ->
                 val sw = snap(sz.width).coerceAtLeast(cell); val sh = snap(sz.height).coerceAtLeast(cell)
                 Offset(snap(at.x - sw / 2f), snap(at.y - sh / 2f)) to Size(sw, sh)
             }, cell, shades)
@@ -240,8 +243,8 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         val ww = snap(sz.width * kx).coerceAtLeast(4 * cell); val hh = snap(sz.height * ky).coerceAtLeast(3 * cell)
         val p = Offset(snap(at.x - ww / 2f), snap(at.y - hh / 2f + sink))
         val pic = merged[if (merged.size > 1) (show / c.frameMs.coerceAtLeast(60)).toInt() % merged.size else 0]
-        drawRect(shades[3].copy(alpha = 0.35f), p + Offset(2 * cell, 2 * cell), Size(ww, hh))
-        drawPic(pic, p, Size(ww, hh))
+        if (FxLook.glass) drawGlassCube(pic, 0, 0, pic.width, pic.height, Offset(p.x + ww / 2f, p.y + hh / 2f), ww, hh, 0.12f, 0.22f + 0.3f * pop, 1f)
+        else { drawRect(shades[3].copy(alpha = 0.35f), p + Offset(2 * cell, 2 * cell), Size(ww, hh)); drawPic(pic, p, Size(ww, hh)) }
     })
 }
 

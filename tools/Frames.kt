@@ -74,6 +74,11 @@ abstract class AnimBase {
   fun combine() = combineLook(0)
   fun combineLook(look: Int) { start("combineLook" to look); val l = ColorCombine.Layers(128, 112, listOf(photos[0].pixels, photos[1].pixels, photos[2].pixels, null))
     vm.keepColor(l, null, photos.take(3), ColorCombine.Channel.entries.take(3)); step(200); sheet("combine$look", 32, 80) }
+  /** Combine in the Player theme: glass blocks flying together, the result a glass block. */
+  fun combinePlayer() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    start(); r.runOnUiThread { vm.pickTheme(IntroStyle.GBP) }; step(1500); vm.message = null
+    val l = ColorCombine.Layers(128, 112, listOf(photos[0].pixels, photos[1].pixels, photos[2].pixels, null))
+    vm.keepColor(l, null, photos.take(3), ColorCombine.Channel.entries.take(3)); step(200); sheet("combinePlayer", 24, 100) }
   fun drawer() { vm.askPeek() }
   fun arrive() { start(); vm.addToLibrary(photos.take(2)); step(200); r.onAllNodes(hasText("LIBRARY", ignoreCase = true) and hasClickAction()).onFirst().performClick(); step(50); sheet("arrive", 24, 60) }
   fun land() { start("menuRight" to false); vm.addToLibrary(photos.take(1)); step(1500); sheet("land", 16, 100, 4, 4) }

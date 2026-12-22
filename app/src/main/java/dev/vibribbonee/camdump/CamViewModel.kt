@@ -1446,7 +1446,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** Exposure brackets on the cartridge (not color sets), for an HDR merge, unless that merge is in the library already. */
     fun hdrSets(save: CameraSave, colors: List<List<CameraSave.Photo>>): List<List<CameraSave.Photo>> {
-        val made = library.filter { it.binnedAt == null }.flatMap { it.parts.orEmpty().map { p -> p.pixels } }
+        // Not photos already merged or made into a colour picture.
+        val made = library.filter { it.binnedAt == null }.flatMap { it.parts.orEmpty().map { p -> p.pixels } + it.color?.layers.orEmpty().filterNotNull() }
         return ColorSets.brackets(save.photos.filter { !it.deleted && !it.empty }.sortedBy { it.index })
             .filter { l -> colors.none { c -> c.any { it in l } } && l.none { p -> made.any { it.contentEquals(p.pixels) } } }
     }

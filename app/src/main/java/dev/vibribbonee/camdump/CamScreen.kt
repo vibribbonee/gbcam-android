@@ -2039,6 +2039,8 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
             .border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp)))
         .then(if (onClick != null) Modifier.combinedClickable(onLongClickLabel = onLongClick?.let { "Select" }, onLongClick = onLongClick, onClick = onClick) else Modifier)
         .then(if (picked) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, pxShape(6.dp)) else Modifier)) {
+        // Player: a block still waiting for its photo is dark inside, as the empty ones are; the photo covers it when it lands.
+        if (cubed) Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF0A1648), Color(0xFF040A24)))))
         if (p != null) {
             // Every frame of every effect draws from ×3 pictures with smoothing, like the album: even pixels at any size.
             // Once in, the same even-pixel picture the album shows, so nothing changes when the album takes over.
