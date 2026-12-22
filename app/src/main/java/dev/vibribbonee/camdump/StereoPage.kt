@@ -246,14 +246,16 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
             android.media.AudioTrack.Builder().setAudioFormat(android.media.AudioFormat.Builder().setSampleRate(rate)
                 .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
                 .setTransferMode(android.media.AudioTrack.MODE_STATIC).setBufferSizeInBytes(pcm.size * 2).build()
-                .also { it.write(pcm, 0, pcm.size); it.setLoopPoints(0, pcm.size, -1) } }.getOrNull() }
+                .let { t -> t.write(pcm, 0, pcm.size); t.setLoopPoints(0, pcm.size, -1)
+                    // One that couldn't be set up (swiping through videos quickly can run out of players) is dropped: silent, never a crash.
+                    if (t.state == android.media.AudioTrack.STATE_INITIALIZED) t else { t.release(); null } } }.getOrNull() }
         value = t
         awaitDispose { t?.run { runCatching { stop() }; release() } }
     }
     var now by remember(f.uri) { mutableStateOf<Pair<Bitmap, Bitmap>?>(null) }
     LaunchedEffect(video, playing, track) {
         val (b, a) = video ?: return@LaunchedEffect
-        if (playing) track?.play() else track?.pause()
+        track?.let { t -> runCatching { if (playing) t.play() else t.pause() } }
         // Each picture decoded before the next is asked for: a slow phone skips pictures, never stalls.
         do {
             val t0 = android.os.SystemClock.uptimeMillis()
@@ -262,7 +264,7 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
             if (!playing) break
             delay((a.frameUs / 1000 - (android.os.SystemClock.uptimeMillis() - t0)).coerceAtLeast(1))
             // Kept to the sound when there is some, so they stay together.
-            at = track?.let { t -> val n = sound!!.first.size; ((t.playbackHeadPosition.toLong() % n) * 1_000_000 / sound.second / a.frameUs).toInt().coerceIn(0, a.frames - 1) }
+            at = track?.let { t -> val n = sound!!.first.size; runCatching { ((t.playbackHeadPosition.toLong() % n) * 1_000_000 / sound.second / a.frameUs).toInt().coerceIn(0, a.frames - 1) }.getOrNull() }
                 ?: (at + 1) % a.frames
         } while (true)
     }
