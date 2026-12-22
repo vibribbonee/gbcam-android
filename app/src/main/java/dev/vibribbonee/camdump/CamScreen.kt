@@ -351,11 +351,15 @@ fun CamScreen(vm: CamViewModel) {
                             val sets by produceState(emptyList<List<CameraSave.Photo>>(), save, vm.findSets, vm.partial, vm.library.size) {
                                 value = if (vm.findSets && !vm.partial) withContext(Dispatchers.Default) { vm.colorSets(save) } else emptyList()
                             }
+                            val brackets by produceState(emptyList<List<CameraSave.Photo>>(), save, sets, vm.library.size) {
+                                value = if (vm.findSets && !vm.partial) withContext(Dispatchers.Default) { vm.hdrSets(save, sets) } else emptyList()
+                            }
                             PhotosHeader(null, if (vm.partial) "${save.activeCount} of 30 photos · reading the rest…" else "${save.activeCount} of 30 photos · ${vm.saveSource}",
                                 onSaveAll = if (ready) ({ vm.askSaveAll() }) else null,
                                 onShareAll = if (ready) ({ sharePhotos(context, scope, vm, vm.bulkPhotos()); Unit }) else null,
                                 showDeleted = vm.showDeletedOn, onShowDeleted = if (vm.partial) null else ({ vm.toggleShowDeleted() }),
-                                sets = sets.map { l -> l.first().title.removePrefix("Photo ") + "–" + l.last().title.removePrefix("Photo ") to { vm.sfx(Sfx.OPEN); combining = Combine(l) } })
+                                sets = sets.map { l -> l.first().title.removePrefix("Photo ") + "–" + l.last().title.removePrefix("Photo ") to { vm.sfx(Sfx.OPEN); combining = Combine(l) } } +
+                                    brackets.map { l -> "HDR set " + l.first().title.removePrefix("Photo ") + "–" + l.last().title.removePrefix("Photo ") to { vm.sfx(Sfx.OPEN); vm.mergeStart = Merge.Mode.HDR; vm.merging = l } })
                             // An opened backup that was edited: write it back.
                             if (vm.backupChanged) AppButton(shape = btnShape(), enabled = vm.busy == null, onClick = { vm.saveBackup() }) {
                                 GbIcon(Icons.Default.SaveAlt); Text("Save backup")
@@ -467,7 +471,7 @@ fun CamScreen(vm: CamViewModel) {
     if (editBorder) BorderEditor(vm, viewing?.takeIf { it.index != CameraSave.LAST_SEEN }) { editBorder = false }
     vm.converting?.let { src -> ConvertDialog(vm, src) }
     combining?.let { job -> CombineDialog(vm, job) { combining = null } }
-    vm.merging?.let { MergeDialog(vm, it) { vm.merging = null; vm.mergeEditing = null } }
+    vm.merging?.let { MergeDialog(vm, it) { vm.merging = null; vm.mergeEditing = null; vm.mergeStart = null } }
     vm.drawing?.let { DrawDialog(vm, it) { vm.drawing = null } }
     // The Camera page's three filter shots open the same dialog.
     // A library photo open in the viewer follows its entry: new colours after an edit, closed once it's gone.

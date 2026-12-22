@@ -285,8 +285,9 @@ private fun SongRow(vm: CamViewModel, name: String, sub: String?, playing: Boole
             }
             @Composable fun act(label: String, icon: ImageVector, onClick: () -> Unit) =
                 IconButton(onClick = onClick, modifier = Modifier.size(40.dp).semantics { contentDescription = "$label $name" }) { SmallIcon(icon) }
-            act(if (playing) "Stop" else "Play", if (playing) Icons.Default.Stop else Icons.Default.PlayArrow, onPlay)
+            // Add first, so Play and ⋮ line up down the page.
             add?.let { act(it.label, it.icon, it.onClick) }
+            act(if (playing) "Stop" else "Play", if (playing) Icons.Default.Stop else Icons.Default.PlayArrow, onPlay)
             var open by remember { mutableStateOf(false) }
             Box {
                 act("More", Icons.Default.MoreVert) { vm.sfx(Sfx.CLICK); open = true }

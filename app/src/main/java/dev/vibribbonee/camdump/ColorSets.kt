@@ -40,6 +40,29 @@ object ColorSets {
         return out
     }
 
+    /**
+     * Exposure brackets (Photo!'s bursts, or the same shot taken lighter and darker): three or more in a row of the same
+     * thing whose brightness steps one way each time, clearly (at least [STEP] of a shade a step, [SPREAD] in all).
+     */
+    fun brackets(photos: List<CameraSave.Photo>): List<List<CameraSave.Photo>> {
+        val small = photos.map(::blocks)
+        val mean = photos.map { p -> p.pixels.sumOf { it.toInt() } / p.pixels.size.toFloat() }
+        val out = ArrayList<List<CameraSave.Photo>>(); var i = 0
+        while (i < photos.size) {
+            var j = i + 1; var dir = 0f
+            while (j < photos.size && photos[j].width == photos[i].width && photos[j].height == photos[i].height &&
+                best(small[j - 1], small[j]) >= ALIKE) {
+                val d = mean[j] - mean[j - 1]
+                if (kotlin.math.abs(d) < STEP || (dir != 0f && d * dir < 0)) break
+                dir = d; j++
+            }
+            if (j - i >= 3 && kotlin.math.abs(mean[j - 1] - mean[i]) >= SPREAD) { out += photos.subList(i, j).toList(); i = j } else i++
+        }
+        return out
+    }
+    private const val STEP = 0.08f
+    private const val SPREAD = 0.4f
+
     /** [edges] of a photo at half size, and its [light]. */
     private class Small(val w: Int, val h: Int, val edges: FloatArray, val light: FloatArray)
     /** Where a photo changes, and how much: edges are in the same place through every filter, whichever side of them is lighter. */

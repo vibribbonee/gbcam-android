@@ -392,6 +392,7 @@ abstract class AnimBase {
     val shots = ArrayList<Pair<String, IntArray>>()
     fun shot(n: String) { val shade = intArrayOf(0xFFE0F0D0.toInt(), 0xFF88C070.toInt(), 0xFF346856.toInt(), 0xFF081820.toInt()); shots += n to IntArray(160 * 144) { shade[gb.screen[it].toInt()] } }
     p.run(gb, 3.0); shot("boot")
+    run { p.press(gb, 8); repeat(3) { val t0 = System.nanoTime(); p.run(gb, 10.0); gb.apu!!.drain(); println("SPEED 10 s of Game Boy (playing, drawn) in ${(System.nanoTime() - t0) / 1_000_000} ms") }; p.press(gb, 8) }
     fun key(b: Int, n: String) { p.press(gb, b); p.run(gb, 0.3); gb.apu!!.drain(); shot(n) }
     val R = 0x10; val L = 0x20; val U = 0x40; val D = 0x80; val A = 1; val B = 2; val SEL = 4; val ST = 8
     key(SEL or R, "chain"); key(SEL or R, "phrase"); key(SEL or R, "instr"); key(SEL or D, "table"); key(SEL or U, "back")
@@ -883,6 +884,16 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     r.runOnUiThread { kotlinx.coroutines.MainScope().launch { vm.playSend(vm.save!!.photos.filter { !it.deleted && !it.empty }.take(1), move = false) } }; for (k in 1..4) peek("send $k", 200); step(3000)
     r.runOnUiThread { kotlinx.coroutines.MainScope().launch { vm.playSave(SaveFx.Kind.PHOTO, vm.save!!.photos.filter { !it.deleted && !it.empty }.drop(2).take(2)) } }; for (k in 1..6) peek("copy $k", 140); step(3000)
     vm.live = null; readIn(LoadEffect.FLY, 6); for (k in 1..4) peek("fly $k", 160); board("playerBits", 3, 6) }
+  /** The Songs page in the Super and Player themes, with kept songs and the music bar. */
+  fun songsThemes() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    for (theme in listOf(IntroStyle.SGB, IntroStyle.GBP, IntroStyle.GBA)) { start("nosave" to true); hit("Later"); r.runOnUiThread { vm.pickTheme(theme) }; step(2500); vm.message = null
+      var sav = LsdjSave.empty(ByteArray(LsdjSave.SONG).also { for (m in listOf(0x1E78, 0x3E80, 0x7FF0)) { it[m] = 'r'.code.toByte(); it[m + 1] = 'b'.code.toByte() } })
+      listOf("FIRST", "SUNRISE", "BOSSFITE").forEachIndexed { i, n -> val song = sav.working().song.copyOf(); val rnd = java.util.Random(i.toLong()); repeat(6000 + 4000 * i) { song[rnd.nextInt(0x1E00)] = rnd.nextInt(256).toByte() }
+        sav = sav.with(LsdjSave.SongFile(n, i * 7, song))!!.first }
+      r.runOnUiThread { vm.openSongsFile(android.net.Uri.parse("content://example/lsdj.sav"), sav.bytes) }; step(1500)
+      r.runOnUiThread { vm.keepSongs(vm.lsdj!!.songs.map { vm.lsdj!!.file(it.slot) }) }; for (k in 1..30) { Thread.sleep(100); step(100); if (vm.keptSongs.size == 3) break }; vm.message = null; step(1200)
+      snap("songs $theme"); vm.keptSongs.forEach { it.file.delete() } }
+    board("songsThemes", 3, 3) }
   /** Mosaic and Fade (4 and 16 steps) drawn straight from drawTurn on two made-up pages, every 1/12 of the way. */
   fun pageLooks() {
     val w = 270; val h = 480

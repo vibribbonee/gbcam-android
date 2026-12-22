@@ -34,6 +34,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.HdrOn
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.FilledTonalButton
@@ -85,6 +86,7 @@ fun PhotosHeader(
     title: String?, line: String, onSaveAll: (() -> Unit)?, onShareAll: (() -> Unit)?, hint: String? = null, showAll: Boolean = true,
     showDeleted: Boolean? = null, onShowDeleted: (() -> Unit)? = null, more: (@Composable () -> Unit)? = null,
     /** Photos that look like one color picture: which ones, and what opens them. They take the hint's place, so nothing moves. */
+    /** Found sets: their label (with an HDR one's icon) and what tapping does. */
     sets: List<Pair<String, () -> Unit>> = emptyList(),
 ) {
     Column {
@@ -110,7 +112,7 @@ fun PhotosHeader(
             if (sets.isEmpty()) Text(hint ?: "Hold a photo to select.", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             sets.forEach { (which, open) ->
                 Row(Modifier.fillMaxHeight().clickable(onClick = open).padding(end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    GbIcon(Icons.Default.Palette); Text("Color set $which", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
+                    GbIcon(if (which.startsWith("HDR")) Icons.Default.HdrOn else Icons.Default.Palette); Text(if (which.startsWith("HDR")) which else "Color set $which", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)
                 }
             }
         }

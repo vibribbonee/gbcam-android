@@ -1419,6 +1419,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val made = library.filter { it.binnedAt == null }.flatMap { it.color?.layers.orEmpty().toList() }.filterNotNull()
         return ColorSets.find(save.photos.filter { !it.deleted && !it.empty }.sortedBy { it.index }).filter { l -> l.none { p -> made.any { it.contentEquals(p.pixels) } } }
     }
+    /** Exposure brackets on the cartridge (not color sets), for an HDR merge, unless that merge is in the library already. */
+    fun hdrSets(save: CameraSave, colors: List<List<CameraSave.Photo>>): List<List<CameraSave.Photo>> {
+        val made = library.filter { it.binnedAt == null }.flatMap { it.parts.orEmpty().map { p -> p.pixels } }
+        return ColorSets.brackets(save.photos.filter { !it.deleted && !it.empty }.sortedBy { it.index })
+            .filter { l -> colors.none { c -> c.any { it in l } } && l.none { p -> made.any { it.contentEquals(p.pixels) } } }
+    }
+    /** The mode Merge… opens on when it isn't an edit (HDR for a found bracket). */
+    var mergeStart by mutableStateOf<Merge.Mode?>(null)
     /**
      * Overwritten photos (Settings → Cartridge): photos the last read had (deleted ones too) whose pictures are gone
      * from this read of the same camera, because the Game Boy took new photos over them. Shown at the end of the

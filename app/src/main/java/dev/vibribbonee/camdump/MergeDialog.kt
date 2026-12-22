@@ -59,7 +59,7 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
     val modes = Merge.Mode.entries.filter { same || it == Merge.Mode.PANORAMA }
     // Editing opens on what it was.
     val was = remember(given) { vm.mergeItem?.let { Merge.modeOf(it.from, it.frameMs, it.width, it.height, given[0].width to given[0].height) } }
-    var picked by remember { mutableStateOf(was?.first ?: modes.first()) }
+    var picked by remember { mutableStateOf(was?.first ?: vm.mergeStart?.takeIf { it in modes } ?: modes.first()) }
     // A photo of another size only goes into a panorama.
     val mode = if (picked in modes) picked else modes.first()
     var blend by remember { mutableStateOf(Merge.Blend.DARKEN) }
