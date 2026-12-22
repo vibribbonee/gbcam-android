@@ -210,11 +210,34 @@ object Stereo {
     }
 
     /** Red from the left eye, green and blue from the right ([l], [r] ARGB, same size): for red / cyan glasses. Half-colour, so faces stay natural. */
-    fun anaglyph(l: IntArray, r: IntArray): IntArray = IntArray(l.size) { i ->
+    /**
+     * Colour glasses: the left eye in the left lens's colours, the right eye in the other's. The left eye's colours
+     * are half its brightness, so faces don't glow red through the left lens.
+     */
+    enum class Glasses(val label: String, val left: Int, val right: Int, val file: String) {
+        RED_CYAN("Red / cyan", 0xFF0000, 0x00FFFF, "red-cyan"),
+        RED_BLUE("Red / blue", 0xFF0000, 0x0000FF, "red-blue"),
+        RED_GREEN("Red / green", 0xFF0000, 0x00FF00, "red-green"),
+        GREEN_MAGENTA("Green / magenta", 0x00FF00, 0xFF00FF, "green-magenta"),
+        AMBER_BLUE("Amber / blue", 0xFFFF00, 0x0000FF, "amber-blue"),
+    }
+    fun anaglyph(l: IntArray, r: IntArray, g: Glasses = Glasses.RED_CYAN): IntArray = IntArray(l.size) { i ->
         val a = l[i]; val b = r[i]
         val ly = ((a shr 16 and 255) * 299 + (a shr 8 and 255) * 587 + (a and 255) * 114) / 1000
-        val red = ((a shr 16 and 255) + ly) / 2
-        (0xFF shl 24) or (red shl 16) or (b and 0xFFFF)
+        val half = ((((a shr 16 and 255) + ly) / 2) shl 16) or ((((a shr 8 and 255) + ly) / 2) shl 8) or (((a and 255) + ly) / 2)
+        (0xFF shl 24) or (half and g.left) or (b and g.right)
+    }
+
+    /**
+     * What a picture of both eyes is made into: side by side at full size (VR players), squeezed side by side or
+     * top and bottom in one picture's size (3D TVs), the two in coloured glasses' colours, or the left eye alone (2D).
+     */
+    enum class Layout(val label: String) { VR("For VR"), TV_SIDE("Side by side"), TV_TOP("Top and bottom"), GLASSES("3D glasses"), FLAT("2D") }
+    fun size(l: Layout, w: Int, h: Int) = if (l == Layout.VR) (w * 2) to h else w to h
+    /** The file name each makes (3D TVs and players go by ".3D.HSBS" / ".3D.HTAB"; VR ones by "_SBS_LR"). */
+    fun fileName(l: Layout, stem: String, g: Glasses, ext: String) = when (l) {
+        Layout.VR -> "${stem}_SBS_LR.$ext"; Layout.TV_SIDE -> "$stem.3D.HSBS.$ext"; Layout.TV_TOP -> "$stem.3D.HTAB.$ext"
+        Layout.GLASSES -> "$stem-${g.file}.$ext"; Layout.FLAT -> "$stem-2D.$ext"
     }
 
     /** The darkest and lightest brightness, leaving out the 1 % at each end (a glint, a black corner). */
@@ -229,8 +252,38 @@ object Stereo {
     /** [luma] spread so [lv]'s darkest is black and lightest white. */
     fun stretch(luma: IntArray, lv: Pair<Int, Int>): IntArray = IntArray(luma.size) { ((luma[it] - lv.first) * 255 / (lv.second - lv.first)).coerceIn(0, 255) }
 
-    /** Wiggle speeds: time per eye. */
-    val SPEEDS = listOf("Slow" to 250, "Normal" to 140, "Fast" to 80)
+    /**
+     * A picture's fingerprint from its brightness on a 9 × 8 grid ([luma], rows of 9): 64 bits, each whether the next
+     * square to the right is lighter. The same photo gives nearly the same bits after it's been re-encoded, resized or
+     * rewritten by a 3DS, so copies are found whatever their files look like ([samePicture]).
+     */
+    fun fingerprint(luma: IntArray): Long {
+        var h = 0L
+        for (y in 0 until 8) for (x in 0 until 8) if (luma[y * 9 + x + 1] > luma[y * 9 + x]) h = h or (1L shl (y * 8 + x))
+        return h
+    }
+    fun samePicture(a: Long, b: Long) = java.lang.Long.bitCount(a xor b) <= 8
+
+    /** The two eyes' JPEGs: an MPO's two pictures, or a 3DS video's first picture of each eye. */
+    fun eyes(data: ByteArray): Pair<ByteArray, ByteArray>? = if (StereoVideo.isAvi(data)) StereoVideo.parse(data)?.let { a ->
+        val l = a.left.firstOrNull() ?: return null; val r = a.right.firstOrNull() ?: return null
+        data.copyOfRange(l.at, l.at + l.size) to data.copyOfRange(r.at, r.at + r.size) } else split(data)
+
+}
+
+/** A DS photo: a 3D one (.MPO), or [flat], a 2D one (a DSi's, or a 3DS's 2D shot). */
+class StereoFile(val name: String, val uri: android.net.Uri, val date: Long, val flat: Boolean = false, val size: Long = 0) {
+    /** A 3DS's 3D video ([StereoVideo]). */
+    val video get() = name.endsWith(".avi", ignoreCase = true)
+}
+/** What GBCam takes as a 3D file: a 3D photo (.MPO) or a 3DS video (.AVI). */
+internal fun stereoName(n: String) = n.endsWith(".mpo", true) || n.endsWith(".avi", true)
+
+/** Own 3D photos in the bin: a line each, where it is (its uri), a tab, when it went in. */
+internal object StereoBin {
+    fun read(f: java.io.File): Map<String, Long> = runCatching { f.readLines().mapNotNull { l ->
+        val k = l.lastIndexOf('\t'); if (k <= 0) null else l.substring(k + 1).toLongOrNull()?.let { l.substring(0, k) to it } }.toMap() }.getOrDefault(emptyMap())
+    fun write(f: java.io.File, m: Map<String, Long>) = f.writeText(m.entries.joinToString("") { "${it.key}\t${it.value}\n" })
 }
 
 /** Photos kept in a folder of the app's own. */

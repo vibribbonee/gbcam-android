@@ -90,4 +90,20 @@ class CtrPhotoTest {
         // Pictures from anything else aren't taken for a 3DS's.
         assertFalse(CtrPhoto.fromCtr(jpeg(1, 10))); assertEquals(null, CtrPhoto.sample(jpeg(1, 10)))
     }
+
+    /** The depth goes into the 3DS's own note in each Exif block, little-endian at 0x28, and nowhere else. */
+    @Test fun writesTheDepth() {
+        fun exif(note: ByteArray): ByteArray { val body = "Exif\u0000\u0000".toByteArray(Charsets.ISO_8859_1) + ByteArray(10) + note
+            return byteArrayOf(0xFF.toByte(), 0xE1.toByte(), ((body.size + 2) shr 8).toByte(), (body.size + 2).toByte()) + body }
+        val note = "3DS1".toByteArray(Charsets.ISO_8859_1) + ByteArray(60)
+        val pic = byteArrayOf(0xFF.toByte(), 0xDA.toByte()) + "3DS1".toByteArray(Charsets.ISO_8859_1) + ByteArray(60)
+        val b = byteArrayOf(0xFF.toByte(), 0xD8.toByte()) + exif(note) + pic + exif(note)
+        assertTrue(CtrPhoto.setDepth(b, -12.5f))
+        val at = (0 until b.size - 4).filter { k -> b[k] == '3'.code.toByte() && b[k + 1] == 'D'.code.toByte() && b[k + 2] == 'S'.code.toByte() && b[k + 3] == '1'.code.toByte() }
+        assertEquals(3, at.size)
+        fun depthAt(k: Int) = java.nio.ByteBuffer.wrap(b, k + 0x28, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).float
+        assertEquals(-12.5f, depthAt(at[0])); assertEquals(0f, depthAt(at[1])); assertEquals(-12.5f, depthAt(at[2]))
+        // Half the shift on a 480-tall photo, the other way.
+        assertEquals(-5f, CtrPhoto.forShift(10, 480)); assertEquals(5f, CtrPhoto.forShift(-10, 480))
+    }
 }

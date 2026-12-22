@@ -124,7 +124,9 @@ fun PhotosHeader(
 @Composable
 fun SelectionBar(
     vm: CamViewModel, photos: List<CameraSave.Photo>, onAll: () -> Unit, onCancel: () -> Unit,
-    onShare: () -> Unit, onPrint: () -> Unit, onCombine: (() -> Unit)? = null,
+    onShare: () -> Unit, onPrint: (() -> Unit)?, onCombine: (() -> Unit)? = null,
+    /** Save for photos that aren't drawn from pixels (3D photos: their files); else Save all's window. */
+    onSave: (() -> Unit)? = null,
     /** The page's main action, first in the row (the Cartridge's Keep), so it never needs scrolling to. */
     lead: @Composable RowScope.() -> Unit = {},
     extra: @Composable RowScope.() -> Unit = {},
@@ -150,14 +152,14 @@ fun SelectionBar(
             val ready = vm.busy == null
             lead()
             AppTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready,
-                onClick = { vm.askSaveAll(photos) }) { GbIcon(Icons.Default.Download); Text("Save") }
+                onClick = { onSave?.invoke() ?: vm.askSaveAll(photos) }) { GbIcon(Icons.Default.Download); Text("Save") }
             AppTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = { onShare(); onCancel() }) { GbIcon(Icons.Default.Share); Text("Share") }
-            AppTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = { onPrint() }) { GbIcon(Icons.Default.Print); Text("Print") }
+            if (onPrint != null) AppTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = { onPrint() }) { GbIcon(Icons.Default.Print); Text("Print") }
             // Three photos through red, green and blue filters (and maybe one without) make one colour picture.
             if (onCombine != null && photos.size in 3..4 && photos.all { it.width == photos[0].width && it.height == photos[0].height })
                 AppTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready, onClick = { onCombine() }) { GbIcon(Icons.Default.Palette); Text("Combine colors") }
             // Double exposure, HDR, panorama or an animation from two or more.
-            if (photos.size >= 2) AppTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready,
+            if (photos.size >= 2 && photos.none { it.stereo != null }) AppTonalButton(shape = btnShape(), border = pxBorder(), enabled = ready,
                 onClick = { vm.merging = photos }) { GbIcon(Icons.Default.Layers); Text("Merge…") }
             extra()
         }

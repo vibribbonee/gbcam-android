@@ -68,19 +68,19 @@ import kotlinx.coroutines.launch
 object MenuPages {
     var songs by mutableStateOf(false)
     var stereo by mutableStateOf(false)
-    // DS photos is a tab of the Library ([LibraryTabs]), not a page of its own in menus.
+    // 3D photos is a tab of the Library ([LibraryTabs]), not a page of its own in menus.
     val shown get() = Page.entries.filter { (it != Page.SONGS || songs) && it != Page.STEREO }
 }
 
-/** The menu or dock entry a page sits under: DS photos under Library. */
+/** The menu or dock entry a page sits under: 3D photos under Library. */
 val Page.home get() = if (this == Page.STEREO) Page.LIBRARY else this
 
-/** Library's two tabs, once DS photos are found: Photos and DS photos. */
+/** Library's two tabs, once 3D photos are found: Photos and 3D photos. */
 @Composable
 fun LibraryTabs(vm: CamViewModel, page: Page) {
     if (!MenuPages.stereo) return
     ChipRow {
-        listOf(Page.LIBRARY to "Photos", Page.STEREO to "DS photos").forEach { (p, n) ->
+        listOf(Page.LIBRARY to "Photos", Page.STEREO to "3D photos").forEach { (p, n) ->
             PxChip(page == p, { if (page != p) { vm.sfx(Sfx.CLICK); vm.wantPage = p } }, { Text(n) }, icon = if (p == Page.STEREO) Icons.Default.ViewInAr else Icons.Default.PhotoLibrary)
         }
     }

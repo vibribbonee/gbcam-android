@@ -1,5 +1,14 @@
 package dev.vibribbonee.camdump
 
+import androidx.compose.material3.Icon
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Pause
 import android.graphics.Bitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -12,7 +21,10 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.VideogameAsset
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Restore
+import androidx.compose.material.icons.filled.LibraryAddCheck
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -79,236 +91,307 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Photos from a 3DS or DSi's SD card: 3D ones make a wiggle, a VR picture or a red / cyan one; 2D ones open as Add a picture…. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** A DS camera's own file name (HNI_0001.JPG): its 2D photos can go back onto a card as they are. */
+internal fun dsName(n: String) = Regex("^HNI_\\d{4}\\.(JPG|MPO)$", RegexOption.IGNORE_CASE).matches(n)
+
+/** Time each eye shows on a wiggling 3D tile. */
+/** What a 3D tile shows until its picture is read. */
+internal val NO_PICTURE = listOf(ImageBitmap(4, 3))
+
+/** 3D photos' tile pictures, small: the left eye, or both lined up for a wiggling tile. Kept while they fit. */
+internal object StereoThumbs {
+    private val cache = android.util.LruCache<String, List<ImageBitmap>>(64)
+    fun cached(f: StereoFile, both: Boolean): List<ImageBitmap>? = cache.get("${f.uri}|$both")
+    fun load(data: ByteArray, f: StereoFile, both: Boolean): List<ImageBitmap>? {
+        cached(f, both)?.let { return it }
+        fun small(b: ByteArray): Bitmap? {
+            val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size, o)
+            var s = 1; while (o.outWidth / (s * 2) >= 240) s *= 2
+            return android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = s })
+        }
+        val pair = if (both && !f.flat || f.video) Stereo.eyes(data) else null
+        val l = small(pair?.first ?: data) ?: return null
+        // Both eyes lined up on the middle, as the viewer's wiggle starts.
+        val out = pair?.second?.takeIf { both }?.let(::small)?.takeIf { it.width == l.width && it.height == l.height }?.let { r ->
+            val (dx, dy) = Stereo.align(luma(l), luma(r), l.width, l.height)
+            val (x0, y0, w, h) = Stereo.overlap(l.width, l.height, dx, dy).toList()
+            if (w < 8 || h < 8) null else listOf(Bitmap.createBitmap(l, x0, y0, w, h), Bitmap.createBitmap(r, x0 + dx, y0 + dy, w, h))
+        } ?: listOf(l)
+        return out.map { it.asImageBitmap() }.also { cache.put("${f.uri}|$both", it) }
+    }
+}
+
+/** A 3D photo's tile picture, read off the main thread: both eyes with **Wiggle 3D tiles** on. */
+@Composable
+internal fun rememberStereoThumb(vm: CamViewModel, f: StereoFile): List<ImageBitmap>? {
+    val both = vm.stereoWiggle && !f.flat
+    val pics by produceState(StereoThumbs.cached(f, both), f.uri, both) {
+        (StereoThumbs.cached(f, both) ?: vm.stereoData(f, hold = false)?.let { b -> withContext(Dispatchers.Default) { StereoThumbs.load(b, f, both) } })?.let { value = it } }
+    return pics
+}
+
 /**
- * DS photos, both sides, as with the cartridge: [card] = the SD card, opened on the Cartridge page (Keep into DS
- * photos, Delete); else DS photos, GBCam's own (a tab of the Library: To SD card, Delete). One grid, one tile, one
- * way of picking.
+ * To the SD card, where a 3DS shows them: asks the size first (the 3DS's own, quick to open; or the photo's own, sharper
+ * when zoomed in on the 3DS), then the card if none is picked.
  */
 @Composable
-fun StereoScreen(vm: CamViewModel, onMenu: () -> Unit, card: Boolean = false) {
-    var copying by remember { mutableStateOf<List<CamViewModel.StereoFile>>(emptyList()) }
+internal fun rememberToCard(vm: CamViewModel): (List<StereoFile>) -> Unit {
+    var asking by remember { mutableStateOf<List<StereoFile>>(emptyList()) }
+    var waiting by remember { mutableStateOf<List<StereoFile>>(emptyList()) }
+    var full by remember { mutableStateOf(false) }
     val tree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { t ->
-        // Asked for by To SD card: the photos go on once it's picked; else the card opens on the Cartridge page.
-        if (t != null) { if (copying.isNotEmpty()) { vm.useStereoTree(t, open = false); vm.copyToCard(copying) } else vm.useStereoTree(t) }
-        copying = emptyList()
+        if (t != null && waiting.isNotEmpty()) { vm.useStereoTree(t, open = false); vm.copyToCard(waiting, full) }
+        waiting = emptyList()
     }
-    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) vm.openStereoFiles(it) }
-    // The card may have been put in or taken out since.
-    LaunchedEffect(Unit) { vm.scanStereo() }
-    val shown = if (card) vm.cardStereo else vm.ownStereoFiles
-    // Hold a photo to pick; then taps add or remove, as in the Album and Library.
-    var picked by remember { mutableStateOf(emptySet<String>()) }
-    var askDelete by remember { mutableStateOf(false) }
-    androidx.activity.compose.BackHandler(picked.isNotEmpty()) { picked = emptySet() }
-    val pickedFiles = shown.filter { it.uri.toString() in picked }
-    Scaffold(bottomBar = {
-        if (picked.isNotEmpty()) androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().gridCover().background(MaterialTheme.colorScheme.surface)
-            .navigationBarsPadding().padding(12.dp, 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("${picked.size} picked", style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false)
-            ScrollRow(Modifier.weight(1f)) {
-            AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); picked = shown.map { it.uri.toString() }.toSet() }) { Text("All") }
-            if (card) {
-                // Keep first, as on the cartridge: into DS photos, the card stays as it is.
-                val toKeep = pickedFiles.filter { !vm.stereoKept(it) }
-                if (toKeep.isNotEmpty()) AppButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); vm.keepStereo(toKeep); picked = emptySet() }) { GbIcon(Icons.Default.LibraryAdd); Text("Keep") }
-            } else if (pickedFiles.any { !it.flat }) AppButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK)
-                // To the SD card, where a 3DS shows them; asks for the card first if none is picked.
-                if (vm.stereoTree == null) { copying = pickedFiles; tree.launch(null) } else vm.copyToCard(pickedFiles); picked = emptySet() }) { GbIcon(Icons.Default.SdCard); Text("To SD card") }
-            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.WARNING); askDelete = true }) { GbIcon(Icons.Default.Delete); Text("Delete") }
-            AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); picked = emptySet() }) { Text("Cancel") }
-            }
-        }
-    }, topBar = {
-        TopAppBar(title = { BarTitle(vm, if (card) Page.ALBUM.label else Page.LIBRARY.label) }, navigationIcon = { if (!vm.menuRight) NavButton(vm, onMenu) },
-            actions = { if (vm.menuRight) NavButton(vm, onMenu) }, modifier = Modifier.gridCover().barEdge(), colors = gbBarColors(vm.gbTheme))
-    }) { pad ->
-        LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp, pad.calculateTopPadding() + 8.dp, 16.dp, pad.calculateBottomPadding() + 24.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (!card) item(span = { GridItemSpan(maxLineSpan) }, key = "tabs") { LibraryTabs(vm, Page.STEREO) }
-            item(span = { GridItemSpan(maxLineSpan) }, key = "top") {
-                AppCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp, 12.dp)) {
-                    val counts = shown.count { !it.flat }.let { d3 -> listOfNotNull(if (d3 > 0) "$d3 in 3D" else null,
-                        (shown.size - d3).takeIf { it > 0 }?.let { "$it in 2D" }).joinToString(" · ") }
-                    Text(when { card && shown.isNotEmpty() -> "SD card · $counts"; card && (vm.cardGames.isNotEmpty() || vm.cardHasLsdj) -> "SD card"
-                        card -> "Nothing for GBCam on this card"; shown.isNotEmpty() -> counts; else -> "No DS photos yet" }, style = MaterialTheme.typography.titleSmall)
-                    ChipRow(Modifier.padding(top = 4.dp)) {
-                        if (card) {
-                            // Games on the card: their frames and borders, read only when asked (a flash cart's card can hold hundreds).
-                            // LSDj's saves and songs on the card: the Songs page (its game file there unlocks it).
-                            if (vm.cardHasLsdj) AppButton(shape = btnShape(), enabled = vm.busy == null, onClick = { vm.sfx(Sfx.CLICK); vm.cardLsdj() }) {
-                                GbIcon(Icons.Default.VideogameAsset); Text(vm.cardSaves.size.let { n -> if (n == 0) "LSDj" else if (n == 1) "LSDj · 1 save" else "LSDj · $n saves" }) }
-                            if (vm.cardGames.isNotEmpty()) AppButton(shape = btnShape(), enabled = vm.busy == null, onClick = { vm.sfx(Sfx.CLICK); vm.openGames(vm.cardGames, fromCard = true) }) {
-                                GbIcon(FrameIcon); Text(if (vm.cardGames.size == 1) "Frames from 1 game" else "Frames from ${vm.cardGames.size} games") }
-                            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); vm.scanStereo(said = true) }) { GbIcon(Icons.Default.Refresh); Text("Look again") }
-                            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLOSE); vm.sdOpen = false }) { GbIcon(Icons.Default.Close); Text("Close") }
-                            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); tree.launch(vm.stereoTree) }) { GbIcon(Icons.Default.SdCard); Text("Other SD card…") }
-                        } else {
-                            AppButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); if (vm.stereoTree == null) tree.launch(null) else vm.openCard() }) { GbIcon(Icons.Default.SdCard); Text("SD card…") }
-                            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); files.launch(arrayOf("*/*")) }) { GbIcon(Icons.Default.FolderOpen); Text("Open files…") }
-                        }
-                    }
-                } }
-            }
-            // 3D first; 2D ones (DSi, a 3DS's flat shots) open as Add a picture….
-            for (flat in listOf(false, true)) {
-                val list = shown.filter { it.flat == flat }
-                if (list.isEmpty()) continue
-                item(span = { GridItemSpan(maxLineSpan) }, key = "label$flat") { GroupLabel(if (flat) "2D" else "3D") }
-                items(list, key = { it.uri.toString() }) { f -> val k = f.uri.toString()
-                    StereoTile(vm, f, k in picked, picking = picked.isNotEmpty(), kept = card && vm.stereoKept(f),
-                        onPick = { vm.sfx(Sfx.CLICK); picked = if (k in picked) picked - k else picked + k }) }
-            }
-        }
-    }
-    vm.stereoOpen?.let { f -> StereoDialog(vm, f) { vm.stereoOpen = null } }
-    if (askDelete) AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { askDelete = false },
-        title = { Text(if (pickedFiles.size == 1) "Delete this photo?" else "Delete ${pickedFiles.size} photos?") },
-        text = { Text(if (card) "From the SD card. This can't be undone." else "From this phone. This can't be undone.") },
-        confirmButton = { AppButton(shape = btnShape(), onClick = { askDelete = false; vm.deleteStereo(pickedFiles); picked = emptySet() }) { Text("Delete") } },
-        dismissButton = { AppTextButton(shape = btnShape(), onClick = { askDelete = false }) { Text("Cancel") } })
+    fun go(big: Boolean) { val fs = asking; asking = emptyList(); full = big; vm.sfx(Sfx.CLICK)
+        if (vm.stereoTree == null) { waiting = fs; tree.launch(null) } else vm.copyToCard(fs, big) }
+    if (asking.isNotEmpty()) AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { asking = emptyList() },
+        title = { Text(if (asking.size == 1) "Put it on the SD card?" else "Put ${asking.size} on the SD card?") },
+        text = { Text("3DS size opens quickly. Full size stays sharp when zoomed in.") },
+        confirmButton = { AppButton(shape = btnShape(), onClick = { go(false) }) { Text("3DS size") } },
+        dismissButton = { AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { go(true) }) { Text("Full size") } })
+    return { fs -> vm.sfx(Sfx.OPEN); asking = fs }
 }
 
-/** One 3D photo: its left eye, small. */
+/**
+ * Above the 3D photos (the Library's tab, [card] = the SD card on the Cartridge page): where they come from. The card
+ * also offers its LSDj and its games' frames.
+ */
 @Composable
-private fun StereoTile(vm: CamViewModel, f: CamViewModel.StereoFile, picked: Boolean, picking: Boolean, kept: Boolean = false, onPick: () -> Unit) {
-    val context = LocalContext.current
-    val thumb by produceState<ImageBitmap?>(null, f.uri) {
-        value = withContext(Dispatchers.IO) {
-            // An MPO starts with the left eye's JPEG, so the file decodes as that. Small: a quarter of 640 × 480.
-            runCatching { context.contentResolver.openInputStream(f.uri)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }) }?.asImageBitmap() }.getOrNull()
-        }
+internal fun StereoShelfButtons(vm: CamViewModel, card: Boolean) {
+    val tree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { t -> if (t != null) vm.useStereoTree(t) }
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) vm.openShared(it) }
+    // The card may have been put in or taken out since.
+    LaunchedEffect(card) { vm.scanStereo(); if (card) vm.scanCard() }
+    vm.busy?.let { b ->
+        Text(b, style = MaterialTheme.typography.bodySmall)
+        Column(Modifier.padding(vertical = 4.dp)) { PxProgress(vm.progress) }
     }
-    Column(Modifier.combinedClickable(onLongClick = onPick) { if (picking) onPick() else { vm.sfx(Sfx.OPEN); if (f.flat) vm.startConvert(f.uri) else vm.stereoOpen = f } }) {
-        Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).noGrid()
-            .then(if (picked) Modifier.border(3.dp, MaterialTheme.colorScheme.primary) else Modifier), contentAlignment = Alignment.Center) {
-            thumb?.let { Image(it, f.name, Modifier.fillMaxSize().then(if (picked) Modifier.padding(6.dp) else Modifier), filterQuality = FilterQuality.Low) }
-            if (picked) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).background(MaterialTheme.colorScheme.primary)) { CheckMark(MaterialTheme.colorScheme.onPrimary) }
-            // In DS photos already: the Library mark, as on cartridge photos that are in the library.
-            else if (kept) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).background(MaterialTheme.colorScheme.surface).padding(2.dp)) { SmallIcon(Icons.Default.PhotoLibrary) }
+    ChipRow {
+        if (card) {
+            // LSDj's saves and songs on the card: the Songs page (its game file there unlocks it).
+            if (vm.cardHasLsdj) AppButton(shape = btnShape(), enabled = vm.busy == null, onClick = { vm.sfx(Sfx.CLICK); vm.cardLsdj() }) {
+                GbIcon(Icons.Default.VideogameAsset); Text(vm.cardSaves.size.let { n -> if (n == 0) "LSDj" else if (n == 1) "LSDj · 1 save" else "LSDj · $n saves" }) }
+            // Games on the card: their frames and borders, read only when asked (a flash cart's card can hold hundreds).
+            if (vm.cardGames.isNotEmpty()) AppButton(shape = btnShape(), enabled = vm.busy == null, onClick = { vm.sfx(Sfx.CLICK); vm.openGames(vm.cardGames, fromCard = true) }) {
+                GbIcon(FrameIcon); Text(if (vm.cardGames.size == 1) "Frames from 1 game" else "Frames from ${vm.cardGames.size} games") }
+            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); vm.scanStereo(said = true); vm.scanCard() }) { GbIcon(Icons.Default.Refresh); Text("Look again") }
+            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLOSE); vm.sdOpen = false }) { GbIcon(Icons.Default.Close); Text("Close") }
+            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); tree.launch(vm.stereoTree) }) { GbIcon(Icons.Default.SdCard); Text("Other SD card…") }
+        } else {
+            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); if (vm.stereoTree == null) tree.launch(null) else vm.openCard() }) { GbIcon(Icons.Default.SdCard); Text("SD card…") }
+            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); files.launch(arrayOf("*/*")) }) { GbIcon(Icons.Default.FolderOpen); Text("Open files…") }
         }
-        Text(f.name.substringBeforeLast('.'), style = MaterialTheme.typography.bodySmall)
     }
 }
 
 /**
- * One 3D photo: the two eyes take turns (a wiggle), lined up on the point tapped (or the middle) so that stays still
- * and the rest rocks round it. Saved or shared as a GIF, as a side-by-side picture for VR, or red / cyan; in the
- * Game Boy look it can be kept in the library as an animation.
+ * A 3D photo in the viewer ([PhotoDialog], the same one every photo opens in): the two eyes take turns (a wiggle), lined
+ * up on the point tapped (or the middle) so that stays still and the rest rocks round it. Saved or shared as a GIF, as a
+ * side-by-side picture for VR, or red / cyan; in the Game Boy look kept in the library as an animation. A 2D one shows as
+ * it is and can become a Game Boy picture.
  */
 @Composable
-fun StereoDialog(vm: CamViewModel, f: CamViewModel.StereoFile, onDismiss: () -> Unit) {
-    ShowingPicture(vm)
+internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, onSwipe: (Int) -> Unit, onDismiss: () -> Unit,
+                        onRecover: () -> Unit, onForget: () -> Unit, onRemove: () -> Unit, onDelete: () -> Unit) {
+    val f = p.stereo ?: return
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    val pair by produceState<Pair<Bitmap, Bitmap>?>(null, f.uri) { value = vm.stereoPair(f) ?: run { onDismiss(); null } }
-    var point by remember { mutableStateOf<Offset?>(null) }
-    var speed by remember { mutableIntStateOf(1) }
-    var gb by remember { mutableStateOf(false) }
+    val toCard = rememberToCard(vm)
+    val pair by produceState<Pair<Bitmap, Bitmap>?>(null, f.uri) { if (!f.flat) value = vm.stereoPair(f) }
+    val flat by produceState<ImageBitmap?>(null, f.uri) {
+        if (f.flat) value = vm.stereoData(f)?.let { b -> withContext(Dispatchers.Default) { android.graphics.BitmapFactory.decodeByteArray(b, 0, b.size)?.asImageBitmap() } }
+    }
+    // The still point (the depth) is kept per photo; Undo goes back to the one saved before.
+    val point = vm.stereoDepth(f)
     val stem = f.name.substringBeforeLast('.')
     // Brightness of each eye, once; the shift whenever the point changes.
     val lumas by produceState<Pair<IntArray, IntArray>?>(null, pair) {
         value = pair?.let { (l, r) -> withContext(Dispatchers.Default) { luma(l) to luma(r) } }
     }
     val shift by produceState<Pair<Int, Int>?>(null, lumas, point) {
-        val p = pair; val lm = lumas
-        value = if (p == null || lm == null) null else withContext(Dispatchers.Default) { Stereo.align(lm.first, lm.second, p.first.width, p.first.height, point?.x, point?.y) }
+        val pr = pair; val lm = lumas
+        value = if (pr == null || lm == null) null else withContext(Dispatchers.Default) { Stereo.align(lm.first, lm.second, pr.first.width, pr.first.height, point?.x, point?.y) }
+    }
+    // A video plays: its pictures one after another with its sound, the eyes still taking turns (the shift is the
+    // first picture's, where the depth was set).
+    val video by produceState<Pair<ByteArray, StereoVideo.Avi>?>(null, f.uri) {
+        if (f.video) value = vm.stereoData(f)?.let { b -> withContext(Dispatchers.Default) { StereoVideo.parse(b)?.let { b to it } } } }
+    var playing by remember(f.uri) { mutableStateOf(true) }
+    var at by remember(f.uri) { mutableIntStateOf(0) }
+    val sound = remember(video) { video?.let { (b, a) -> StereoVideo.pcm(b, a).takeIf { it.isNotEmpty() && a.rate > 0 }?.let { it to a.rate } } }
+    // The sound's player is made off the screen's thread (filling it can wait), and let go when the viewer closes.
+    val track by produceState<android.media.AudioTrack?>(null, sound) {
+        val (pcm, rate) = sound ?: return@produceState
+        val t = withContext(Dispatchers.IO) { runCatching {
+            android.media.AudioTrack.Builder().setAudioFormat(android.media.AudioFormat.Builder().setSampleRate(rate)
+                .setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
+                .setTransferMode(android.media.AudioTrack.MODE_STATIC).setBufferSizeInBytes(pcm.size * 2).build()
+                .also { it.write(pcm, 0, pcm.size); it.setLoopPoints(0, pcm.size, -1) } }.getOrNull() }
+        value = t
+        awaitDispose { t?.run { runCatching { stop() }; release() } }
+    }
+    var now by remember(f.uri) { mutableStateOf<Pair<Bitmap, Bitmap>?>(null) }
+    LaunchedEffect(video, playing, track) {
+        val (b, a) = video ?: return@LaunchedEffect
+        if (playing) track?.play() else track?.pause()
+        // Each picture decoded before the next is asked for: a slow phone skips pictures, never stalls.
+        do {
+            val t0 = android.os.SystemClock.uptimeMillis()
+            val i = at
+            withContext(Dispatchers.Default) { StereoVideo.frame(b, a, i, 0)?.let { l -> StereoVideo.frame(b, a, i, 1)?.let { l to it } } }?.let { now = it }
+            if (!playing) break
+            delay((a.frameUs / 1000 - (android.os.SystemClock.uptimeMillis() - t0)).coerceAtLeast(1))
+            // Kept to the sound when there is some, so they stay together.
+            at = track?.let { t -> val n = sound!!.first.size; ((t.playbackHeadPosition.toLong() % n) * 1_000_000 / sound.second / a.frameUs).toInt().coerceIn(0, a.frames - 1) }
+                ?: (at + 1) % a.frames
+        } while (true)
     }
     // The two crops, lined up: what the wiggle shows.
-    val crops = remember(pair, shift) {
-        val (l, r) = pair ?: return@remember null; val (dx, dy) = shift ?: return@remember null
+    val crops = remember(pair, now, shift) {
+        val (l, r) = now ?: pair ?: return@remember null; val (dx, dy) = shift ?: return@remember null
         val (x0, y0, cw, ch) = Stereo.overlap(l.width, l.height, dx, dy).toList()
+        if (l.width != (pair?.first?.width ?: l.width) || r.width != l.width) return@remember null
         Bitmap.createBitmap(l, x0, y0, cw, ch) to Bitmap.createBitmap(r, x0 + dx, y0 + dy, cw, ch)
     }
-    // The Game Boy look: each eye as a camera photo (128 × 112, four shades).
-    val gbPhotos = remember(crops, gb) {
-        // Both eyes stretched the same way (from the left one's darkest and lightest), as the camera's exposure would.
-        if (!gb) null else crops?.toList()?.map(::cameraLuma)?.let { ls -> val lv = Stereo.levels(ls[0])
-            ls.map { CameraSave.Photo(96, -1, GbPicture.W, GbPicture.H, GbPicture.fromLuma(Stereo.stretch(it, lv)), deleted = false, empty = false, label = "$stem 3D") } }
-    }
-    val frames: List<ImageBitmap>? = remember(crops, gbPhotos, vm.palette) {
-        gbPhotos?.map { evenPixels(PhotoRenderer.render(it, vm.palette)).asImageBitmap() } ?: crops?.toList()?.map { it.asImageBitmap() }
-    }
+    val frames: List<ImageBitmap>? = remember(crops) { crops?.toList()?.map { it.asImageBitmap() } }
     var eye by remember { mutableIntStateOf(0) }
-    val delayMs = Stereo.SPEEDS[speed].second
-    LaunchedEffect(speed) { while (true) { delay(delayMs.toLong()); eye = 1 - eye } }
+    val delayMs = vm.wiggleMs
+    LaunchedEffect(delayMs) { while (true) { delay(delayMs.toLong()); eye = 1 - eye } }
     fun photoGif(): ByteArray { val (a, b) = crops!!; val w = a.width; val h = a.height
         return Merge.gif(2, w, h, delayMs) { k -> IntArray(w * h).also { (if (k == 0) a else b).getPixels(it, 0, w, 0, 0, w, h) } } }
     fun busy(what: suspend () -> Unit) { scope.launch { what() } }
-    AlertDialog(
-        modifier = Modifier.popOpen().screenGrid(),
-        onDismissRequest = onDismiss,
-        title = { Text(stem) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Box(Modifier.fillMaxWidth().heightIn(max = 300.dp), contentAlignment = Alignment.Center) {
-                    val shown = frames?.getOrNull(eye)
-                    if (shown == null) Text("Lining up…", style = MaterialTheme.typography.bodySmall)
-                    else {
-                        val c = crops!!
-                        Image(shown, "3D photo", Modifier.aspectRatio(shown.width.toFloat() / shown.height).noGrid()
-                            .pointerInput(c.first.width, pair) {
-                                // Tap what should stay still: back to the whole picture's place.
-                                detectTapGestures { o ->
-                                    val (l, _) = pair ?: return@detectTapGestures; val (dx, dy) = shift ?: return@detectTapGestures
-                                    val (x0, y0, cw, ch) = Stereo.overlap(l.width, l.height, dx, dy).toList()
-                                    vm.sfx(Sfx.CLICK)
-                                    point = Offset((x0 + o.x / size.width * cw) / l.width, (y0 + o.y / size.height * ch) / l.height)
-                                }
-                            }
-                            .drawWithContent {
-                                drawContent()
-                                // A small cross on the still point.
-                                val p = point ?: return@drawWithContent; val (l, _) = pair ?: return@drawWithContent; val (dx, dy) = shift ?: return@drawWithContent
-                                val (x0, y0, cw, ch) = Stereo.overlap(l.width, l.height, dx, dy).toList()
-                                val at = Offset((p.x * l.width - x0) / cw * size.width, (p.y * l.height - y0) / ch * size.height)
-                                val k = 6.dp.toPx(); val t = 2.dp.toPx()
-                                for ((col, d) in listOf(androidx.compose.ui.graphics.Color.Black to t, androidx.compose.ui.graphics.Color.White to t / 2)) {
-                                    drawRect(col, Offset(at.x - k - d / 2, at.y - d / 2), Size(2 * k + d, d)); drawRect(col, Offset(at.x - d / 2, at.y - k - d / 2), Size(d, 2 * k + d))
-                                }
-                            }, filterQuality = if (gb) FilterQuality.Low else FilterQuality.Medium)
+    // A swipe goes to the next photo, as on every other photo; a tap picks the still point.
+    var swept by remember { mutableStateOf(0f) }
+    val swipe = Modifier.pointerInput(f.uri) {
+        detectHorizontalDragGestures(onDragStart = { swept = 0f },
+            onDragEnd = { if (kotlin.math.abs(swept) > 60.dp.toPx()) onSwipe(if (swept < 0) 1 else -1) }) { _, d -> swept += d }
+    }
+    val shown = if (f.flat) flat else frames?.getOrNull(eye)
+    val ratio = shown?.let { it.width.toFloat() / it.height } ?: pair?.first?.let { it.width.toFloat() / it.height } ?: (4f / 3f)
+    Box(pic.pictureSize(ratio).then(swipe), contentAlignment = Alignment.Center) {
+        if (shown == null) Text(if (f.flat) "Opening…" else "Lining up…", style = MaterialTheme.typography.bodySmall)
+        else if (f.flat) Image(shown, stem, Modifier.fillMaxSize().noGrid(), filterQuality = FilterQuality.Medium)
+        else {
+            val c = crops!!
+            Image(shown, "3D photo", Modifier.fillMaxSize().noGrid()
+                .pointerInput(c.first.width, pair) {
+                    // Tap what should stay still: back to the whole picture's place.
+                    detectTapGestures { o ->
+                        val (l, _) = pair ?: return@detectTapGestures; val (dx, dy) = shift ?: return@detectTapGestures
+                        val (x0, y0, cw, ch) = Stereo.overlap(l.width, l.height, dx, dy).toList()
+                        vm.sfx(Sfx.CLICK)
+                        vm.setStereoDepth(f, Offset((x0 + o.x / size.width * cw) / l.width, (y0 + o.y / size.height * ch) / l.height))
                     }
                 }
-                Text("Tap what should stay still.", style = MaterialTheme.typography.bodySmall)
-                ChipRow {
-                    Stereo.SPEEDS.forEachIndexed { i, (l, _) -> PxChip(speed == i, { vm.sfx(Sfx.CLICK); speed = i }, { Text(l) }) }
-                }
-                ChipRow {
-                    PxChip(!gb, { vm.sfx(Sfx.CLICK); gb = false }, { Text("Photo") })
-                    PxChip(gb, { vm.sfx(Sfx.CLICK); gb = true }, { Text("Game Boy") })
-                    if (point != null) PxChip(false, { vm.sfx(Sfx.CLICK); point = null }, { Text("Middle") })
-                }
-                val ready = crops != null
-                GroupLabel("GIF")
-                ChipRow {
-                    if (gb) AppButton(shape = btnShape(), enabled = gbPhotos != null, onClick = { onDismiss(); vm.keepAnimation(gbPhotos!!, delayMs) }) { GbIcon(Icons.Default.LibraryAdd); Text("Keep") }
-                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = ready, onClick = {
-                        if (gb) vm.saveGif(gbPhotos!!, delayMs) else busy { vm.saveStereo(withContext(Dispatchers.Default) { photoGif() }, "$stem-wiggle.gif", "image/gif", "the wiggle") }
-                    }) { GbIcon(Icons.Default.Download); Text("Save") }
-                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = ready, onClick = { busy {
-                        val uri = if (gb) vm.gifUri(gbPhotos!!, delayMs) else vm.stereoShareUri(withContext(Dispatchers.Default) { photoGif() }, "$stem-wiggle.gif")
-                        uri?.let { shareUris(context, arrayListOf(it), "image/gif") }
-                    } }) { GbIcon(Icons.Default.Share); Text("Share") }
-                }
-                GroupLabel("3D")
-                ChipRow {
-                    // Side by side, left eye left, full size: what VR headsets' photo viewers take (Quest: a 3D / SBS viewer).
-                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = pair != null, onClick = { busy {
-                        val (l, r) = pair ?: return@busy
-                        vm.saveStereo(withContext(Dispatchers.Default) { jpeg(sideBySide(l, r)) }, "${stem}_SBS_LR.jpg", "image/jpeg", "the VR picture")
-                    } }) { GbIcon(Icons.Default.ViewInAr); Text("For VR") }
-                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = ready, onClick = { busy {
-                        val (a, b) = crops ?: return@busy
-                        vm.saveStereo(withContext(Dispatchers.Default) { jpeg(anaglyph(a, b)) }, "$stem-red-cyan.jpg", "image/jpeg", "the red / cyan picture")
-                    } }) { GbIcon(Icons.Default.Download); Text("Red / cyan") }
-                }
+                .drawWithContent {
+                    drawContent()
+                    // A small cross on the still point.
+                    val pt = point ?: return@drawWithContent; val (l, _) = pair ?: return@drawWithContent; val (dx, dy) = shift ?: return@drawWithContent
+                    val (x0, y0, cw, ch) = Stereo.overlap(l.width, l.height, dx, dy).toList()
+                    val at = Offset((pt.x * l.width - x0) / cw * size.width, (pt.y * l.height - y0) / ch * size.height)
+                    val k = 6.dp.toPx(); val t = 2.dp.toPx()
+                    for ((col, d) in listOf(Color.Black to t, Color.White to t / 2)) {
+                        drawRect(col, Offset(at.x - k - d / 2, at.y - d / 2), Size(2 * k + d, d)); drawRect(col, Offset(at.x - d / 2, at.y - k - d / 2), Size(d, 2 * k + d))
+                    }
+                }, filterQuality = FilterQuality.Medium)
+        }
+    }
+    if (!f.flat) {
+        Text("Tap what should stay still.", style = MaterialTheme.typography.bodySmall)
+        ChipRow {
+            if (f.video) PxChip(playing, { vm.sfx(Sfx.CLICK); playing = !playing }, { Text(if (playing) "Pause" else "Play") },
+                icon = if (playing) Icons.Default.Pause else Icons.Default.PlayArrow)
+            if (point != null) PxChip(false, { vm.sfx(Sfx.CLICK); vm.setStereoDepth(f, null) }, { Text("Middle") })
+            if (vm.canUndoDepth(f)) PxChip(false, { vm.undoDepth(f) }, { Text("Undo") }, icon = Icons.Default.Restore)
+        }
+        // How fast the eyes take turns: further right is quicker (each eye 400 ms down to 40).
+        Text("Speed", style = MaterialTheme.typography.titleSmall)
+        AppSlider(1f - (vm.wiggleMs - 40) / 360f, { vm.setWiggle((40 + (1f - it) * 360).toInt()) }, Modifier.fillMaxWidth())
+    }
+    if (p.deleted) {
+        Text(p.binnedAt?.let { Library.hoursLeft(it) }?.let { "In the bin: gone in $it h." } ?: "In the bin.", style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppButton(shape = btnShape(), onClick = onRecover) { GbIcon(Icons.Default.Restore); Text("Recover") }
+            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onForget,
+                colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete forever…") }
+        }
+        return
+    }
+    ChipRow {
+        // As with the cartridge's photos: off the card, Keep comes first; GBCam's own go back onto a card.
+        if (!p.inLibrary) { val kept = vm.stereoKept(f)
+            AppButton(shape = btnShape(), enabled = !kept, onClick = { vm.sfx(Sfx.CLICK); vm.keepStereo(listOf(f)) }) {
+                GbIcon(if (kept) Icons.Default.LibraryAddCheck else Icons.Default.LibraryAdd); Text(if (kept) "Kept" else "Keep") }
+        } else if (!f.flat || dsName(f.name)) AppButton(shape = btnShape(), onClick = { toCard(listOf(f)) }) { GbIcon(Icons.Default.SdCard); Text("To SD card") }
+        if (f.flat) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { onDismiss(); vm.startConvert(f.uri) }) { GbIcon(Icons.Default.PhotoCamera); Text("Game Boy picture…") }
+        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.saveStereoFiles(listOf(p)) }) { GbIcon(Icons.Default.Download); Text("Save") }
+        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { busy { vm.stereoShareUris(listOf(p)).takeIf { it.isNotEmpty() }?.let { shareUris(context, it, vm.stereoShareMime(it)) } } }) {
+            GbIcon(Icons.Default.Share); Text("Share") }
+        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = if (p.inLibrary) onRemove else onDelete,
+            colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+            GbIcon(Icons.Default.Delete); Text(if (p.inLibrary) "Remove" else "Delete") }
+    }
+    if (f.flat) return
+    if (f.video) {
+        // A video's own: made whole, through the busy bar (they take a while).
+        GroupLabel("GIF")
+        ChipRow {
+            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { vm.exportVideo(f, null) }) { GbIcon(Icons.Default.Download); Text("Save") }
+            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { vm.exportVideo(f, null, share = true) }) { GbIcon(Icons.Default.Share); Text("Share") }
+        }
+        StereoExports(vm, vm.busy == null) { vm.exportVideo(f, it) }
+        vm.busy?.let { b -> Text(b, style = MaterialTheme.typography.bodySmall); PxProgress(vm.progress) }
+        return
+    }
+    val ready = crops != null
+    GroupLabel("GIF")
+    ChipRow {
+        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = ready, onClick = {
+            busy { vm.saveStereo(withContext(Dispatchers.Default) { photoGif() }, "$stem-wiggle.gif", "image/gif", "the wiggle") }
+        }) { GbIcon(Icons.Default.Download); Text("Save") }
+        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = ready, onClick = { busy {
+            val uri = vm.stereoShareUri(withContext(Dispatchers.Default) { photoGif() }, "$stem-wiggle.gif")
+            uri?.let { shareUris(context, arrayListOf(it), "image/gif") }
+        } }) { GbIcon(Icons.Default.Share); Text("Share") }
+    }
+    StereoExports(vm, ready) { layout -> busy {
+        // Glasses use the lined-up crops (the still point on the screen); the rest the whole eyes.
+        val (l, r) = (if (layout == Stereo.Layout.GLASSES) crops else pair) ?: return@busy
+        vm.saveStereo(withContext(Dispatchers.Default) { jpeg(layOut(l, r, layout, vm.glasses)) }, Stereo.fileName(layout, stem, vm.glasses, "jpg"), "image/jpeg", "it")
+    } }
+}
+
+/**
+ * The 3D exports, the same for photos and videos: For VR, For 3D TV (side by side or top and bottom), 3D glasses
+ * (the pair picked, remembered) and 2D. [make] makes one.
+ */
+/** How long each eye shows when they take turns: one speed for the viewer, the tiles and GIFs (the Speed slider). */
+internal object Wiggle { var ms by mutableIntStateOf(140) }
+
+@Composable
+internal fun StereoExports(vm: CamViewModel, enabled: Boolean, make: (Stereo.Layout) -> Unit) {
+    GroupLabel("3D")
+    var tv by remember { mutableStateOf(false) }; var glasses by remember { mutableStateOf(false) }
+    ChipRow {
+        // Side by side, left eye left, full size: what VR headsets' viewers take.
+        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = enabled, onClick = { make(Stereo.Layout.VR) }) { GbIcon(Icons.Default.ViewInAr); Text("For VR") }
+        Box {
+            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = enabled, onClick = { vm.sfx(Sfx.OPEN); tv = true }) { GbIcon(Icons.Default.Tv); Text("For 3D TV") }
+            AppMenu(tv, { tv = false }) {
+                for (l in listOf(Stereo.Layout.TV_SIDE, Stereo.Layout.TV_TOP)) DropdownMenuItem(text = { Text(l.label) }, onClick = { tv = false; make(l) })
             }
-        },
-        confirmButton = { AppTextButton(shape = btnShape(), onClick = onDismiss) { Text("Close") } },
-    )
+        }
+        Box {
+            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = enabled, onClick = { vm.sfx(Sfx.OPEN); glasses = true }) { GbIcon(Icons.Default.Visibility); Text("3D glasses") }
+            AppMenu(glasses, { glasses = false }) {
+                for (g in Stereo.Glasses.entries) DropdownMenuItem(text = { Text(g.label) }, onClick = { glasses = false; vm.pickGlasses(g); make(Stereo.Layout.GLASSES) },
+                    trailingIcon = if (g == vm.glasses) ({ Icon(Icons.Default.Check, "Picked") }) else null)
+            }
+        }
+        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = enabled, onClick = { make(Stereo.Layout.FLAT) }) { GbIcon(Icons.Default.Image); Text("2D") }
+    }
 }
 
 internal fun luma(b: Bitmap): IntArray { val px = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
@@ -317,9 +400,32 @@ internal fun luma(b: Bitmap): IntArray { val px = IntArray(b.width * b.height).a
 internal fun sideBySide(l: Bitmap, r: Bitmap): Bitmap = Bitmap.createBitmap(l.width + r.width, l.height, Bitmap.Config.ARGB_8888).also { out ->
     android.graphics.Canvas(out).apply { drawBitmap(l, 0f, 0f, null); drawBitmap(r, l.width.toFloat(), 0f, null) } }
 
-internal fun anaglyph(a: Bitmap, b: Bitmap): Bitmap { val w = a.width; val h = a.height
+internal fun anaglyph(a: Bitmap, b: Bitmap, g: Stereo.Glasses = Stereo.Glasses.RED_CYAN): Bitmap { val w = a.width; val h = a.height
     val pa = IntArray(w * h).also { a.getPixels(it, 0, w, 0, 0, w, h) }; val pb = IntArray(w * h).also { b.getPixels(it, 0, w, 0, 0, w, h) }
-    return Bitmap.createBitmap(Stereo.anaglyph(pa, pb), w, h, Bitmap.Config.ARGB_8888) }
+    return Bitmap.createBitmap(Stereo.anaglyph(pa, pb, g), w, h, Bitmap.Config.ARGB_8888) }
+
+/**
+ * Both eyes laid out as [layout] ([Stereo.Layout]), into [into] when given (a video's pictures reuse one). For
+ * glasses the right eye is moved left by [dx] so the still point sits on the screen.
+ */
+internal fun layOut(l: Bitmap, r: Bitmap, layout: Stereo.Layout, g: Stereo.Glasses, dx: Int = 0, into: Bitmap? = null): Bitmap {
+    val (w, h) = Stereo.size(layout, l.width, l.height)
+    val out = into ?: Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val c = android.graphics.Canvas(out); val p = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+    c.drawColor(android.graphics.Color.BLACK)
+    fun put(b: Bitmap, x: Int, y: Int, ww: Int, hh: Int) = c.drawBitmap(b, null, android.graphics.Rect(x, y, x + ww, y + hh), p)
+    when (layout) {
+        Stereo.Layout.VR -> { put(l, 0, 0, l.width, h); put(r, l.width, 0, l.width, h) }
+        Stereo.Layout.TV_SIDE -> { put(l, 0, 0, w / 2, h); put(r, w / 2, 0, w - w / 2, h) }
+        Stereo.Layout.TV_TOP -> { put(l, 0, 0, w, h / 2); put(r, 0, h / 2, w, h - h / 2) }
+        Stereo.Layout.FLAT -> put(l, 0, 0, w, h)
+        Stereo.Layout.GLASSES -> {
+            val moved = if (dx == 0) r else Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888).also { m -> android.graphics.Canvas(m).drawBitmap(r, -dx.toFloat(), 0f, null) }
+            put(anaglyph(l, moved, g), 0, 0, w, h)
+        }
+    }
+    return out
+}
 
 internal fun jpeg(b: Bitmap): ByteArray = java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 95, it) }.toByteArray()
 

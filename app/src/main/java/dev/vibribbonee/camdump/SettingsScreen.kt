@@ -511,14 +511,18 @@ private fun ExtrasSettings(vm: CamViewModel) {
         wipeButton("songs")
     }
     if (vm.stereoUnlocked) Group("3D", Icons.Default.ViewInAr) {
-        SettingRow("Show 3D", icon = Icons.Default.ViewInAr, subtitle = "3D camera and DS photos") { PxSwitch(vm.stereoOn, { vm.turnStereo(!vm.stereoOn) }) }
+        SettingRow("Show 3D", icon = Icons.Default.ViewInAr, subtitle = "3D camera and 3D photos") { PxSwitch(vm.stereoOn, { vm.turnStereo(!vm.stereoOn) }) }
+        // Off by default: tiles that move are opt-in.
+        if (vm.stereoOn) SettingRow("Wiggle 3D tiles", icon = Icons.Default.ViewInAr, subtitle = "Both eyes in turn") { PxSwitch(vm.stereoWiggle, { vm.turnStereoWiggle(!vm.stereoWiggle) }) }
+        if (vm.stereoOn) SettingRow("Read from the SD card", icon = Icons.Default.SdCard, subtitle = "Newest first") {}
+        if (vm.stereoOn) ChipRow { listOf(100 to "100", 500 to "500", 0 to "All").forEach { (n, l) -> PxChip(vm.cardLimit == n, { vm.pickCardLimit(n) }, { Text(l) }) } }
         if (counts != 0 to 0 || vm.stereoTree != null) wipeButton("3d")
     }
     fun n(k: Int, one: String, many: String = one + "s") = if (k == 1) "1 $one" else "$k $many"
     wipe?.let { w ->
         var taken by remember { mutableStateOf(false) }
         androidx.compose.material3.AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { wipe = null },
-            title = { Text(if (w == "songs") "Delete Songs' data?" else "Delete DS photos' data?") },
+            title = { Text(if (w == "songs") "Delete Songs' data?" else "Delete 3D photos' data?") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (w == "songs") { Text(listOfNotNull(songs.takeIf { it > 0 }?.let { n(it, "song") + " kept in GBCam" }, "LSDj's game file").joinToString(" and ").replaceFirstChar { it.uppercase() } + ". This can't be undone.")
                     Text("Your cartridge and Download/GBCam stay.", style = MaterialTheme.typography.bodySmall) }

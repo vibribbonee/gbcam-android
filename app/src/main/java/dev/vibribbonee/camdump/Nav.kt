@@ -84,7 +84,7 @@ enum class Page(val label: String, val icon: ImageVector, val hint: String) {
     CAMERA("Camera", Icons.Default.PhotoCamera, "See what the camera sees"),
     FRAMES("Frames", FrameIcon, "What goes around your photos"),
     SONGS("Songs", Icons.Default.LibraryMusic, "LSDj songs"),
-    STEREO("DS photos", Icons.Default.ViewInAr, "From a 3DS or DSi"),
+    STEREO("3D photos", Icons.Default.ViewInAr, "From a 3DS or DSi"),
     SETTINGS("Settings", Icons.Default.Settings, "Pictures, printing, app, cartridge"),
 }
 

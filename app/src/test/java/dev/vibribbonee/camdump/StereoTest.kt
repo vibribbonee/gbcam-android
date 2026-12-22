@@ -4,6 +4,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class StereoTest {
@@ -33,6 +34,15 @@ class StereoTest {
         put(entries, 0x20020002); put(entries + 4, first.size); put(entries + 8, 0)
         put(entries + 16, 0x20002); put(entries + 20, second.size); put(entries + 24, first.size - base)
         return all to all.copyOf(first.size)
+    }
+
+    /** A copy re-encoded or rewritten (a little noise, brighter) is the same picture; another picture isn't. */
+    @Test fun fingerprintFindsCopies() {
+        val r = java.util.Random(4)
+        val a = IntArray(72) { r.nextInt(256) }; val b = IntArray(72) { r.nextInt(256) }
+        val copy = IntArray(72) { (a[it] * 0.9 + 20 + r.nextInt(3)).toInt() }
+        assertTrue(Stereo.samePicture(Stereo.fingerprint(a), Stereo.fingerprint(copy)))
+        assertFalse(Stereo.samePicture(Stereo.fingerprint(a), Stereo.fingerprint(b)))
     }
 
     @Test fun splitsTheTwoEyes() {

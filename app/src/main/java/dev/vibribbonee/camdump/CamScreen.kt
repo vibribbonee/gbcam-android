@@ -91,7 +91,14 @@ fun CamScreen(vm: CamViewModel) {
     val snackbar = remember { SnackbarHostState() }
     var viewing by remember { mutableStateOf<CameraSave.Photo?>(null) }
     // The previews in Settings play on the photo opened last.
-    LaunchedEffect(viewing) { viewing?.let { vm.lastViewed = it } }
+    LaunchedEffect(viewing) { viewing?.takeIf { it.stereo == null }?.let { vm.lastViewed = it } }
+    // A 3D photo opened by itself (just taken, or opened as a file) opens in the same viewer.
+    // A file made for sharing (a 3D video's export): the share sheet, once.
+    val shareCtx = LocalContext.current
+    LaunchedEffect(vm.shareFile) { vm.shareFile?.let { (u, mime) -> vm.shareFile = null; shareUris(shareCtx, arrayListOf(u), mime) } }
+    // Pictures and videos to make 3D: what each looks like is picked, a wiggle shows it, picking another applies to all.
+    vm.importAsk?.let { ask -> ImportAsk(vm, ask) }
+    LaunchedEffect(vm.stereoOpen) { vm.stereoOpen?.let { f -> viewing = vm.stereoPhotoOf(f); vm.stereoOpen = null } }
     /** A photo opened before it was read (by index): the viewer waits, then plays it in. */
     var waiting by remember { mutableStateOf<Int?>(null) }
     var entering by remember { mutableStateOf(false) }
@@ -106,7 +113,9 @@ fun CamScreen(vm: CamViewModel) {
     var navOpen by remember { mutableStateOf(false) }
     // The pages you came through: back to the one before goes backwards, anywhere else is a step forward.
     var trail by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(arrayListOf<Page>()) }
-    fun go(to: Page) {
+    fun go(want: Page) {
+        // With the SD card open, Library opens on its 3D photos (the tab still switches to Photos).
+        val to = if (want == Page.LIBRARY && page != Page.STEREO && vm.sdOpen && MenuPages.stereo) Page.STEREO else want
         // The page you're on again (dock or menu): back to its top, e.g. from a Settings page to the list.
         if (to == page) { navOpen = false; vm.settingsPage = null; return }
         val back = trail.lastOrNull() == to || (trail.isEmpty() && to == Page.ALBUM)
@@ -229,12 +238,19 @@ fun CamScreen(vm: CamViewModel) {
         // Read, keep everything in the library, free the camera: back to shooting in seconds.
         NavAction("Move all to the library", Icons.Default.MoveToInbox, enabled = vm.readerPresent && vm.busy == null) { askNotify { vm.quickDump() } },
     ) + listOfNotNull(
-        // An SD card opens on the Cartridge page like a cartridge: DS photos, games, LSDj.
+        // An SD card opens on the Cartridge page like a cartridge: 3D photos, games, LSDj.
         NavAction(if (vm.sdOpen) "Close SD card" else "Open SD card…", Icons.Default.SdCard) {
             when { vm.sdOpen -> vm.sdOpen = false; vm.stereoTree == null -> pickCard.launch(null); else -> vm.openCard() } },
     )
     NavShell(vm, navOpen, { navOpen = it }, page, ::go, navActions) {
     Box(Modifier.fillMaxSize()) {
+    // The Library, its 3D photos and an SD card: one screen.
+    val shelfScreen: @Composable (Shelf) -> Unit = { s ->
+            LibraryScreen(vm, onMenu = { navOpen = true }, onPrint = { printing = it }, onCombine = { combining = Combine(it) }, onRemove = { if (vm.binHours == 0) confirm = ConfirmAction.Forget(it) else vm.removeFromLibrary(it) },
+                onRecover = { vm.recoverPhotos(it) }, onForget = { confirm = ConfirmAction.Forget(it) },
+                shove = { i -> shove(centers[i]) }, onPlaced = { i, o -> centers.place(i, o) },
+                onPut = { vm.forCartridge(it).let { l -> confirm = ConfirmAction.PutOnCamera(l, vm.putOverwrites(l.size), colors = it.any { p -> p.color != null }) } }, onOpen = { viewing = it }, shelf = s, onDelete = { confirm = ConfirmAction.DeleteMany(it) })
+    }
     when (page) {
     Page.SETTINGS -> {
         BackHandler { back() }
@@ -246,10 +262,7 @@ fun CamScreen(vm: CamViewModel) {
     }
     Page.LIBRARY -> {
         BackHandler { vm.sfx(Sfx.CLOSE); back() }
-        LibraryScreen(vm, onMenu = { navOpen = true }, onPrint = { printing = it }, onCombine = { combining = Combine(it) }, onRemove = { if (vm.binHours == 0) confirm = ConfirmAction.Forget(it) else vm.removeFromLibrary(it) },
-            onRecover = { vm.recoverPhotos(it) }, onForget = { confirm = ConfirmAction.Forget(it) },
-            shove = { i -> shove(centers[i]) }, onPlaced = { i, o -> centers.place(i, o) },
-            onPut = { vm.forCartridge(it).let { l -> confirm = ConfirmAction.PutOnCamera(l, vm.putOverwrites(l.size), colors = it.any { p -> p.color != null }) } }, onOpen = { viewing = it })
+        shelfScreen(Shelf.PHOTOS)
     }
     Page.FRAMES -> {
         BackHandler { vm.sfx(Sfx.CLOSE); back() }
@@ -261,7 +274,7 @@ fun CamScreen(vm: CamViewModel) {
     }
     Page.STEREO -> {
         BackHandler { vm.sfx(Sfx.CLOSE); vm.wantPage = Page.LIBRARY }
-        StereoScreen(vm, onMenu = { navOpen = true })
+        shelfScreen(Shelf.THREE_D)
     }
     Page.SONGS -> {
         BackHandler { vm.sfx(Sfx.CLOSE); back() }
@@ -271,7 +284,7 @@ fun CamScreen(vm: CamViewModel) {
     Page.ALBUM -> if (vm.sdOpen) {
         LaunchedEffect(vm.readerPresent) { if (vm.readerPresent) vm.sdOpen = false }
         BackHandler { vm.sfx(Sfx.CLOSE); vm.sdOpen = false }
-        StereoScreen(vm, onMenu = { navOpen = true }, card = true)
+        shelfScreen(Shelf.CARD)
     } else Scaffold(
         bottomBar = {
             val save = vm.save
@@ -476,6 +489,7 @@ fun CamScreen(vm: CamViewModel) {
         // Swipes go through the photos in the order the album shows them.
         val around = when {
             open == null -> emptyList()
+            open.stereo != null -> if (open.inLibrary) vm.stereoShown else vm.cardPhotos
             open.inLibrary -> vm.libraryPhotos
             open.index >= 30 -> listOf(open)
             else -> vm.live?.let { l -> l.photos.values.sortedBy { q -> q.index } } ?: vm.cartPhotos
@@ -548,7 +562,7 @@ internal sealed class ConfirmAction(val title: String, val text: String, val but
     )
     class DeleteOne(val photo: CameraSave.Photo) : ConfirmAction(
         "Delete ${photo.title}?",
-        "Removed from the cartridge.",
+        if (photo.stereo != null) "Removed from the SD card. You can undo it right after." else "Removed from the cartridge.",
         "Delete",
     )
     data object EraseAll : ConfirmAction(
@@ -661,7 +675,7 @@ internal fun ReaderCard(vm: CamViewModel, onOpenBackup: () -> Unit, onSdCard: ()
                         contentPadding = PaddingValues(horizontal = 8.dp)) {
                         GbIcon(Icons.Default.FolderOpen); Text("Open a backup…", maxLines = 1)
                     }
-                    // An SD card opens here like a cartridge: DS photos, games, LSDj (Library is in the menu).
+                    // An SD card opens here like a cartridge: 3D photos, games, LSDj (Library is in the menu).
                     AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); onSdCard() }, modifier = Modifier.weight(1f).height(52.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp)) {
                         GbIcon(Icons.Default.SdCard); Text("SD card", maxLines = 1)
@@ -701,12 +715,14 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                   elsewhere: Boolean = false,
                   shove: () -> Offset = { Offset.Zero }, onPlaced: (Offset) -> Unit = {}, explodeDelay: Long = 0, reviving: Boolean = false, picked: Boolean = false, onLongClick: (() -> Unit)? = null,
                   /** Player: in its glass block ([PlayerLook.cube]), which moves, breaks and comes [near] as a whole. */
-                  cubed: Boolean = false, near: () -> Float = { 0f }, onClick: () -> Unit) {
+                  cubed: Boolean = false, near: () -> Float = { 0f },
+                  /** A 3D photo's own picture (both eyes when its tile wiggles), instead of drawing [p]'s pixels. */
+                  pictures: List<androidx.compose.ui.graphics.ImageBitmap>? = null, onClick: () -> Unit) {
     val stamp = out == DeleteLook.STAMP
-    // An animation plays its frames.
-    val bmps = remember(p.pixels, p.color, p.parts, palette) { p.stills.map { Thumbs.of(it, palette) } }
+    // An animation plays its frames; a 3D photo's eyes take turns.
+    val bmps = pictures ?: remember(p.pixels, p.color, p.parts, palette) { p.stills.map { Thumbs.of(it, palette) } }
     var frameAt by remember(p) { mutableStateOf(0) }
-    if (bmps.size > 1) LaunchedEffect(p) { while (true) { kotlinx.coroutines.delay(p.frameMs.coerceAtLeast(60).toLong()); frameAt = (frameAt + 1) % bmps.size } }
+    if (bmps.size > 1) LaunchedEffect(p, bmps.size) { while (true) { kotlinx.coroutines.delay((if (p.stereo != null) Wiggle.ms else p.frameMs).coerceAtLeast(60).toLong()); frameAt = (frameAt + 1) % bmps.size } }
     val bmp = bmps[frameAt % bmps.size]
     val gb = LocalGbLook.current; val printed = LocalCtrLook.current
     val light = Color(0xFF000000 or palette.colors[0].toLong()); val dark = Color(0xFF000000 or palette.colors[3].toLong())
@@ -860,9 +876,9 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                         if (gb) pixelX(light, dark) else if (cubed) amberCross()
                     }
                 },
-            // A panorama keeps its shape.
-            contentScale = if (p.width * 112 in p.height * 100..p.height * 156) ContentScale.FillBounds else ContentScale.Fit,
-            filterQuality = FilterQuality.Low,
+            // A panorama keeps its shape; a 3D photo fills the tile, as a gallery's do.
+            contentScale = if (p.stereo != null) ContentScale.Crop else if (p.width * 112 in p.height * 100..p.height * 156) ContentScale.FillBounds else ContentScale.Fit,
+            filterQuality = if (p.stereo != null) FilterQuality.Medium else FilterQuality.Low,
         )
         if (p.deleted && !gb && !cubed) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).background(Color(0x99000000), pxShape(10.dp)).padding(3.dp)) {
             Icon(Icons.Default.Delete, "Deleted", Modifier.size(14.dp), tint = Color.White)
@@ -878,15 +894,20 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
         val lost = p.index in CameraSave.LOST_BASE until CameraSave.LIBRARY_BASE
         if (lost) Text("!", color = Color.White, style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.align(Alignment.Center).background(Color(0x99000000)).padding(horizontal = 12.dp))
-        val label = if (lost || p.index == CameraSave.ERASE_PREVIEW) null else if (!p.inLibrary) "%02d".format(p.index + 1) else p.binnedAt?.let { Library.hoursLeft(it) }?.let { "${it}h" }
+        val label = if (lost || p.index == CameraSave.ERASE_PREVIEW || p.stereo != null && !p.inLibrary) null else if (!p.inLibrary) "%02d".format(p.index + 1) else p.binnedAt?.let { Library.hoursLeft(it) }?.let { "${it}h" }
         if (label != null) Text(
             label,
             color = Color.White, style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.align(Alignment.BottomEnd).background(Color(0x99000000)).padding(horizontal = 4.dp),
         )
     }
-    // An animation (play mark) or a merge (layers mark), in the corner like the colour mark.
+    // An animation (play mark), a merge (layers mark) or a 3D photo, in the corner like the colour mark.
     // Bottom left: the bottom right holds the number or the bin's hours.
+    if (p.stereo != null && !p.stereo.flat) Box(Modifier.align(Alignment.BottomStart).padding(4.dp).background(Color(0x99000000)).padding(3.dp)) {
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
+            if (LocalGbLook.current) GbIcon(Icons.Default.ViewInAr, gap = false) else Icon(Icons.Default.ViewInAr, "3D", Modifier.size(14.dp), tint = Color.White)
+        }
+    }
     if (p.parts != null) Box(Modifier.align(Alignment.BottomStart).padding(4.dp).background(Color(0x99000000)).padding(3.dp)) {
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
             // Which kind: from the name it was kept under (the Merge mode's label).
@@ -953,7 +974,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
     // Where the photo is in the picture (its frame or border round it), and whether the picture is drawn yet: it grows
     // from the photo alone, and only once there's something to show.
     var window by remember { mutableStateOf<android.graphics.RectF?>(null) }
-    LaunchedEffect(photo?.index, vm.lookKey) { photo?.let { p -> window = withContext(Dispatchers.Default) { vm.photoWindow(p) } } }
+    LaunchedEffect(photo?.index, vm.lookKey) { photo?.let { p -> window = if (p.stereo != null) android.graphics.RectF(0f, 0f, 1f, 1f) else withContext(Dispatchers.Default) { vm.photoWindow(p) } } }
     var drawn by remember { mutableStateOf(photo == null) }
     val ready = card != null && pic != null && (drawn && window != null || from == null)
     LaunchedEffect(ready) {
@@ -1007,13 +1028,13 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 // The LCD look takes a moment to draw, so the preview is made off the main thread.
                 // Drawn at the save size, so zooming in shows exactly what gets saved, dot grid and all.
                 val bmps by produceState<List<androidx.compose.ui.graphics.ImageBitmap>?>(null, p, vm.lookKey) {
-                    value = withContext(Dispatchers.Default) { p.stills.map { vm.exportBitmap(it).asImageBitmap() } }
+                    if (p.stereo == null) value = withContext(Dispatchers.Default) { p.stills.map { vm.exportBitmap(it).asImageBitmap() } }
                 }
                 // An animation plays its frames here too.
                 var frameAt by remember(p) { mutableStateOf(0) }
                 if (p.frames != null) LaunchedEffect(p) { while (true) { kotlinx.coroutines.delay(p.frameMs.coerceAtLeast(60).toLong()); frameAt++ } }
                 val bmp = bmps?.let { it[frameAt % it.size] }
-                if (bmp != null && !drawn) androidx.compose.runtime.SideEffect { drawn = true }
+                if ((bmp != null || p.stereo != null) && !drawn) androidx.compose.runtime.SideEffect { drawn = true }
                 // What Save and Keep take a copy of.
                 androidx.compose.runtime.SideEffect { vm.shown = { bmp?.let { b -> onScreen[0]?.let { Shown(it, b) } } } }
                 val at = around.indexOfFirst { it.index == p.index }
@@ -1022,7 +1043,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     // Library photos can be renamed: tap the name.
                     var renaming by remember(p.index) { mutableStateOf(false) }
                     var name by remember(p.index) { mutableStateOf(p.title) }
-                    val canRename = p.inLibrary && !p.deleted
+                    val canRename = p.inLibrary && !p.deleted && p.stereo == null
                     Text(name + if (p.deleted) " (deleted)" else "", style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.weight(1f).then(if (canRename) Modifier.clickable { renaming = true } else Modifier))
                     if (renaming) {
@@ -1041,6 +1062,9 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                     }
                     Spacer(Modifier.width(40.dp))
                 }
+                // A 3D photo: the same viewer, with what a 3D photo has instead of palette, frame and screen.
+                if (p.stereo != null) StereoView(vm, p, atPic, onSwipe = { go(it) }, onDismiss = { onDismiss() },
+                    onRecover = onRecover, onForget = onForget, onRemove = onUnkeep, onDelete = onDelete) else {
                 // Waited for: it plays in with the load-in effect at full size, then the finished picture takes over.
                 var playIn by remember(p.index) { mutableStateOf(entrance) }
                 if (playIn) LaunchedEffect(p.index) { kotlinx.coroutines.delay(loadFxMs(vm.effectFor(p.index)) + 150); playIn = false }
@@ -1221,6 +1245,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 b?.let { Text("${it.width} × ${it.height} px · ${frameLine(vm)}${l.label?.let { " · $it" } ?: ""}",
                     style = MaterialTheme.typography.bodySmall) }
                 }
+                }
             }
             // Pinned: stays at the top right however far the viewer is scrolled.
             Box(Modifier.align(Alignment.TopEnd).padding(6.dp).then(if (LocalPlayerLook.current) with(PlayerLook) { Modifier.panel(4.dp) }
@@ -1255,65 +1280,96 @@ private fun FontGlyph(c: String) {
 private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<CameraSave.Photo>) -> Unit, onCombine: (List<CameraSave.Photo>) -> Unit,
                           onRemove: (List<CameraSave.Photo>) -> Unit, onPut: (List<CameraSave.Photo>) -> Unit, onOpen: (CameraSave.Photo) -> Unit,
                           onRecover: (List<CameraSave.Photo>) -> Unit, onForget: (List<CameraSave.Photo>) -> Unit,
-                          shove: (Int) -> Offset, onPlaced: (Int, Offset) -> Unit) {
+                          shove: (Int) -> Offset, onPlaced: (Int, Offset) -> Unit,
+                          /** Which photos: the Library's, its 3D photos tab, or the SD card's (on the Cartridge page). One screen for all three. */
+                          shelf: Shelf = Shelf.PHOTOS, onDelete: (List<CameraSave.Photo>) -> Unit = {}) {
     var fromPrinter by remember { mutableStateOf(false) }
     var albumOpen by remember { mutableStateOf(false) }
     // Your own picture: picked here, turned into a camera photo in the convert dialog, kept in the library.
     val pickPicture = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(vm::startConvert) }
-    val photos = vm.libraryPhotos
+    val photos = when (shelf) { Shelf.PHOTOS -> vm.libraryPhotos; Shelf.THREE_D -> vm.stereoShown; Shelf.CARD -> vm.cardPhotos }
+    val three = shelf != Shelf.PHOTOS
+    val toCard = rememberToCard(vm)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     // Hold a photo to select several, like the album; taps then add or remove.
     var picked by remember { mutableStateOf(setOf<String>()) }
     LaunchedEffect(vm.pickDone) { picked = emptySet() }
     // Removed photos drop out of the selection.
-    LaunchedEffect(photos) { picked = picked.filter { s -> photos.any { it.fileStem == s } }.toSet() }
+    LaunchedEffect(photos) { picked = picked.filter { s -> photos.any { pickKey(it) == s } }.toSet() }
     BackHandler(picked.isNotEmpty()) { picked = emptySet() }
-    val pickedPhotos = photos.filter { it.fileStem in picked }
+    val pickedPhotos = photos.filter { pickKey(it) in picked }
     // Put on cartridge asks first; once it's confirmed the selection is done.
     LaunchedEffect(vm.selectionDone) { picked = emptySet() }
     Scaffold(bottomBar = {
         if (picked.isNotEmpty()) {
-                SelectionBar(vm, pickedPhotos, onAll = { picked = photos.map { it.fileStem }.toSet() },
-                    onCancel = { picked = emptySet() }, onShare = { sharePhotos(context, scope, vm, pickedPhotos) }, onPrint = { onPrint(pickedPhotos) }, onCombine = { onCombine(pickedPhotos) }) {
+                SelectionBar(vm, pickedPhotos, onAll = { picked = photos.map { pickKey(it) }.toSet() },
+                    onCancel = { picked = emptySet() },
+                    onShare = { if (three) scope.launch { vm.stereoShareUris(pickedPhotos).takeIf { it.isNotEmpty() }?.let { shareUris(context, it, vm.stereoShareMime(it)) } } else sharePhotos(context, scope, vm, pickedPhotos) },
+                    // 3D photos aren't printed.
+                    onPrint = if (three) null else ({ onPrint(pickedPhotos) }), onCombine = if (three) null else ({ onCombine(pickedPhotos) }),
+                    onSave = if (three) ({ vm.saveStereoFiles(pickedPhotos.filter { !it.deleted }); picked = emptySet() }) else null,
+                    lead = {
+                        // Off the SD card, Keep comes first, as on the cartridge.
+                        if (shelf == Shelf.CARD) pickedPhotos.filter { !vm.stereoKept(it) }.mapNotNull { it.stereo }.takeIf { it.isNotEmpty() }?.let { fs ->
+                            AppButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); vm.keepStereo(fs); picked = emptySet() }) { GbIcon(Icons.Default.LibraryAdd); Text("Keep") } }
+                        if (shelf == Shelf.THREE_D) pickedPhotos.filter { !it.deleted && it.stereo?.let { f -> !f.flat || dsName(f.name) } == true }.mapNotNull { it.stereo }.takeIf { it.isNotEmpty() }?.let { fs ->
+                            AppButton(shape = btnShape(), onClick = { toCard(fs); picked = emptySet() }) { GbIcon(Icons.Default.SdCard); Text("To SD card") } }
+                    }) {
                     val binned = pickedPhotos.filter { it.deleted }; val kept = pickedPhotos.filter { !it.deleted }
                     if (binned.isNotEmpty()) {
                         AppButton(shape = btnShape(), onClick = { onRecover(binned); picked = emptySet() }) { GbIcon(Icons.Default.Restore); Text("Recover") }
                         AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { onForget(binned); picked = emptySet() },
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Delete forever…") }
                     }
-                    if (kept.isNotEmpty()) {
+                    if (shelf == Shelf.CARD) AppButton(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                        onClick = { onDelete(pickedPhotos) }) { GbIcon(Icons.Default.Delete); Text("Delete") }
+                    else if (kept.isNotEmpty()) {
                         AppButton(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                             onClick = { onRemove(kept); picked = emptySet() }) { GbIcon(Icons.Default.Delete); Text("Remove") }
-                        AppTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.canEditCart && vm.save != null,
+                        if (!three) AppTonalButton(shape = btnShape(), border = pxBorder(), enabled = vm.canEditCart && vm.save != null,
                             onClick = { onPut(kept) }) { GbIcon(Icons.Default.VideogameAsset); Text("Put on cartridge") }
                     }
                 }
         }
     }, topBar = {
         TopAppBar(
-            title = { BarTitle(vm, Page.LIBRARY.label) },
+            title = { BarTitle(vm, if (shelf == Shelf.CARD) Page.ALBUM.label else Page.LIBRARY.label) },
             navigationIcon = { if (!vm.menuRight) NavButton(vm, onMenu) },
             actions = { if (vm.menuRight) NavButton(vm, onMenu) },
             modifier = Modifier.gridCover().barEdge(),
             colors = gbBarColors(vm.gbTheme),
         )
     }) { pad ->
-        val days = remember(photos) { photos.groupByDay { vm.libraryItem(it)?.savedAt ?: 0L } }
+        val days = remember(photos) { photos.groupByDay { it.stereo?.date ?: vm.libraryItem(it)?.savedAt ?: 0L } }
         val grid = rememberLazyGridState(); val held = remember { mutableStateOf<String?>(null) }
-        KeepReady(grid, photos, vm.palette)
+        if (!three) KeepReady(grid, photos, vm.palette)
         LazyVerticalGrid(
             state = grid,
-            modifier = Modifier.dragPick(grid, held, remember(photos) { photos.map { it.fileStem to it.fileStem } }, picked) { if (it != picked) { vm.sfx(Sfx.CLICK); picked = it } },
+            modifier = Modifier.dragPick(grid, held, remember(photos) { photos.map { pickKey(it) to pickKey(it) } }, picked) { if (it != picked) { vm.sfx(Sfx.CLICK); picked = it } },
             columns = GridCells.Adaptive(104.dp),
             contentPadding = PaddingValues(16.dp, pad.calculateTopPadding() + 8.dp, 16.dp, pad.calculateBottomPadding() + 24.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (MenuPages.stereo) item(span = { GridItemSpan(maxLineSpan) }) { LibraryTabs(vm, Page.LIBRARY) }
+            if (MenuPages.stereo && shelf != Shelf.CARD) item(span = { GridItemSpan(maxLineSpan) }) { LibraryTabs(vm, if (three) Page.STEREO else Page.LIBRARY) }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 run {
                     val ready = vm.busy == null && photos.isNotEmpty()
+                    if (three) {
+                        // 3D photos: the same header, their own counts and where they come from.
+                        val live = photos.filter { !it.deleted }; val d3 = live.count { it.stereo?.flat == false }
+                        val counts = listOfNotNull(if (d3 > 0) "$d3 in 3D" else null, (live.size - d3).takeIf { it > 0 }?.let { "$it in 2D" },
+                            vm.stereoBin.size.takeIf { it > 0 && !(shelf == Shelf.CARD) }?.let { "$it in the bin" }).joinToString(" · ")
+                        PhotosHeader(null,
+                            when { shelf == Shelf.CARD && vm.cardOut -> "SD card (taken out) · $counts"; shelf == Shelf.CARD && counts.isNotEmpty() -> "SD card · $counts"; shelf == Shelf.CARD && (vm.cardGames.isNotEmpty() || vm.cardHasLsdj) -> "SD card"
+                                shelf == Shelf.CARD -> "Nothing for GBCam on this card"; counts.isNotEmpty() -> "$counts on this phone"; else -> "No 3D photos yet" },
+                            onSaveAll = if (ready) ({ vm.saveStereoFiles(live) }) else null,
+                            onShareAll = if (ready) ({ scope.launch { vm.stereoShareUris(live).takeIf { it.isNotEmpty() }?.let { shareUris(context, it, vm.stereoShareMime(it)) } }; Unit }) else null,
+                            showAll = live.isNotEmpty(), hint = if (photos.isEmpty()) "" else null,
+                            showDeleted = if (shelf == Shelf.THREE_D && vm.stereoBin.isNotEmpty()) vm.showDeletedOn else null, onShowDeleted = { vm.toggleShowDeleted() },
+                            more = { StereoShelfButtons(vm, card = shelf == Shelf.CARD) })
+                    } else
                     PhotosHeader(null,
                         photos.count { !it.deleted }.let { n -> if (n == 1) "1 photo on this phone" else "$n photos on this phone" } +
                             vm.library.count { it.binnedAt != null }.let { b -> if (b > 0) " · $b in the bin" else "" },
@@ -1353,23 +1409,29 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                     Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(dayLabel(day), style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
                         Text("${list.size}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        AppTextButton(shape = btnShape(), enabled = vm.busy == null && list.any { !it.deleted }, onClick = { vm.askSaveAll(list.filter { !it.deleted }) }) {
+                        AppTextButton(shape = btnShape(), enabled = vm.busy == null && list.any { !it.deleted }, onClick = {
+                            if (three) vm.saveStereoFiles(list.filter { !it.deleted }) else vm.askSaveAll(list.filter { !it.deleted }) }) {
                             GbIcon(Icons.Default.Download); Text("Save")
                         }
-                        AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); picked = picked + list.map { it.fileStem } }) { Text("Select") }
+                        AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); picked = picked + list.map { pickKey(it) } }) { Text("Select") }
                     }
                 }
-                items(list, key = { it.fileStem }) { p ->
-                    GridThumb(vm, p, picked = p.fileStem in picked, shove = { shove(p.index) }, onPlaced = { onPlaced(p.index, it) },
-                        onLongClick = { vm.sfx(Sfx.CLICK); held.value = p.fileStem; picked = picked + p.fileStem }) {
+                items(list, key = { pickKey(it) }) { p ->
+                    GridThumb(vm, p, picked = pickKey(p) in picked, shove = { shove(p.index) }, onPlaced = { onPlaced(p.index, it) },
+                        onLongClick = { vm.sfx(Sfx.CLICK); held.value = pickKey(p); picked = picked + pickKey(p) }) {
                         if (picked.isEmpty()) { vm.sfx(Sfx.OPEN); onOpen(p) }
-                        else { vm.sfx(Sfx.CLICK); picked = picked.toggled(p.fileStem) }
+                        else { vm.sfx(Sfx.CLICK); picked = picked.toggled(pickKey(p)) }
                     }
                 }
             }
         }
     }
 }
+
+/** What a [LibraryScreen] shows: the Library's photos, its 3D photos, or an SD card's (on the Cartridge page). */
+internal enum class Shelf { PHOTOS, THREE_D, CARD }
+/** What picks a photo in a grid: its file name, or for a 3D photo where it is (two cards can both have HNI_0001). */
+internal fun pickKey(p: CameraSave.Photo) = p.stereo?.uri?.toString() ?: p.fileStem
 
 /** Runs of photos from the same day (local time), in the order given, keyed by that day (epoch day). */
 internal fun <T> List<T>.groupByDay(at: (T) -> Long): List<Pair<Long, List<T>>> {
@@ -1477,22 +1539,24 @@ internal fun GridThumb(vm: CamViewModel, p: CameraSave.Photo, picked: Boolean, s
     LaunchedEffect(sent) { if (!sent && wasSent) { hop.snapTo(1f); hop.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.35f, stiffness = 900f)) }; wasSent = sent }
     val cellPx = (LocalScreenGrid.current?.cellPx ?: 1).toFloat()
     val hash = remember(p.pixels) { p.pixels.contentHashCode() }
-    val elsewhere = hash in if (p.inLibrary) vm.cartHashes else vm.libraryHashes
+    // A 3D photo: its file's picture; on the SD card, marked when it's in 3D photos already.
+    val pics = p.stereo?.let { rememberStereoThumb(vm, it) ?: NO_PICTURE }
+    val elsewhere = if (p.stereo != null) !p.inLibrary && vm.stereoKept(p) else hash in if (p.inLibrary) vm.cartHashes else vm.libraryHashes
     // 3DS: each photo a print in a white frame; picked = the frame turns blue; animations on a strip of film.
-    if (vm.ctrLook) Box(with(CtrControls) { Modifier.buildBounce().print(picked, film = p.frames != null) }) { CtrThumb(vm, p, boomAt, playful, elsewhere, shove, hop, cellPx, onPlaced, picked, onLongClick, tap, near) }
+    if (vm.ctrLook) Box(with(CtrControls) { Modifier.buildBounce().print(picked, film = p.frames != null) }) { CtrThumb(vm, p, boomAt, playful, elsewhere, shove, hop, cellPx, onPlaced, picked, onLongClick, tap, near, pics) }
     else Thumb(p, vm.palette, exploding = playful && boomAt >= 0, out = vm.outLook, back = vm.reviveLook, stayInPlace = vm.showDeleted, elsewhere = elsewhere, shove = { (if (playful) shove() else Offset.Zero) - Offset(0f, hop.value.times(3f).roundToInt() * cellPx) },
         onPlaced = onPlaced, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = playful && p.index in vm.reviving,
-        picked = picked, onLongClick = onLongClick, onClick = tap, cubed = vm.playerLook, near = { near.value })
+        picked = picked, onLongClick = onLongClick, onClick = tap, cubed = vm.playerLook, near = { near.value }, pictures = pics)
     }
 }
 
 @Composable
 private fun CtrThumb(vm: CamViewModel, p: CameraSave.Photo, boomAt: Int, playful: Boolean, elsewhere: Boolean, shove: () -> Offset,
                      hop: androidx.compose.animation.core.Animatable<Float, *>, cellPx: Float, onPlaced: (Offset) -> Unit, picked: Boolean,
-                     onLongClick: (() -> Unit)?, tap: () -> Unit, near: androidx.compose.animation.core.Animatable<Float, *>) =
+                     onLongClick: (() -> Unit)?, tap: () -> Unit, near: androidx.compose.animation.core.Animatable<Float, *>, pics: List<androidx.compose.ui.graphics.ImageBitmap>?) =
     Thumb(p, vm.palette, exploding = playful && boomAt >= 0, out = vm.outLook, back = vm.reviveLook, stayInPlace = vm.showDeleted, elsewhere = elsewhere, shove = { (if (playful) shove() else Offset.Zero) - Offset(0f, hop.value.times(3f).roundToInt() * cellPx) },
         onPlaced = onPlaced, explodeDelay = 60L * boomAt.coerceIn(0, 10), reviving = playful && p.index in vm.reviving,
-        picked = picked, onLongClick = onLongClick, onClick = tap, cubed = false, near = { near.value })
+        picked = picked, onLongClick = onLongClick, onClick = tap, cubed = false, near = { near.value }, pictures = pics)
 
 /** Where a photo was until it was deleted just now: its place stays empty, so the others stay where they are. */
 @Composable
@@ -2581,4 +2645,22 @@ private fun PrinterAdapterDialog(vm: CamViewModel, onDismiss: () -> Unit) {
         },
         dismissButton = { AppTextButton(shape = btnShape(), onClick = onDismiss) { Text("Close") } },
     )
+}
+
+@Composable
+private fun ImportAsk(vm: CamViewModel, ask: List<Triple<android.net.Uri, String, StereoImport.Split?>>) {
+    var pick by remember(ask) { mutableStateOf(ask.firstNotNullOfOrNull { it.third } ?: StereoImport.Split.SIDE) }
+    val source by produceState<android.graphics.Bitmap?>(null, ask) { value = vm.importPreview(ask.first().first, ask.first().second) }
+    val eyes = remember(source, pick) { source?.let { runCatching { StereoImport.eyes(it, pick) }.getOrNull() } }
+    var eye by remember { mutableIntStateOf(0) }
+    LaunchedEffect(eyes) { while (eyes != null) { kotlinx.coroutines.delay(vm.wiggleMs.toLong()); eye = 1 - eye } }
+    AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { vm.importAsk = null }, title = { Text("Make it 3D?") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            eyes?.let { (l, r) -> val b = if (eye == 0) l else r
+                Image(b.asImageBitmap(), null, Modifier.fillMaxWidth().aspectRatio(b.width.toFloat() / b.height).noGrid(), contentScale = ContentScale.Fit) }
+                ?: Text("Where are the two pictures?", style = MaterialTheme.typography.bodySmall)
+            ChipRow { for (sp in StereoImport.Split.entries) PxChip(pick == sp, { vm.sfx(Sfx.CLICK); pick = sp }, { Text(sp.label) }) }
+        } },
+        confirmButton = { AppButton(shape = btnShape(), onClick = { vm.importAsk = null; ask.forEach { (u, n) -> vm.importStereo(u, n, pick) } }) { Text("Make it 3D") } },
+        dismissButton = { AppTextButton(onClick = { vm.importAsk = null }) { Text("Cancel") } })
 }

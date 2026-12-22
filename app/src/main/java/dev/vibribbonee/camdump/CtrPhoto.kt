@@ -52,6 +52,37 @@ object CtrPhoto {
     }
 
     /** Whether [jpeg] (a JPG or an MPO) was written by a 3DS. */
+    /**
+     * The photo's depth as the 3DS keeps it: a little-endian float at 0x28 of the console's own camera note (the
+     * block starting "3DS1"), changed when depth is set on the console. It is about minus half the shift between the
+     * eyes on a 640 × 480 photo (measured on the owner's photos), so [forShift] makes it from one. Written into every
+     * Exif block of [b] (an MPO has one per eye) in place; false if there's no such note.
+     */
+    fun setDepth(b: ByteArray, depth: Float): Boolean {
+        var found = false; var i = 0
+        while (true) {
+            // Only inside the Exif segments: the same four letters could turn up in picture data.
+            i = indexOf(b, EXIF_TAG, i); if (i < 4) break
+            val end = minOf(b.size, i - 2 + ((b[i - 2].toInt() and 255) shl 8 or (b[i - 1].toInt() and 255)))
+            var k = indexOf(b, CTR_NOTE, i, end)
+            while (k >= 0 && k + 0x2C <= end) {
+                java.nio.ByteBuffer.wrap(b, k + 0x28, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putFloat(depth); found = true
+                k = indexOf(b, CTR_NOTE, k + 4, end)
+            }
+            i += EXIF_TAG.size
+        }
+        return found
+    }
+    /** The 3DS's depth that puts what moved [dx] pixels between the eyes of a picture [h] tall on the screen. */
+    fun forShift(dx: Int, h: Int) = -dx * (240f / h)
+    private val EXIF_TAG = "Exif\u0000\u0000".toByteArray(Charsets.ISO_8859_1)
+    private val CTR_NOTE = "3DS1".toByteArray(Charsets.ISO_8859_1)
+    private fun indexOf(b: ByteArray, w: ByteArray, from: Int, to: Int = b.size): Int {
+        var i = maxOf(0, from)
+        while (i + w.size <= to) { if ((w.indices).all { b[i + it] == w[it] }) return i; i++ }
+        return -1
+    }
+
     fun fromCtr(jpeg: ByteArray): Boolean {
         val t = tiff(jpeg) ?: return false
         return entries(t, u32(t, 4)).any { it[0] == 0x10F && ascii(t, it) == "Nintendo" }

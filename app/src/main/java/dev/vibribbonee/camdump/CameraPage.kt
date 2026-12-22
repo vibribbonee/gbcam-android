@@ -106,7 +106,6 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
             }
             if (in3d) {
                 StereoShootPanel(vm)
-                vm.stereoOpen?.let { f -> StereoDialog(vm, f) { vm.stereoOpen = null } }
                 return@Column
             }
             Viewfinder(vm)

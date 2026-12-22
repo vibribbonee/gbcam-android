@@ -701,30 +701,46 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     enum class CardKind { SAVE, WORKING, SONG }
     data class CardFile(val path: String, val uri: Uri, val kind: CardKind)
     var cardSaves by mutableStateOf<List<CardFile>>(emptyList()); private set
-    /** The SD card: one for everything (DS photos, games, LSDj), picked on the Cartridge page or the Songs page. */
+    /** The SD card: one for everything (3D photos, games, LSDj), picked on the Cartridge page or the Songs page. */
     val cardTree: Uri? get() = stereoTree
 
     /** 3D photos: a 3DS's SD card (or any folder) picked once, searched for `.MPO` files; the 3D page shows them. */
-    /** [flat]: a 2D photo (a DSi's, or a 3DS's 2D shot): it opens as Add a picture…. */
-    class StereoFile(val name: String, val uri: Uri, val date: Long, val flat: Boolean = false, val size: Long = 0)
     // Songs had its own card until 0.3.26 ("lsdjTree"): that one is the card now if none was picked here.
     var stereoTree by mutableStateOf((prefs.getString("stereoTree", null) ?: prefs.getString("lsdjTree", null))?.let(Uri::parse)); private set
     /**
      * The SD card works like the cartridge: opened on the Cartridge page ([sdOpen]), its photos ([cardStereo]) are
-     * kept into DS photos, GBCam's own ([ownStereo]: the library), and put back onto a card from there.
+     * kept into 3D photos, GBCam's own ([ownStereo]: the library), and put back onto a card from there.
      */
     var cardStereo by mutableStateOf<List<StereoFile>>(emptyList()); private set
     /** Game files on the card (a flash cart's, or an emulator's): offered for their frames and borders, read only when asked. */
     var cardGames by mutableStateOf<List<Uri>>(emptyList()); private set
     var ownStereoFiles by mutableStateOf<List<StereoFile>>(emptyList()); private set
     val stereoFiles: List<StereoFile> get() = ownStereoFiles + cardStereo
+    /** The 3D photos tab as shown: the bin's only with Show deleted photos, as in the Library. */
+    val stereoShown: List<CameraSave.Photo> get() = stereoPhotos.filter { !it.deleted || showDeletedOn }
     /** The SD card is open on the Cartridge page. */
     var sdOpen by mutableStateOf(false)
-    /** A card photo that's in DS photos already: a copy has the same size to the byte. */
-    fun stereoKept(f: StereoFile): Boolean = f.size > 0 && ownStereoFiles.any { it.size == f.size }
+    /** A card photo that's in 3D photos already: a copy has the same size to the byte. */
+    fun stereoKept(f: StereoFile): Boolean = f.size > 0 && ownStereoFiles.any { it.size == f.size } ||
+        stereoPrints[f.uri.toString()]?.let { p -> ownStereoFiles.any { o -> stereoPrints[o.uri.toString()]?.let { Stereo.samePicture(it, p) } == true } } == true
+    /** Each 3D photo's fingerprint ([Stereo.fingerprint]) by where it is: copies are found though the 3DS rewrote them. */
+    private var stereoPrints by mutableStateOf<Map<String, Long>>(emptyMap())
+    private val printOf = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private suspend fun fingerprints(files: List<StereoFile>) {
+        val todo = files.filter { !printOf.containsKey("${it.uri}|${it.size}") }
+        if (todo.isNotEmpty()) withContext(Dispatchers.IO) { for (f in todo) runCatching {
+            // The left eye (an MPO decodes as its first picture), small.
+            val d = stereoData(f, hold = false)!!
+            val e = if (f.video) Stereo.eyes(d)?.first ?: d else d
+            val b = android.graphics.BitmapFactory.decodeByteArray(e, 0, e.size, android.graphics.BitmapFactory.Options().apply { inSampleSize = if (f.video) 2 else 8 })!!
+            val g = android.graphics.Bitmap.createScaledBitmap(b, 9, 8, true)
+            printOf["${f.uri}|${f.size}"] = Stereo.fingerprint(luma(g))
+        } }
+        stereoPrints = files.mapNotNull { f -> printOf["${f.uri}|${f.size}"]?.let { f.uri.toString() to it } }.toMap()
+    }
     var stereoOpen by mutableStateOf<StereoFile?>(null)
     private var stereoFound by mutableStateOf(prefs.getBoolean("stereoOpen", false))
-    /** Settings → Extras: off hides DS photos and the 3D camera; nothing is lost. */
+    /** Settings → Extras: off hides 3D photos and the 3D camera; nothing is lost. */
     var stereoOn by mutableStateOf(prefs.getBoolean("stereoOn", true)); private set
     init { MenuPages.stereo = stereoFound && stereoOn }
     val stereoUnlocked: Boolean get() = stereoFound || IntroStyle.CTR in unlocked
@@ -733,33 +749,33 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     private fun findStereo() { if (MenuPages.stereo) return; stereoFound = true; stereoOn = true; MenuPages.stereo = true; prefs.edit().putBoolean("stereoOpen", true).putBoolean("stereoOn", true).apply() }
     /** How many 3D photos were taken with GBCam (Download/GBCam/3D) and how many were opened and copied in. */
     suspend fun stereoCounts(): Pair<Int, Int> = withContext(Dispatchers.IO) { Storage.taken3d(ctx).size to stereoDir.listFiles().orEmpty().count { it.isFile && !it.name.startsWith(".") } }
-    /** GBCam's copies of opened DS photos go, and the SD card's permission; with [taken] also the 3D photos it took. The card itself is left alone. */
+    /** GBCam's copies of opened 3D photos go, and the SD card's permission; with [taken] also the 3D photos it took. The card itself is left alone. */
     fun wipeStereo(taken: Boolean) = viewModelScope.launch {
         stereoTree?.let { t -> runCatching { ctx.contentResolver.releasePersistableUriPermission(t, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } }
         stereoTree = null; stereoOpen = null
-        val left = withContext(Dispatchers.IO) { stereoDir.deleteRecursively()
+        val left = withContext(Dispatchers.IO) { stereoDir.deleteRecursively(); cardDir.deleteRecursively()
             if (taken) Storage.taken3d(ctx).count { runCatching { ctx.contentResolver.delete(it.uri, null, null) }.getOrDefault(0) == 0 } else Storage.taken3d(ctx).size }
         ownStereoFiles = emptyList(); cardStereo = emptyList(); sdOpen = false; prefs.edit().remove("stereoTree").apply()
         // Photos left to show keep the page.
         if (left == 0) { stereoFound = false; MenuPages.stereo = false; prefs.edit().remove("stereoOpen").apply() } else scanStereo()
-        if (taken && left > 0) { sfx(Sfx.ERROR); message = "Couldn't delete $left. They're in Download/GBCam/3D." } else { sfx(Sfx.DELETED); message = "DS photos' data is deleted." }
+        if (taken && left > 0) { sfx(Sfx.ERROR); message = "Couldn't delete $left. They're in Download/GBCam/3D." } else { sfx(Sfx.DELETED); message = "3D photos' data is deleted." }
     }
     /**
-     * A DS photo opened somewhere else (Add a picture…, Open a backup…): the DS photos page opens up, it's how it's
+     * A DS photo opened somewhere else (Add a picture…, Open a backup…): the 3D photos page opens up, it's how it's
      * found. A 3D one (.MPO) goes there (and with it the 3DS theme unlocks); a DSi or 3DS camera's flat one
      * (HNI_0001.JPG) too when [flat], else it just opens the page up and goes on as a picture. True when it was taken.
      */
     private suspend fun dsPhoto(uri: Uri, flat: Boolean = false): Boolean {
         val name = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull() }
             ?: uri.lastPathSegment?.substringAfterLast('/') ?: return false
-        if (name.endsWith(".mpo", ignoreCase = true)) { openStereoFiles(listOf(uri)); return true }
+        if (stereoName(name)) { openStereoFiles(listOf(uri)); return true }
         if (!Regex("^HNI_\\d{4}\\.JPG$", RegexOption.IGNORE_CASE).matches(name)) return false
         if (flat) { openStereoFiles(listOf(uri)); return true }
         findStereo()
         return false
     }
     private fun showStereo(go: Boolean = true) { findStereo(); if (go) wantPage = Page.STEREO }
-    /** The picked SD card, opened on the Cartridge page: what's on it for GBCam (DS photos, games, LSDj). */
+    /** The picked SD card, opened on the Cartridge page: what's on it for GBCam (3D photos, games, LSDj). */
     fun openCard() { sdOpen = true; wantPage = Page.ALBUM; scanStereo(); scanCard() }
     /** The card's LSDj: the Songs page, unlocked by the LSDj game file on the card if it isn't yet. */
     fun cardLsdj() = viewModelScope.launch {
@@ -771,6 +787,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         // Write too, so photos can be deleted from the card.
         runCatching { ctx.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
             .onFailure { runCatching { ctx.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
+        if (tree != stereoTree) runCatching { cardDir.deleteRecursively() }
         stereoTree = tree; prefs.edit().putString("stereoTree", tree.toString()).apply()
         // Opened like a cartridge: on the Cartridge page.
         if (open) { sdOpen = true; wantPage = Page.ALBUM; scanStereo(said = true); scanCard() } else scanStereo()
@@ -832,7 +849,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             val name = "HNI_%04d.MPO".format(1 + (System.currentTimeMillis() / 1000 % 9999))
             val uri = withContext(Dispatchers.IO) { Storage.saveDownload(ctx, mpo, name, "3D") }
             sfx(Sfx.SAVED)
-            // Opened where it was taken; the DS photos page has it too.
+            // Opened where it was taken; the 3D photos page has it too.
             ownStereoFiles = listOf(StereoFile(name, uri, System.currentTimeMillis())) + ownStereoFiles
             showStereo(go = false); stereoOpen = ownStereoFiles.first(); unlock(IntroStyle.CTR)
             if (turnedBy > 4f) message = "Keep the phone straight as it slides."
@@ -840,12 +857,12 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         finally { busy = null }
     }
     /**
-     * Deletes DS photos from where they are (the card, or a file opened); a 3D one takes the flat copy a 3DS keeps next
-     * to it (same name, .JPG) along. Ones that can't be deleted (the card was only allowed to be read) stay.
+     * Deletes 3D photos from where they are (the card, the phone); a 3D one on the card takes the flat copy a 3DS keeps
+     * next to it (same name, .JPG) along. Ones that can't be deleted (the card was only allowed to be read) stay. The ones gone.
      */
-    fun deleteStereo(files: List<StereoFile>) = viewModelScope.launch {
+    private suspend fun removeStereoFiles(files: List<StereoFile>): List<StereoFile> {
         val r = ctx.contentResolver; val tree = stereoTree
-        val gone = withContext(Dispatchers.IO) { files.filter { f ->
+        return withContext(Dispatchers.IO) { files.filter { f ->
             val ok = f.uri.scheme == "file" && runCatching { java.io.File(f.uri.path!!).delete() }.getOrDefault(false) ||
                 runCatching { android.provider.DocumentsContract.deleteDocument(r, f.uri) }.getOrDefault(false) ||
                 runCatching { r.delete(f.uri, null, null) > 0 }.getOrDefault(false)
@@ -854,17 +871,153 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 android.provider.DocumentsContract.deleteDocument(r, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id.substringBeforeLast('.') + ".JPG"))
             }
             ok } }
+    }
+
+    // ----- 3D photos as photos: the Library's grid, tiles, bin, Undo and viewer take them as they are -----
+    /** Own 3D photos in the bin: where each is (uri) → when it went in; gone for good after [binHours], as in the Library. */
+    var stereoBin by mutableStateOf<Map<String, Long>>(emptyMap()); private set
+    private val stereoBinFile get() = java.io.File(stereoDir, ".bin.txt")
+    private fun putStereoBin(m: Map<String, Long>) { stereoBin = m; runCatching { StereoBin.write(stereoBinFile, m) } }
+    /** The 3D photos tab: GBCam's own, numbered by their place (the bin included, as the Library's). */
+    val stereoPhotos: List<CameraSave.Photo> get() = ownStereoFiles.mapIndexed { i, f -> stereoPhoto(f, CameraSave.STEREO_BASE + i) }
+    /** The SD card's photos, on the Cartridge page. */
+    val cardPhotos: List<CameraSave.Photo> get() = cardStereo.mapIndexed { i, f -> stereoPhoto(f, CameraSave.CARD3D_BASE + i) }
+    private fun stereoPhoto(f: StereoFile, index: Int): CameraSave.Photo {
+        val at = if (index >= CameraSave.CARD3D_BASE) null else stereoBin[f.uri.toString()]; val stem = f.name.substringBeforeLast('.')
+        return CameraSave.Photo(index, -1, 0, 0, ByteArray(0), deleted = at != null, empty = false, label = stem, stem = stem, binnedAt = at, stereo = f)
+    }
+    /** A 3D photo opened by itself (just taken, or opened as a file), as a photo for the viewer. */
+    fun stereoPhotoOf(f: StereoFile): CameraSave.Photo = (stereoPhotos + cardPhotos).firstOrNull { it.stereo?.uri == f.uri } ?: stereoPhoto(f, CameraSave.CARD3D_BASE - 1)
+    /** A card photo that's in 3D photos already (a copy is the same size to the byte). */
+    fun stereoKept(p: CameraSave.Photo): Boolean = p.stereo?.let(::stereoKept) == true
+    private var stereoUndo: List<String>? = null
+    /** Card photos (with the flat copy beside each) as they were before a delete: folder, name, bytes, for Undo. */
+    private var cardUndo: List<Triple<String, String, ByteArray>>? = null
+    private fun forgetUndos() { libUndo = null; stereoUndo = null; cardUndo = null }
+
+    /** Own 3D photos into the bin (with no bin: gone at once), as Remove does in the Library. */
+    fun binStereo(photos: List<CameraSave.Photo>) = viewModelScope.launch {
+        val t = photos.filter { it.stereo != null && it.inLibrary && !it.deleted }
+        if (t.isEmpty()) return@launch
+        val idx = t.map { it.index }.toSet()
+        if (binHours == 0) { eraseOut(idx) { dropStereo(t.mapNotNull { it.stereo }) }; message = if (t.size == 1) "Gone for good." else "${t.size} photos are gone for good."; return@launch }
+        val now = System.currentTimeMillis()
+        animateOut(idx, soft = true) { putStereoBin(stereoBin + t.associate { it.stereo!!.uri.toString() to now }) }
+        forgetUndos(); stereoUndo = t.map { it.stereo!!.uri.toString() }
+        val how = binLabel(binHours).lowercase()
+        undoOffer = if (binHours < 0) (if (t.size == 1) "In the bin." else "${t.size} photos in the bin.")
+            else if (t.size == 1) "In the bin for $how." else "${t.size} photos in the bin for $how."
+    }
+    fun recoverStereo(photos: List<CameraSave.Photo>) = unbinStereo(photos.mapNotNull { it.stereo?.uri?.toString() })
+    private fun unbinStereo(keys: List<String>) = viewModelScope.launch {
+        putStereoBin(stereoBin - keys.toSet())
+        revive(stereoPhotos.filter { it.stereo!!.uri.toString() in keys }.map { it.index }.toSet())
+    }
+    /** Delete forever: own ones off the phone, out of the bin. */
+    fun forgetStereo(photos: List<CameraSave.Photo>) = viewModelScope.launch {
+        val t = photos.filter { it.stereo != null }; if (t.isEmpty()) return@launch
+        eraseOut(t.map { it.index }.toSet()) { dropStereo(t.mapNotNull { it.stereo }) }
+    }
+    private suspend fun dropStereo(files: List<StereoFile>) {
+        val gone = removeStereoFiles(files)
+        putStereoBin(stereoBin - gone.map { it.uri.toString() }.toSet())
         ownStereoFiles = ownStereoFiles.filter { it !in gone }; cardStereo = cardStereo.filter { it !in gone }
         if (gone.size < files.size) { sfx(Sfx.ERROR); message = "Couldn't delete ${files.size - gone.size}. Pick the SD card again to allow it." }
-        else { sfx(Sfx.DELETED); message = if (gone.size == 1) "Deleted." else "Deleted ${gone.size}." }
     }
-    // ----- DS photos kept in GBCam -----
+    /** Off the SD card, as a delete on the cartridge: Undo writes them back (they're held until the next delete). */
+    fun deleteCardStereo(photos: List<CameraSave.Photo>) = viewModelScope.launch {
+        val t = photos.mapNotNull { it.stereo }; val tree = stereoTree
+        if (t.isEmpty() || tree == null) return@launch
+        val held = withContext(Dispatchers.IO) { t.flatMap { f -> runCatching {
+            val id = android.provider.DocumentsContract.getDocumentId(f.uri); val folder = id.substringBeforeLast('/')
+            val flatName = id.substringAfterLast('/').substringBeforeLast('.') + ".JPG"
+            listOfNotNull(Triple(folder, f.name, bytes(f.uri)), if (f.flat) null else runCatching {
+                Triple(folder, flatName, bytes(android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, "$folder/$flatName"))) }.getOrNull())
+        }.getOrDefault(emptyList()) } }
+        animateOut(photos.map { it.index }.toSet(), soft = false) { dropStereo(t) }
+        forgetUndos(); cardUndo = held
+        undoOffer = if (t.size == 1) "Deleted from the SD card." else "${t.size} deleted from the SD card."
+    }
+    private fun uncardStereo(held: List<Triple<String, String, ByteArray>>) = viewModelScope.launch {
+        val tree = stereoTree ?: return@launch; val r = ctx.contentResolver
+        val ok = withContext(Dispatchers.IO) { held.count { (folder, name, data) -> runCatching {
+            val out = android.provider.DocumentsContract.createDocument(r, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, folder), "application/octet-stream", name)!!
+            r.openFileDescriptor(out, "w")!!.use { fd -> java.io.FileOutputStream(fd.fileDescriptor).run { write(data); flush() }; fd.fileDescriptor.sync() }; true
+        }.getOrDefault(false) } }
+        scanStereo()
+        if (ok < held.size) { sfx(Sfx.ERROR); message = "Couldn't put ${held.size - ok} back." } else sfx(Sfx.HEAVENLY)
+    }
+    /** To Download/GBCam/3D, where other apps find them (the ones GBCam took are there already). */
+    fun saveStereoFiles(photos: List<CameraSave.Photo>) = viewModelScope.launch {
+        val t = photos.mapNotNull { it.stereo }.filter { f -> Storage.taken3d(ctx).none { it.uri == f.uri } }
+        if (t.isEmpty()) { sfx(Sfx.SAVED); message = "They're in Download/GBCam/3D."; return@launch }
+        val n = withContext(Dispatchers.IO) { t.count { f -> runCatching { Storage.saveDownload(ctx, stereoData(f)!!, f.name, "3D") }.isSuccess } }
+        playSave(SaveFx.Kind.PHOTO, emptyList())
+        sfx(Sfx.SAVED); message = if (n < t.size) "Couldn't save ${t.size - n}." else "In Download/GBCam/3D."
+        ownStereoFiles = withContext(Dispatchers.IO) { ownStereo() }
+    }
+    /** The files themselves, for a share sheet (as JPEG: an MPO opens as its left eye where 3D isn't known). */
+    /** 3D photos and videos to share: one as itself, several as one `.zip` (GBCam opens it back into 3D photos). */
+    suspend fun stereoShareUris(photos: List<CameraSave.Photo>): ArrayList<Uri> = withContext(Dispatchers.IO) {
+        val dir = java.io.File(ctx.cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+        val files = photos.mapNotNull { it.stereo }
+        fun uri(f: java.io.File) = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+        if (files.size > 1) return@withContext runCatching {
+            val zip = java.io.File(dir, "3D photos.zip"); val names = HashSet<String>()
+            java.util.zip.ZipOutputStream(zip.outputStream().buffered()).use { z ->
+                for (f in files) { val data = stereoData(f, hold = false) ?: continue
+                    var n = f.name; var k = 2; while (!names.add(n.lowercase())) n = "${f.name.substringBeforeLast('.')} (${k++}).${f.name.substringAfterLast('.')}"
+                    z.putNextEntry(java.util.zip.ZipEntry(n)); z.write(data); z.closeEntry() }
+            }
+            arrayListOf(uri(zip))
+        }.getOrElse { arrayListOf() }
+        ArrayList(files.mapNotNull { f -> runCatching { uri(java.io.File(dir, f.name).also { it.writeBytes(stereoData(f)!!) }) }.getOrNull() })
+    }
+    /** What [stereoShareUris] made is, for the share sheet. */
+    fun stereoShareMime(uris: List<Uri>) = uris.singleOrNull()?.lastPathSegment.orEmpty().let { n ->
+        when { n.endsWith(".zip", true) -> "application/zip"; n.endsWith(".avi", true) -> "video/x-msvideo"; else -> "image/jpeg" } }
+    /** Turns the 3D photos' moving tiles on or off (off by default). */
+    var stereoWiggle by mutableStateOf(prefs.getBoolean("stereoWiggle", false)); private set
+    /** How long each eye shows when they take turns (viewer, tiles, GIFs): the speed slider. */
+    val wiggleMs get() = Wiggle.ms
+    fun setWiggle(ms: Int) { Wiggle.ms = ms.coerceIn(40, 400); prefs.edit().putInt("wiggleMs", Wiggle.ms).apply() }
+    init { Wiggle.ms = prefs.getInt("wiggleMs", 140) }
+    /** The coloured glasses exports are made for (Red / cyan unless another pair was picked). */
+    var glasses by mutableStateOf(Stereo.Glasses.entries.getOrElse(prefs.getInt("glasses", 0)) { Stereo.Glasses.RED_CYAN }); private set
+    fun pickGlasses(g: Stereo.Glasses) { glasses = g; prefs.edit().putInt("glasses", g.ordinal).apply() }
+    fun turnStereoWiggle(on: Boolean) { stereoWiggle = on; prefs.edit().putBoolean("stereoWiggle", on).apply(); sfx(Sfx.CLICK) }
+    // ----- Each 3D photo's depth (the point that stays still), kept in GBCam: by name and size, so a kept copy has it too -----
+    private val depthFile get() = java.io.File(ctx.filesDir, "stereo-depth.txt")
+    private var depths by mutableStateOf(StereoBin.read(depthFile))
+    /** The depth saved before the last change, per photo, for Undo (null inside = there was none). */
+    private var depthBefore by mutableStateOf<Map<String, Long?>>(emptyMap())
+    private fun depthKey(f: StereoFile) = f.name.substringBeforeLast('.').replace(Regex(" \\(\\d+\\)$"), "").uppercase() + "|" + f.size
+    fun stereoDepth(f: StereoFile): androidx.compose.ui.geometry.Offset? =
+        depths[depthKey(f)]?.let { androidx.compose.ui.geometry.Offset(it / 100000 / 10000f, it % 100000 / 10000f) }
+    fun setStereoDepth(f: StereoFile, p: androidx.compose.ui.geometry.Offset?) {
+        val k = depthKey(f); val v = p?.let { Math.round(it.x.coerceIn(0f, 1f) * 10000).toLong() * 100000 + Math.round(it.y.coerceIn(0f, 1f) * 10000) }
+        if (depths[k] == v) return
+        depthBefore = depthBefore + (k to depths[k])
+        depths = if (v == null) depths - k else depths + (k to v)
+        runCatching { StereoBin.write(depthFile, depths) }
+    }
+    fun canUndoDepth(f: StereoFile) = depthKey(f) in depthBefore
+    fun undoDepth(f: StereoFile) {
+        val k = depthKey(f); if (k !in depthBefore) return
+        val v = depthBefore[k]; depthBefore = depthBefore - k
+        depths = if (v == null) depths - k else depths + (k to v); sfx(Sfx.CLICK)
+        runCatching { StereoBin.write(depthFile, depths) }
+    }
+    /** How many of the card's photos are read, newest first (0 = all): a full card can hold thousands. */
+    var cardLimit by mutableStateOf(prefs.getInt("cardLimit", 100)); private set
+    fun pickCardLimit(n: Int) { cardLimit = n; prefs.edit().putInt("cardLimit", n).apply(); sfx(Sfx.CLICK); scanStereo() }
+    // ----- 3D photos kept in GBCam -----
     /** Photos opened one by one, copied here: where they came from may only be ours to read this once. */
     private val stereoDir get() = java.io.File(ctx.filesDir, "stereo").apply { mkdirs() }
     /** What GBCam has itself, newest first: the 3D photos it took (Download/GBCam/3D) and the ones opened in it. */
-    private fun ownStereo(): List<StereoFile> = (Storage.taken3d(ctx).map { (n, u, at, size) -> StereoFile(n, u, at, size = size) } +
-        stereoDir.listFiles().orEmpty().filter { it.isFile && !it.name.startsWith(".") }.map { f ->
-            StereoFile(f.name, Uri.fromFile(f), f.lastModified(), flat = !f.name.endsWith(".mpo", true), size = f.length()) }).sortedByDescending { it.date }
+    private fun ownStereo(): List<StereoFile> { val taken = Storage.taken3d(ctx).map { (n, u, at, size) -> StereoFile(n, u, at, size = size) }
+        return (taken + stereoDir.listFiles().orEmpty().filter { it.isFile && !it.name.startsWith(".") && taken.none { t -> t.size == it.length() } }.map { f ->
+            StereoFile(f.name, Uri.fromFile(f), f.lastModified(), flat = !stereoName(f.name), size = f.length()) }).sortedByDescending { it.date } }
 
     /** Photos picked one by one: copied into GBCam, so they are still there next time. The same one twice is kept once. */
     fun openStereoFiles(uris: List<Uri>) = viewModelScope.launch {
@@ -876,7 +1029,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         }.getOrNull() } }
         if (got.size < uris.size) { sfx(Sfx.ERROR); message = "Couldn't open ${if (uris.size == 1) "it" else "${uris.size - got.size} of them"}." }
         if (got.isEmpty()) return@launch
-        val kept = got.map { f -> StereoFile(f.name, Uri.fromFile(f), f.lastModified(), flat = !f.name.endsWith(".mpo", true), size = f.length()) }
+        val kept = got.map { f -> StereoFile(f.name, Uri.fromFile(f), f.lastModified(), flat = !stereoName(f.name), size = f.length()) }
         ownStereoFiles = kept + ownStereoFiles.filter { o -> kept.none { it.uri == o.uri } }
         showStereo()
         if (kept.size == 1) kept.first().let { if (it.flat) startConvert(it.uri) else stereoOpen = it }
@@ -889,8 +1042,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun scanStereo(said: Boolean = false) = viewModelScope.launch {
         val tree = stereoTree
-        val own = withContext(Dispatchers.IO) { ownStereo() }
+        var own = withContext(Dispatchers.IO) { ownStereo() }
+        // The bin: what's been in it long enough goes for good.
+        val bin = withContext(Dispatchers.IO) { StereoBin.read(stereoBinFile) }.filterKeys { k -> own.any { it.uri.toString() == k } }
+        val old = bin.filterValues { Library.expired(it, System.currentTimeMillis()) }.keys
+        if (old.isNotEmpty()) { val gone = removeStereoFiles(own.filter { it.uri.toString() in old }); own = own.filter { it !in gone } }
+        putStereoBin(bin - old)
         if (tree == null) cardGames = emptyList()
+        var reached = true
         val found = if (tree == null) emptyList() else withContext(Dispatchers.IO) {
             val r = ctx.contentResolver; val out = ArrayList<StereoFile>(); var seen = 0; val games = ArrayList<Uri>()
             fun walk(doc: String, depth: Int, ds: Boolean) {
@@ -906,49 +1065,57 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                         if (c.getString(2) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) { if (!name.startsWith(".") && depth < 4) dirs += id to Regex("^\\d{3}NIN\\d\\d$").matches(name.uppercase()); continue }
                         val flat = ds && (name.endsWith(".jpg", ignoreCase = true) || name.endsWith(".jpeg", ignoreCase = true))
                         if (name.substringAfterLast('.', "").lowercase() in GAME_FILES) games += android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id)
-                        if (flat || name.endsWith(".mpo", ignoreCase = true)) out += StereoFile(name, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id), c.getLong(3), flat, if (c.isNull(4)) 0L else c.getLong(4))
+                        if (flat || name.endsWith(".mpo", ignoreCase = true) || ds && name.endsWith(".avi", ignoreCase = true)) out += StereoFile(name, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id), c.getLong(3), flat, if (c.isNull(4)) 0L else c.getLong(4))
                     }
                 }
                 dirs.forEach { (d, nin) -> walk(d, depth + 1, nin) }
             }
             runCatching { walk(android.provider.DocumentsContract.getTreeDocumentId(tree), 0, false) }
+            // Out (or not allowed any more): nothing could be listed at all.
+            reached = seen > 0 || runCatching { r.query(android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, android.provider.DocumentsContract.getTreeDocumentId(tree)),
+                arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID), null, null, null)?.use { true } }.getOrNull() == true
             // A 3DS also saves the left eye as a .JPG with the same name: that one isn't a photo of its own.
             val pairs = out.filter { !it.flat }.map { it.name.substringBeforeLast('.').uppercase() }.toSet()
             out.removeAll { it.flat && it.name.substringBeforeLast('.').uppercase() in pairs }
             cardGames = games
             out.sortedWith(compareByDescending<StereoFile> { it.name.substringBeforeLast('.') }.thenByDescending { it.date })
         }
-        ownStereoFiles = own; cardStereo = found
-        // DS photos on the card open their page up, as opening one does.
+        ownStereoFiles = own
+        // The card taken out: what was read stays, as a cartridge's photos do once read.
+        cardOut = tree != null && !reached && cardStereo.isNotEmpty()
+        val newest = if (cardLimit > 0) found.sortedByDescending { it.date }.take(cardLimit) else found
+        if (!cardOut) { if (sdOpen && newest.isNotEmpty()) readCardPhotos(newest) else cardStereo = newest }
+        fingerprints(own + cardStereo)
+        // 3D photos on the card open their page up, as opening one does.
         if (found.isNotEmpty()) findStereo()
         if (said) message = null
         // 3D photos from a 3DS bring its theme.
         if (found.any { !it.flat }) unlock(IntroStyle.CTR)
     }
     /**
-     * Card photos into DS photos (GBCam's own copies), as Keep does with the cartridge's; ones kept already stay
+     * Card photos into 3D photos (GBCam's own copies), as Keep does with the cartridge's; ones kept already stay
      * as they are. A 3D photo keeps only its MPO: the flat JPG beside it is the same picture.
      */
     fun keepStereo(files: List<StereoFile>) = viewModelScope.launch {
         val r = ctx.contentResolver
-        val got = withContext(Dispatchers.IO) { files.mapNotNull { f -> runCatching { StereoKeep.keep(stereoDir, f.name, r.openInputStream(f.uri)!!.use { it.readBytes() }) }.getOrNull() } }
+        val got = withContext(Dispatchers.IO) { files.mapNotNull { f -> runCatching { StereoKeep.keep(stereoDir, f.name, stereoData(f)!!) }.getOrNull() } }
         if (got.size < files.size) { sfx(Sfx.ERROR); message = "Couldn't keep ${files.size - got.size}." }
         if (got.isEmpty()) return@launch
-        ownStereoFiles = withContext(Dispatchers.IO) { ownStereo() }
-        sfx(Sfx.SAVED); if (got.size == files.size) message = if (got.size == 1) "Kept in DS photos." else "${got.size} kept in DS photos."
-        if (got.any { it.name.endsWith(".mpo", true) }) unlock(IntroStyle.CTR)
+        ownStereoFiles = withContext(Dispatchers.IO) { ownStereo() }; fingerprints(ownStereoFiles + cardStereo)
+        sfx(Sfx.SAVED); if (got.size == files.size) message = if (got.size == 1) "Kept in 3D photos." else "${got.size} kept in 3D photos."
+        if (got.any { stereoName(it.name) }) unlock(IntroStyle.CTR)
     }
     /** Whether [f] is on the picked SD card already. */
     fun onCard(f: StereoFile): Boolean = stereoTree?.let { f.uri.toString().startsWith(it.toString()) } == true
     /**
-     * Copies DS photos onto the SD card (the picked tree) where a 3DS shows them: DCIM/nnnNIN03 (the newest such
+     * Copies 3D photos onto the SD card (the picked tree) where a 3DS shows them: DCIM/nnnNIN03 (the newest such
      * folder, else a new 100NIN03), named HNI_nnnn.MPO after the highest number there, each with its flat HNI_nnnn.JPG.
      * A 3DS only lists photos it could have taken, so others are written as one ([CtrPhoto], [ctrPhoto]). Ones already
      * on it are left.
      */
-    fun copyToCard(files: List<StereoFile>) = viewModelScope.launch {
+    fun copyToCard(files: List<StereoFile>, full: Boolean = false) = viewModelScope.launch {
         val tree = stereoTree ?: run { message = "Pick the SD card first."; return@launch }
-        val todo = files.filter { !onCard(it) && !it.flat }
+        val todo = files.filter { !onCard(it) && (!it.flat || it.video) }
         if (todo.isEmpty()) { message = "Already on the card."; return@launch }
         busy = "Copying to the SD card…"
         val n = withContext(Dispatchers.IO) { runCatching {
@@ -979,10 +1146,21 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 return ok
             }
             var done = 0
+            // Each one its own second: a 3DS skips a photo whose time matches one it has (copies of one photo did).
+            val used = HashSet<Long>()
             for (f in todo) {
+                var t = (if (f.date > 0) f.date else System.currentTimeMillis()) / 1000
+                while (!used.add(t)) t++
                 if (next > 9999) break
                 val bytes = r.openInputStream(f.uri)?.use { it.readBytes() } ?: continue
-                val photo = if (CtrPhoto.fromCtr(bytes)) CtrPhoto.flatOf(bytes)?.let { CtrPhoto.Out(bytes, it) } else ctrPhoto(bytes, f.date, sample)
+                // A 3DS video goes as it is: it's the 3DS's own file.
+                if (f.video) { if (StereoVideo.isAvi(bytes) && put("HNI_%04d.AVI".format(next++), "video/avi", bytes)) done++; continue }
+                val depth = stereoDepth(f)
+                val photo = if (CtrPhoto.fromCtr(bytes)) CtrPhoto.flatOf(bytes)?.let { flat -> CtrPhoto.Out(bytes.copyOf(), flat.copyOf()).also { o ->
+                    // A 3DS's own photo keeps its depth unless one was set in GBCam.
+                    if (depth != null) Stereo.eyes(bytes)?.let { (l, r) -> val lb = android.graphics.BitmapFactory.decodeByteArray(l, 0, l.size); val rb = android.graphics.BitmapFactory.decodeByteArray(r, 0, r.size)
+                        val d = CtrPhoto.forShift(Stereo.align(luma(lb), luma(rb), lb.width, lb.height, depth.x, depth.y).first, lb.height); CtrPhoto.setDepth(o.mpo, d); CtrPhoto.setDepth(o.jpg, d) } } }
+                    else ctrPhoto(bytes, t * 1000, sample, full, depth)
                 if (photo == null) continue
                 val n = next++
                 if (!put("HNI_%04d.MPO".format(n), "application/octet-stream", photo.mpo)) continue
@@ -998,7 +1176,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      * [mpo] as a 3DS would have taken it ([CtrPhoto]): each eye fitted into 640 × 480, or 480 × 640 when upright (the
      * two sizes a 3DS was seen to show; filled, a little off the edges rather than black bars), with quarter-size previews; null if it isn't a 3D photo.
      */
-    private fun ctrPhoto(mpo: ByteArray, time: Long, sample: CtrPhoto.Sample?): CtrPhoto.Out? {
+    private fun ctrPhoto(mpo: ByteArray, time: Long, sample: CtrPhoto.Sample?, full: Boolean = false, depth: androidx.compose.ui.geometry.Offset? = null): CtrPhoto.Out? {
         val (l, r) = Stereo.split(mpo) ?: return null
         val left = android.graphics.BitmapFactory.decodeByteArray(l, 0, l.size) ?: return null
         val right = android.graphics.BitmapFactory.decodeByteArray(r, 0, r.size) ?: return null
@@ -1011,19 +1189,90 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             return out
         }
         fun jpeg(b: android.graphics.Bitmap, q: Int) = java.io.ByteArrayOutputStream().also { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, q, it) }.toByteArray()
-        // Upright ones stay upright at 480 × 640: a 3DS shows those too.
-        val up = left.height > left.width; val w = if (up) CtrPhoto.H else CtrPhoto.W; val h = if (up) CtrPhoto.W else CtrPhoto.H
+        // Upright ones stay upright at 480 × 640: a 3DS shows those too. Full size keeps the photo's own pixels in the
+        // same shape, at most 3024 tall (taller didn't show on a 3DS) and 4032 wide.
+        val up = left.height > left.width
+        val k = if (!full) 1f else minOf(if (up) left.height / 640f else left.width / 640f, if (up) 3024f / 640f else 4032f / 640f).coerceAtLeast(1f)
+        val w = ((if (up) CtrPhoto.H else CtrPhoto.W) * k).toInt() / 8 * 8; val h = ((if (up) CtrPhoto.W else CtrPhoto.H) * k).toInt() / 8 * 8
         val fl = fit(left, w, h); val fr = fit(right, w, h)
-        return CtrPhoto.build(jpeg(fl, 92), jpeg(fr, 92), jpeg(fit(fl, w / 4, h / 4), 80), jpeg(fit(fr, w / 4, h / 4), 80),
+        // The previews stay small whatever the size: they go in the EXIF block, which has room for 64 KB.
+        val tw = if (up) CtrPhoto.TH else CtrPhoto.TW; val th = if (up) CtrPhoto.TW else CtrPhoto.TH
+        // The depth for the 3DS: the point set in GBCam (else the middle) put on the screen, measured at the 3DS's size.
+        val sl = fit(fl, w / k.toInt().coerceAtLeast(1), h / k.toInt().coerceAtLeast(1)); val sr = fit(fr, sl.width, sl.height)
+        val shift = Stereo.align(luma(sl), luma(sr), sl.width, sl.height, depth?.x, depth?.y).first
+        return CtrPhoto.build(jpeg(fl, 92), jpeg(fr, 92), jpeg(fit(fl, tw, th), 80), jpeg(fit(fr, tw, th), 80),
             CtrPhoto.date(if (time > 0) time else System.currentTimeMillis()), sample, w, h)
+            .also { o -> val d = CtrPhoto.forShift(shift, sl.height); CtrPhoto.setDepth(o.mpo, d); CtrPhoto.setDepth(o.jpg, d) }
     }
+    /**
+     * A 3D video made into what plays elsewhere ([StereoVideo]): side by side for VR (`_SBS_LR.mp4`), red / cyan (MP4,
+     * lined up on the photo's depth) or a wiggle GIF; saved to Movies / Pictures GBCam/3D, or shared. Through [job],
+     * so it has the busy line and bar and goes on with the screen off.
+     */
+    fun exportVideo(f: StereoFile, layout: Stereo.Layout?, share: Boolean = false) = viewModelScope.launch {
+        val kind = layout
+        if (busy != null) return@launch
+        val b = stereoData(f) ?: run { sfx(Sfx.ERROR); message = "Can't read it. Is the SD card still in?"; return@launch }
+        val a = StereoVideo.parse(b) ?: run { sfx(Sfx.ERROR); message = "Not a 3D video."; return@launch }
+        val stem = f.name.substringBeforeLast('.')
+        var made: Pair<java.io.File, String>? = null
+        job(if (kind == null) "Making the GIF…" else "Making the video…") { runCatching { withContext(Dispatchers.Default) {
+            // Lined up where the photo's depth was set (else the middle), on its first picture.
+            val dx = Stereo.eyes(b)?.let { (l, r) -> val lb = android.graphics.BitmapFactory.decodeByteArray(l, 0, l.size); val rb = android.graphics.BitmapFactory.decodeByteArray(r, 0, r.size)
+                val p = stereoDepth(f); Stereo.align(luma(lb), luma(rb), lb.width, lb.height, p?.x, p?.y).first } ?: 0
+            val dir = java.io.File(ctx.cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+            made = if (kind == null) java.io.File(dir, "$stem-wiggle.gif").also { it.writeBytes(StereoVideo.gif(b, a, dx, wiggleMs)) } to "image/gif"
+                else java.io.File(dir, Stereo.fileName(kind, stem, glasses, "mp4")).also { StereoVideo.mp4(b, a, kind, glasses, dx, it) { p -> progress = p } } to "video/mp4"
+        } }.onFailure { sfx(Sfx.ERROR); message = "Couldn't make it." } }
+        val (file, mime) = made ?: return@launch
+        if (share) { shareFile = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", file) to mime; return@launch }
+        runCatching { withContext(Dispatchers.IO) { Storage.saveImage(ctx, file.readBytes(), file.name, mime, "3D") } }
+            .onSuccess { sfx(Sfx.SAVED); message = "Saved to ${if (mime.startsWith("video")) "Movies" else "Pictures"}/GBCam/3D." }
+            .onFailure { sfx(Sfx.ERROR); message = "Couldn't save it." }
+    }
+    /** A made file waiting for the share sheet (the screen opens it, then clears it). */
+    var shareFile by mutableStateOf<Pair<Uri, String>?>(null)
     /** The two eyes of an MPO, decoded (left, right), or null with a message. */
     suspend fun stereoPair(f: StereoFile): Pair<android.graphics.Bitmap, android.graphics.Bitmap>? = withContext(Dispatchers.IO) {
-        val bytes = runCatching { ctx.contentResolver.openInputStream(f.uri)!!.use { it.readBytes() } }.getOrNull()
-        val pair = bytes?.let(Stereo::split)
+        val bytes = stereoData(f) ?: run { withContext(Dispatchers.Main) { sfx(Sfx.ERROR); message = "Can't read it. Is the SD card still in?" }; return@withContext null }
+        val pair = bytes?.let(Stereo::eyes)
         val l = pair?.first?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
         val r = pair?.second?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
         if (l == null || r == null || l.width != r.width || l.height != r.height) { withContext(Dispatchers.Main) { sfx(Sfx.ERROR); message = "Not a 3D photo." }; null } else l to r
+    }
+    /**
+     * A 3D photo's file, held once read (a few at a time; a 3DS photo is 1–2 MB): like a cartridge read, an open photo
+     * keeps working when the SD card comes out. Null when it can't be read.
+     */
+    private val stereoHeld = object : android.util.LruCache<String, ByteArray>(32 * 1024 * 1024) { override fun sizeOf(key: String, value: ByteArray) = value.size }
+    suspend fun stereoData(f: StereoFile, hold: Boolean = true): ByteArray? = stereoHeld.get(f.uri.toString()) ?: withContext(Dispatchers.IO) {
+        (cardCopy(f).takeIf { it.exists() }?.let { c -> runCatching { c.readBytes() }.getOrNull() }
+            ?: runCatching { ctx.contentResolver.openInputStream(f.uri)!!.use { it.readBytes() } }.getOrNull())?.also { if (hold) stereoHeld.put(f.uri.toString(), it) } }
+
+    // ----- The SD card read like the cartridge: once, every photo, with the same busy line and progress bar; kept here,
+    // so its photos can still be looked at, kept, saved and shared once it's out -----
+    private val cardDir get() = java.io.File(ctx.cacheDir, "card").apply { mkdirs() }
+    private fun cardCopy(f: StereoFile) = java.io.File(cardDir,
+        java.security.MessageDigest.getInstance("SHA-1").digest(f.uri.toString().toByteArray()).joinToString("") { "%02x".format(it) }.take(24) + "-" + f.size)
+    /** The card's photos are shown from the last read: the card isn't there now. */
+    var cardOut by mutableStateOf(false); private set
+    /** Reads the photos not read yet; they come onto the grid one by one as they're in, each with the cartridge's landing pop. */
+    private suspend fun readCardPhotos(found: List<StereoFile>) {
+        val todo = found.filter { !cardCopy(it).exists() }
+        if (todo.isEmpty() || busy != null) { cardStereo = found; return }
+        cardStereo = found.filter { it !in todo }
+        val bar = onProgress()
+        try { job("Reading the SD card…") {
+            todo.forEachIndexed { i, f ->
+                val ok = withContext(Dispatchers.IO) { runCatching {
+                    val part = java.io.File(cardDir, ".part")
+                    ctx.contentResolver.openInputStream(f.uri)!!.use { s -> part.outputStream().use { s.copyTo(it) } }
+                    part.renameTo(cardCopy(f))
+                }.getOrDefault(false) }
+                if (ok) { cardStereo = found.filter { cardCopy(it).exists() }; sfx(Sfx.POP) }
+                bar.update(i + 1, todo.size)
+            }
+        } } finally { cardStereo = found }
     }
     /** A made 3D file to Pictures/GBCam/3D, with the save effect. */
     fun saveStereo(data: ByteArray, fileName: String, mime: String, what: String) = viewModelScope.launch {
@@ -2902,7 +3151,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** The library entry behind a library photo. */
-    fun libraryItem(p: CameraSave.Photo) = library.getOrNull(p.index - CameraSave.LIBRARY_BASE)
+    fun libraryItem(p: CameraSave.Photo) = if (p.stereo != null) null else library.getOrNull(p.index - CameraSave.LIBRARY_BASE)
 
     /** A colour picture into the library, kept as its layers; [editing] replaces that entry. */
     fun keepColor(layers: ColorCombine.Layers, editing: Long? = null, from: List<CameraSave.Photo> = emptyList(),
@@ -3046,6 +3295,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      * Recover, or Delete forever), then gone for good.
      */
     fun removeFromLibrary(photos: List<CameraSave.Photo>) = viewModelScope.launch {
+        if (photos.any { it.stereo != null }) { binStereo(photos.filter { it.stereo != null }); return@launch }
         val targets = photos.filter { it.inLibrary && !it.deleted }
         val items = targets.mapNotNull { libraryItem(it) }
         if (items.isEmpty()) return@launch
@@ -3060,7 +3310,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         animateOut(targets.map { it.index }.toSet(), soft = true) {
             library = withContext(Dispatchers.IO) { Library.bin(ctx, items.map { it.id }); Library.load(ctx) }
         }
-        libUndo = items.map { it.id }
+        forgetUndos(); libUndo = items.map { it.id }
         val how = binLabel(binHours).lowercase()
         undoOffer = if (binHours < 0) (if (items.size == 1) "In the bin." else "${items.size} photos in the bin.")
             else if (items.size == 1) "In the bin for $how." else "${items.size} photos in the bin for $how."
@@ -3188,12 +3438,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             }
             return true
         }
-        viewModelScope.launch {
-            busy = label; progress = null
-            // Keeps going with the screen off; the notification follows the label and the bar.
-            CartService.start(ctx, label)
-            val watch = launch { androidx.compose.runtime.snapshotFlow { busy to progress }.collect { (b, p) -> if (b != null) CartService.update(ctx, b, p) } }
-            val msgBefore = message; val undoBefore = undoOffer
+        viewModelScope.launch { try { job(label) {
             try {
                 val cart = usb.open()
                 readerLabel = cart.firmware?.label
@@ -3208,22 +3453,36 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: Exception) {
                 if (noCamera(e)) cartIn = false
                 // LSDj in the reader: its songs instead.
-                if (e is NotACamera && LsdjSave.isLsdj(e.title) && label.startsWith("Reading photos")) { lsdjNext = quiet; return@launch }
+                if (e is NotACamera && LsdjSave.isLsdj(e.title) && label.startsWith("Reading photos")) { lsdjNext = quiet; return@job }
                 if (!quiet) { if (e is NotACamera && (e.sgb || e.saveSize > 0)) { sfx(Sfx.WARNING); gameOffer = GameOffer(e.title, e.sgb, e.saveSize) } else { sfx(Sfx.ERROR); message = e.message ?: e.toString() } }
-            } finally {
-                watch.cancel()
-                CartService.stop(ctx, when {
-                    undoOffer != undoBefore -> undoOffer
-                    message != msgBefore -> message
-                    else -> "Done: ${label.trimEnd('…').lowercase()}."
-                })
-                busy = null; progress = null; cartBusy = false; partial = false; quietLoad = false
+            } } } finally {
+                cartBusy = false; partial = false; quietLoad = false
                 refreshReader()
                 onDone?.invoke(worked)
                 lsdjNext?.let { q -> lsdjNext = null; readSongs(auto = q) }
             }
         }
         return true
+    }
+
+    /**
+     * The one way a long job runs, reading or writing a cartridge or reading an SD card: the busy line and bar, kept
+     * going with the screen off by [CartService], whose notification follows them and says how it ended.
+     */
+    private suspend fun job(label: String, block: suspend () -> Unit) {
+        busy = label; progress = null
+        CartService.start(ctx, label)
+        val watch = viewModelScope.launch { androidx.compose.runtime.snapshotFlow { busy to progress }.collect { (b, p) -> if (b != null) CartService.update(ctx, b, p) } }
+        val msgBefore = message; val undoBefore = undoOffer
+        try { block() } finally {
+            watch.cancel()
+            CartService.stop(ctx, when {
+                undoOffer != undoBefore -> undoOffer
+                message != msgBefore -> message
+                else -> "Done: ${label.trimEnd('…').lowercase()}."
+            })
+            busy = null; progress = null
+        }
     }
 
     /**
@@ -3400,8 +3659,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun deletePhoto(photo: CameraSave.Photo) = deletePhotos(listOf(photo))
 
     fun deletePhotos(list: List<CameraSave.Photo>) {
+        // The SD card's photos: off the card, with Undo, as on the cartridge.
+        if (list.any { it.stereo != null && !it.inLibrary }) { deleteCardStereo(list.filter { it.stereo != null && !it.inLibrary }); return }
         if (list.any { it.inLibrary }) { removeFromLibrary(list.filter { it.inLibrary }); return }
-        libUndo = null
+        forgetUndos()
         val shown = save ?: return
         val targets = list.filter { it.slot >= 0 && !it.deleted }
         if (targets.isEmpty()) return
@@ -3424,6 +3685,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun undoDelete() {
         goneFrames?.let { l -> goneFrames = null; sfx(Sfx.OPEN); storeKept((kept + l).sortedBy { it.id }); return }
         libUndo?.let { ids -> libUndo = null; unbinLibrary(ids); return }
+        stereoUndo?.let { k -> stereoUndo = null; unbinStereo(k); return }
+        cardUndo?.let { h -> cardUndo = null; uncardStereo(h); return }
         val shown = save ?: return
         val old = undoAlbum ?: return
         undoAlbum = null
@@ -3496,6 +3759,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      * free slot and added to the album the camera has now.
      */
     fun recoverPhotos(list: List<CameraSave.Photo>) {
+        if (list.any { it.stereo != null }) { recoverStereo(list.filter { it.stereo != null }); return }
         if (list.any { it.inLibrary }) { unbinLibrary(list.filter { it.inLibrary && it.deleted }.mapNotNull { libraryItem(it)?.id }); return }
         val shown = save ?: return
         val targets = list.filter { it.slot >= 0 && it.deleted && !it.empty }
@@ -3540,6 +3804,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Wipes deleted photos' pictures from the camera for good: they can't be recovered after this. */
     fun forgetPhotos(list: List<CameraSave.Photo>) {
+        if (list.any { it.stereo != null }) { forgetStereo(list.filter { it.stereo != null }); return }
         if (list.any { it.inLibrary }) { forgetLibrary(list.filter { it.inLibrary }); return }
         val shown = save ?: return
         val targets = list.filter { it.slot >= 0 && it.deleted }
@@ -3631,6 +3896,88 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Files from another app: 3D ones (several at once) to 3D photos, anything else as Open a backup… takes it. */
+    fun openShared(uris: List<Uri>) = viewModelScope.launch {
+        val names = withContext(Dispatchers.IO) { uris.map { u -> runCatching { ctx.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull() ?: u.lastPathSegment.orEmpty() } }
+        val three = uris.filterIndexed { i, _ -> stereoName(names[i]) || Regex("^HNI_\\d{4}\\.JPG$", RegexOption.IGNORE_CASE).matches(names[i]) }
+        // A .zip of them (as several are shared), unpacked.
+        val zips = uris.filterIndexed { i, _ -> names[i].endsWith(".zip", true) }
+        val unzipped = withContext(Dispatchers.IO) { zips.flatMap { u -> runCatching { unzipStereo(u) }.getOrDefault(emptyList()) } }
+        if (three.isNotEmpty() || unzipped.isNotEmpty()) openStereoFiles(three + unzipped)
+        // 3D TV and VR pictures and videos: by their names, or a picture by its shape; a video that doesn't say is asked about.
+        val rest = uris.indices.filter { uris[it] !in three && uris[it] !in zips }
+        val asked = ArrayList<Triple<Uri, String, StereoImport.Split?>>(); var other: Uri? = null
+        for (i in rest) { val n = names[i]; val u = uris[i]
+            val split = StereoImport.splitOf(n) ?: withContext(Dispatchers.IO) { runCatching { stereoLayout(u, n) }.getOrNull() }
+            // Asked every time, with what it looks like picked: a guess can be wrong. An ordinary picture opens as before.
+            when {
+                StereoImport.isVideo(n) || split != null && StereoImport.isPicture(n) -> asked += Triple(u, n, split)
+                else -> if (other == null) other = u
+            }
+        }
+        if (asked.isNotEmpty()) importAsk = asked
+        if (three.isEmpty() && unzipped.isEmpty() && asked.isEmpty()) other?.let { openSaveFile(it) }
+    }
+    /** Where a picture's or video's eyes are, by its shape or by two halves alike (a video by its picture a second in). */
+    private fun stereoLayout(u: Uri, n: String): StereoImport.Split? {
+        val b: android.graphics.Bitmap = when {
+            StereoImport.isPicture(n) -> {
+                val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                ctx.contentResolver.openInputStream(u)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+                // Striped (interlaced) ones: a piece from the middle at full size.
+                runCatching { ctx.contentResolver.openInputStream(u)!!.use { st ->
+                    val rd = if (android.os.Build.VERSION.SDK_INT >= 31) android.graphics.BitmapRegionDecoder.newInstance(st) else @Suppress("DEPRECATION") android.graphics.BitmapRegionDecoder.newInstance(st, false)
+                    val cw = minOf(256, o.outWidth); val ch = minOf(256, o.outHeight)
+                    rd!!.decodeRegion(android.graphics.Rect((o.outWidth - cw) / 2, (o.outHeight - ch) / 2, (o.outWidth + cw) / 2, (o.outHeight + ch) / 2), null).also { rd.recycle() } }
+                }.getOrNull()?.let { c -> StereoImport.interlaced(luma(c), c.width, c.height)?.let { return it } }
+                o.inJustDecodeBounds = false; o.inSampleSize = (o.outWidth / 256).coerceAtLeast(1)
+                ctx.contentResolver.openInputStream(u)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, o) } ?: return null
+            }
+            StereoImport.isVideo(n) -> android.media.MediaMetadataRetriever().run { try { setDataSource(ctx, u); getScaledFrameAtTime(1_000_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 256, 256) } finally { release() } } ?: return null
+            else -> return null
+        }
+        StereoImport.splitByLook(luma(b), b.width, b.height)?.let { return it }
+        val px = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+        return if (StereoImport.isRedCyan(px)) StereoImport.Split.GLASSES else null
+    }
+    /** A small picture of [u] (a video's a second in) for the make-3D question's wiggle. */
+    internal suspend fun importPreview(u: Uri, n: String): android.graphics.Bitmap? = withContext(Dispatchers.IO) { runCatching {
+        if (StereoImport.isVideo(n)) android.media.MediaMetadataRetriever().run { try { setDataSource(ctx, u); getScaledFrameAtTime(1_000_000, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 960, 960) } finally { release() } }
+        else { val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            ctx.contentResolver.openInputStream(u)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, o) }
+            // Striped ones must keep every column and row: only shrunk when far too big to show.
+            o.inJustDecodeBounds = false; o.inSampleSize = if (o.outWidth > 2400) 2 else 1
+            ctx.contentResolver.openInputStream(u)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, o) } }
+    }.getOrNull() }
+    /** The 3D photos and videos in a shared `.zip`, kept as files GBCam can open. */
+    private fun unzipStereo(u: Uri): List<Uri> {
+        val dir = java.io.File(ctx.cacheDir, "unzip").apply { deleteRecursively(); mkdirs() }; val out = ArrayList<Uri>()
+        java.util.zip.ZipInputStream(ctx.contentResolver.openInputStream(u)!!.buffered()).use { z ->
+            while (true) { val e = z.nextEntry ?: break
+                val name = e.name.substringAfterLast('/').replace(Regex("[\\\\:]"), "_").trimStart('.')
+                if (e.isDirectory || !(stereoName(name) || Regex("^HNI_\\d{4}\\.JPG$", RegexOption.IGNORE_CASE).matches(name))) continue
+                val f = java.io.File(dir, name); f.outputStream().use { z.copyTo(it) }; out += Uri.fromFile(f) }
+        }
+        return out
+    }
+    /** Pictures and videos to make 3D, with the layout each looks like (null = not told): the question (null = none). */
+    internal var importAsk by mutableStateOf<List<Triple<Uri, String, StereoImport.Split?>>?>(null)
+    /** [u] ([name], eyes as [split]) made into a 3DS photo or video and opened with the 3D photos. */
+    internal fun importStereo(u: Uri, name: String, split: StereoImport.Split) = viewModelScope.launch {
+        val stem = name.substringBeforeLast('.').ifEmpty { "3D" }
+        val video = StereoImport.isVideo(name)
+        var made: java.io.File? = null
+        job(if (video) "Making a 3DS video…" else "Making a 3D photo…") {
+            made = withContext(Dispatchers.IO) {
+                val dir = java.io.File(ctx.cacheDir, "import").apply { mkdirs() }
+                if (video) java.io.File(dir, "$stem.AVI").takeIf { StereoImport.video(ctx, u, split, it) { p -> progress = p } }
+                else ctx.contentResolver.openInputStream(u)?.use { it.readBytes() }?.let { StereoImport.photo(it, split) }?.let { java.io.File(dir, "$stem.MPO").apply { writeBytes(it) } }
+            }
+        }
+        val f = made
+        if (f == null) { sfx(Sfx.ERROR); message = "Couldn't make it 3D." } else openStereoFiles(listOf(Uri.fromFile(f)))
+    }
     fun openSaveFile(uri: Uri) = viewModelScope.launch {
         if (dsPhoto(uri, flat = true)) return@launch
         // A backup takes the Cartridge page over from an open SD card.

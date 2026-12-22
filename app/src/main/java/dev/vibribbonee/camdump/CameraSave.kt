@@ -30,6 +30,8 @@ class CameraSave(val data: ByteArray) {
          *  animation the time per frame (0 = a merge, shown still). */
         val parts: List<Part>? = null,
         val frameMs: Int = 0,
+        /** A 3D photo (the 3D photos tab, or the SD card on the Cartridge page): shown from its file, not [pixels]. */
+        val stereo: StereoFile? = null,
     ) {
         /** An animation's frames (same size; [pixels] is the first). */
         val frames: List<ByteArray>? get() = parts?.takeIf { frameMs > 0 }?.map { it.pixels }
@@ -50,7 +52,7 @@ class CameraSave(val data: ByteArray) {
             else -> "IMG_PC%02d".format(index + 1)
         }
         /** Whether this photo lives in the library rather than on the camera. */
-        val inLibrary: Boolean get() = index >= LIBRARY_BASE
+        val inLibrary: Boolean get() = index in LIBRARY_BASE until CARD3D_BASE
     }
 
     /** One of the photos an animation or merge is made of ([color]: a colour picture, [pixels] its grey version). */
@@ -162,6 +164,10 @@ class CameraSave(val data: ByteArray) {
         const val LAST_SEEN = 31
         /** Library photos are numbered from here, so they never clash with the camera's. */
         const val LIBRARY_BASE = 1000
+        /** GBCam's own 3D photos (in the library: kept, binned), by their place. */
+        const val STEREO_BASE = 1_000_000
+        /** The SD card's photos (like the cartridge's: not in the library), by their place. */
+        const val CARD3D_BASE = 2_000_000
         /** Photos from an earlier read that the camera has written over since (kept while GBCam is open). */
         const val LOST_BASE = 500
         /** The photo Settings plays effect previews on (and the two beside it for Combining colors). */
