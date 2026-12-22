@@ -62,12 +62,10 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SdCard
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ViewInAr
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -179,7 +177,7 @@ internal fun rememberToCard(vm: CamViewModel): (List<StereoFile>) -> Unit {
     }
     fun go(big: Boolean) { val fs = asking; asking = emptyList(); full = big; vm.sfx(Sfx.CLICK)
         if (vm.stereoTree == null) { waiting = fs; tree.launch(null) } else vm.copyToCard(fs, big) }
-    if (asking.isNotEmpty()) AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { asking = emptyList() },
+    if (asking.isNotEmpty()) AppDialog(onDismissRequest = { asking = emptyList() },
         title = { Text(if (asking.size == 1) "Put it on the SD card?" else "Put ${asking.size} on the SD card?") },
         text = { Text("3DS size opens quickly. Full size stays sharp when zoomed in.") },
         confirmButton = { AppButton(shape = btnShape(), onClick = { go(false) }) { Text("3DS size") } },

@@ -233,22 +233,6 @@ internal fun FillingCart(vm: CamViewModel, f: Float) {
 /** The smaller effects are on ([CamViewModel.extrasOn]), for what has no view model at hand. */
 val LocalExtras = androidx.compose.runtime.compositionLocalOf { false }
 
-/** A window opening from a line across its middle, like a Game Boy text box: whole cells, nothing is squeezed. */
-@Composable
-fun Modifier.popOpen(quiet: Boolean = false): Modifier {
-    if (LocalPlayerLook.current) return with(PlayerLook) { window(LocalExtras.current, quiet) }
-    if (!LocalExtras.current) return this
-    val f = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { f.animateTo(1f, tween(170)) }
-    val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat(); val ink = androidx.compose.material3.MaterialTheme.colorScheme.onBackground
-    return drawWithContent {
-        if (f.value >= 1f) { drawContent(); return@drawWithContent }
-        val mid = size.height / 2f; val half = maxOf(cell, round(mid * f.value / cell) * cell)
-        clipRect(top = mid - half, bottom = mid + half) { this@drawWithContent.drawContent() }
-        drawRect(ink, Offset(0f, mid - half), Size(size.width, cell)); drawRect(ink, Offset(0f, mid + half - cell), Size(size.width, cell))
-    }
-}
-
 /** Nothing in the library: an open, empty envelope, and a moth flies out. Tap it for another. */
 @Composable
 internal fun EmptyEnvelope(vm: CamViewModel) {

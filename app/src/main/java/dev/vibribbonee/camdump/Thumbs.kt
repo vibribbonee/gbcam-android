@@ -1,5 +1,11 @@
 package dev.vibribbonee.camdump
 
+import androidx.compose.ui.unit.Dp
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.LazyGridScope
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.scrollBy
@@ -53,6 +59,16 @@ internal fun KeepReady(grid: LazyGridState, photos: List<CameraSave.Photo>, pale
         }
     }
 }
+
+/**
+ * The one grid of tiles every page uses (cartridge, library, 3D photos, SD card, frames): the same columns and gaps,
+ * and holding a tile and sliding on picks everything on the way ([dragPick]).
+ */
+@Composable
+internal fun <K : Any> TileGrid(vm: CamViewModel, grid: LazyGridState, held: MutableState<K?>, order: List<Pair<Any, K>>, picked: Set<K>, onPick: (Set<K>) -> Unit,
+                                top: Dp, bottom: Dp, modifier: Modifier = Modifier, content: LazyGridScope.() -> Unit) =
+    LazyVerticalGrid(GridCells.Adaptive(104.dp), modifier.dragPick(grid, held, order, picked) { if (it != picked) { vm.sfx(Sfx.CLICK); onPick(it) } }, grid,
+        PaddingValues(16.dp, top + 8.dp, 16.dp, bottom + 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), content = content)
 
 /** What [dragPick] gives for a drag from [from] to [to]: what was picked before, and everything between. */
 internal fun <K> pickedBetween(order: List<K>, before: Set<K>, from: K, to: K): Set<K> {

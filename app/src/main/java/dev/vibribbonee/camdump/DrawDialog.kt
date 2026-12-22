@@ -23,12 +23,8 @@ import androidx.compose.material.icons.filled.EmojiEmotions
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.FormatColorFill
 import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -78,8 +74,7 @@ fun DrawDialog(vm: CamViewModel, job: Draw.Job, onDismiss: () -> Unit) {
         if (hole != null && sample != null) android.graphics.Canvas(b).drawBitmap(sample, hole.exactCenterX() - sample.width / 2f, hole.exactCenterY() - sample.height / 2f, null)
         evenPixels(b).asImageBitmap()
     }
-    AlertDialog(
-        modifier = Modifier.popOpen().screenGrid(),
+    AppDialog(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
         title = { Text(job.title) },
@@ -134,7 +129,7 @@ fun DrawDialog(vm: CamViewModel, job: Draw.Job, onDismiss: () -> Unit) {
                     fonts.forEachIndexed { k, (n, _) -> PxChip(font == k, { vm.sfx(Sfx.CLICK); font = k }, { Text(n) }) }
                 }
                 // Type, then tap or drag on the picture to place it.
-                if (tool == Draw.Tool.TEXT) androidx.compose.material3.OutlinedTextField(words, { words = it.take(40) }, Modifier.fillMaxWidth(), singleLine = true,
+                if (tool == Draw.Tool.TEXT) AppTextField(words, { words = it.take(40) }, Modifier.fillMaxWidth(), singleLine = true,
                     placeholder = { Text("Text") })
                 if (tool == Draw.Tool.STAMP) ScrollRow(gap = 6.dp) {
                     stamps.forEachIndexed { i, s ->

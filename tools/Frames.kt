@@ -47,6 +47,8 @@ abstract class AnimBase {
   fun start(vararg p: Pair<String, Any>) {
     r.mainClock.autoAdvance = false
     val app = RuntimeEnvironment.getApplication()
+    // The first picture read from a file sets the tool's decoder up, which it can't do from the app's own threads (it aborts).
+    File(app.cacheDir, "first.png").let { f -> f.outputStream().use { o -> Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888).compress(Bitmap.CompressFormat.PNG, 100, o) }; android.graphics.BitmapFactory.decodeFile(f.path); f.inputStream().use { android.graphics.BitmapFactory.decodeFileDescriptor(it.fd) } }
     val e = app.getSharedPreferences("settings", 0).edit()
     (listOf<Pair<String, Any>>("gbMode" to true, "gbSounds" to false, "gbGrid" to false, "introOn" to false, "intro" to "OFF", "plainIntro" to false, "backupEffect" to -2) + p).forEach { (k, v) -> when (v) { is Boolean -> e.putBoolean(k, v); is Int -> e.putInt(k, v); is String -> e.putString(k, v) } }; e.commit()
     scen = ActivityScenario.launch(MainActivity::class.java); scen.onActivity { act = it }
@@ -263,6 +265,8 @@ abstract class AnimBase {
   fun snap(name: String) { Thread.sleep(250); step(500); got += name to front() }
   fun hit(t: String, last: Boolean = true, long: Boolean = false) { try { val n = r.onAllNodes((hasText(t, ignoreCase = true) or hasContentDescription(t, ignoreCase = true)) and hasClickAction()).let { if (last) it.onLast() else it.onFirst() }
       n.performSemanticsAction(if (long) androidx.compose.ui.semantics.SemanticsActions.OnLongClick else androidx.compose.ui.semantics.SemanticsActions.OnClick); step(900) } catch (e: Throwable) { missed += t } }
+  /** [hit] without the wait after it, to see what it starts. */
+  fun now(t: String) { r.onAllNodes((hasText(t, ignoreCase = true) or hasContentDescription(t, ignoreCase = true)) and hasClickAction()).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) }
   fun back() { val d = org.robolectric.shadows.ShadowDialog.getShownDialogs().lastOrNull { it.isShowing }; r.runOnUiThread { if (d is androidx.activity.ComponentDialog) d.onBackPressedDispatcher.onBackPressed() else act.onBackPressedDispatcher.onBackPressed() }; step(700) }
   fun board(name: String, k: Int, cols: Int) { val w = got.maxOf { it.second.width } / k; val hs = got.chunked(cols).map { row -> row.maxOf { it.second.height } / k + 30 }
     val o = Bitmap.createBitmap(cols * (w + 10), hs.sum(), Bitmap.Config.ARGB_8888); val c = android.graphics.Canvas(o); c.drawColor(0xFF606060.toInt()); val t = Paint().apply { color = -1; textSize = 20f }; var y = 0f
@@ -343,7 +347,7 @@ abstract class AnimBase {
   fun ctrMusic() { val t0 = System.nanoTime()
     val stops = listOf("library" to (CtrMusic.Tune.HOME to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.ARP)), "camera" to (CtrMusic.Tune.CAMERA to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP)), "camera on" to (CtrMusic.Tune.CAMERA to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP, CtrMusic.Part.BEAT)),
       "color 1" to (CtrMusic.Tune.CAMERA to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP, CtrMusic.Part.BEAT, CtrMusic.Part.DRUMS)), "color 2" to (CtrMusic.Tune.CAMERA to CtrMusic.Part.entries.toSet()),
-      "busy" to (CtrMusic.Tune.BUSY to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.BEAT)), "settings" to (CtrMusic.Tune.HOME to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS)))
+      "busy" to (CtrMusic.Tune.BUSY to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.BEAT)), "settings" to (CtrMusic.Tune.CALM to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP, CtrMusic.Part.LEAD)))
     val m = CtrMusic.Mixer().apply { warm(*CtrMusic.Tune.entries.toTypedArray()) }; val all = ArrayList<Short>(); val chunk = ShortArray(CtrMusic.RATE / 10 * 2)
     for ((name, mix) in stops) { val from = all.size
       repeat(80) { k ->
@@ -357,6 +361,10 @@ abstract class AnimBase {
       val part = all.subList(from, all.size); println("CTRM $name peak ${part.maxOf { kotlin.math.abs(it.toInt()) }} rms ${kotlin.math.sqrt(part.sumOf { it.toDouble() * it } / part.size).toInt()}") }
     println("CTRM ${all.size / 2 / CtrMusic.RATE} s made in ${(System.nanoTime() - t0) / 1_000_000} ms")
     File(out, "ctrMusic.wav").writeBytes(GbApu.wav(all.toShortArray(), CtrMusic.RATE)) }
+  /** Settings' calm tune next to the menu's, two times round each (calm.wav, home.wav). */
+  fun ctrCalm() { val m = CtrMusic.Mixer().apply { warm(CtrMusic.Tune.CALM, CtrMusic.Tune.HOME) }
+    for ((name, t, parts) in listOf(Triple("calm", CtrMusic.Tune.CALM, setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP, CtrMusic.Part.LEAD)), Triple("home", CtrMusic.Tune.HOME, setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD)))) {
+      m.reset(); val all = ArrayList<Short>(); val c = ShortArray(CtrMusic.RATE / 10 * 2); repeat(400) { m.fill(c, t, parts); c.forEach { all += it } }; File(out, "$name.wav").writeBytes(GbApu.wav(all.toShortArray(), CtrMusic.RATE)) } }
   /** The Player theme's own sounds, in stereo, one after another (playerSounds.wav), to compare by ear. */
   fun playerSounds() { val order = listOf(Sfx.CLICK, Sfx.CLICK, Sfx.OPEN, Sfx.CLOSE, Sfx.POP, Sfx.SAVED, Sfx.DELETED, Sfx.DETECTED, Sfx.HEAVENLY, Sfx.SHUTTER, Sfx.PRINT, Sfx.WARNING, Sfx.ERROR, Sfx.STAMP, Sfx.EXPLODE, Sfx.LAND, Sfx.SWISH)
     val gap = ShortArray(PlayerSounds.RATE / 3 * 2); val pcm = order.flatMap { PlayerSounds.sound(it)!!.toList() + gap.toList() }
@@ -1085,7 +1093,7 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
   /** Every screen look in the viewer, all consoles unlocked. */
   fun screenLooks() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     start(); hit("Later"); hit(photos[0].title, last = false); step(700)
-    listOf("Game Boy", "Pocket", "Light", "Color", "Advance", "SP", "Smooth", "Soft", "CRT", "TV").forEach { hit(it); step(900); snap(it) }; board("screenLooks", 3, 5) }
+    listOf("Original", "Pocket", "Light", "Color", "Advance", "SP", "Smooth", "Soft", "CRT", "TV").forEach { hit(it); step(900); snap(it) }; board("screenLooks", 3, 5) }
   /** Each console theme's screen grid and settings boxes at full size (Look page). */
   fun consoleGrids() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     start("gbGrid" to true); hit("Later"); toPage("Settings"); step(900); hit("Look"); step(700)
@@ -1137,13 +1145,14 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
       "combine" to { vm.previewCombine() }, "print" to { vm.previewPrint() }, "delete" to { vm.previewDelete(ps[4].index) }, "recover" to { vm.previewRevive(ps[4].index) },
       "erase" to { vm.previewErase(ps[6].index, ps[7].index) }, "plug in" to { vm.pickPlugLook(PlugLook.entries.first { it.overlay }) },
       "fly in" to { readIn(LoadEffect.FLY, 6) }, "package in" to { readIn(LoadEffect.PARCEL, 6) })
-    for ((n, f) in list) { r.runOnUiThread { f() }; step(450); snap("$n ·"); step(650); snap("$n ··"); step(3000); vm.message = null; vm.undoOffer = null; step(300) }
-    board("survey${t.name}", 2, 8) }
+    for ((n, f) in list) { r.runOnUiThread { f() }; step(200); got += "$n 200" to front(); step(300); got += "$n 500" to front(); step(400); got += "$n 900" to front(); step(600); got += "$n 1500" to front(); step(3000); vm.message = null; vm.undoOffer = null; step(300) }
+    board("survey${t.name}", 3, 12) }
   fun surveyDMG() = survey(IntroStyle.DMG)
   fun surveyGBC() = survey(IntroStyle.GBC)
   fun surveyGBA() = survey(IntroStyle.GBA)
   fun surveySGB() = survey(IntroStyle.SGB)
   fun surveyGBP() = survey(IntroStyle.GBP)
+  fun surveyCTR() = survey(IntroStyle.CTR)
   /** Player: glass cubes at set turns (a photo on the front), then photos turning into them: sent as Blocks, broken, flying in, copied. */
   /** Player: the slider's cube rolling square by square to a value far off (as when the finger lands there). */
   fun playerSlider() { start(); val v = androidx.compose.runtime.mutableFloatStateOf(0f)
@@ -1223,7 +1232,42 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
   /** 3DS: picked prints on the Cartridge, a picked frame in the frame row. */
   fun ctrPick() { many(9); r.runOnUiThread { vm.pickTheme(IntroStyle.CTR) }; step(1500); vm.message = null; step(300)
     val ps = vm.save!!.photos.filter { !it.deleted && !it.empty }; hit(ps[1].title, long = true); hit(ps[2].title); step(900); snap("picked"); hit("Cancel"); step(400)
-    withBorders(); vm.framesCame(fakeRom()); step(5000); vm.message = null; hit("Frames"); step(1500); snap("frames"); r.runOnUiThread { vm.pickCtrDark(CtrDark.DARK) }; step(900); snap("frames dark"); board("ctrPick", 1, 3) }
+    scen.close(); withBorders(); vm.framesCame(fakeRom()); step(5000); vm.message = null; hit("Frames"); step(1500); snap("frames"); r.runOnUiThread { vm.pickCtrDark(CtrDark.DARK) }; step(900); snap("frames dark"); board("ctrPick", 2, 3) }
+  /** Every kind of pop-up in one look: a question, a warning, a layout of its own, a photo, name field, the border editor. */
+  private fun windows(t: IntroStyle?) { withBorders("gbMode" to (t != null)); if (t != null) r.runOnUiThread { vm.pickTheme(t) }; step(1500); vm.message = null; step(300); val n = t?.name ?: "plain"; val ps = vm.save!!.photos.filter { !it.deleted && !it.empty }
+    r.runOnUiThread { vm.askSaveAll(ps.take(3)) }; step(900); snap("$n save"); back(); step(700)
+    hit(photos[1].title, long = true); hit("Delete"); snap("$n delete"); back(); step(700); hit("Cancel")
+    r.runOnUiThread { vm.merging = ps.take(3) }; step(1200); snap("$n merge"); back(); step(700)
+    hit(photos[1].title); step(700); snap("$n viewer"); hit("Print"); step(700); snap("$n print"); back(); step(700); back(); step(700)
+    r.runOnUiThread { vm.wantPage = Page.FRAMES }; step(2500); hit("Edit MADE UP GAME"); snap("$n name field"); hit("My border"); step(700); snap("$n border editor"); board("windows$n", 3, 7) }
+  fun windowsPlain() = windows(null)
+  fun windowsDMG() = windows(IntroStyle.DMG)
+  fun windowsGBA() = windows(IntroStyle.GBA)
+  fun windowsGBP() = windows(IntroStyle.GBP)
+  fun windowsCTR() = windows(IntroStyle.CTR)
+  /** Picking is one thing everywhere: photos and frames in each look, All turning into None. */
+  private fun picking(t: IntroStyle?) { withBorders("gbMode" to (t != null)); if (t != null) r.runOnUiThread { vm.pickTheme(t) }; step(1500); vm.message = null; step(300); val n = t?.name ?: "plain"
+    hit(photos[1].title, long = true); snap("$n photo"); hit("All"); snap("$n all"); hit("None"); snap("$n none")
+    r.runOnUiThread { vm.wantPage = Page.FRAMES }; step(2500); hit("MADE UP GAME", long = true); hit("MADE UP GAME 2"); snap("$n frames"); hit("All"); snap("$n frames all"); board("picking$n", 3, 5) }
+  fun pickingPlain() = picking(null)
+  fun pickingDMG() = picking(IntroStyle.DMG)
+  fun pickingGBP() = picking(IntroStyle.GBP)
+  fun pickingCTR() = picking(IntroStyle.CTR)
+  /** 3DS light to dark and back, on Settings and on Frames: every part follows at once. */
+  fun ctrSwitch() { many(9); r.runOnUiThread { vm.pickTheme(IntroStyle.CTR); vm.pickCtrDark(CtrDark.LIGHT) }; step(2500); vm.message = null; step(300); val log = StringBuilder()
+    for (p in listOf("Settings", "Frames")) { hit(p); step(1500); if (p == "Settings") hit("Look")
+      for (d in listOf(CtrDark.DARK, CtrDark.LIGHT)) { r.runOnUiThread { vm.pickCtrDark(d) }; for (ms in listOf(100L, 800L, 2500L)) { step(ms); got += "$p $d +$ms" to front(); log.append("$p $d +$ms dark=${CtrLook.dark}\n") } } }
+    File(out, "ctrSwitch.txt").writeText(log.toString()); board("ctrSwitch", 3, 6) }
+  /** 3DS motion, frame by frame: the start-up going and the app building up after it, a page change, a question coming and going, a menu, a pressed button; its sounds' levels. */
+  fun ctrMoves() { many(9); r.runOnUiThread { vm.pickTheme(IntroStyle.CTR); vm.pickCtrDark(CtrDark.DARK) }; step(2500); vm.message = null; step(300)
+    fun run(name: String, n: Int, ms: Long) = repeat(n) { step(ms); got += "$name ${(it + 1) * ms}" to front() }
+    r.runOnUiThread { vm.introOnce = IntroStyle.CTR; vm.playIntro() }; for (k in 0..120) { step(50); if (vm.buildT == 0L) break }; run("intro goes", 6, 110); run("builds", 6, 160); step(2500)
+    now("Library"); run("page", 12, 45); step(1500); now("Cartridge"); run("back", 12, 45); step(2500)
+    r.runOnUiThread { vm.askSaveAll(vm.save!!.photos.filter { !it.deleted && !it.empty }.take(3)) }; run("question", 6, 45); step(900); back0(); run("goes", 6, 32); step(600)
+    board("ctrMoves", 3, 12)
+    fun peak(p: ShortArray) = p.maxOf { kotlin.math.abs(it.toInt()) }
+    File(out, "ctrMoves.txt").writeText("build ${peak(CtrSounds.build(7))} boot ${peak(CtrSounds.boot())}\n"); File(out, "ctrBuild.wav").writeBytes(GbApu.wav(CtrSounds.build(7), PlayerSounds.RATE)) }
+  private fun back0() { val d = org.robolectric.shadows.ShadowDialog.getShownDialogs().lastOrNull { it.isShowing }; r.runOnUiThread { if (d is androidx.activity.ComponentDialog) d.onBackPressedDispatcher.onBackPressed() else act.onBackPressedDispatcher.onBackPressed() } }
   /** The 3DS theme: Cartridge, Library, a photo, the dock's menu, Settings, DS photos. */
   fun ctrTheme() = ctrPages("ctrTheme", CtrDark.LIGHT)
   fun ctrDark() = ctrPages("ctrDark", CtrDark.DARK)

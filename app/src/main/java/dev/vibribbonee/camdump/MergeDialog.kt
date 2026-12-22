@@ -24,12 +24,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -113,8 +109,7 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
         ?: line.moving?.let { k -> val other = if (k == 0) 1 else 0; CameraSave.Photo(96, -1, w, h, Merge.doubleExposure(listOf(pics[other], pics[k]), w, h, Merge.Blend.AVERAGE, 0.5f), deleted = false, empty = false) }
         ?: lined[frame % lined.size]
     val bmp = remember(shown.pixels, shown.color, vm.palette) { evenPixels(PhotoRenderer.render(shown, vm.palette)).asImageBitmap() }
-    AlertDialog(
-        modifier = Modifier.popOpen().screenGrid(),
+    AppDialog(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
         title = { Text(if (vm.mergeEditing != null) "Edit merge" else "Merge ${photos.size} photos") },

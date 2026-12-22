@@ -482,6 +482,14 @@ object PlayerLook {
         }.panel(6.dp)
     }
 
+    /** Progress: a row of dark glass cubes, those in [from]..[to] lit lime like a ticked box's. */
+    fun androidx.compose.ui.graphics.drawscope.DrawScope.cubes(from: Float, to: Float) {
+        val n = 20; val gap = 2.dp.toPx(); val w = (size.width - gap * (n - 1)) / n; val lime = Color(0xFFB4F034)
+        for (i in 0 until n) { val o = Offset(i * (w + gap), 0f); val s = Size(w, size.height); val lit = (i + 0.5f) / n in from..to
+            drawRect(if (lit) Brush.verticalGradient(listOf(lerpColor(lime, Color.White, 0.45f), lime, lerpColor(lime, Color.Black, 0.3f))) else Brush.verticalGradient(listOf(Color(0xB32A4A9C), Color(0xCC0A1440))), o, s)
+            drawRect(Color.White.copy(alpha = if (lit) 0.6f else 0.18f), o, Size(w, 1.dp.toPx())) }
+    }
+
     /** A checkbox as a small glass box; ticked, a lime cube sits in it. */
     @androidx.compose.runtime.Composable
     fun CubeCheck(checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {

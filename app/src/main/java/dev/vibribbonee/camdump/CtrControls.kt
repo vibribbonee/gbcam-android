@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -72,14 +73,28 @@ object CtrControls {
         return t.animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1000, easing = androidx.compose.animation.core.LinearEasing)), label = "beat")
     }
 
-    /** A pill: [main] = blue with white letters, else white with grey; drawn by [CtrLook.button]. */
-    fun Modifier.pill(main: Boolean, enabled: Boolean = true): Modifier = drawBehind { with(CtrLook) { button(main, enabled, corner(size.height - LIP.toPx())) } }
+    /** How far something is pressed: down at once, and once let go it springs back up past its place. A quick tap still goes all the way down. */
+    @Composable
+    fun sink(source: MutableInteractionSource): State<Float> {
+        val a = remember { androidx.compose.animation.core.Animatable(0f) }
+        androidx.compose.runtime.LaunchedEffect(source) { source.interactions.collect { when (it) {
+            is androidx.compose.foundation.interaction.PressInteraction.Press -> a.animateTo(1f, androidx.compose.animation.core.tween(45))
+            is androidx.compose.foundation.interaction.PressInteraction.Release, is androidx.compose.foundation.interaction.PressInteraction.Cancel -> launch { a.animateTo(0f, androidx.compose.animation.core.spring(0.32f, 650f)) }
+        } } }
+        return a.asState()
+    }
+
+    /** A pill you can press: it sinks onto its lip and pops back up, what's on it too. Everything pressable in this look but the dock's tiles. */
+    fun Modifier.pressPill(main: Boolean, enabled: Boolean = true, onClick: () -> Unit): Modifier = composed {
+        val src = remember { MutableInteractionSource() }; val down = sink(src)
+        drawBehind { with(CtrLook) { button(main, enabled, corner(size.height - LIP.toPx()), if (enabled) down.value else 0f) } }.clip(shape)
+            .clickable(src, null, enabled, role = Role.Button, onClick = onClick).padding(bottom = CtrLook.LIP).graphicsLayer { translationY = down.value * CtrLook.LIP.toPx() }
+    }
 
     @Composable
     fun Button(onClick: () -> Unit, modifier: Modifier, enabled: Boolean, main: Boolean, contentPadding: PaddingValues, content: @Composable RowScope.() -> Unit) {
         val ink = when { !enabled -> CtrLook.faint; main -> Color.White; else -> CtrLook.ink }
-        Row(modifier.buildBounce().defaultMinSize(minHeight = 42.dp).pill(main, enabled).clip(shape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(bottom = CtrLook.LIP).padding(contentPadding),
+        Row(modifier.buildBounce().defaultMinSize(minHeight = 42.dp).pressPill(main, enabled, onClick).padding(contentPadding),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             CompositionLocalProvider(LocalContentColor provides ink, androidx.compose.material3.LocalTextStyle provides MaterialTheme.typography.labelLarge) { content() }
         }
@@ -105,14 +120,16 @@ object CtrControls {
             thumb = { Box(Modifier.size(width = 30.dp, height = 28.dp).drawBehind { with(CtrLook) { button(false, true, 9.dp.toPx()) } }) },
             track = { st ->
                 val f = ((st.value - st.valueRange.start) / (st.valueRange.endInclusive - st.valueRange.start).coerceAtLeast(1e-6f)).coerceIn(0f, 1f)
-                Canvas(Modifier.fillMaxWidth().height(10.dp)) {
-                    val r = CornerRadius(size.height / 2)
-                    drawRoundRect(CtrLook.groove, cornerRadius = r)
-                    drawRoundRect(Color.Black.copy(alpha = 0.10f), Offset.Zero, Size(size.width, size.height * 0.45f), r)
-                    if (f > 0f) drawRoundRect(Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(CtrLook.accent, Color.White, 0.3f), CtrLook.accent)),
-                        size = Size(maxOf(size.height, size.width * f), size.height), cornerRadius = r)
-                }
+                Canvas(Modifier.fillMaxWidth().height(10.dp)) { track(0f, f) }
             })
+    }
+    /** A sunken groove filled in the page's colour [from]..[to]: sliders and progress. */
+    fun DrawScope.track(from: Float, to: Float) {
+        val r = CornerRadius(size.height / 2)
+        drawRoundRect(CtrLook.groove, cornerRadius = r)
+        drawRoundRect(Color.Black.copy(alpha = 0.10f), Offset.Zero, Size(size.width, size.height * 0.45f), r)
+        if (to > from) drawRoundRect(Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(CtrLook.accent, Color.White, 0.3f), CtrLook.accent)),
+            Offset(minOf(size.width * from, size.width - size.height), 0f), Size(maxOf(size.height, size.width * (to - from)), size.height), r)
     }
 
     /** A switch as two pills, On and Off: the chosen one blue, the other white. No cursor round it (the owner: too noisy). */
@@ -124,23 +141,11 @@ object CtrControls {
             listOf(true to "On", false to "Off").forEach { (v, name) ->
                 val chosen = v == checked
                 Box(Modifier.defaultMinSize(minWidth = 52.dp, minHeight = 32.dp)
-                    .drawWithContent {
-                        // The chosen one is the blue pill, as a picked chip; the other a white pill you can press.
-                        with(CtrLook) { button(chosen, true, corner(size.height - LIP.toPx())) }
-                        drawContent()
-                    }.clip(shape).clickable { if (!chosen) onChange(v) }.padding(bottom = CtrLook.LIP).padding(horizontal = 12.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
+                    // The chosen one is the blue pill, as a picked chip; the other a white pill you can press.
+                    .pressPill(chosen) { if (!chosen) onChange(v) }.padding(horizontal = 12.dp, vertical = 6.dp), contentAlignment = Alignment.Center) {
                     Text(name, style = MaterialTheme.typography.labelLarge, color = if (chosen) Color.White else CtrLook.ink)
                 }
             }
-        }
-    }
-
-    /** A checkbox: a rounded white box, blue with a white tick when on. */
-    @Composable
-    fun Check(checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
-        Box(Modifier.padding(10.dp).size(26.dp).drawBehind { with(CtrLook) { button(checked, enabled, 7.dp.toPx()) } }.clip(RoundedCornerShape(7.dp))
-            .toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onChange), contentAlignment = Alignment.Center) {
-            if (checked) androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Default.Check, null, Modifier.size(18.dp), tint = Color.White)
         }
     }
 
@@ -336,7 +341,11 @@ fun ShowingPicture(vm: CamViewModel) {
  * to bottom. [LocalBuild] gives the ms since it began (read while drawing only), or -1 when it isn't on.
  */
 val LocalBuild = androidx.compose.runtime.staticCompositionLocalOf<() -> Long> { { -1L } }
+/** The same for the dock: only after the intro, not on a page change. */
+val LocalDockBuild = androidx.compose.runtime.staticCompositionLocalOf<() -> Long> { { -1L } }
 const val BUILD_MS = 2300L
+/** A page on its way out in the 3DS look, 0..1 (read while drawing only); the next one then comes in as in the build-up. */
+val LocalPageOut = androidx.compose.runtime.staticCompositionLocalOf<() -> Float> { { 0f } }
 /** When things move and land in the build-up (ms), shared with its sound ([CtrSounds.build]) so the two stay together. */
 internal object BuildTimes {
     const val DOCK = 420f
@@ -355,12 +364,12 @@ private const val BUILD_PAGE = BuildTimes.PAGE
 private fun backOut(q: Float): Float { val c = 1.8f; val x = q - 1f; return 1f + (c + 1f) * x * x * x + c * x * x }
 
 fun Modifier.buildDock(): Modifier = composed {
-    val b = LocalBuild.current
+    val b = LocalDockBuild.current
     graphicsLayer { val e = b(); if (e >= 0) translationY = (1f - backOut((e / BuildTimes.DOCK).coerceIn(0f, 1f))) * size.height }
 }
 
 fun Modifier.buildTile(i: Int): Modifier = composed {
-    val b = LocalBuild.current
+    val b = LocalDockBuild.current
     graphicsLayer { val e = b(); if (e >= 0) {
         val q = ((e - BuildTimes.tileLeaves(i)) / BuildTimes.TILE).coerceIn(0f, 1f)
         alpha = if (q <= 0f) 0f else 1f
@@ -370,7 +379,11 @@ fun Modifier.buildTile(i: Int): Modifier = composed {
 
 fun Modifier.buildPage(): Modifier = composed {
     val b = LocalBuild.current
-    graphicsLayer { val e = b(); if (e >= 0) alpha = ((e - BUILD_PAGE) / 160f).coerceIn(0f, 1f) }
+    val out = LocalPageOut.current
+    graphicsLayer {
+        val e = b(); val o = out(); val z = bounceScale(1f, o)
+        alpha = (if (e >= 0) ((e - BUILD_PAGE) / 160f).coerceIn(0f, 1f) else 1f) * (1f - ((o - 0.4f) / 0.6f).coerceIn(0f, 1f)); scaleX = z; scaleY = z
+    }
 }
 
 /** Drops in from a little above, stretched, lands squashed and wobbles still; later the further down it is. */

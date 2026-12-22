@@ -120,7 +120,7 @@ internal fun SettingsScreen(
                 title = { BarTitle(vm, page?.title ?: Page.SETTINGS.label, mirror = page == null) },
                 // The main page has the menu like every other page; a back arrow only inside a settings page.
                 navigationIcon = {
-                    if (page != null && !LocalCtrLook.current) IconButton(onClick = { vm.openSettings(null) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                    if (page != null && !LocalCtrLook.current) AppIconButton(onClick = { vm.openSettings(null) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                     else if (!vm.menuRight) NavButton(vm, onMenu)
                 },
                 actions = { if (page == null && vm.menuRight) NavButton(vm, onMenu) },
@@ -139,8 +139,9 @@ internal fun SettingsScreen(
                     val ctr = LocalCtrLook.current
                     if (ctr) androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
                     SettingsPage.entries.filter { it != SettingsPage.EXTRAS || vm.songsUnlocked || vm.stereoUnlocked }.forEach { pg ->
+                        fun go() { vm.sfx(Sfx.CLICK); if (pg == SettingsPage.PRINTERS) onPrinters() else vm.openSettings(pg.name) }
                         Row(
-                            Modifier.fillMaxWidth().then(if (ctr) with(CtrControls) { Modifier.padding(horizontal = 14.dp, vertical = 5.dp).buildBounce().pill(false).clip(CtrControls.shape).padding(bottom = CtrLook.LIP) } else Modifier).clickable { vm.sfx(Sfx.CLICK); if (pg == SettingsPage.PRINTERS) onPrinters() else vm.openSettings(pg.name) }.padding(horizontal = 16.dp, vertical = 18.dp),
+                            Modifier.fillMaxWidth().then(if (ctr) with(CtrControls) { Modifier.padding(horizontal = 14.dp, vertical = 5.dp).buildBounce().pressPill(false) { go() } } else Modifier.clickable { go() }).padding(horizontal = 16.dp, vertical = 18.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             androidx.compose.runtime.CompositionLocalProvider(LocalRowTint provides if (ctr) pg.ctrTint else null) { RowIcon(pg.icon) }
@@ -174,10 +175,8 @@ internal fun SettingsScreen(
                             }
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            if (!vm.isSaved(vm.palette)) AssistChip(onClick = { vm.saveCurrentPalette() }, border = chipBorder(),
-                                label = { Text("Keep as my palette") })
-                            else AssistChip(onClick = { vm.sfx(Sfx.CLICK); vm.deleteSavedPalette(vm.palette) }, border = chipBorder(),
-                                label = { Text("Remove ${vm.palette.name}") })
+                            if (!vm.isSaved(vm.palette)) PxChip(false, { vm.saveCurrentPalette() }, { Text("Keep as my palette") })
+                            else PxChip(false, { vm.sfx(Sfx.CLICK); vm.deleteSavedPalette(vm.palette) }, { Text("Remove ${vm.palette.name}") })
                         }
                         PaletteStrip(vm)
                     }
@@ -224,12 +223,12 @@ internal fun SettingsScreen(
                             if (vm.gbMode && vm.introStyle == IntroStyle.DMG) SettingRow("Intro in palette colors", icon = Icons.Default.Palette, subtitle = null) {
                                 PxSwitch(vm.introPalette, { vm.toggleIntroPalette() })
                             }
-                            if (vm.gbMode && vm.introStyle != IntroStyle.OFF) androidx.compose.material3.OutlinedTextField(
+                            if (vm.gbMode && vm.introStyle != IntroStyle.OFF) AppTextField(
                                 value = vm.introText, onValueChange = { vm.updateIntroText(it) }, singleLine = true,
                                 label = { Text("Name in the intro") }, supportingText = { Text("Up to 16 letters") },
                                 modifier = Modifier.fillMaxWidth(),
                             )
-                            if (vm.gbMode && vm.introStyle != IntroStyle.OFF) androidx.compose.material3.OutlinedTextField(
+                            if (vm.gbMode && vm.introStyle != IntroStyle.OFF) AppTextField(
                                 value = vm.introSub, onValueChange = { vm.updateIntroSub(it) }, singleLine = true,
                                 label = { Text("Small line below (optional)") }, modifier = Modifier.fillMaxWidth(),
                             )
@@ -521,7 +520,7 @@ private fun ExtrasSettings(vm: CamViewModel) {
     fun n(k: Int, one: String, many: String = one + "s") = if (k == 1) "1 $one" else "$k $many"
     wipe?.let { w ->
         var taken by remember { mutableStateOf(false) }
-        androidx.compose.material3.AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { wipe = null },
+        AppDialog(onDismissRequest = { wipe = null },
             title = { Text(if (w == "songs") "Delete Songs' data?" else "Delete 3D photos' data?") },
             text = { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (w == "songs") { Text(listOfNotNull(songs.takeIf { it > 0 }?.let { n(it, "song") + " kept in GBCam" }, "LSDj's game file").joinToString(" and ").replaceFirstChar { it.uppercase() } + ". This can't be undone.")
@@ -606,9 +605,6 @@ private fun RowIcon(icon: ImageVector?) {
         LocalRowTint.current?.let { SmallIcon(icon, it) } ?: SmallIcon(icon) }
 }
 
-
-@Composable
-private fun chipBorder() = if (LocalGbLook.current) BorderStroke(2.dp, MaterialTheme.colorScheme.primary) else AssistChipDefaults.assistChipBorder(true)
 
 /** The reader being plugged in, its cartridge going in, and out again: what [CamViewModel.plugLook] does to the card on the Cartridge page. */
 @Composable

@@ -9,11 +9,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SnackbarData
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -68,9 +66,9 @@ fun ConsoleMessage(data: SnackbarData) {
             Text(data.visuals.message, style = style)
         }
         data.visuals.actionLabel?.let { label ->
-            TextButton(shape = btnShape(), onClick = { data.performAction() }) { Text(label, color = if (player) Color(0xFFF0D030) else ink, fontWeight = FontWeight.Bold) }
+            AppTextButton(shape = btnShape(), onClick = { data.performAction() }) { Text(label, color = if (player) Color(0xFFF0D030) else ink, fontWeight = FontWeight.Bold) }
         }
-        if (data.visuals.withDismissAction) IconButton(onClick = { data.dismiss() }) { SmallIcon(Icons.Default.Close, ink) }
+        if (data.visuals.withDismissAction) AppIconButton(onClick = { data.dismiss() }) { SmallIcon(Icons.Default.Close, ink) }
     }
 }
 

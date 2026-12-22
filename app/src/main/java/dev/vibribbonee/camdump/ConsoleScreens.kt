@@ -11,7 +11,8 @@ import kotlin.math.pow
  * [unlock] is the console whose unlock brings it ([ConsoleScreens.shown]); null = always there.
  */
 enum class ScreenKind(val label: String, val chip: String, val unlock: IntroStyle?) {
-    DMG("Game Boy screen", "Game Boy", null),
+    /** "Original": Nintendo's own names stay out of our labels where a plain word does. */
+    DMG("Original screen", "Original", null),
     POCKET("Pocket screen", "Pocket", IntroStyle.DMG),
     LIGHT("Light screen", "Light", IntroStyle.DMG),
     COLOR("Color screen", "Color", IntroStyle.GBC),
@@ -19,7 +20,8 @@ enum class ScreenKind(val label: String, val chip: String, val unlock: IntroStyl
     SP("SP screen", "SP", IntroStyle.GBA),
     SMOOTH("Smooth pixels", "Smooth", null),
     /** The Player's own Soft filter: the picture blown up with its pixels blended. */
-    SOFT("Soft", "Soft", IntroStyle.GBP),
+    SOFT("Soft", "Soft", IntroStyle.GBP);
+    val icon get() = ScreenIcons.of(this)
 }
 
 /**

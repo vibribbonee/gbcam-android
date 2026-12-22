@@ -1857,9 +1857,17 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Makes the build-up's sound while the intro still plays. */
     fun readyBuild() { val n = buildTiles; if (sounds) viewModelScope.launch(Dispatchers.Default) { fx.readyBuild(n) } }
     /** Nothing of the app yet, only its empty page: while the intro goes. */
-    fun holdBuild() { buildT = 0L; buildAt = null }
+    fun holdBuild() { buildPageOnly = false; buildT = 0L; buildAt = null }
+    /** A page change: the page's parts bounce in, the dock stays as it is. */
+    var buildPageOnly by mutableStateOf(false); private set
+    /** A page of the 3DS look on its way out: what comes after it, and how far it is (MainActivity runs it). */
+    var pageLeaving by mutableStateOf<(() -> Unit)?>(null); private set
+    val pageOut = androidx.compose.runtime.mutableFloatStateOf(0f)
+    /** It's gone: the next page, its parts bouncing in as in the build-up (without its sounds or the dock). */
+    fun pageLeft() { val next = pageLeaving ?: return; pageLeaving = null; buildPageOnly = true; next(); pageOut.floatValue = 0f
+        buildT = BuildTimes.PAGE.toLong(); buildAt = android.os.SystemClock.uptimeMillis() - BuildTimes.PAGE.toLong() }
     /** The app builds itself up from now, drawn and heard on one clock. */
-    fun startBuild() { val at = android.os.SystemClock.uptimeMillis(); buildT = 0L; buildAt = at; val n = buildTiles
+    fun startBuild() { buildPageOnly = false; val at = android.os.SystemClock.uptimeMillis(); buildT = 0L; buildAt = at; val n = buildTiles
         if (sounds) viewModelScope.launch(Dispatchers.Default) { fx.playBuild(n) { android.os.SystemClock.uptimeMillis() - at } }
         if (haptics) buzz.build(n) }
     /** How many finished pictures are shown full size ([ShowingPicture]): the 3DS music then plays every part. */
@@ -1882,8 +1890,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             } + (if (liveRunning || phoneOn || camera3d) setOf(CtrMusic.Part.BEAT) else emptySet())  // the camera running: the beat starts
             return CtrMusic.Tune.CAMERA to (setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP) + built + drums)
         }
+        // Settings has a quiet tune of its own, as on the console (owner).
+        if (shownPage == Page.SETTINGS) return CtrMusic.Tune.CALM to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP, CtrMusic.Part.LEAD)
         return CtrMusic.Tune.HOME to (when (shownPage) {
-            Page.SETTINGS -> setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS)
             Page.FRAMES -> setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.ARP)
             Page.STEREO -> setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.ARP)
             Page.LIBRARY -> setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.ARP)
@@ -2168,10 +2177,12 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var menuShut = false
     /** Goes to another page by way of the effect; [change] always happens, right away when there's none. */
     fun turnPage(forward: Boolean, menu: Boolean, change: () -> Unit) {
-        pageTurn?.swap(); pageSwap?.swap()
+        pageTurn?.swap(); pageSwap?.swap(); pageLeft()
         if (!gbMode || pageLook == PageLook.OFF) { change(); return }
         // The Player look moves between pages with its bottom buttons only, as on the console: no turn.
-        if (playerLook || ctrLook) { change(); return }
+        if (playerLook) { change(); return }
+        // 3DS: straight out and in, with a bounce.
+        if (ctrLook) { if (extrasOn) pageLeaving = change else change(); return }
         val turn = PageTurn(pageLook, forward, steps = if (theme == IntroStyle.GBA) 16 else 4, change = change)
         if (menu && pageLook == PageLook.SLIDE) pageSwap = turn else { menuShut = menu; pageTurn = turn }
     }

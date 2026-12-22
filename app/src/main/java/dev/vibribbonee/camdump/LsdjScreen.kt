@@ -23,11 +23,8 @@ import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.VideogameAsset
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -138,11 +135,11 @@ fun LsdjDialog(vm: CamViewModel) {
         androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = bg, contentColor = ink) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { leave() }, modifier = Modifier.semantics { contentDescription = "Close LSDj" }) { SmallIcon(Icons.Default.Close) }
+                AppIconButton(onClick = { leave() }, modifier = Modifier.semantics { contentDescription = "Close LSDj" }) { SmallIcon(Icons.Default.Close) }
                 Text(vm.machineSong?.name?.ifBlank { null } ?: "LSDj", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                IconButton(onClick = { vm.sfx(Sfx.CLICK); tuning = !tuning }, modifier = Modifier.semantics { contentDescription = "Screen and sound" }) { SmallIcon(Icons.Default.Tune, if (tuning) MaterialTheme.colorScheme.primary else ink) }
+                AppIconButton(onClick = { vm.sfx(Sfx.CLICK); tuning = !tuning }, modifier = Modifier.semantics { contentDescription = "Screen and sound" }) { SmallIcon(Icons.Default.Tune, if (tuning) MaterialTheme.colorScheme.primary else ink) }
                 if (vm.recording) Text("%d:%02d".format(vm.recordedSecs.toInt() / 60, vm.recordedSecs.toInt() % 60), style = MaterialTheme.typography.bodyMedium)
-                IconButton(onClick = { vm.toggleRecord() }, modifier = Modifier.semantics { contentDescription = if (vm.recording) "Stop recording" else "Record" }) {
+                AppIconButton(onClick = { vm.toggleRecord() }, modifier = Modifier.semantics { contentDescription = if (vm.recording) "Stop recording" else "Record" }) {
                     SmallIcon(if (vm.recording) Icons.Default.StopCircle else Icons.Default.FiberManualRecord, if (vm.recording) MaterialTheme.colorScheme.error else ink)
                 }
             }
@@ -150,7 +147,7 @@ fun LsdjDialog(vm: CamViewModel) {
                 ScreenChips(vm, vm.lsdjLcd) { vm.pickLsdjLcd(it) }
                 ChipRow {
                     // "Console", so it isn't mistaken for the Color screen above.
-                    MenuChip("Console: " + if (m.color) "Color" else "Game Boy", Icons.Default.VideogameAsset, listOf("Game Boy", "Color"), if (m.color) 1 else 0) { if ((it == 1) != m.color) vm.toggleLsdjColor() }
+                    MenuChip("Console: " + if (m.color) "Color" else "Original", Icons.Default.VideogameAsset, listOf("Original", "Color"), if (m.color) 1 else 0) { if ((it == 1) != m.color) vm.toggleLsdjColor() }
                     PxChip(vm.songHum, { vm.sfx(Sfx.CLICK); vm.toggleSongHum() }, { Text("Hum") }, icon = Icons.Default.MusicNote)
                     if (vm.borders.isNotEmpty()) MenuChip("Border: ${vm.lsdjBorder?.name ?: "None"}", Icons.Default.Tv, listOf("None") + vm.borders.map { it.name }, vm.borders.indexOfFirst { it.id == vm.lsdjBorder?.id } + 1) { i ->
                         vm.pickLsdjBorder(if (i == 0) 0L else vm.borders[i - 1].id) }
@@ -171,7 +168,7 @@ fun LsdjDialog(vm: CamViewModel) {
     }
     if (asking) {
         val alone = vm.machineSong != null
-        AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { asking = false },
+        AppDialog(onDismissRequest = { asking = false },
             title = { Text("Keep your changes?") },
             text = { Text(when { alone -> "Kept in GBCam."; vm.songsUri != null -> "Written to the backup."; else -> "Written to the cartridge." }) },
             confirmButton = { AppButton(shape = btnShape(), onClick = { asking = false; vm.closeLsdj(true) }) { Text(if (alone) "Keep" else "Write") } },

@@ -52,14 +52,12 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -150,11 +148,11 @@ fun NavButton(vm: CamViewModel, onClick: () -> Unit) {
         val hit = remember { vm.menuHit }
         LaunchedEffect(vm.menuHit) { if (vm.menuHit != hit) { knock.snapTo(1f); knock.animateTo(0f, spring(dampingRatio = 0.35f, stiffness = 700f)) } }
         androidx.compose.runtime.DisposableEffect(Unit) { onDispose { vm.menuButton = null } }
-        TextButton(shape = btnShape(), onClick = onClick, modifier = Modifier
+        AppTextButton(shape = btnShape(), onClick = onClick, modifier = Modifier
             .onGloballyPositioned { vm.menuButton = it.localToRoot(Offset(it.size.width / 2f, it.size.height / 2f)) }
             .graphicsLayer { translationY = -kotlin.math.round(knock.value * 3f) * cell }) { Text("MENU", color = gbBarInk()) }
     }
-    else IconButton(onClick = onClick) { Icon(Icons.Default.Menu, "Menu") }
+    else AppIconButton(onClick = onClick) { Icon(Icons.Default.Menu, "Menu") }
 }
 
 @Composable

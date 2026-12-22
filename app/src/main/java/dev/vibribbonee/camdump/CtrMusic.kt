@@ -5,13 +5,14 @@ import kotlin.math.pow
 
 /**
  * The 3DS theme's menu music: our own light, jazzy loop, written for GBCam in the spirit of a handheld's home menu,
- * not taken from one. Three tunes on the same 8 bars ([Tune]): the menu pages, the Camera page and a busy one while
- * something is being made. Each is five parts ([Part]) rendered apart, so the mix can follow what you're doing: each
+ * not taken from one. Four tunes on the same 8 bars ([Tune]): the menu pages, the Camera page, a busy one while
+ * something is being made and a calm one in Settings. Each is five parts ([Part]) rendered apart, so the mix can follow what you're doing: each
  * page has its own, every colour shot adds an instrument, drums come in while you slide for a 3D photo.
  */
 internal object CtrMusic {
     const val RATE = PlayerSounds.RATE
-    enum class Tune { HOME, CAMERA, BUSY }
+    /** [CALM] is Settings': no bass or beat, just soft slow notes at half the pace. */
+    enum class Tune { HOME, CAMERA, BUSY, CALM }
     /** [BEAT] = kick and shaker (a light pulse), [DRUMS] = the snare and extra kicks on top. */
     enum class Part { KEYS, BASS, LEAD, ARP, BEAT, DRUMS }
     /** Things that happen, played over the music on the beat: a photo coming in, something done, an unlock. */
@@ -43,13 +44,34 @@ internal object CtrMusic {
         Tune.BUSY to listOf(ch("A2", "G3", "C4", "E4", "B4"), ch("A2", "G3", "C4", "E4", "A4"), ch("F2", "E3", "A3", "C4", "G4"),
             ch("F2", "E3", "A3", "C4", "E4"), ch("D2", "C3", "F3", "A3", "E4"), ch("D2", "C3", "F3", "A3", "D4"),
             ch("E2", "D3", "A3", "B3", "E4"), ch("E2", "D3", "G#3", "B3", "E4")),
+        // Settings: two gentle falls in G, each chord held two bars' worth of air.
+        Tune.CALM to listOf(ch("C3", "G3", "B3", "E4", "G4"), ch("C3", "G3", "B3", "D4", "G4"), ch("B2", "G3", "B3", "D4", "F#4"),
+            ch("E3", "G3", "B3", "D4", "E4"), ch("A2", "G3", "C4", "E4", "G4"), ch("A2", "E3", "C4", "D4", "G4"),
+            ch("G2", "D3", "A3", "B3", "D4"), ch("D3", "G3", "A3", "C4", "E4")),
     )
     /** The notes a melody picks from, per tune (its scale, two octaves up). */
     private val SCALE = mapOf(
         Tune.HOME to "C5 D5 E5 G5 A5 C6 D6 E6", Tune.CAMERA to "D5 E5 F#5 A5 B5 D6 E6 F#6", Tune.BUSY to "A4 C5 D5 E5 G5 A5 C6 D6",
+        Tune.CALM to "G4 A4 B4 D5 E5 G5 A5 B5",
     ).mapValues { (_, s) -> s.split(' ') }
 
+    /** Settings' tune: chords that swell in and out, their notes one by one like a music box winding down, a bell now and then. */
+    private fun calm(p: Part): List<Note> {
+        val out = ArrayList<Note>(); val rnd = java.util.Random(77); val sc = SCALE.getValue(Tune.CALM); var last = 4; val e = BEAT / 2
+        for ((b, c) in CHORDS.getValue(Tune.CALM).withIndex()) { val at = b * 4 * BEAT
+            when (p) {
+                Part.KEYS -> (c.tones + c.bass).forEach { out += Note(at, hz(it), 4 * BEAT + 300, attack = 420, vol = 0.05, decay = 0.5, bright = 0.03, wide = true) }
+                Part.ARP -> listOf(0, 1, 2, 3, 2, 1).forEachIndexed { k, n -> val s = listOf(0, 2, 3, 4, 6, 7)[k]
+                    out += Note(at + s * e, hz(c.tones[n]) * 2, 1100, attack = 9, vol = if (k == 0) 0.095 else 0.075, decay = 1.5, bright = 0.04, pan = -0.4 + 0.8 * n / 3) }
+                Part.LEAD -> if (b % 2 == 1) for (s in listOf(2 * e, 5 * e)) { last = (last + listOf(-2, -1, 1, 2)[rnd.nextInt(4)]).coerceIn(0, sc.lastIndex)
+                    out += Note(at + s, hz(sc[last]), 1700, attack = 8, vol = 0.07, decay = 1.1, bright = 0.08, pan = if (s == 2 * e) -0.3 else 0.3) }
+                else -> {}
+            } }
+        return out
+    }
+
     fun notes(t: Tune, p: Part): List<Note> {
+        if (t == Tune.CALM) return calm(p)
         val out = ArrayList<Note>(); val rnd = java.util.Random(31L * t.ordinal + 2026)
         val chords = CHORDS.getValue(t); val e = BEAT / 2
         var last = 3
@@ -105,11 +127,14 @@ internal object CtrMusic {
         return out
     }
 
+    /** What a tune hasn't got is one shared silence, not a silent loop each. */
+    private var silence: ShortArray? = null
     /** One part of one tune as stereo samples, exactly a loop long; what rings past the end is folded onto the start. */
     fun render(t: Tune, p: Part): ShortArray {
         val echo = when (p) { Part.BASS, Part.BEAT, Part.DRUMS -> null; else -> PlayerSounds.Echo(ms = BEAT * 3 / 4, fb = 0.3, first = 0.22) }
-        val raw = PlayerSounds.render(notes(t, p), echo, gain = 0.8)
         val n = (loopMs.toLong() * RATE / 1000 * 2).toInt()
+        val notes = notes(t, p); if (notes.isEmpty()) return silence ?: ShortArray(n).also { silence = it }
+        val raw = PlayerSounds.render(notes, echo, gain = 0.8)
         val out = raw.copyOf(n)
         for (i in n until raw.size) out[i % n] = (out[i % n] + raw[i]).coerceIn(-32767, 32767).toShort()
         return out

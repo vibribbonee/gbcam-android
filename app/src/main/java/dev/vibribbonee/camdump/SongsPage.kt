@@ -38,15 +38,12 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.VideogameAsset
 import androidx.compose.material.icons.filled.LibraryAdd
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -203,7 +200,7 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
         make = { wav, minutes, share -> if (share) vm.songAudio(f, wav, minutes * 60) { u -> shareAudio(u); audioOf = null } else { vm.songAudio(f, wav, minutes * 60); audioOf = null } },
         onDrop = { audioOf = null }) }
     forgetting?.let { k ->
-        AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { forgetting = null },
+        AppDialog(onDismissRequest = { forgetting = null },
             title = { Text("Remove ${k.song.name.ifBlank { "this song" }}?") },
             text = { Text("From GBCam.") },
             confirmButton = { AppButton(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
@@ -212,7 +209,7 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
     }
     LsdjDialog(vm)
     deleting?.let { song ->
-        AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { deleting = null },
+        AppDialog(onDismissRequest = { deleting = null },
             title = { Text("Delete ${song.name}?") },
             text = { Text(if (vm.songsUri != null) "From the backup." else "From the cartridge.") },
             confirmButton = { AppButton(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
@@ -230,7 +227,7 @@ private fun AudioDialog(vm: CamViewModel, title: String, lengths: Boolean, drop:
     var minutes by remember { mutableStateOf(0) }
     var wav by remember { mutableStateOf(false) }
     val making = vm.audioProgress
-    AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { if (making == null && lengths) { vm.sfx(Sfx.CLOSE); onDrop() } },
+    AppDialog(onDismissRequest = { if (making == null && lengths) { vm.sfx(Sfx.CLOSE); onDrop() } },
         title = { Text(title) },
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (making != null) { Text("Making it…", style = MaterialTheme.typography.bodyMedium); PxProgress(making) }
@@ -265,7 +262,7 @@ private fun NowPlaying(vm: CamViewModel) {
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 @Composable fun act(label: String, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) =
-                    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.semantics { contentDescription = label }) { GbIcon(icon) }
+                    AppIconButton(onClick = onClick, enabled = enabled, modifier = Modifier.semantics { contentDescription = label }) { GbIcon(icon) }
                 act("Previous", Icons.Default.SkipPrevious) { vm.skipSong(-1) }
                 act("Stop", Icons.Default.Stop) { vm.sfx(Sfx.CLOSE); if (vm.recording) vm.toggleRecord(); vm.stopSong() }
                 act("Next", Icons.Default.SkipNext, vm.canSkip) { vm.skipSong(1) }
@@ -292,7 +289,7 @@ private fun SongRow(vm: CamViewModel, name: String, sub: String?, playing: Boole
                 if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
             @Composable fun act(label: String, icon: ImageVector, onClick: () -> Unit) =
-                IconButton(onClick = onClick, modifier = Modifier.size(40.dp).semantics { contentDescription = "$label $name" }) { SmallIcon(icon) }
+                AppIconButton(onClick = onClick, modifier = Modifier.size(40.dp).semantics { contentDescription = "$label $name" }) { SmallIcon(icon) }
             // Add first, so Play and ⋮ line up down the page.
             add?.let { act(it.label, it.icon, it.onClick) }
             act(if (playing) "Stop" else "Play", if (playing) Icons.Default.Stop else Icons.Default.PlayArrow, onPlay)

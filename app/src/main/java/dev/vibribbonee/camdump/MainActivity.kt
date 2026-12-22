@@ -94,7 +94,7 @@ class MainActivity : ComponentActivity() {
                 // Recorded so the GB mode switch can break the screen into blocks (ModeSwitchOverlay).
                 Box(Modifier.fillMaxSize().drawWithContent { screen.record { this@drawWithContent.drawContent() }; drawLayer(screen) }) {
                     FxLook.glass = player
-                    CompositionLocalProvider(LocalGbLook provides pixels, LocalPlayerLook provides player, LocalCtrLook provides ctr, LocalBuild provides { vm.buildT }, LocalExtras provides vm.extrasOn, LocalClick provides { vm.sfx(Sfx.CLICK) },
+                    CompositionLocalProvider(LocalGbLook provides pixels, LocalPlayerLook provides player, LocalCtrLook provides ctr, LocalBuild provides { vm.buildT }, LocalDockBuild provides { if (vm.buildPageOnly) -1L else vm.buildT }, LocalPageOut provides { vm.pageOut.floatValue }, LocalExtras provides vm.extrasOn, LocalClick provides { vm.sfx(Sfx.CLICK) },
                         androidx.compose.foundation.LocalOverscrollFactory provides if (gb) null else androidx.compose.foundation.LocalOverscrollFactory.current) {
                         MaterialTheme(
                             colorScheme = when {
@@ -116,14 +116,21 @@ class MainActivity : ComponentActivity() {
                                 // Buttons take the page's colour, eased over as it changes (only their drawing redoes).
                                 if (ctr) androidx.compose.runtime.LaunchedEffect(vm.shownPage) {
                                     val from = CtrLook.accent; val to = CtrLook.accentFor(vm.shownPage)
+                                    // The page was away in between ([CamViewModel.pageLeft]): the new one has its colour at once.
+                                    if (vm.buildPageOnly && vm.buildT >= 0) { CtrLook.accent = to; return@LaunchedEffect }
                                     androidx.compose.animation.core.animate(0f, 1f, animationSpec = androidx.compose.animation.core.tween(350)) { v, _ -> CtrLook.accent = androidx.compose.ui.graphics.lerp(from, to, v) } }
+                                vm.pageLeaving?.let { next -> androidx.compose.runtime.LaunchedEffect(next) {
+                                    androidx.compose.animation.core.animate(0f, 1f, animationSpec = androidx.compose.animation.core.tween(120, easing = androidx.compose.animation.core.LinearEasing)) { v, _ -> vm.pageOut.floatValue = v }; vm.pageLeft() } }
                                 // The build-up's clock, ticking only while it plays.
                                 vm.buildAt?.let { at -> androidx.compose.runtime.LaunchedEffect(at) {
                                     while (true) { androidx.compose.runtime.withFrameMillis { }
                                         val e = android.os.SystemClock.uptimeMillis() - at
                                         if (e > BUILD_MS || !vm.ctrLook) { vm.buildT = -1L; vm.buildAt = null; break }
                                         vm.buildT = e } } }
-                                Box(Modifier.fillMaxSize().then(if (player) with(PlayerLook) { Modifier.backdrop() } else Modifier).screenGrid()) { CamScreen(vm) }
+                                Box(Modifier.fillMaxSize().then(if (player) with(PlayerLook) { Modifier.backdrop() } else Modifier).screenGrid()) {
+                                    // Pop-ups live here, so they can still go out after what opened them is done.
+                                    val windows = androidx.compose.runtime.remember { WindowHost() }
+                                    CompositionLocalProvider(LocalWindowHost provides windows) { CamScreen(vm); windows.Show() } }
                             }
                             if (!gb) vm.introStartedAt?.let { PlainIntro(APP_NAME, it) { vm.introStartedAt = null } }
                             else if ((vm.introOnce ?: vm.introStyle) == IntroStyle.CTR) vm.introStartedAt?.let { CtrIntro(vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }, onReady = vm::readyBuild, onHold = vm::holdBuild, onBuild = vm::startBuild) { vm.introStartedAt = null } }

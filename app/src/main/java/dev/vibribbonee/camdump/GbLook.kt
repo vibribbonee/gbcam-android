@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateValue
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -216,6 +217,16 @@ fun Modifier.stepsSemantics(value: Int, max: Int, onChange: (Int) -> Unit): Modi
 
 /** Progress bar; in the Game Boy look chunky blocks. [progress] null = busy without a known amount. */
 @Composable fun PxProgress(progress: Float?) {
+    if (LocalCtrLook.current || LocalPlayerLook.current) {
+        val t by rememberInfiniteTransition(label = "busy").animateFloat(0f, 1f, infiniteRepeatable(tween(1500, easing = LinearEasing)), label = "slide")
+        val ctr = LocalCtrLook.current
+        androidx.compose.foundation.Canvas(Modifier.fillMaxWidth().height(12.dp)) {
+            // Busy without a known amount: a third of it slides across.
+            val from = if (progress == null) t * 1.33f - 0.33f else 0f; val to = if (progress == null) from + 0.33f else progress
+            if (ctr) with(CtrControls) { track(from.coerceIn(0f, 1f), to.coerceIn(0f, 1f)) } else with(PlayerLook) { cubes(from, to) }
+        }
+        return
+    }
     if (!LocalGbLook.current) {
         if (progress == null) LinearProgressIndicator(Modifier.fillMaxWidth())
         else LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth())

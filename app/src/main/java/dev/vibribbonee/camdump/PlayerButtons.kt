@@ -1,7 +1,12 @@
 package dev.vibribbonee.camdump
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.RowScope
@@ -12,6 +17,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ButtonElevation
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
@@ -21,6 +27,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 
 /**
@@ -72,7 +79,7 @@ fun AppTextButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: B
 }
 
 /** The Player's metal buttons click when pressed (the other looks' buttons are their actions' sounds). */
-@Composable private fun clicked(onClick: () -> Unit): () -> Unit { val click = LocalClick.current; return { click(); onClick() } }
+@Composable private fun clicked(onClick: () -> Unit, on: Boolean = true): () -> Unit { val click = LocalClick.current; return { if (on) click(); onClick() } }
 
 private val metalShape = RoundedCornerShape(5.dp)
 
@@ -119,15 +126,33 @@ fun AppSlider(value: Float, onValueChange: (Float) -> Unit, modifier: Modifier =
     else androidx.compose.material3.Slider(value, onValueChange, modifier, valueRange = valueRange, steps = steps)
 }
 
-/**
- * Every drop-down menu goes through here, so each theme draws its own: 3DS a rounded panel. Use it for new
- * menus instead of DropdownMenu.
- */
+/** Every button that's only an icon: a small pill on the 3DS, metal on the Player, on the Game Boys the bare pixels, which move a cell when pressed. */
 @Composable
-fun AppMenu(open: Boolean, onDismiss: () -> Unit, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    if (LocalCtrLook.current) androidx.compose.material3.DropdownMenu(open, onDismiss,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(CtrLook.CORNER), containerColor = CtrLook.face,
-        border = androidx.compose.foundation.BorderStroke(1.dp, CtrLook.line), shadowElevation = 6.dp, content = content)
-    else androidx.compose.material3.DropdownMenu(open, onDismiss, content = content)
+fun AppIconButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, content: @Composable () -> Unit) {
+    val player = LocalPlayerLook.current; val ctr = LocalCtrLook.current
+    if (!player && !ctr && !LocalGbLook.current) { androidx.compose.material3.IconButton(onClick, modifier, enabled, content = content); return }
+    val ink = if (player) Color.White else if (ctr) CtrLook.ink else androidx.compose.material3.LocalContentColor.current
+    val src = androidx.compose.runtime.remember { MutableInteractionSource() }
+    val held by src.collectIsPressedAsState(); val cell = LocalScreenGrid.current?.cellPx ?: 4
+    val face = if (ctr) with(CtrControls) { modifier.padding(3.dp).defaultMinSize(38.dp, 38.dp).pressPill(false, enabled, onClick = onClick) }
+        else modifier.defaultMinSize(if (player) 42.dp else 44.dp, if (player) 38.dp else 44.dp).then(if (player) Modifier.padding(3.dp).metal(false, enabled) else Modifier)
+            .clickable(src, if (player) androidx.compose.foundation.LocalIndication.current else null, enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = clicked(onClick, player))
+            .offset { IntOffset(0, if (held && !player) cell else 0) }
+    Box(face, contentAlignment = androidx.compose.ui.Alignment.Center) {
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides if (enabled) ink else ink.copy(alpha = 0.38f), content = content)
+    }
 }
 
+/** Every text field: square with a thick line on the Game Boys, a sunken white one on the 3DS, glass on the Player. */
+@Composable
+fun AppTextField(value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier, label: @Composable (() -> Unit)? = null, supportingText: @Composable (() -> Unit)? = null, placeholder: @Composable (() -> Unit)? = null,
+                 singleLine: Boolean = true, keyboardOptions: androidx.compose.foundation.text.KeyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default,
+                 keyboardActions: androidx.compose.foundation.text.KeyboardActions = androidx.compose.foundation.text.KeyboardActions.Default) {
+    val c = androidx.compose.material3.MaterialTheme.colorScheme; val plain = androidx.compose.material3.OutlinedTextFieldDefaults.colors()
+    val ctr = LocalCtrLook.current; val gb = LocalGbLook.current
+    androidx.compose.material3.OutlinedTextField(value, onValueChange, modifier, label = label, supportingText = supportingText, placeholder = placeholder, singleLine = singleLine, keyboardOptions = keyboardOptions, keyboardActions = keyboardActions,
+        shape = if (gb) androidx.compose.ui.graphics.RectangleShape else if (ctr) CtrLook.buttonShape else androidx.compose.material3.OutlinedTextFieldDefaults.shape,
+        colors = if (gb) androidx.compose.material3.OutlinedTextFieldDefaults.colors(unfocusedBorderColor = c.primary, unfocusedLabelColor = c.primary)
+            else if (ctr) androidx.compose.material3.OutlinedTextFieldDefaults.colors(unfocusedBorderColor = CtrLook.line, focusedBorderColor = CtrLook.accent, focusedLabelColor = CtrLook.accent, unfocusedLabelColor = CtrLook.soft,
+                focusedContainerColor = CtrLook.face, unfocusedContainerColor = CtrLook.face) else plain)
+}

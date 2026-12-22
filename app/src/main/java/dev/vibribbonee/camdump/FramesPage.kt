@@ -28,17 +28,12 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.SdCard
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -101,9 +96,10 @@ private class Spot(val key: String, val title: String? = null, val frame: FrameC
 internal fun FramesScreen(vm: CamViewModel, onMenu: () -> Unit, onEditBorder: () -> Unit) {
     val picture = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(vm::setCustomFrame) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.openGames(it) }
-    var held by remember { mutableStateOf(setOf<Long>()) }
-    LaunchedEffect(vm.kept) { held = held.filter { id -> vm.kept.any { it.id == id } }.toSet() }
-    BackHandler(held.isNotEmpty()) { held = emptySet() }
+    var picked by remember { mutableStateOf(setOf<Long>()) }
+    LaunchedEffect(vm.kept) { picked = picked.filter { id -> vm.kept.any { it.id == id } }.toSet() }
+    BackHandler(picked.isNotEmpty()) { picked = emptySet() }
+    val held = remember { mutableStateOf<Long?>(null) }
     var last by remember { mutableStateOf<Long?>(null) }
     var editing by remember { mutableStateOf(false) }
     // What the buttons under the photo are for: the one tapped last, else the one that's picked.
@@ -130,22 +126,10 @@ internal fun FramesScreen(vm: CamViewModel, onMenu: () -> Unit, onEditBorder: ()
         TopAppBar(title = { BarTitle(vm, Page.FRAMES.label) }, navigationIcon = { if (!vm.menuRight) NavButton(vm, onMenu) },
             actions = { if (vm.menuRight) NavButton(vm, onMenu) }, modifier = Modifier.gridCover().barEdge(), colors = gbBarColors(vm.gbTheme))
     }, bottomBar = {
-        if (held.isNotEmpty()) InColors(LocalSuper.current?.picked) {
-            Column(Modifier.fillMaxWidth().gridCover().background(MaterialTheme.colorScheme.surface)) {
-                HorizontalDivider(thickness = 2.dp, color = MaterialTheme.colorScheme.primary)
-                Column(Modifier.navigationBarsPadding().padding(16.dp, 8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${held.size} selected", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                        AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); held = vm.kept.map { it.id }.toSet() }) { Text("All") }
-                        AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); held = emptySet() }) { Text("Cancel") }
-                    }
-                    ChipRow {
-                        val l = vm.kept.filter { it.id in held }
-                        AppButton(shape = btnShape(), onClick = { held = emptySet(); vm.saveKept(l) }) { GbIcon(Icons.Default.Download); Text("Save") }
-                        AppButton(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error), onClick = { held = emptySet(); vm.deleteKept(l) }) { GbIcon(Icons.Default.Delete); Text("Delete") }
-                    }
-                }
-            }
+        if (picked.isNotEmpty()) PickBar(vm, picked.size, all = vm.kept.all { it.id in picked }, onAll = { picked = vm.kept.map { it.id }.toSet() }, onCancel = { picked = emptySet() }) {
+            val l = vm.kept.filter { it.id in picked }
+            AppTonalButton(shape = btnShape(), border = pxBorder(), onClick = { picked = emptySet(); vm.saveKept(l) }) { GbIcon(Icons.Default.Download); Text("Save") }
+            AppButton(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error), onClick = { picked = emptySet(); vm.deleteKept(l) }) { GbIcon(Icons.Default.Delete); Text("Delete") }
         }
     }) { pad ->
         Column(Modifier.padding(top = pad.calculateTopPadding()).fillMaxSize()) {
@@ -155,7 +139,7 @@ internal fun FramesScreen(vm: CamViewModel, onMenu: () -> Unit, onEditBorder: ()
                 Row(Modifier.height(48.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(shown?.name ?: frameName(vm), style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.weight(1f))
                     @Composable fun act(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, onClick: () -> Unit) =
-                        IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }) { SmallIcon(icon) }
+                        AppIconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = label }) { SmallIcon(icon) }
                     if (shown != null) {
                         act("Edit ${shown.name}", Icons.Default.Edit) { vm.sfx(Sfx.CLICK); editing = !editing }
                         if (shown.around) act("Draw on ${shown.name}", Icons.Default.Brush) { vm.drawBorder(shown) }
@@ -165,7 +149,7 @@ internal fun FramesScreen(vm: CamViewModel, onMenu: () -> Unit, onEditBorder: ()
                 }
                 if (shown != null && editing) {
                     var name by remember(shown.id) { mutableStateOf(shown.name) }
-                    OutlinedTextField(name, { name = it.take(20); vm.renameKept(shown.id, name) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    AppTextField(name, { name = it.take(20); vm.renameKept(shown.id, name) }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                     if (shown.id == vm.myFrame || shown.own) FrameImageControls(vm, shown)
                 }
                 if (shown?.player == true) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -174,8 +158,7 @@ internal fun FramesScreen(vm: CamViewModel, onMenu: () -> Unit, onEditBorder: ()
                 }
             }
             HorizontalDivider()
-            LazyVerticalGrid(GridCells.Adaptive(104.dp), Modifier.weight(1f), grid, PaddingValues(16.dp, 8.dp, 16.dp, pad.calculateBottomPadding() + 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            TileGrid(vm, grid, held, spots.mapNotNull { sp -> sp.kept?.let { sp.key to it.id } }, picked, { picked = it }, 0.dp, pad.calculateBottomPadding(), Modifier.weight(1f)) {
                 item(span = { GridItemSpan(maxLineSpan) }, key = "add") {
                     ChipRow {
                         @Composable fun add(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, on: Boolean = true, onClick: () -> Unit) =
@@ -197,12 +180,12 @@ internal fun FramesScreen(vm: CamViewModel, onMenu: () -> Unit, onEditBorder: ()
                                 else evenPixels(vm.framed(photo, mode = c.mode, spec = c.spec ?: vm.frameSpec, mine = c.mine, border = null)).asImageBitmap()
                             }
                         }
-                        val on = if (held.isNotEmpty()) id in held else if (c != null) c.picked(vm) else (s.border?.id ?: 0L) == vm.around
+                        val on = if (picked.isNotEmpty()) id in picked else if (c != null) c.picked(vm) else (s.border?.id ?: 0L) == vm.around
                         FrameTile(c?.label ?: s.border?.name ?: "None", on, pic, if (c == null) borderRatio(s.border) else 160f / 144f, {
                             vm.sfx(Sfx.CLICK)
-                            if (held.isNotEmpty()) { if (id != null) held = if (id in held) held - id else held + id }
+                            if (picked.isNotEmpty()) { if (id != null) picked = if (id in picked) picked - id else picked + id }
                             else { editing = editing && id == last; last = id; if (c != null) c.pick(vm) else vm.pickAround(s.border?.id ?: 0L) }
-                        }, landing(vm, id), Modifier.fillMaxWidth(), id?.let { { vm.sfx(Sfx.CLICK); held = held + it } })
+                        }, landing(vm, id), Modifier.fillMaxWidth(), id?.let { { vm.sfx(Sfx.CLICK); held.value = it; picked = picked + it } }, marked = picked.isNotEmpty() && on)
                     }
                 }
             }
