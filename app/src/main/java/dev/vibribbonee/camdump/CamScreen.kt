@@ -255,7 +255,7 @@ fun CamScreen(vm: CamViewModel) {
         CameraScreen(vm, onMenu = { navOpen = true })
     }
     Page.STEREO -> {
-        BackHandler { vm.sfx(Sfx.CLOSE); back() }
+        BackHandler { vm.sfx(Sfx.CLOSE); vm.wantPage = Page.LIBRARY }
         StereoScreen(vm, onMenu = { navOpen = true })
     }
     Page.SONGS -> {
@@ -1120,7 +1120,8 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                             icon = if (k == ScreenKind.DMG) Icons.Default.VideogameAsset else null)
                     }
                     val superTv = l.crt && l.cable == Cable.COMPOSITE && l.mask == Mask.SLOTS
-                    PxChip(l.enabled && l.crt && !superTv, { vm.updateLcd(l.copy(enabled = true, crt = true)) }, { Text("CRT") }, icon = Icons.Default.Tv)
+                    // A sharp monitor (RGB, stripes); from the TV it goes back to that, or the two would look the same.
+                    PxChip(l.enabled && l.crt && !superTv, { vm.updateLcd(if (superTv) l.copy(enabled = true, cable = Cable.RGB, mask = Mask.STRIPES) else l.copy(enabled = true, crt = true)) }, { Text("CRT") }, icon = Icons.Default.Tv)
                     // A living-room TV over composite, as a Super Game Boy or a Player was mostly seen.
                     if (IntroStyle.SGB in vm.unlocked || IntroStyle.GBP in vm.unlocked)
                         PxChip(l.enabled && superTv, { vm.updateLcd(l.copy(enabled = true, crt = true, cable = Cable.COMPOSITE, mask = Mask.SLOTS)) }, { Text("TV") })
@@ -1245,6 +1246,7 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                           onRecover: (List<CameraSave.Photo>) -> Unit, onForget: (List<CameraSave.Photo>) -> Unit,
                           shove: (Int) -> Offset, onPlaced: (Int, Offset) -> Unit) {
     var fromPrinter by remember { mutableStateOf(false) }
+    var albumOpen by remember { mutableStateOf(false) }
     // Your own picture: picked here, turned into a camera photo in the convert dialog, kept in the library.
     val pickPicture = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(vm::startConvert) }
     val photos = vm.libraryPhotos
@@ -1297,6 +1299,7 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (MenuPages.stereo) item(span = { GridItemSpan(maxLineSpan) }) { LibraryTabs(vm, Page.LIBRARY) }
             item(span = { GridItemSpan(maxLineSpan) }) {
                 run {
                     val ready = vm.busy == null && photos.isNotEmpty()
@@ -1315,9 +1318,14 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                                 AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { fromPrinter = true }) {
                                     GbIcon(Icons.Default.Print); Text("From printer…")
                                 }
+                                // The camera's own pictures, once its cartridge or ROM has been read.
+                                if (vm.cameraAlbum.isNotEmpty()) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { vm.sfx(Sfx.OPEN); albumOpen = true }) {
+                                    GbIcon(Icons.Default.Collections); Text("Camera pictures…")
+                                }
                             }
                         })
                     if (fromPrinter) PrinterAdapterDialog(vm) { vm.stopPrinter(); fromPrinter = false }
+                    if (albumOpen) CameraAlbumDialog(vm) { albumOpen = false }
                 }
             }
             if (photos.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
@@ -2485,6 +2493,37 @@ private fun AppSnackbar(data: SnackbarData) {
 /** Source rectangles on the ×3 even-pixel pictures ([evenPixels]) the load-in effects draw from. */
 private fun IntOffset.x3() = IntOffset(x * 3, y * 3)
 private fun IntSize.x3() = IntSize(width * 3, height * 3)
+
+@Composable
+private fun CameraAlbumDialog(vm: CamViewModel, onDismiss: () -> Unit) {
+    // Each edition's pictures, in the palette; tap to pick, Keep copies them to the library.
+    // Pictures two editions share are shown once.
+    val all = remember(vm.cameraAlbum) { vm.cameraAlbum.flatMap { (ed, l) -> l.map { ed to it } }.distinctBy { it.second.contentHashCode() } }
+    var picked by remember { mutableStateOf(emptySet<Int>()) }
+    val pal = vm.palette
+    val pics = remember(all, pal) { all.map { (ed, px) -> PhotoRenderer.render(CameraSave.Photo(0, -1, CartAlbum.W, CartAlbum.H, px, deleted = false, empty = false, label = ed), pal).asImageBitmap() } }
+    AlertDialog(
+        modifier = Modifier.popOpen().screenGrid(),
+        onDismissRequest = onDismiss,
+        title = { Text("Camera pictures") },
+        text = {
+            LazyVerticalGrid(GridCells.Adaptive(96.dp), Modifier.heightIn(max = 420.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                items(all.size) { k ->
+                    Box(Modifier.aspectRatio(128f / 112f).noGrid().clickable { vm.sfx(Sfx.CLICK); picked = if (k in picked) picked - k else picked + k }) {
+                        Image(pics[k], all[k].first, Modifier.fillMaxSize(), filterQuality = FilterQuality.None)
+                        if (k in picked) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).background(MaterialTheme.colorScheme.primary)) { CheckMark(MaterialTheme.colorScheme.onPrimary) }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            AppButton(shape = btnShape(), enabled = picked.isNotEmpty(), onClick = { vm.keepAlbumPictures(picked.sorted().map { all[it] }); onDismiss() }) {
+                GbIcon(Icons.Default.LibraryAdd); Text(if (picked.size > 1) "Keep ${picked.size}" else "Keep")
+            }
+        },
+        dismissButton = { TextButton(shape = btnShape(), onClick = onDismiss) { Text("Close") } },
+    )
+}
 
 /**
  * Pictures from a printer emulator: a microcontroller the Game Boy prints to over the link cable, passing them on

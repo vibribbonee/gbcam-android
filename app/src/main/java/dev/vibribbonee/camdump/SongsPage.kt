@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -65,7 +67,22 @@ import kotlinx.coroutines.launch
 object MenuPages {
     var songs by mutableStateOf(false)
     var stereo by mutableStateOf(false)
-    val shown get() = Page.entries.filter { (it != Page.SONGS || songs) && (it != Page.STEREO || stereo) }
+    // DS photos is a tab of the Library ([LibraryTabs]), not a page of its own in menus.
+    val shown get() = Page.entries.filter { (it != Page.SONGS || songs) && it != Page.STEREO }
+}
+
+/** The menu or dock entry a page sits under: DS photos under Library. */
+val Page.home get() = if (this == Page.STEREO) Page.LIBRARY else this
+
+/** Library's two tabs, once DS photos are found: Photos and DS photos. */
+@Composable
+fun LibraryTabs(vm: CamViewModel, page: Page) {
+    if (!MenuPages.stereo) return
+    ChipRow {
+        listOf(Page.LIBRARY to "Photos", Page.STEREO to "DS photos").forEach { (p, n) ->
+            PxChip(page == p, { if (page != p) { vm.sfx(Sfx.CLICK); vm.wantPage = p } }, { Text(n) }, icon = if (p == Page.STEREO) Icons.Default.ViewInAr else Icons.Default.PhotoLibrary)
+        }
+    }
 }
 
 /** LSDj's songs: on the cartridge in the reader, or in an opened backup. Save, share, add, delete. */

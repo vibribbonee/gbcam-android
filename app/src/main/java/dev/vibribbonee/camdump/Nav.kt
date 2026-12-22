@@ -178,7 +178,7 @@ private fun PlainNav(right: Boolean, open: Boolean, onOpenChange: (Boolean) -> U
                     Text(APP_NAME, style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(28.dp, 20.dp, 16.dp, 12.dp))
                     MenuPages.shown.forEach { p ->
                         NavigationDrawerItem(
-                            label = { Text(p.label) }, selected = p == page, onClick = { onGo(p) },
+                            label = { Text(p.label) }, selected = p == page.home, onClick = { onGo(p) },
                             icon = { Icon(p.icon, null) }, modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
                         )
                     }
@@ -314,7 +314,7 @@ private fun GbNav(vm: CamViewModel, open: Boolean, onOpenChange: (Boolean) -> Un
                             }
                         }
                     } else Modifier) {
-                    GbMenuRow(right, rowSlide, row++, cell, p.icon, p.label, null, current = p == page, enabled = true,
+                    GbMenuRow(right, rowSlide, row++, cell, p.icon, p.label, null, current = p == page.home, enabled = true,
                         onIcon = { vm.menuIcons[p] = it }) {
                         vm.sfx(Sfx.CLICK); onGo(p)
                     }

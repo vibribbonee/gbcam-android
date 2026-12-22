@@ -200,7 +200,7 @@ internal fun CtrDock(page: Page, go: (Page) -> Unit, placed: (Page, androidx.com
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Bottom) {
             CtrTile(Icons.Default.Menu, "Menu", false, Color(0xFF7A7A7A)) { onMenu() }
             MenuPages.shown.forEach { p -> Box(Modifier.onGloballyPositioned { placed(p, it) }.knocked(p)) {
-                CtrTile(p.icon, p.label, p == page, CtrLook.tint(p)) { click(); go(p) } } }
+                CtrTile(p.icon, p.label, p == page.home, CtrLook.tint(p)) { click(); go(p) } } }
         }
     }
 }

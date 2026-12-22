@@ -5,10 +5,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -72,16 +77,30 @@ import kotlinx.coroutines.withContext
 fun StereoScreen(vm: CamViewModel, onMenu: () -> Unit) {
     val tree = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(vm::useStereoTree) }
     val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) vm.openStereoFiles(it) }
-    var shoot by remember { mutableStateOf(false) }
     // The card may have been put in or taken out since.
     LaunchedEffect(Unit) { vm.scanStereo() }
-    Scaffold(topBar = {
-        TopAppBar(title = { BarTitle(vm, Page.STEREO.label) }, navigationIcon = { if (!vm.menuRight) NavButton(vm, onMenu) },
+    // Hold a photo to pick; then taps add or remove, as in the Album and Library.
+    var picked by remember { mutableStateOf(emptySet<String>()) }
+    var askDelete by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(picked.isNotEmpty()) { picked = emptySet() }
+    val pickedFiles = vm.stereoFiles.filter { it.uri.toString() in picked }
+    Scaffold(bottomBar = {
+        if (picked.isNotEmpty()) androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().gridCover().background(MaterialTheme.colorScheme.surface)
+            .navigationBarsPadding().padding(12.dp, 8.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("${picked.size} picked", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+            TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); picked = vm.stereoFiles.map { it.uri.toString() }.toSet() }) { Text("All") }
+            AppButton(shape = btnShape(), onClick = { vm.sfx(Sfx.WARNING); askDelete = true }) { GbIcon(Icons.Default.Delete); Text("Delete") }
+            TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); picked = emptySet() }) { Text("Cancel") }
+        }
+    }, topBar = {
+        TopAppBar(title = { BarTitle(vm, Page.LIBRARY.label) }, navigationIcon = { if (!vm.menuRight) NavButton(vm, onMenu) },
             actions = { if (vm.menuRight) NavButton(vm, onMenu) }, modifier = Modifier.gridCover().barEdge(), colors = gbBarColors(vm.gbTheme))
     }) { pad ->
         LazyVerticalGrid(GridCells.Adaptive(150.dp), Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp, pad.calculateTopPadding() + 8.dp, 16.dp, pad.calculateBottomPadding() + 24.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            item(span = { GridItemSpan(maxLineSpan) }, key = "tabs") { LibraryTabs(vm, Page.STEREO) }
             item(span = { GridItemSpan(maxLineSpan) }, key = "top") {
                 AppCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp, 12.dp)) {
                     Text(when { vm.stereoFiles.isNotEmpty() -> vm.stereoFiles.count { !it.flat }.let { d3 -> listOfNotNull(if (d3 > 0) "$d3 in 3D" else null,
@@ -92,8 +111,6 @@ fun StereoScreen(vm: CamViewModel, onMenu: () -> Unit) {
                         AppButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); tree.launch(vm.stereoTree) }) { GbIcon(Icons.Default.SdCard); Text(if (vm.stereoTree == null) "SD card…" else "Other SD card…") }
                         if (vm.stereoTree != null) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); vm.scanStereo(said = true) }) { GbIcon(Icons.Default.Refresh); Text("Look again") }
                         AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); files.launch(arrayOf("*/*")) }) { GbIcon(Icons.Default.FolderOpen); Text("Open files…") }
-                        // The 3DS theme's own camera: 3D photos from the phone.
-                        if (vm.ctrLook) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = { vm.sfx(Sfx.CLICK); shoot = true }) { GbIcon(Icons.Default.PhotoCamera); Text("3D camera") }
                     }
                 } }
             }
@@ -102,17 +119,23 @@ fun StereoScreen(vm: CamViewModel, onMenu: () -> Unit) {
                 val list = vm.stereoFiles.filter { it.flat == flat }
                 if (list.isEmpty()) continue
                 item(span = { GridItemSpan(maxLineSpan) }, key = "label$flat") { GroupLabel(if (flat) "2D" else "3D") }
-                items(list, key = { it.uri.toString() }) { f -> StereoTile(vm, f) }
+                items(list, key = { it.uri.toString() }) { f -> val k = f.uri.toString()
+                    StereoTile(vm, f, k in picked, picking = picked.isNotEmpty(),
+                        onPick = { vm.sfx(Sfx.CLICK); picked = if (k in picked) picked - k else picked + k }) }
             }
         }
     }
     vm.stereoOpen?.let { f -> StereoDialog(vm, f) { vm.stereoOpen = null } }
-    if (shoot) StereoShoot(vm) { shoot = false }
+    if (askDelete) AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { askDelete = false },
+        title = { Text(if (pickedFiles.size == 1) "Delete this photo?" else "Delete ${pickedFiles.size} photos?") },
+        text = { Text("From the card. This can't be undone.") },
+        confirmButton = { AppButton(shape = btnShape(), onClick = { askDelete = false; vm.deleteStereo(pickedFiles); picked = emptySet() }) { Text("Delete") } },
+        dismissButton = { TextButton(shape = btnShape(), onClick = { askDelete = false }) { Text("Cancel") } })
 }
 
 /** One 3D photo: its left eye, small. */
 @Composable
-private fun StereoTile(vm: CamViewModel, f: CamViewModel.StereoFile) {
+private fun StereoTile(vm: CamViewModel, f: CamViewModel.StereoFile, picked: Boolean, picking: Boolean, onPick: () -> Unit) {
     val context = LocalContext.current
     val thumb by produceState<ImageBitmap?>(null, f.uri) {
         value = withContext(Dispatchers.IO) {
@@ -120,9 +143,11 @@ private fun StereoTile(vm: CamViewModel, f: CamViewModel.StereoFile) {
             runCatching { context.contentResolver.openInputStream(f.uri)!!.use { android.graphics.BitmapFactory.decodeStream(it, null, android.graphics.BitmapFactory.Options().apply { inSampleSize = 4 }) }?.asImageBitmap() }.getOrNull()
         }
     }
-    Column(Modifier.clickable { vm.sfx(Sfx.OPEN); if (f.flat) vm.startConvert(f.uri) else vm.stereoOpen = f }) {
-        Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).noGrid(), contentAlignment = Alignment.Center) {
-            thumb?.let { Image(it, f.name, Modifier.fillMaxSize(), filterQuality = FilterQuality.Low) }
+    Column(Modifier.combinedClickable(onLongClick = onPick) { if (picking) onPick() else { vm.sfx(Sfx.OPEN); if (f.flat) vm.startConvert(f.uri) else vm.stereoOpen = f } }) {
+        Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).noGrid()
+            .then(if (picked) Modifier.border(3.dp, MaterialTheme.colorScheme.primary) else Modifier), contentAlignment = Alignment.Center) {
+            thumb?.let { Image(it, f.name, Modifier.fillMaxSize().then(if (picked) Modifier.padding(6.dp) else Modifier), filterQuality = FilterQuality.Low) }
+            if (picked) Box(Modifier.align(Alignment.TopEnd).padding(4.dp).background(MaterialTheme.colorScheme.primary)) { CheckMark(MaterialTheme.colorScheme.onPrimary) }
         }
         Text(f.name.substringBeforeLast('.'), style = MaterialTheme.typography.bodySmall)
     }
@@ -257,22 +282,29 @@ internal fun anaglyph(a: Bitmap, b: Bitmap): Bitmap { val w = a.width; val h = a
 internal fun jpeg(b: Bitmap): ByteArray = java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 95, it) }.toByteArray()
 
 /**
- * The 3DS camera: the phone's back camera; tap Shoot and slide the phone sideways about a hand's width while it takes
- * a burst (1.4 s). [CamViewModel.make3d] picks the two frames best apart.
+ * The 3DS camera (Camera page → 3D, 3DS theme only): the phone's back camera. Shoot (after an optional 3-2-1) and slide
+ * the phone right: the preview wiggles between the first frame and now so the depth shows, a bar fills to "enough",
+ * and it stops by itself once far enough (at most [STEREO_MAX_MS]). [CamViewModel.make3d] picks the two frames best
+ * apart; the 3D photo opens right here.
  */
 @Composable
-fun StereoShoot(vm: CamViewModel, onDismiss: () -> Unit) {
+fun StereoShootPanel(vm: CamViewModel) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     fun granted() = androidx.core.content.ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
     var on by remember { mutableStateOf(granted()) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) on = true else { vm.onPhoneError("Needs camera permission."); onDismiss() } }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) on = true else vm.onPhoneError("Needs camera permission.") }
     LaunchedEffect(Unit) { if (!on) ask.launch(android.Manifest.permission.CAMERA) }
-    var preview by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
+    var preview by remember { mutableStateOf<ImageBitmap?>(null) }
+    var first by remember { mutableStateOf<ImageBitmap?>(null) }
+    var counting by remember { mutableIntStateOf(0) }
     var shooting by remember { mutableStateOf(false) }
+    /** How far it has slid, against what's enough (0..1+). */
+    var slid by remember { mutableStateOf(0f) }
     val burst = remember { java.util.Collections.synchronizedList(mutableListOf<PhoneFrames.Frame>()) }
     // Which way the phone faces (gyro, a rotation quaternion) as each frame comes in: a pair taken while it turned is avoided.
     val facing = remember { java.util.Collections.synchronizedList(mutableListOf<FloatArray?>()) }
     var now by remember { mutableStateOf<FloatArray?>(null) }
+    var firstLuma by remember { mutableStateOf<IntArray?>(null) }
     androidx.compose.runtime.DisposableEffect(Unit) {
         val sm = ctx.getSystemService(android.content.Context.SENSOR_SERVICE) as android.hardware.SensorManager
         val sensor = sm.getDefaultSensor(android.hardware.Sensor.TYPE_GAME_ROTATION_VECTOR)
@@ -283,26 +315,53 @@ fun StereoShoot(vm: CamViewModel, onDismiss: () -> Unit) {
         if (sensor != null) sm.registerListener(l, sensor, android.hardware.SensorManager.SENSOR_DELAY_GAME)
         onDispose { sm.unregisterListener(l) }
     }
-    val progress = remember { androidx.compose.animation.core.Animatable(0f) }
-    PhoneCameraFeed(on, front = false, onFrame = { f ->
-        if (shooting && burst.size < 48) { burst.add(f); facing.add(now) }
-        preview = PhoneFrames.bitmap(f, 2).asImageBitmap()
-    }, onCamera = { }, onError = { vm.onPhoneError(it); onDismiss() })
+    PhoneCameraFeed(on && vm.busy == null, front = false, onFrame = { f ->
+        val shown = PhoneFrames.bitmap(f, 2).asImageBitmap()
+        if (shooting && burst.size < 90) {
+            burst.add(f); facing.add(now)
+            // How far the middle has moved since the first frame (a quarter size is plenty).
+            val small = PhoneFrames.bitmap(f, 4); val w = small.width; val h = small.height
+            val luma = IntArray(w * h).also { small.getPixels(it, 0, w, 0, 0, w, h) }.let { px -> IntArray(px.size) { i -> val c = px[i]; ((c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)) / 10 } }
+            val f0 = firstLuma
+            if (f0 == null || f0.size != luma.size) { firstLuma = luma; first = shown }
+            else slid = kotlin.math.abs(Stereo.align(f0, luma, w, h).first) / maxOf(4f, w / 25f)
+        }
+        preview = shown
+    }, onCamera = { }, onError = { vm.onPhoneError(it) })
+    // The countdown, then the burst until it has slid far enough (a little past it, for choice) or time is up.
+    LaunchedEffect(counting) {
+        if (counting <= 0) return@LaunchedEffect
+        kotlinx.coroutines.delay(700); vm.sfx(Sfx.CLICK)
+        if (counting > 1) counting-- else { counting = 0; vm.sfx(Sfx.SHUTTER); burst.clear(); facing.clear(); firstLuma = null; first = null; slid = 0f; shooting = true }
+    }
     LaunchedEffect(shooting) {
         if (!shooting) return@LaunchedEffect
-        progress.snapTo(0f); progress.animateTo(1f, androidx.compose.animation.core.tween(1400, easing = androidx.compose.animation.core.LinearEasing))
-        shooting = false; vm.make3d(burst.toList(), facing.toList()); burst.clear(); facing.clear(); onDismiss()
+        val t0 = System.currentTimeMillis()
+        while (System.currentTimeMillis() - t0 < STEREO_MAX_MS && slid < 1.6f) kotlinx.coroutines.delay(50)
+        shooting = false
+        vm.make3d(burst.toList(), facing.toList()); burst.clear(); facing.clear(); first = null
     }
-    AlertDialog(onDismissRequest = { if (!shooting) onDismiss() }, title = { Text("3D camera") }, text = {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).clip(MaterialTheme.shapes.medium).background(Color.Black)) {
-                preview?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
-                // How far to slide: the mark runs across while it shoots.
-                if (shooting) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(progress.value).height(4.dp).background(MaterialTheme.colorScheme.primary))
-            }
-            Text(if (shooting) "Slide right…" else "Tap Shoot, then slide the phone right a hand's width.", style = MaterialTheme.typography.bodySmall)
+    // While it shoots: the first frame and now take turns, so the 3D shows as it grows.
+    var flip by remember { mutableStateOf(false) }
+    LaunchedEffect(shooting) { while (shooting) { kotlinx.coroutines.delay(130); flip = !flip } }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f).clip(MaterialTheme.shapes.medium).background(Color.Black).noGrid(), contentAlignment = Alignment.Center) {
+            (if (shooting && flip) first ?: preview else preview)?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
+            if (counting > 0) Text("$counting", style = MaterialTheme.typography.displayLarge, color = Color.White)
+            if (shooting) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(slid.coerceIn(0f, 1f)).height(6.dp)
+                .background(if (slid >= 1f) Color(0xFF4CC46A) else MaterialTheme.colorScheme.primary))
         }
-    }, confirmButton = {
-        AppButton(shape = btnShape(), enabled = on && !shooting && preview != null, onClick = { vm.sfx(Sfx.SHUTTER); burst.clear(); facing.clear(); shooting = true }) { Text("Shoot") }
-    }, dismissButton = { TextButton(onClick = onDismiss, enabled = !shooting) { Text("Cancel") } })
+        Text(when { counting > 0 -> "Get ready…"; shooting && slid >= 1f -> "Good, a little more…"; shooting -> "Slide right…"
+            else -> "Hold the phone level. Shoot, then slide it right a hand's width." }, style = MaterialTheme.typography.bodySmall)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            AppButton(shape = btnShape(), enabled = on && vm.busy == null && !shooting && counting == 0 && preview != null,
+                onClick = { vm.sfx(Sfx.CLICK); if (vm.stereoCountdown) counting = 3 else { burst.clear(); facing.clear(); firstLuma = null; slid = 0f; vm.sfx(Sfx.SHUTTER); shooting = true } }) {
+                GbIcon(Icons.Default.PhotoCamera); Text("Shoot")
+            }
+            PxChip(vm.stereoCountdown, { vm.toggleStereoCountdown() }, { Text("3-2-1") })
+        }
+    }
 }
+
+/** The longest a 3D burst runs; it stops sooner once the phone has slid far enough. */
+const val STEREO_MAX_MS = 3000L

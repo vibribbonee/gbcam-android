@@ -81,4 +81,22 @@ class DrawTest {
         // Not the sheet we know: nothing.
         assertEquals(0, CartSymbols.find(ByteArray(0x4000)).size)
     }
+
+    /** The camera's pictures: a slot every 0x1000 from bank 0x36; the two placeholders, plain fills and repeats are left out. */
+    @Test fun cameraPicturesSkipPlaceholdersAndFills() {
+        val banks = HashMap<Int, ByteArray>()
+        fun slot(s: Int, shadeOf: (Int, Int) -> Int) {
+            val b = banks.getOrPut(CartAlbum.FIRST_BANK + s / 4) { ByteArray(0x4000) }
+            val tiles = GbPicture.encodeTiles(ByteArray(128 * 112) { i -> shadeOf(i % 128, i / 128).toByte() }, 128, 112)
+            tiles.copyInto(b, (s % 4) * 0x1000)
+        }
+        // Each slot its own tiles of random shades.
+        fun pattern(s: Int, x: Int, y: Int) = ((((s * 73856093) xor (((y / 8) * 16 + x / 8) * 19349663)) * -1640531535) ushr 28) and 3
+        for (s in 0 until 32) slot(s) { x, y -> when (s) { 5 -> 3; 9 -> pattern(7, x, y); else -> pattern(s, x, y) } }
+        val l = CartAlbum.find { banks[it] ?: ByteArray(0x4000) }
+        // 32 − 2 placeholders − 1 fill (slot 5) − 1 repeat (slot 9 = slot 7) = 28.
+        assertEquals(28, l.size)
+        assertEquals(pattern(2, 0, 0).toByte(), l[0][0])
+        assertTrue(CartAlbum.find { ByteArray(0x4000) }.isEmpty())
+    }
 }

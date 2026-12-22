@@ -1010,6 +1010,12 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     val sheet = Bitmap.createBitmap(borders.size * 164, 144, Bitmap.Config.ARGB_8888); val c = android.graphics.Canvas(sheet)
     borders.forEachIndexed { i, b -> c.drawBitmap(b, i * 164f, 0f, null) }
     File(out, "photoBorders.png").outputStream().use { Bitmap.createScaledBitmap(sheet, sheet.width * 3, sheet.height * 3, false).compress(Bitmap.CompressFormat.PNG, 100, it) } }
+  /** The camera's own pictures ([CartAlbum]) of each camera ROM next to the output folder (never in the repo). */
+  fun camAlbum() { val roms = listOf("camera.gb", "pocket.gb").map { File(out, "../$it") }.filter { it.exists() }
+    val all = roms.flatMap { f -> val rom = f.readBytes(); CartAlbum.find { n -> rom.copyOfRange(n * 0x4000, (n + 1) * 0x4000) }.also { println("ALBUM ${f.name} ${it.size}") } }
+    val bm = Bitmap.createBitmap(8 * 132, ((all.size + 7) / 8) * 116, Bitmap.Config.ARGB_8888); bm.eraseColor(0xFFC0C0FF.toInt())
+    all.forEachIndexed { k, px -> for (i in px.indices) bm.setPixel(k % 8 * 132 + i % 128, k / 8 * 116 + i / 128, intArrayOf(-1, 0xFFAAAAAA.toInt(), 0xFF555555.toInt(), 0xFF000000.toInt())[px[i].toInt()]) }
+    File(out, "camAlbum.png").outputStream().use { bm.compress(Bitmap.CompressFormat.PNG, 100, it) } }
   /** The frames of each camera ROM next to the output folder (camera.gb, pocket.gb; never in the repo), one sheet. */
   fun camFrames() { val roms = listOf("camera.gb", "pocket.gb").map { File(out, "../$it") }.filter { it.exists() }
     val all = roms.flatMap { f -> val rom = f.readBytes(); val two = rom.copyOfRange(CartFrames.FIRST_BANK * 0x4000, (CartFrames.FIRST_BANK + 2) * 0x4000)

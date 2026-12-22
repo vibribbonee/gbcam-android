@@ -261,7 +261,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val around = found.borders.map { keepFrame(if (camera && CartFrames.knownTitle(name)) CartFrames.name(name) else name, Bitmap.createBitmap(it, SgbBorder.W, SgbBorder.H, Bitmap.Config.ARGB_8888), around = true, palettes = found.palettes) }
         val own = when {
             !camera -> emptyList()
-            CartFrames.knownTitle(name) -> { keepStamps(once(CartStamps.BANK)); keepSymbols(once(CartSymbols.BANK)); keepPics(once(CartPics.BANK)); keepMoreFonts(once(CartFont.MORE_BANK)); keepCameraFont(once(CartFont.BANK)); keepCartFrames(once(CartFrames.FIRST_BANK) + once(CartFrames.FIRST_BANK + 1), CartFrames.name(name)) }
+            CartFrames.knownTitle(name) -> { keepAlbum(CartFrames.name(name), once); keepStamps(once(CartStamps.BANK)); keepSymbols(once(CartSymbols.BANK)); keepPics(once(CartPics.BANK)); keepMoreFonts(once(CartFont.MORE_BANK)); keepCameraFont(once(CartFont.BANK)); keepCartFrames(once(CartFrames.FIRST_BANK) + once(CartFrames.FIRST_BANK + 1), CartFrames.name(name)) }
             else -> withContext(Dispatchers.Default) { PhotoFrames.find(h.banks, once) }.map { f -> keepShades(f.name, f.shades, f.height, f.top) }
                 .also { if (it.isNotEmpty()) keepPhotoFonts(h.banks, once) }
         }
@@ -653,7 +653,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
     private fun showStereo() { if (!MenuPages.stereo) { MenuPages.stereo = true; prefs.edit().putBoolean("stereoOpen", true).apply() }; wantPage = Page.STEREO }
     fun useStereoTree(tree: Uri) {
-        runCatching { ctx.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        // Write too, so photos can be deleted from the card.
+        runCatching { ctx.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
+            .onFailure { runCatching { ctx.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
         stereoTree = tree; prefs.edit().putString("stereoTree", tree.toString()).apply()
         showStereo(); scanStereo(said = true)
     }
@@ -676,11 +678,25 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                     return Math.toDegrees(kotlin.math.acos(kotlin.math.abs(a.indices.sumOf { (a[it] * b[it]).toDouble() }).coerceAtMost(1.0)) * 2).toFloat() }
                 val p = Stereo.pickPair(luma, w, h, target = maxOf(4, w / 25), turned = ::turned) ?: return@withContext null
                 turnedBy = turned(p[0], p[1])
-                val l = PhoneFrames.bitmap(frames[p[0]]); val r = PhoneFrames.bitmap(frames[p[1]])
-                // right(x + dx, y + dy) ≈ left(x, y): cut both to the rows they share.
-                val dy = p[3] * 4; val cut = kotlin.math.abs(dy).coerceAtMost(l.height / 4); val rows = l.height - cut
-                val lc = android.graphics.Bitmap.createBitmap(l, 0, if (dy < 0) cut else 0, l.width, rows)
-                val rc = android.graphics.Bitmap.createBitmap(r, 0, if (dy > 0) cut else 0, r.width, rows)
+                val l = PhoneFrames.bitmap(frames[p[0]]); var r = PhoneFrames.bitmap(frames[p[1]])
+                val fw = l.width; val fh = l.height
+                fun lumaOf(b: android.graphics.Bitmap) = IntArray(fw * fh).also { b.getPixels(it, 0, fw, 0, 0, fw, fh) }
+                    .let { px -> IntArray(px.size) { i -> val c = px[i]; ((c shr 16 and 255) * 299 + (c shr 8 and 255) * 587 + (c and 255) * 114) / 1000 } }
+                val ll = lumaOf(l)
+                // A tilt between the two shots (one side higher in one eye) is turned out of the right eye, else the
+                // eyes would have to look up and down differently.
+                val tilt = Stereo.tilt(ll, lumaOf(r), fw, fh).takeIf { kotlin.math.abs(it) in 0.3f..8f } ?: 0f
+                var margin = 0
+                if (tilt != 0f) {
+                    val turned = android.graphics.Bitmap.createBitmap(fw, fh, android.graphics.Bitmap.Config.ARGB_8888)
+                    android.graphics.Canvas(turned).apply { rotate(-tilt, fw / 2f, fh / 2f); drawBitmap(r, 0f, 0f, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)) }
+                    r = turned; margin = kotlin.math.ceil(kotlin.math.sin(Math.toRadians(kotlin.math.abs(tilt).toDouble())) * fw / 2).toInt() + 2
+                }
+                // right(x + dx, y + dy) ≈ left(x, y): cut both to the rows they share, and off the turned corners.
+                val dy = Stereo.align(ll, lumaOf(r), fw, fh).second; val cut = kotlin.math.abs(dy).coerceAtMost(fh / 4)
+                val rows = fh - cut - 2 * margin; val cols = fw - 2 * margin
+                val lc = android.graphics.Bitmap.createBitmap(l, margin, margin + if (dy < 0) cut else 0, cols, rows)
+                val rc = android.graphics.Bitmap.createBitmap(r, margin, margin + if (dy > 0) cut else 0, cols, rows)
                 fun jpg(b: android.graphics.Bitmap) = java.io.ByteArrayOutputStream().also { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
                 Stereo.mpo(jpg(lc), jpg(rc))
             }
@@ -689,18 +705,38 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             val name = "HNI_%04d.MPO".format(1 + (System.currentTimeMillis() / 1000 % 9999))
             val uri = withContext(Dispatchers.IO) { Storage.saveDownload(ctx, mpo, name, "3D") }
             sfx(Sfx.SAVED)
-            openStereoFiles(listOf(uri))
+            // Opened where it was taken; the DS photos page has it too.
+            openStereoFiles(listOf(uri), go = false)
             if (turnedBy > 4f) message = "Keep the phone straight as it slides."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
         finally { busy = null }
     }
+    /**
+     * Deletes DS photos from where they are (the card, or a file opened); a 3D one takes the flat copy a 3DS keeps next
+     * to it (same name, .JPG) along. Ones that can't be deleted (the card was only allowed to be read) stay.
+     */
+    fun deleteStereo(files: List<StereoFile>) = viewModelScope.launch {
+        val r = ctx.contentResolver; val tree = stereoTree
+        val gone = withContext(Dispatchers.IO) { files.filter { f ->
+            val ok = runCatching { android.provider.DocumentsContract.deleteDocument(r, f.uri) }.getOrDefault(false) ||
+                runCatching { r.delete(f.uri, null, null) > 0 }.getOrDefault(false)
+            if (ok && !f.flat && tree != null) runCatching {
+                val id = android.provider.DocumentsContract.getDocumentId(f.uri)
+                android.provider.DocumentsContract.deleteDocument(r, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id.substringBeforeLast('.') + ".JPG"))
+            }
+            ok } }
+        stereoFiles = stereoFiles.filter { it !in gone }
+        if (gone.size < files.size) { sfx(Sfx.ERROR); message = "Couldn't delete ${files.size - gone.size}. Pick the SD card again to allow it." }
+        else { sfx(Sfx.DELETED); message = if (gone.size == 1) "Deleted." else "Deleted ${gone.size}." }
+    }
     /** Files picked one by one (no folder): shown until the next scan. */
-    fun openStereoFiles(uris: List<Uri>) {
+    fun openStereoFiles(uris: List<Uri>, go: Boolean = true) {
         val r = ctx.contentResolver
         fun nameOf(u: Uri) = runCatching { r.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull()
             ?: u.lastPathSegment?.substringAfterLast('/') ?: "Photo"
         stereoFiles = uris.map { u -> nameOf(u).let { n -> StereoFile(n, u, 0L, flat = !n.endsWith(".mpo", true)) } } + stereoFiles
-        showStereo(); if (uris.size == 1) stereoFiles.first().let { if (it.flat) startConvert(it.uri) else stereoOpen = it }
+        if (go) showStereo() else if (!MenuPages.stereo) { MenuPages.stereo = true; prefs.edit().putBoolean("stereoOpen", true).apply() }
+        if (uris.size == 1) stereoFiles.first().let { if (it.flat) startConvert(it.uri) else stereoOpen = it }
         if (stereoFiles.any { !it.flat }) unlock(IntroStyle.CTR)
     }
     /**
@@ -1473,17 +1509,19 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var cameraMoreFonts by mutableStateOf<Map<String, ByteArray>>(emptyMap()); private set
     init { viewModelScope.launch { cameraMoreFonts = withContext(Dispatchers.IO) { CartFont.MORE.indices.mapNotNull { k -> CartFont.load(ctx, CartFont.moreFile(k))?.let { CartFont.MORE[k].first to it } }.toMap() } } }
     /** Every font read so far besides GBCam's, by name, in the order Draw and My border show them ([LetterFonts]). */
-    /** Photo!'s own fonts ([VwfFont]), read along with its frames; Draw's Text offers them. Declared before [letterFonts]: its collector starts at once. */
-    var photoFonts by mutableStateOf<List<ByteArray>>(emptyList()); private set
     val letterFonts: List<Pair<String, Map<Int, PxGlyph>>> by androidx.compose.runtime.derivedStateOf {
         (listOfNotNull(cameraFontData?.let { d -> CartFont.glyphs(d)?.let { "Camera" to it } }) +
             cameraMoreFonts.mapNotNull { (n, d) -> CartFont.glyphs(d)?.let { n to it } } +
             photoFonts.mapIndexedNotNull { k, d -> VwfFont.glyphs(d)?.let { (if (k == 0) "Photo!" else "Photo! ${k + 1}") to it } })
             .also { LetterFonts.byName = it.toMap() }
     }
-    // Kept filled from the start: borders are drawn without anything else reading it.
-    init { viewModelScope.launch { androidx.compose.runtime.snapshotFlow { letterFonts }.collect { } } }
+    /** Photo!'s own fonts ([VwfFont]), read along with its frames; Draw's Text offers them. */
+    var photoFonts by mutableStateOf<List<ByteArray>>(emptyList()); private set
     init { viewModelScope.launch { photoFonts = withContext(Dispatchers.IO) { generateSequence(0) { it + 1 }.map { CartFont.load(ctx, VwfFont.file(it)) }.takeWhile { it != null }.filterNotNull().toList() } } }
+    // Kept filled from the start: borders are drawn without anything else reading it. Started only here, below
+    // everything it reads ([photoFonts], [cameraMoreFonts], [cameraFontData]): the scope runs it at once, and a
+    // property further down would still be unset (0.3.4 crashed on start that way).
+    init { viewModelScope.launch { androidx.compose.runtime.snapshotFlow { letterFonts }.collect { } } }
     /** Its fonts sit in its first banks (4 and 6 in the builds seen); only those are looked through. */
     private suspend fun keepPhotoFonts(banks: Int, bank: (Int) -> ByteArray) {
         if (photoFonts.isNotEmpty()) return
@@ -1508,6 +1546,27 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     init { viewModelScope.launch { androidx.compose.runtime.snapshotFlow { theme }.drop(1).collect { t -> PageLook.forTheme(t)?.let { pageLook = it; prefs.edit().putInt("pageLook", it.ordinal).apply() } } } }
     // A console theme brings its own screen look for photos (ConsoleScreens.forTheme); it can be changed after.
     init { viewModelScope.launch { androidx.compose.runtime.snapshotFlow { theme }.drop(1).collect { t -> ConsoleScreens.forTheme(t, lcd)?.let { lcd = it; prefs.edit().putString("lcd", it.encode()).apply() } } } }
+    /** Each camera edition's own pictures ([CartAlbum]), by edition; Library → Camera pictures… keeps them. */
+    var cameraAlbum by mutableStateOf<Map<String, List<ByteArray>>>(emptyMap()); private set
+    init { viewModelScope.launch { cameraAlbum = withContext(Dispatchers.IO) {
+        ctx.filesDir.listFiles { f -> f.name.startsWith("album_") }.orEmpty().associate { f -> (prefs.getString("albumName:${f.name}", null) ?: "Camera") to CartAlbum.load(f) }.filterValues { it.isNotEmpty() } } } }
+    private suspend fun keepAlbum(edition: String, bank: (Int) -> ByteArray) {
+        if (cameraAlbum.containsKey(edition)) return
+        val l = withContext(Dispatchers.Default) { CartAlbum.find(bank) }
+        if (l.isEmpty()) return
+        withContext(Dispatchers.IO) { CartAlbum.store(ctx, edition, l) }
+        prefs.edit().putString("albumName:${CartAlbum.file(edition)}", edition).apply()
+        cameraAlbum = cameraAlbum + (edition to l)
+    }
+    /** Copies of the camera's pictures [l] into the library (ones already there are skipped). */
+    fun keepAlbumPictures(l: List<Pair<String, ByteArray>>) = viewModelScope.launch {
+        val photos = l.mapIndexed { k, (ed, px) -> CameraSave.Photo(k, -1, CartAlbum.W, CartAlbum.H, px, deleted = false, empty = false, label = "$ed picture") }.filterNot(::inLibrary)
+        if (photos.isEmpty()) { sfx(Sfx.CLICK); message = "They're already in the library."; return@launch }
+        val now = System.currentTimeMillis()
+        landing(null, if (photos.size == 1) "It's in the library." else "${photos.size} pictures in the library.") {
+            library = withContext(Dispatchers.IO) { photos.forEachIndexed { k, p -> Library.add(ctx, p, now + k) }; Library.load(ctx) }
+        }
+    }
     private suspend fun keepPics(bank: ByteArray) {
         if (cameraPics.isNotEmpty()) return
         val l = withContext(Dispatchers.Default) { CartPics.find(bank) }
@@ -2020,7 +2079,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (phoneCamera) pickSource(false)
         phoneCamera = !phoneCamera; prefs.edit().putBoolean("phoneCamera", phoneCamera).apply(); sfx(Sfx.CLICK)
     }
+    /** The Camera page shows the 3D camera (3DS theme only, [StereoShootPanel]). */
+    var camera3d by mutableStateOf(false); private set
+    fun pick3d() { if (camera3d) return; stopLive(); lightOff(); liveFrame = null; camera3d = true; sfx(Sfx.CLICK) }
+    /** A 3-2-1 before the 3D camera starts shooting (on unless turned off). */
+    var stereoCountdown by mutableStateOf(prefs.getBoolean("stereoCountdown", true)); private set
+    fun toggleStereoCountdown() { stereoCountdown = !stereoCountdown; prefs.edit().putBoolean("stereoCountdown", stereoCountdown).apply(); sfx(Sfx.CLICK) }
     fun pickSource(phone: Boolean) {
+        if (camera3d) { camera3d = false; if (phone == phoneSource) { sfx(Sfx.CLICK); return } }
         if (phone == phoneSource) return
         stopLive(); lightOff(); liveFrame = null; liveColor = null; rgbShots = emptyList()
         phoneSource = phone; prefs.edit().putBoolean("phoneSource", phone).apply(); sfx(Sfx.CLICK)
@@ -2478,6 +2544,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (cameraPics.isEmpty()) runCatching { keepPics(cam.readRomBanks(CartPics.BANK, 1)) }
         if (cameraMoreFonts.size < CartFont.MORE.size) runCatching { keepMoreFonts(cam.readRomBanks(CartFont.MORE_BANK, 1)) }
         if (cameraFontData == null) runCatching { keepCameraFont(cam.readRomBanks(CartFont.BANK, 1)) }
+        // Its own pictures, once per edition (8 banks: about 3 s through the reader).
+        if (!cameraAlbum.containsKey(CartFrames.name(title))) runCatching {
+            val b = cam.readRomBanks(CartAlbum.FIRST_BANK, CartAlbum.BANKS)
+            keepAlbum(CartFrames.name(title)) { n -> b.copyOfRange((n - CartAlbum.FIRST_BANK) * 0x4000, (n - CartAlbum.FIRST_BANK + 1) * 0x4000) }
+        }
         if (prefs.getBoolean("cameraFrames:${CartFrames.name(title)}", false)) return 0
         val had = kept.size
         val l = keepCartFrames(cam.readRomBanks(CartFrames.FIRST_BANK, CartFrames.BANKS), CartFrames.name(title))

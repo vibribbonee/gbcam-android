@@ -114,7 +114,7 @@ private fun SuperDock(page: Page, onGo: (Page) -> Unit, placed: (Page, androidx.
         horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically,
     ) {
         SuperTile("Menu", "Menu", null, false, cell, cellPx) { onMenu() }
-        MenuPages.shown.forEach { p -> Box(Modifier.onGloballyPositioned { placed(p, it) }.knocked(p)) { SuperTile(p.name, p.label, superTint(p), p == page, cell, cellPx) { onGo(p) } } }
+        MenuPages.shown.forEach { p -> Box(Modifier.onGloballyPositioned { placed(p, it) }.knocked(p)) { SuperTile(p.name, p.label, superTint(p), p == page.home, cell, cellPx) { onGo(p) } } }
     }
 }
 
@@ -186,7 +186,7 @@ private fun PlayerDock(page: Page, go: (Page) -> Unit, placed: (Page, androidx.c
     }.windowInsetsPadding(WindowInsets.navigationBars).padding(top = 4.dp, bottom = 8.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Bottom) {
             PlayerButton(Icons.Default.Menu, "Menu", false, cyan, onMenu)
-            MenuPages.shown.forEach { p -> Box(Modifier.onGloballyPositioned { placed(p, it) }.knocked(p)) { PlayerButton(p.icon, p.label, p == page, cyan) { onGo(p) } } }
+            MenuPages.shown.forEach { p -> Box(Modifier.onGloballyPositioned { placed(p, it) }.knocked(p)) { PlayerButton(p.icon, p.label, p == page.home, cyan) { onGo(p) } } }
         }
     }
 }

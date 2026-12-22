@@ -271,6 +271,34 @@ object CartPics {
 }
 
 /**
+ * The camera's own pictures (its hidden album: sample photos, lined paper, a calendar…), from the user's own cartridge
+ * or ROM (never shipped): banks 0x36–0x3D, four 0x1000-byte slots each, a 128 × 112 picture at each slot's start (like
+ * a save's photo slots). The first two are the album's placeholders ("?" / "Blank"); plain fills and repeats are skipped.
+ */
+object CartAlbum {
+    const val FIRST_BANK = 0x36
+    const val BANKS = 8
+    const val W = 128; const val H = 112
+
+    /** The pictures, as shades (0..3) row by row; empty if it doesn't look like a camera's album. */
+    fun find(bank: (Int) -> ByteArray): List<ByteArray> {
+        val out = (2 until BANKS * 4).mapNotNull { s ->
+            val b = bank(FIRST_BANK + s / 4); if (b.size < 0x4000) return emptyList()
+            val px = GbPicture.decodeTiles(b, (s % 4) * 0x1000, W, H)
+            // One shade (white, black, grey fills) is a placeholder, not a picture.
+            val counts = IntArray(4).also { c -> px.forEach { c[it.toInt()]++ } }
+            if (counts.count { it > W * H / 50 } < 2) null else px
+        }.distinctBy { it.contentHashCode() }
+        return if (out.size >= 8) out else emptyList()
+    }
+
+    fun file(edition: String) = "album_" + edition.lowercase().replace(Regex("[^a-z0-9]"), "") + ".bin"
+    fun load(f: java.io.File): List<ByteArray> = f.readBytes().let { d -> (0 until d.size / (W * H)).map { d.copyOfRange(it * W * H, (it + 1) * W * H) } }
+    fun store(ctx: android.content.Context, edition: String, l: List<ByteArray>) =
+        java.io.File(ctx.filesDir, file(edition)).writeBytes(l.fold(ByteArray(0)) { a, b -> a + b })
+}
+
+/**
  * Emoji as pixel art: drawn with the phone's own emoji font at four times the size, each 4 × 4 block averaged into one
  * pixel, see-through where it's mostly clear, the rest in the four shades (its own darkest to lightest spread over
  * them, so a pale emoji still has dark and light). Nothing is stored or shipped: it's drawn when typed.

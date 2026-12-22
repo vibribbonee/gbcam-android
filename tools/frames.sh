@@ -5,7 +5,8 @@
 # The scenes are the functions in tools/Frames.kt. Needs JAVA_HOME (21) and ANDROID_HOME.
 set -e
 R=$(cd "$(dirname "$0")/.." && pwd); W=${FRAMES_DIR:-${TMPDIR:-/tmp}/gbcam-frames}; mkdir -p "$W/app" "$W/out"
-rsync -a --delete --exclude build --exclude .git --exclude .gradle --exclude tools --exclude out --exclude app "$R/" "$W/"
+# Your own files next to the output folder (camera.gb, pocket.gb, photo.gbc, lsdj.gb, prj/, 3ds/) are left alone.
+rsync -a --delete --exclude build --exclude .git --exclude .gradle --exclude tools --exclude out --exclude app --exclude "*.gb" --exclude "*.gbc" --exclude prj --exclude 3ds "$R/" "$W/"
 rsync -a --delete --exclude build --exclude src/test "$R/app/" "$W/app/"
 python3 - "$W" <<'PY'
 import sys

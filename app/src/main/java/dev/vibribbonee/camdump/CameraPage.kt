@@ -8,6 +8,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.Grain
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -96,9 +97,17 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
             }
             PhoneCameraFeed(vm.phoneOn, vm.phoneFront, vm::onPhoneFrame, vm::onPhoneCamera, vm::onPhoneError, unprocessed = vm.phoneRaw) { ns, iso -> vm.phoneExposure = ns to iso }
             // Which camera looks: the cartridge or the phone (only once the phone camera is turned on in Settings).
-            if (vm.phoneCamera) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                PxChip(!vm.phoneSource, { vm.pickSource(false) }, { Text("Camera cart") }, icon = Icons.Default.VideogameAsset)
-                PxChip(vm.phoneSource, { vm.pickSource(true) }, { Text("Phone camera") }, icon = Icons.Default.PhotoCamera)
+            // 3D: the 3DS theme's own camera.
+            val in3d = vm.camera3d && vm.ctrLook
+            if (vm.phoneCamera || vm.ctrLook) ChipRow {
+                PxChip(!vm.phoneSource && !in3d, { vm.pickSource(false) }, { Text("Camera cart") }, icon = Icons.Default.VideogameAsset)
+                if (vm.phoneCamera) PxChip(vm.phoneSource && !in3d, { vm.pickSource(true) }, { Text("Phone camera") }, icon = Icons.Default.PhotoCamera)
+                if (vm.ctrLook) PxChip(in3d, { vm.pick3d() }, { Text("3D") }, icon = Icons.Default.ViewInAr)
+            }
+            if (in3d) {
+                StereoShootPanel(vm)
+                vm.stereoOpen?.let { f -> StereoDialog(vm, f) { vm.stereoOpen = null } }
+                return@Column
             }
             Viewfinder(vm)
             val canStart = !vm.liveStarting && (vm.phoneSource || (vm.readerPresent && vm.busy == null))

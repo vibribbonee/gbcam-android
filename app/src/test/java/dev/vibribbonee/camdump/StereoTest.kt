@@ -96,4 +96,18 @@ class StereoTest {
         val q = Stereo.pickPair(frames, w, h, 12) { i, j -> if (minOf(i, j) == 0) 10f else 0f }!!
         assertEquals(4, kotlin.math.abs(q[1] - q[0])); assertTrue(minOf(q[0], q[1]) != 0)
     }
+
+    /** A right eye sheared down toward its right side reads as tilted clockwise by about that slope. */
+    @Test fun tiltIsMeasuredSideToSide() {
+        val w = 320; val h = 240; val sw = w + 40; val sh = h + 60
+        val rnd = java.util.Random(5); val scene = IntArray(sw * sh)
+        for (k in 0 until 1500) { val x = rnd.nextInt(sw - 6); val y = rnd.nextInt(sh - 6); val v = rnd.nextInt(255)
+            for (dy in 0 until 6) for (dx in 0 until 6) scene[(y + dy) * sw + x + dx] = v }
+        val l = IntArray(w * h) { i -> scene[(i / w + 20) * sw + i % w] }
+        // 0.05 px down per px across: about 2.9°.
+        val r = IntArray(w * h) { i -> val x = i % w; scene[(i / w + 20 - (x * 0.05).toInt()) * sw + x] }
+        val t = Stereo.tilt(l, r, w, h)
+        assertTrue("tilt $t", t in 2.0f..3.8f)
+        assertEquals(0f, Stereo.tilt(l, l, w, h), 0.01f)
+    }
 }

@@ -67,6 +67,15 @@ object Stereo {
     }
 
     /**
+     * How far (degrees, clockwise on screen) the right eye's picture is tilted against the left: the up-down offset of
+     * what both see measured left (a fifth in) and right (four fifths in); 0 when that can't be told.
+     */
+    fun tilt(l: IntArray, r: IntArray, w: Int, h: Int): Float {
+        val (_, a) = align(l, r, w, h, 0.2f, 0.5f); val (_, b) = align(l, r, w, h, 0.8f, 0.5f)
+        return Math.toDegrees(kotlin.math.atan2((b - a).toDouble(), 0.6 * w)).toFloat()
+    }
+
+    /**
      * Out of a burst taken while the phone moved sideways ([frames]: brightness, [w] × [h] each), the two whose
      * picture has moved closest to [target] pixels sideways with the least up-down slip: (first, second, dx, dy),
      * the first being the left eye. Null when no two moved enough.
