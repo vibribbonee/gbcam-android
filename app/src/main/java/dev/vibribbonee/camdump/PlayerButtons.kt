@@ -34,6 +34,7 @@ fun AppButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boole
               border: BorderStroke? = null, contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
               interactionSource: MutableInteractionSource? = null, content: @Composable RowScope.() -> Unit) {
     if (LocalPlayerLook.current) Button(clicked(onClick), modifier.metal(true, enabled), enabled, metalShape, metalColors(), null, null, contentPadding, interactionSource, metalLabel(content))
+    else if (LocalCtrLook.current) CtrControls.Button(onClick, modifier, enabled, true, contentPadding, content)
     else Button(onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
 }
 
@@ -43,6 +44,7 @@ fun AppOutlinedButton(onClick: () -> Unit, modifier: Modifier = Modifier, enable
                       border: BorderStroke? = ButtonDefaults.outlinedButtonBorder(enabled), contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
                       interactionSource: MutableInteractionSource? = null, content: @Composable RowScope.() -> Unit) {
     if (LocalPlayerLook.current) OutlinedButton(clicked(onClick), modifier.metal(false, enabled), enabled, metalShape, metalColors(), null, null, contentPadding, interactionSource, metalLabel(content))
+    else if (LocalCtrLook.current) CtrControls.Button(onClick, modifier, enabled, false, contentPadding, content)
     else OutlinedButton(onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
 }
 
@@ -52,6 +54,7 @@ fun AppTonalButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: 
                    border: BorderStroke? = null, contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
                    interactionSource: MutableInteractionSource? = null, content: @Composable RowScope.() -> Unit) {
     if (LocalPlayerLook.current) androidx.compose.material3.FilledTonalButton(clicked(onClick), modifier.metal(false, enabled), enabled, metalShape, metalColors(), null, null, contentPadding, interactionSource, metalLabel(content))
+    else if (LocalCtrLook.current) CtrControls.Button(onClick, modifier, enabled, false, contentPadding, content)
     else androidx.compose.material3.FilledTonalButton(onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
 }
 

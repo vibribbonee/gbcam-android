@@ -114,6 +114,7 @@ fun Modifier.onHold(action: () -> Unit): Modifier = pointerInput(action) {
 
 @Composable fun PxChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, icon: ImageVector? = null,
                        modifier: Modifier = Modifier) {
+    if (LocalCtrLook.current) { CtrControls.Chip(selected, onClick, label, icon, modifier.chosen(selected)); return }
     val lead: (@Composable () -> Unit)? = icon?.let { { SmallIcon(it) } }
     if (!LocalGbLook.current) { androidx.compose.material3.FilterChip(selected, onClick, label, modifier.chosen(selected), leadingIcon = lead); return }
     val c = MaterialTheme.colorScheme
@@ -137,6 +138,7 @@ fun Modifier.onHold(action: () -> Unit): Modifier = pointerInput(action) {
 
 @Composable fun AppCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     if (LocalPlayerLook.current) Column(with(PlayerLook) { modifier.panel() }, content = content)
+    else if (LocalCtrLook.current) Column(with(CtrControls) { modifier.panel() }, content = content)
     else if (LocalGbLook.current) {
         // Color, Advance and Super draw their own box (consoleFrame); Game Boy keeps the plain outline.
         if ((LocalSuper.current?.kind ?: IntroStyle.DMG) != IntroStyle.DMG) Column(modifier.consoleFrame(Modifier), content = content)
@@ -156,6 +158,7 @@ fun Modifier.stepsSemantics(value: Int, max: Int, onChange: (Int) -> Unit): Modi
     val click = LocalClick.current
     val onChange: (Boolean) -> Unit = { click(); onChanged(it) }
     if (LocalPlayerLook.current) { PlayerLook.CubeSwitch(checked, onChange); return }
+    if (LocalCtrLook.current) { CtrControls.Toggle(checked, onChange); return }
     if (!LocalGbLook.current) { Switch(checked, onChange); return }
     val c = MaterialTheme.colorScheme
     // It fills up from the left, in eight steps.
@@ -172,6 +175,7 @@ fun Modifier.stepsSemantics(value: Int, max: Int, onChange: (Int) -> Unit): Modi
     val click = LocalClick.current
     val onChange: (Boolean) -> Unit = { click(); onChanged(it) }
     if (LocalPlayerLook.current) { PlayerLook.CubeCheck(checked, enabled, onChange); return }
+    if (LocalCtrLook.current) { CtrControls.Check(checked, enabled, onChange); return }
     if (!LocalGbLook.current) { Checkbox(checked, onChange, enabled = enabled); return }
     val c = MaterialTheme.colorScheme
     val ink = if (enabled) c.primary else c.primary.copy(alpha = 0.38f)

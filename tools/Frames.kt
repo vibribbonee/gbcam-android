@@ -336,6 +336,20 @@ abstract class AnimBase {
   /** The Player theme's menu music as a WAV (one whole loop, played twice so the seam can be heard). */
   fun menuMusic() { val t0 = System.nanoTime(); val p = MenuMusic.render(); println("MENU ${p.size / 2 / MenuMusic.RATE} s in ${(System.nanoTime() - t0) / 1_000_000} ms, peak ${p.maxOf { kotlin.math.abs(it.toInt()) }}")
     File(out, "menuMusic.wav").writeBytes(GbApu.wav(p + p, MenuMusic.RATE)) }
+  /**
+   * The 3DS theme's music as you'd hear it going round the app (ctrMusic.wav): Library, Camera with a colour shot
+   * building up, the 3D slide's drums, something being made, back to the menu. Peak and loudness per stop.
+   */
+  fun ctrMusic() { val t0 = System.nanoTime()
+    val stops = listOf("library" to (CtrMusic.Tune.HOME to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.ARP)), "camera" to (CtrMusic.Tune.CAMERA to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP)),
+      "color 1" to (CtrMusic.Tune.CAMERA to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP, CtrMusic.Part.BASS, CtrMusic.Part.LEAD)), "color 2" to (CtrMusic.Tune.CAMERA to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.DRUMS)),
+      "busy" to (CtrMusic.Tune.BUSY to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.DRUMS)), "settings" to (CtrMusic.Tune.HOME to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS)))
+    val m = CtrMusic.Mixer().apply { warm(*CtrMusic.Tune.entries.toTypedArray()) }; val all = ArrayList<Short>(); val chunk = ShortArray(CtrMusic.RATE / 10 * 2)
+    for ((name, mix) in stops) { val from = all.size
+      repeat(80) { m.fill(chunk, mix.first, mix.second); chunk.forEach { all += it } }
+      val part = all.subList(from, all.size); println("CTRM $name peak ${part.maxOf { kotlin.math.abs(it.toInt()) }} rms ${kotlin.math.sqrt(part.sumOf { it.toDouble() * it } / part.size).toInt()}") }
+    println("CTRM ${all.size / 2 / CtrMusic.RATE} s made in ${(System.nanoTime() - t0) / 1_000_000} ms")
+    File(out, "ctrMusic.wav").writeBytes(GbApu.wav(all.toShortArray(), CtrMusic.RATE)) }
   /** The Player theme's own sounds, in stereo, one after another (playerSounds.wav), to compare by ear. */
   fun playerSounds() { val order = listOf(Sfx.CLICK, Sfx.CLICK, Sfx.OPEN, Sfx.CLOSE, Sfx.POP, Sfx.SAVED, Sfx.DELETED, Sfx.DETECTED, Sfx.HEAVENLY, Sfx.SHUTTER, Sfx.PRINT, Sfx.WARNING, Sfx.ERROR, Sfx.STAMP, Sfx.EXPLODE, Sfx.LAND, Sfx.SWISH)
     val gap = ShortArray(PlayerSounds.RATE / 3 * 2); val pcm = order.flatMap { PlayerSounds.sound(it)!!.toList() + gap.toList() }

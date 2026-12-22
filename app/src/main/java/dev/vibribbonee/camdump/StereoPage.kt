@@ -341,6 +341,8 @@ fun StereoShootPanel(vm: CamViewModel) {
         shooting = false
         vm.make3d(burst.toList(), facing.toList()); burst.clear(); facing.clear(); first = null
     }
+    LaunchedEffect(counting, shooting) { vm.stereoShot = if (shooting) 2 else if (counting > 0) 1 else 0 }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { vm.stereoShot = 0 } }
     // While it shoots: the first frame and now take turns, so the 3D shows as it grows.
     var flip by remember { mutableStateOf(false) }
     LaunchedEffect(shooting) { while (shooting) { kotlinx.coroutines.delay(130); flip = !flip } }

@@ -1158,19 +1158,50 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** When LSDj last did something (a song playing, recording, making audio, the Songs page opened). */
     @Volatile private var lsdjAt = 0L
     fun lsdjTouched() { lsdjAt = android.os.SystemClock.uptimeMillis() }
-    private val musicWanted get() = menuMusic && sounds && theme == IntroStyle.GBP && CartService.onScreen && lsdjMachine == null &&
+    /** The page on screen (for the 3DS music's mix). */
+    var shownPage by mutableStateOf(Page.ALBUM)
+    /** The 3D camera: counting down (1) or sliding (2), else 0 (for the 3DS music). */
+    var stereoShot by mutableIntStateOf(0)
+    /** What the 3DS music plays now: a tune and the parts in it (see [CtrMusic]). */
+    private fun ctrMix(): Pair<CtrMusic.Tune, Set<CtrMusic.Part>> {
+        if (busy != null || combining != null || saving != null) return CtrMusic.Tune.BUSY to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.DRUMS)
+        val drums = if (stereoShot == 2 || stereoOpen != null) setOf(CtrMusic.Part.DRUMS) else emptySet()
+        if (shownPage == Page.CAMERA) {
+            // Each colour shot brings an instrument in; the 3D slide brings the drums.
+            val built = when {
+                stereoShot > 0 -> setOf(CtrMusic.Part.BASS, CtrMusic.Part.LEAD)
+                liveColorMode -> listOfNotNull(CtrMusic.Part.BASS, CtrMusic.Part.LEAD.takeIf { rgbShots.isNotEmpty() }, CtrMusic.Part.DRUMS.takeIf { rgbShots.size >= 2 }).toSet()
+                else -> emptySet()
+            }
+            return CtrMusic.Tune.CAMERA to (setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP) + built + drums)
+        }
+        return CtrMusic.Tune.HOME to (when (shownPage) {
+            Page.SETTINGS -> setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS)
+            Page.FRAMES -> setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.ARP)
+            Page.STEREO -> setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.ARP)
+            Page.LIBRARY -> setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.ARP)
+            else -> setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD)
+        } + drums)
+    }
+    private val musicTheme get() = theme == IntroStyle.GBP || theme == IntroStyle.CTR
+    private val musicWanted get() = menuMusic && sounds && musicTheme && CartService.onScreen && lsdjMachine == null &&
         android.os.SystemClock.uptimeMillis() - lsdjAt > MUSIC_BACK_MS
     init {
         // One loop: renders the music the first time it's wanted, fades out quickly when it isn't, back in slowly.
         viewModelScope.launch(Dispatchers.Default) {
             var pcm: ShortArray? = null; var track: android.media.AudioTrack? = null; var pos = 0; var gain = 0.0
+            val ctr = CtrMusic.Mixer(); val mixed = ShortArray(MenuMusic.RATE / 10 * 2); var ctrOn = false
             val chunk = MenuMusic.RATE / 10 * 2; val buf = ShortArray(chunk)
             try {
                 while (isActive) {
                     if (playingSong != null || recording || audioProgress != null) lsdjTouched()
                     val want = musicWanted
                     if (!want && gain <= 0.0) { if (track?.playState == android.media.AudioTrack.PLAYSTATE_PLAYING) track.pause(); kotlinx.coroutines.delay(250); continue }
-                    val p = pcm ?: MenuMusic.render().also { pcm = it }
+                    // The 3DS theme's own music, mixed as it goes. Switching between the two themes fades one out
+                    // (wantNow false) and only then starts the other.
+                    if (want && gain <= 0.0) ctrOn = theme == IntroStyle.CTR
+                    val wantNow = want && ctrOn == (theme == IntroStyle.CTR)
+                    val p = if (ctrOn) mixed.also { ctrMix().let { (t, parts) -> ctr.fill(it, t, parts) } } else pcm ?: MenuMusic.render().also { pcm = it }
                     val t = track ?: android.media.AudioTrack.Builder()
                         .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_GAME).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
                         .setAudioFormat(android.media.AudioFormat.Builder().setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).setSampleRate(MenuMusic.RATE)
@@ -1178,12 +1209,13 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                         .setTransferMode(android.media.AudioTrack.MODE_STREAM).setBufferSizeInBytes(chunk * 2 * 3).build().also { track = it }
                     if (t.playState != android.media.AudioTrack.PLAYSTATE_PLAYING) t.play()
                     // Out in 1.5 s, in over 8 s; quiet under the app (0.7 at most).
-                    val step = if (want) 0.1 / 8 else -0.1 / 1.5
+                    val step = if (wantNow) 0.1 / (if (ctrOn) 3 else 8) else -0.1 / 1.5
                     for (i in 0 until chunk / 2) {
                         gain = (gain + step / (chunk / 2)).coerceIn(0.0, 1.0)
                         val g = 0.7 * gain * gain
-                        for (k in 0..1) buf[2 * i + k] = (p[pos + k] * g).toInt().toShort()
-                        pos = (pos + 2) % p.size
+                        val at = if (ctrOn) 2 * i else pos
+                        for (k in 0..1) buf[2 * i + k] = (p[at + k] * g).toInt().toShort()
+                        if (!ctrOn) pos = (pos + 2) % p.size
                     }
                     t.write(buf, 0, chunk)
                 }

@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Brush
-import androidx.compose.material.icons.filled.CropOriginal
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
@@ -185,7 +184,7 @@ internal fun FramesScreen(vm: CamViewModel, onMenu: () -> Unit, onEditBorder: ()
                         add("Game files…", Icons.Default.FolderOpen, vm.busy == null) { files.launch(arrayOf("*/*")) }
                         add("Picture…", Icons.Default.Image) { picture.launch("image/*") }
                         add("Draw a border", Icons.Default.Brush) { vm.drawBorder() }
-                        add("My border", Icons.Default.CropOriginal) { last = null; vm.updateFrameSpec(vm.frameSpec); onEditBorder() }
+                        add("My border", FrameIcon) { last = null; vm.updateFrameSpec(vm.frameSpec); onEditBorder() }
                     }
                 }
                 spots.forEach { s ->

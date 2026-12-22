@@ -25,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.height
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -80,8 +81,16 @@ private enum class SettingsPage(val title: String, val summary: String, val icon
     /** Not a page: opens printer setup straight away. */
     PRINTERS("Printers", "Set up printers", Icons.Default.Print),
     CARTRIDGE("Cartridge", "Reading and backups", Icons.Default.Usb),
-    ABOUT("Updates & about", "Version and credits", Icons.Default.Info),
+    ABOUT("Updates & about", "Version and credits", Icons.Default.Info);
+    /** Its colour in the 3DS theme: the list's icons and the page's rows, as its settings screens colour each part. */
+    val ctrTint get() = when (this) {
+        LOOK -> Color(0xFFF59A23); SOUND -> Color(0xFFD45AB0); EFFECTS -> Color(0xFF8AC43A); PICTURES -> Color(0xFFE8504A)
+        PRINTERS -> Color(0xFF2AA6E0); CARTRIDGE -> Color(0xFF3DB8A8); ABOUT -> Color(0xFF7A86A0)
+    }
 }
+
+/** The colour a settings row's icon takes (3DS theme: its page's; else the text colour). */
+private val LocalRowTint = androidx.compose.runtime.compositionLocalOf<Color?> { null }
 
 /** Set-once options, grouped by what they affect. Things you see change (palette, frame, print darkness, camera levels) stay where you see them. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -109,7 +118,7 @@ internal fun SettingsScreen(
                 title = { BarTitle(vm, page?.title ?: Page.SETTINGS.label, mirror = page == null) },
                 // The main page has the menu like every other page; a back arrow only inside a settings page.
                 navigationIcon = {
-                    if (page != null) IconButton(onClick = { vm.openSettings(null) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                    if (page != null && !LocalCtrLook.current) IconButton(onClick = { vm.openSettings(null) }) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
                     else if (!vm.menuRight) NavButton(vm, onMenu)
                 },
                 actions = { if (page == null && vm.menuRight) NavButton(vm, onMenu) },
@@ -117,24 +126,29 @@ internal fun SettingsScreen(
                 colors = gbBarColors(vm.gbTheme),
             )
         },
-    ) { pad ->
+        // 3DS: back is a grey tab in the bottom-left corner instead of the arrow.
+        bottomBar = { if (page != null && LocalCtrLook.current) CtrControls.BackTab(Modifier) { vm.sfx(Sfx.CLOSE); vm.openSettings(null) } },
+    ) { pad -> androidx.compose.runtime.CompositionLocalProvider(LocalRowTint provides page?.ctrTint?.takeIf { LocalCtrLook.current }) {
         Column(Modifier.padding(pad).fillMaxSize()) {
             val current = page
             if (current == null) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
+                    // 3DS: each a big white pill on the cream page, as its System Settings lists them.
+                    val ctr = LocalCtrLook.current
+                    if (ctr) androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
                     SettingsPage.entries.forEach { pg ->
                         Row(
-                            Modifier.fillMaxWidth().clickable { vm.sfx(Sfx.CLICK); if (pg == SettingsPage.PRINTERS) onPrinters() else vm.openSettings(pg.name) }.padding(horizontal = 16.dp, vertical = 18.dp),
+                            Modifier.fillMaxWidth().then(if (ctr) with(CtrControls) { Modifier.padding(horizontal = 14.dp, vertical = 5.dp).pill(false).clip(CtrControls.shape).padding(bottom = CtrLook.LIP) } else Modifier).clickable { vm.sfx(Sfx.CLICK); if (pg == SettingsPage.PRINTERS) onPrinters() else vm.openSettings(pg.name) }.padding(horizontal = 16.dp, vertical = 18.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            RowIcon(pg.icon)
+                            androidx.compose.runtime.CompositionLocalProvider(LocalRowTint provides if (ctr) pg.ctrTint else null) { RowIcon(pg.icon) }
                             Column(Modifier.weight(1f)) {
                                 Text(pg.title, style = MaterialTheme.typography.titleMedium)
                                 Text(pg.summary, style = MaterialTheme.typography.bodySmall)
                             }
                             Text(">", style = MaterialTheme.typography.titleMedium)
                         }
-                        HorizontalDivider()
+                        if (!ctr) HorizontalDivider()
                     }
                 }
                 return@Column
@@ -217,7 +231,7 @@ internal fun SettingsScreen(
                     SettingsPage.SOUND -> {
                         if (vm.gbMode) Group("Sounds") {
                             if (vm.gbMode) SettingRow("Sounds", icon = androidx.compose.material.icons.Icons.Default.MusicNote, subtitle = null) { PxSwitch(vm.gbSounds, { vm.toggleGbSounds() }) }
-                            if (vm.gbMode && vm.gbSounds && vm.playerOpen) SettingRow("Menu music", icon = Icons.Default.MusicNote, subtitle = "Player theme") {
+                            if (vm.gbMode && vm.gbSounds && (vm.playerOpen || IntroStyle.CTR in vm.unlocked)) SettingRow("Menu music", icon = Icons.Default.MusicNote, subtitle = "Player and 3DS themes") {
                                 PxSwitch(vm.menuMusic, { vm.toggleMenuMusic() })
                             }
                             if (vm.gbMode && vm.gbSounds) SettingRow("Sounds in silent mode", icon = Icons.Default.MusicNote, subtitle = null) {
@@ -477,12 +491,13 @@ internal fun SettingsScreen(
                 }
             }
         }
-    }
+    } }
 }
 
 /** A box of related settings with a short header, so a page reads as a few groups instead of one long list. */
 @Composable
 private fun Group(title: String, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    if (LocalCtrLook.current) { CtrControls.Group(title, Modifier.fillMaxWidth(), content); return }
     val gb = LocalGbLook.current
     val shape = pxShape(16.dp)
     Column(
@@ -545,7 +560,8 @@ internal fun SettingRow(title: String, icon: ImageVector?, subtitle: String?, co
 /** The icon column every settings row shares, so titles line up. */
 @Composable
 private fun RowIcon(icon: ImageVector?) {
-    if (icon != null) androidx.compose.foundation.layout.Box(Modifier.padding(end = 12.dp).width(22.dp), contentAlignment = Alignment.Center) { SmallIcon(icon) }
+    if (icon != null) androidx.compose.foundation.layout.Box(Modifier.padding(end = 12.dp).width(22.dp), contentAlignment = Alignment.Center) {
+        LocalRowTint.current?.let { SmallIcon(icon, it) } ?: SmallIcon(icon) }
 }
 
 

@@ -424,7 +424,7 @@ fun CamScreen(vm: CamViewModel) {
     }
     vm.saveAsk?.let { list -> SaveAllDialog(vm, list, onChangeLook = { p -> vm.saveAsk = null; viewing = p }) }
     // Gone to the Library while something was on its way there: the rest plays from that side.
-    LaunchedEffect(page) { vm.libraryPage(page == Page.LIBRARY); vm.onFramesPage = page == Page.FRAMES; if (page != Page.ALBUM) vm.letGo() }
+    LaunchedEffect(page) { vm.shownPage = page; vm.libraryPage(page == Page.LIBRARY); vm.onFramesPage = page == Page.FRAMES; if (page != Page.ALBUM) vm.letGo() }
     // Super draws its effects as a paint program does: outlined, with a hard shadow.
     Box(Modifier.fillMaxSize().paintInk(LocalSuper.current?.kind == IntroStyle.SGB, (LocalScreenGrid.current?.cellPx ?: vm.gridCell).toFloat())) {
         SendOverlay(vm, centers)
@@ -1062,7 +1062,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                         if (p.color == null) PxChip(fold == 1, { fold(1) }, { Text("Palette") }, icon = Icons.Default.Palette)
                         else if (colors != null) PxChip(false, { vm.sfx(Sfx.CLICK); colors() }, { Text("Colors…") }, icon = Icons.Default.Palette)
                         // A tap opens or closes its row; holding switches it off (or the last one back on).
-                        PxChip(fold == 2, { fold(2) }, { Text("Frame") }, icon = Icons.Default.CropOriginal, modifier = Modifier.onHold { vm.toggleFrame() })
+                        PxChip(fold == 2, { fold(2) }, { Text("Frame") }, icon = FrameIcon, modifier = Modifier.onHold { vm.toggleFrame() })
                         if (vm.borders.isNotEmpty()) PxChip(fold == 3, { fold(3) }, { Text("Border") },
                             icon = if (vm.borders.any { it.id == vm.around }) Icons.Default.Tv else Icons.Default.TvOff, modifier = Modifier.onHold { vm.toggleBorder() })
                     }
@@ -1096,7 +1096,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                         else if (p.color == null) MenuChip("Palette: ${vm.palette.short}", Icons.Default.Palette, pals.map { it.name }, pals.indexOfFirst { it.name == vm.palette.name },
                             leading = { i -> Row(Modifier.size(40.dp, 16.dp).clip(pxShape(3.dp))) { pals[i].colors.forEach { c -> Box(Modifier.weight(1f).fillMaxHeight().background(Color(0xFF000000 or c.toLong()))) } } }) { vm.selectPalette(order[it]) }
                         val fc = frameChoices(vm)
-                        MenuChip("Frame: $frameName", Icons.Default.CropOriginal, fc.map { it.label },
+                        MenuChip("Frame: $frameName", FrameIcon, fc.map { it.label },
                             fc.indexOfFirst { it.picked(vm) }) { i -> fc[i].pick(vm) }
                         if (vm.frame != FrameMode.NONE) inks(around = false)
                         val sgb = vm.borders

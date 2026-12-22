@@ -47,7 +47,6 @@ import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.SdCard
-import androidx.compose.material.icons.filled.CropOriginal
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.DrawerValue
@@ -81,7 +80,7 @@ import androidx.compose.ui.unit.dp
 enum class Page(val label: String, val icon: ImageVector, val hint: String) {
     ALBUM("Cartridge", Icons.Default.SdCard, "Photos on the cartridge"),
     LIBRARY("Library", Icons.Default.PhotoLibrary, "Photos kept on this phone"),
-    FRAMES("Frames", Icons.Default.CropOriginal, "What goes around your photos"),
+    FRAMES("Frames", FrameIcon, "What goes around your photos"),
     SONGS("Songs", Icons.Default.LibraryMusic, "LSDj songs"),
     STEREO("DS photos", Icons.Default.ViewInAr, "From a 3DS or DSi"),
     CAMERA("Camera", Icons.Default.PhotoCamera, "See what the camera sees"),

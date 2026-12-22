@@ -141,17 +141,32 @@ object CtrLook {
         drawRoundRect(Color(0xFFCDCDCD), cornerRadius = CornerRadius(radius), style = Stroke(1.dp.toPx()))
     }
 
-    /** A button's face: [main] = blue with white letters, else white to light grey with a grey rim. Pressed sinks a little. */
+    /**
+     * A button's face, as on its settings screens: a rounded bar (not a full half-circle at the ends) whose face goes
+     * from white to a warm cream, standing on a darker lip along the bottom with a soft shadow under it, so it reads as
+     * something to press. [main] = blue with white letters. Content should leave [LIP] free at the bottom.
+     */
     fun DrawScope.button(main: Boolean, enabled: Boolean, radius: Float) {
-        val r = CornerRadius(radius); val s = 1.5.dp.toPx()
-        drawRoundRect(Color.Black.copy(alpha = if (enabled) 0.14f else 0.06f), Offset(0f, s), size, r)
-        val fill = when { !enabled -> listOf(Color(0xFFF4F4F4), Color(0xFFE8E8E8)); main -> listOf(Color(0xFF6CCBF2), blue, deepBlue); else -> listOf(Color.White, Color(0xFFF2F2F2), Color(0xFFE2E2E2)) }
-        drawRoundRect(Brush.verticalGradient(fill), cornerRadius = r)
+        val r = CornerRadius(radius); val lip = LIP.toPx(); val face = Size(size.width, size.height - lip)
+        drawRoundRect(Color.Black.copy(alpha = if (enabled) 0.13f else 0.05f), Offset(0f, lip + 1.5.dp.toPx()), face, r)
+        val (top, bottom, edge) = when {
+            !enabled -> Triple(Color(0xFFF7F6F2), Color(0xFFEAE8E2), Color(0xFFD2CFC6))
+            main -> Triple(Color(0xFF7ED3F5), blue, Color(0xFF136C9E))
+            else -> Triple(Color.White, Color(0xFFF0ECE0), Color(0xFFB9B2A2))
+        }
+        drawRoundRect(edge, Offset(0f, lip), face, r)
+        drawRoundRect(Brush.verticalGradient(listOf(top, bottom), endY = face.height), size = face, cornerRadius = r)
         // A shine over the upper half.
-        drawRoundRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = if (main) 0.35f else 0.7f), Color.Transparent), endY = size.height * 0.55f),
-            Offset(s, s), Size(size.width - 2 * s, size.height * 0.5f), CornerRadius(radius - s))
-        drawRoundRect(if (main && enabled) deepBlue else rim, cornerRadius = r, style = Stroke(1.dp.toPx()))
+        val s = 1.5.dp.toPx()
+        drawRoundRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = if (main) 0.35f else 0.8f), Color.Transparent), endY = face.height * 0.55f),
+            Offset(s, s), Size(size.width - 2 * s, face.height * 0.5f), CornerRadius(maxOf(0f, radius - s)))
+        drawRoundRect(edge.copy(alpha = 0.55f), size = face, cornerRadius = r, style = Stroke(1.dp.toPx()))
     }
+    /** How far a button's lip shows under its face. */
+    val LIP = 3.dp
+    /** A button's corner: a third of a small one's height, and no more than [CORNER] on big ones (never a half-circle). */
+    fun DrawScope.corner(h: Float) = minOf(h * 0.3f, CORNER.toPx())
+    val CORNER = 12.dp
 
     /**
      * The cursor: four corner brackets round what's picked, breathing in and out ([beat] 0..1 goes round once a

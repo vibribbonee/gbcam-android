@@ -66,6 +66,7 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 
 **DS photos**
 - Hidden until you open a DS photo: a 3D photo (`.MPO`) or a DSi / 3DS camera photo (`HNI_0001.JPG`) through **Open a backup…** or Add a picture…. Then the **DS photos** page shows up: pick the 3DS or DSi's SD card there and it lists its 3D photos and its flat photos; a flat one opens in Add a picture
+- The 3DS theme has its own controls (pill buttons, On / Off pills, a cream Settings page with a Back tab), a drifting page and its own menu music (Settings → Sounds → Menu music) that follows what you do: each page its own mix, instruments joining as you take colour shots, drums while you slide for a 3D photo, its own tune while something is being made.
 - DS photos is a tab of the Library. Hold a photo to pick it, then Delete removes it from the card (a 3D photo's flat copy too).
 - In the 3DS theme the Camera page has **3D**: Shoot (after a 3-2-1, which you can turn off) and slide the phone right about a hand's width. While it shoots the picture wiggles so you see the depth, a bar fills to "enough" and it stops by itself. GBCam picks the two frames best apart where the phone stayed straightest, levels out any tilt and saves a 3D photo (`HNI_nnnn.MPO`) to Download/GBCam/3D; copy it into `DCIM/100NIN03` on the 3DS's card to see it there.
 - **Wiggle GIF**: the two eyes take turns. Tap what should stay still; three speeds; in color or as a Game Boy photo (keep it in the library like any animation)

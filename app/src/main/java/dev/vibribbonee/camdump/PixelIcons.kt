@@ -92,12 +92,26 @@ object PixelIcons {
         "Add" to "...#... ...#... ...#... ####### ...#... ...#... ...#...",
         "MoreVert" to "...#... ...#... ....... ...#... ....... ...#... ...#...",
         "Info" to "..###.. .#...#. #..#..# #.....# #..#..# .#.#.#. ..###..",
+        "Frame" to "####### ####### ##...## ##...## ##...## ####### #######",
     )
     private val bits: Map<String, BooleanArray> = src.mapValues { (_, s) ->
         val rows = s.split(Regex(" +")); BooleanArray(49) { rows[it / 7].getOrElse(it % 7) { '.' } == '#' }
     }
     fun has(name: String) = name in bits
     internal fun get(name: String) = bits[name]
+}
+
+/**
+ * Frames' own icon: a wide band with a thin lip inside it around an empty middle (a frame's moulding), so it reads as
+ * a border and not as another photo (Library's icon is a picture). Named "Frame" so the pixel look finds its own drawing.
+ */
+val FrameIcon: ImageVector by lazy {
+    ImageVector.Builder("Filled.Frame", 24.dp, 24.dp, 24f, 24f).apply {
+        addPath(androidx.compose.ui.graphics.vector.PathData {
+            fun box(a: Float, b: Float) { moveTo(a, a); lineTo(b, a); lineTo(b, b); lineTo(a, b); close() }
+            box(2.5f, 21.5f); box(5.9f, 18.1f); box(7f, 17f); box(8.4f, 15.6f)
+        }, pathFillType = androidx.compose.ui.graphics.PathFillType.EvenOdd, fill = androidx.compose.ui.graphics.SolidColor(androidx.compose.ui.graphics.Color.Black))
+    }.build()
 }
 
 private fun ImageVector.shortName() = name.substringAfterLast('.')
