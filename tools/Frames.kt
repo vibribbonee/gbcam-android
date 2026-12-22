@@ -350,6 +350,8 @@ abstract class AnimBase {
         // Photos landing during "library", a save in "color 1", an unlock in "settings".
         if (name == "library" && k in 20..60 && k % 4 == 0) m.cue(CtrMusic.Cue.NOTE)
         if (name == "color 1" && k == 30) m.cue(CtrMusic.Cue.FILL)
+        if (name == "camera on" && k % 20 == 10) m.cue(CtrMusic.Cue.SNAP)
+        if (name == "busy" && k == 40) m.cue(CtrMusic.Cue.DROP)
         if (name == "settings" && k == 20) m.cue(CtrMusic.Cue.FANFARE)
         m.fill(chunk, mix.first, mix.second); chunk.forEach { all += it } }
       val part = all.subList(from, all.size); println("CTRM $name peak ${part.maxOf { kotlin.math.abs(it.toInt()) }} rms ${kotlin.math.sqrt(part.sumOf { it.toDouble() * it } / part.size).toInt()}") }

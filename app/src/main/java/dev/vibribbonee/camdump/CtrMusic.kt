@@ -15,7 +15,7 @@ internal object CtrMusic {
     /** [BEAT] = kick and shaker (a light pulse), [DRUMS] = the snare and extra kicks on top. */
     enum class Part { KEYS, BASS, LEAD, ARP, BEAT, DRUMS }
     /** Things that happen, played over the music on the beat: a photo coming in, something done, an unlock. */
-    enum class Cue { NOTE, FILL, FANFARE }
+    enum class Cue { NOTE, FILL, FANFARE, DROP, SNAP }
 
     /** About 115 beats a minute; 8 bars of 4. */
     private const val BEAT = 520
@@ -187,7 +187,7 @@ internal object CtrMusic {
         private fun schedule(c: Cue) {
             val tune = playingTune ?: return
             val eighth = barFrames / 8L
-            val step = when (c) { Cue.NOTE -> eighth; Cue.FILL -> 2 * eighth; Cue.FANFARE -> barFrames.toLong() }
+            val step = when (c) { Cue.NOTE, Cue.SNAP -> eighth; Cue.FILL, Cue.DROP -> 2 * eighth; Cue.FANFARE -> barFrames.toLong() }
             val at = (clock / step + 1) * step
             val sc = SCALE.getValue(tune); val chord = CHORDS.getValue(tune)[((pos / 2) / barFrames) % BARS]
             val e = BEAT / 2
@@ -198,6 +198,13 @@ internal object CtrMusic {
                 // Kept, saved, printed: a quick snare run into a crash.
                 Cue.FILL -> List(4) { k -> Note(k * e / 2, 0.0, 90, attack = 1, vol = 0.1 + 0.05 * k, decay = 2.5, noise = true, pan = -0.3 + 0.2 * k) } +
                     Note(2 * e, 0.0, 1100, attack = 2, vol = 0.12, decay = 0.9, noise = true, pan = 0.2) + Note(2 * e, 110.0, 200, toHz = 40.0, attack = 2, vol = 0.5, decay = 1.5, bright = 0.0)
+                // Deleted: two notes falling off the chord, a low thud.
+                Cue.DROP -> listOf(Note(0, hz(chord.tones.last()) * 2, 260, attack = 2, vol = 0.12, decay = 1.6, bright = 0.2, pan = 0.3),
+                    Note(e / 2, hz(chord.tones.first()), 420, attack = 2, vol = 0.14, decay = 1.4, bright = 0.1, pan = -0.3),
+                    Note(e / 2, 90.0, 220, toHz = 40.0, attack = 2, vol = 0.35, decay = 1.6, bright = 0.0))
+                // A picture taken: a bright open hat and a high chord tone, on the next eighth.
+                Cue.SNAP -> listOf(Note(0, 0.0, 160, attack = 1, vol = 0.09, decay = 1.8, noise = true, pan = 0.25),
+                    Note(0, hz(chord.tones.last()) * 4, 300, attack = 2, vol = 0.08, decay = 1.5, bright = 0.4, pan = -0.25))
                 // Unlocked: the chord run up two octaves, a crash, a held chord.
                 Cue.FANFARE -> chord.tones.flatMapIndexed { k, n -> listOf(Note(k * e / 2, hz(n) * 2, 500, attack = 3, vol = 0.14, decay = 1.2, bright = 0.3, pan = -0.5 + k * 0.25)) } +
                     chord.tones.map { Note(2 * e, hz(it) * 4, 1800, attack = 6, vol = 0.07, decay = 0.6, bright = 0.2, wide = true) } +

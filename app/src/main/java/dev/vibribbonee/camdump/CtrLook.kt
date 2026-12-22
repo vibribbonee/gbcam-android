@@ -42,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -284,31 +285,34 @@ fun CtrIntro(title: String, sub: String, startedAt: Long, sfx: (Sfx) -> Unit, on
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - out }.background(Color.Black)
         .clickable(remember { MutableInteractionSource() }, null) { if (exitAt == null) exitAt = t }, contentAlignment = Alignment.Center) {
         if (card) {
+            // Two warm bands with a rounded corner (the top one down from the top edge, turning off to the left; the
+            // bottom one up from the bottom, turning off to the right, as in the owner's recording). Copies of each
+            // keep flying in straight from its corner of the phone toward the middle, diagonally, fading in as they
+            // come and out as they near the middle: ripples. No wave: they stay straight.
+            val since = (t - CTR_CARD).toFloat()
             Canvas(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - smear }) {
                 drawRect(Color(0xFF0C0A0A))
-                // Two warm rounded bands, each a soft glow round a brighter core, in opposite corners. They sweep in
-                // from the sides like waves (a fainter one just behind each), then drift a little while the card shows.
-                val since = (t - CTR_CARD).toFloat()
-                fun sweep(lag: Float) = 1f - (1f - ((since - lag) / 650f).coerceIn(0f, 1f)).pow(3)
-                fun d(lag: Float) = -(1f - sweep(lag)) * size.width * 0.9f + since / 2000f * 10.dp.toPx()
                 val w = size.minDimension * 0.07f
-                fun band(x0: Float, y0: Float, sx: Float, sy: Float, fade: Float = 1f) {
+                fun band(dx: Float, dy: Float, fade: Float) {
+                    val x0 = size.width * 0.40f + dx; val y0 = size.height * 0.40f + dy
                     val p = androidx.compose.ui.graphics.Path().apply {
-                        moveTo(x0, y0 - sy * size.height * 0.5f)
-                        lineTo(x0, y0 - sy * w * 3)
-                        quadraticTo(x0, y0, x0 + sx * w * 3, y0)
-                        lineTo(x0 + sx * size.width * 0.6f, y0)
+                        moveTo(x0, -size.height); lineTo(x0, y0 - w * 3)
+                        quadraticTo(x0, y0, x0 - w * 3, y0); lineTo(-size.width, y0)
                     }
                     for ((k, a) in listOf(5f to 0.10f, 3f to 0.16f, 1.6f to 0.35f, 0.7f to 0.8f))
-                        drawPath(p, Color(0xFFE8452C).copy(alpha = a * fade), style = Stroke(w * k / 3, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                        drawPath(p, Color(0xFFE8452C).copy(alpha = a * fade), style = Stroke(w * k / 3))
                     drawPath(p, Color(0xFFFFB090).copy(alpha = 0.5f * fade), style = Stroke(w * 0.08f))
                 }
-                fun both(lag: Float, gap: Float, fade: Float) {
-                    band(size.width * 0.30f + d(lag) - gap, size.height * 0.36f - gap, 1f, 1f, fade)
-                    translate(size.width, size.height) { scale(-1f, -1f, Offset.Zero) { band(size.width * 0.30f + d(lag) - gap, size.height * 0.36f - gap, 1f, 1f, fade) } }
+                // From the corner (up-left) to a little past its place toward the middle, one every 430 ms.
+                val far = size.minDimension * 0.55f
+                for (k in 0 until 3) {
+                    val ph = since - k * 430f; if (ph < 0f) continue
+                    val q = (ph % 1290f) / 1290f
+                    val off = -far * (1f - q) + far * 0.12f * q
+                    val fade = kotlin.math.sin(q * 3.1416f)
+                    band(off, off, fade)
+                    rotate(180f, center) { band(off, off, fade) }
                 }
-                both(110f, w * 1.6f, 0.35f)
-                both(0f, 0f, 1f)
             }
             // The name, smeared: copies pulled apart sideways and stretched.
             Box(contentAlignment = Alignment.Center) {

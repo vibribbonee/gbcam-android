@@ -1164,7 +1164,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         ?: IntroStyle.DMG); private set
     // ----- menu music (Player theme) -----
     /** The Player theme's menu music (off by default). */
-    var menuMusic by mutableStateOf(prefs.getBoolean("menuMusic", false)); private set
+    var menuMusic by mutableStateOf(prefs.getBoolean("menuMusic", true)); private set
     fun toggleMenuMusic() { menuMusic = !menuMusic; prefs.edit().putBoolean("menuMusic", menuMusic).apply(); sfx(Sfx.CLICK) }
     /** When LSDj last did something (a song playing, recording, making audio, the Songs page opened). */
     @Volatile private var lsdjAt = 0L
@@ -1358,6 +1358,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             Sfx.POP -> ctrMusic.cue(CtrMusic.Cue.NOTE)
             Sfx.SAVED, Sfx.PRINT -> ctrMusic.cue(CtrMusic.Cue.FILL)
             Sfx.HEAVENLY -> ctrMusic.cue(CtrMusic.Cue.FANFARE)
+            Sfx.DELETED, Sfx.EXPLODE -> ctrMusic.cue(CtrMusic.Cue.DROP)
+            Sfx.SHUTTER -> ctrMusic.cue(CtrMusic.Cue.SNAP)
             else -> {}
         }
     }
