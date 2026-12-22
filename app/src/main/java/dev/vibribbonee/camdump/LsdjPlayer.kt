@@ -33,21 +33,10 @@ class LsdjPlayer(private val banks: Int, private val type: Int, private val rom:
      * [quiet] seconds of silence once it has played. [progress] gets 0..1; [cancel] stops it.
      */
     fun render(save: ByteArray, maxSeconds: Int = 180, quiet: Double = 3.0, progress: (Float) -> Unit = {}, cancel: () -> Boolean = { false }): ShortArray {
-        val gb = boot(save)
-        gb.apu!!.drain()
-        press(gb, START)
-        gb.apu!!.drain()
         val out = java.io.ByteArrayOutputStream()
-        val chunk = 0.25; var played = false; var silent = 0.0; var t = 0.0
-        while (t < maxSeconds && !cancel()) {
-            if (!run(gb, chunk)) break
-            val pcm = gb.apu!!.drain()
-            val peak = pcm.maxOfOrNull { kotlin.math.abs(it.toInt()) } ?: 0
-            if (peak > 300) { played = true; silent = 0.0 } else if (played) silent += chunk
+        stream(save, maxSeconds, quiet, cancel) { pcm, t ->
             val b = java.nio.ByteBuffer.allocate(pcm.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN); pcm.forEach { b.putShort(it) }
-            out.write(b.array())
-            t += chunk; progress((t / maxSeconds).toFloat())
-            if (played && silent >= quiet) break
+            out.write(b.array()); progress((t / maxSeconds).toFloat())
         }
         val bytes = out.toByteArray()
         val all = ShortArray(bytes.size / 2); java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(all)
@@ -56,7 +45,29 @@ class LsdjPlayer(private val banks: Int, private val type: Int, private val rom:
         return all.copyOf(minOf(all.size, end + rate * 2 / 2))
     }
 
+    /**
+     * The same as [render], handing over each quarter second as it's made ([onChunk] gets the stereo samples and the time
+     * played so far): for playing while it runs.
+     */
+    fun stream(save: ByteArray, maxSeconds: Int = 600, quiet: Double = 3.0, cancel: () -> Boolean = { false }, onChunk: (ShortArray, Double) -> Unit) {
+        val gb = boot(save)
+        gb.apu!!.drain()
+        press(gb, START)
+        gb.apu!!.drain()
+        val chunk = 0.25; var played = false; var silent = 0.0; var t = 0.0
+        while (t < maxSeconds && !cancel()) {
+            if (!run(gb, chunk)) break
+            val pcm = gb.apu!!.drain()
+            val peak = pcm.maxOfOrNull { kotlin.math.abs(it.toInt()) } ?: 0
+            if (peak > 300) { played = true; silent = 0.0 } else if (played) silent += chunk
+            t += chunk; onChunk(pcm, t)
+            if (played && silent >= quiet) break
+        }
+    }
+
     companion object {
+        /** A ROM that's LSDj (by its header's title). */
+        fun isLsdjRom(b: ByteArray) = b.size >= 0x8000 && b.size % 0x4000 == 0 && LsdjSave.isLsdj(String(b, 0x134, 11, Charsets.US_ASCII))
         const val START = 0x08
         const val BOOT_S = 4.0
     }

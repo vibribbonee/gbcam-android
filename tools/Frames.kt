@@ -282,6 +282,13 @@ abstract class AnimBase {
     did("switch") { try { r.onAllNodes(androidx.compose.ui.test.isToggleable())[0].performClick() } catch (e: Throwable) { println("TAPS no switch $e") } }
     did("back") { back() }
   }
+  /** Play on the Songs page: the user's own LSDj (lsdj.gb next to the output folder, never in the repo) plays a real song (prj/). */
+  fun songPlay() { val rom = File(out, "../lsdj.gb"); val sf = File(out, "../prj").listFiles()?.minByOrNull { it.name }; if (!rom.exists() || sf == null) { println("PLAY none"); return }
+    start("nosave" to true); val app = RuntimeEnvironment.getApplication(); rom.copyTo(File(app.filesDir, "lsdj.gb"), overwrite = true)
+    val song = LsdjSave.readFile(sf.readBytes()); r.runOnUiThread { vm.openSongsFile(Uri.parse("content://example/lsdj.sav"), LsdjSave.empty(song.song).bytes) }; step(800)
+    r.runOnUiThread { vm.playSong("working", vm.lsdj!!.working()) }
+    for (k in 1..6) { Thread.sleep(500); step(200); println("PLAY ${k * 0.5}s playing=${vm.playingSong} message=${vm.message}") }
+    r.runOnUiThread { vm.stopSong() }; step(400); println("PLAY stopped playing=${vm.playingSong}") }
   /** The Player theme's own sounds, in stereo, one after another (playerSounds.wav), to compare by ear. */
   fun playerSounds() { val order = listOf(Sfx.CLICK, Sfx.CLICK, Sfx.OPEN, Sfx.CLOSE, Sfx.POP, Sfx.SAVED, Sfx.DELETED, Sfx.DETECTED, Sfx.HEAVENLY, Sfx.SHUTTER, Sfx.PRINT, Sfx.WARNING, Sfx.ERROR, Sfx.STAMP, Sfx.EXPLODE, Sfx.LAND, Sfx.SWISH)
     val gap = ShortArray(PlayerSounds.RATE / 3 * 2); val pcm = order.flatMap { PlayerSounds.sound(it)!!.toList() + gap.toList() }

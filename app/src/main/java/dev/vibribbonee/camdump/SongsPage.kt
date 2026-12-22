@@ -19,7 +19,9 @@ import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.SdCard
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -62,6 +64,10 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
     val card = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(vm::useCard) }
     // The card may have been put in or taken out since.
     androidx.compose.runtime.LaunchedEffect(Unit) { vm.scanCard() }
+    // Songs play only while the page is open.
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { vm.stopSong() } }
+    val romPick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) vm.useLsdjRom(u) }
+    androidx.compose.runtime.LaunchedEffect(vm.lsdjRomWanted) { if (vm.lsdjRomWanted) { vm.lsdjRomWanted = false; romPick.launch(arrayOf("*/*")) } }
     var deleting by remember { mutableStateOf<LsdjSave.Song?>(null) }
     val s = vm.lsdj
     val idle = vm.busy == null
@@ -111,17 +117,20 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
                         HorizontalDivider()
                     } else SongRow(f.path, if (f.kind == CamViewModel.CardKind.WORKING) "One song (working)" else "Song file",
                         { vm.saveCardSong(f) }, { scope.launch { vm.cardSong(f)?.let { share(it) } } }, null,
-                        onAdd = if (s != null && idle) ({ vm.addCardSong(f) }) else null)
+                        onAdd = if (s != null && idle) ({ vm.addCardSong(f) }) else null,
+                        playing = vm.playingSong == "card:${f.uri}", onPlay = { scope.launch { vm.cardSong(f)?.let { vm.playSong("card:${f.uri}", it) } } })
                 }
             }
             if (s != null) {
                 item(key = "workingLabel") { GroupLabel("Working on") }
-                item(key = "working") { SongRow(s.workingName ?: "Not saved yet", null, { vm.saveSong(s.working()) }, { share(s.working()) }, null) }
+                item(key = "working") { SongRow(s.workingName ?: "Not saved yet", null, { vm.saveSong(s.working()) }, { share(s.working()) }, null,
+                    playing = vm.playingSong == "working", onPlay = { vm.playSong("working", s.working()) }) }
                 item(key = "savedLabel") { GroupLabel("Saved songs") }
                 if (s.songs.isEmpty()) item(key = "none") { Text("None yet.", style = MaterialTheme.typography.bodyMedium) }
                 items(s.songs, key = { "song${it.slot}" }) { song ->
                     SongRow("%02d  %s".format(song.slot + 1, song.name.ifEmpty { "(no name)" }), "v.%02X · %d blocks".format(song.version, song.blocks.size),
-                        { vm.saveSong(s.file(song.slot)) }, { share(s.file(song.slot)) }, if (idle) ({ vm.sfx(Sfx.CLICK); deleting = song }) else null)
+                        { vm.saveSong(s.file(song.slot)) }, { share(s.file(song.slot)) }, if (idle) ({ vm.sfx(Sfx.CLICK); deleting = song }) else null,
+                        playing = vm.playingSong == "slot:${song.slot}", onPlay = { vm.playSong("slot:${song.slot}", s.file(song.slot)) })
                 }
             }
         }
@@ -137,7 +146,8 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
 }
 
 @Composable
-private fun SongRow(name: String, sub: String?, onSave: () -> Unit, onShare: () -> Unit, onDelete: (() -> Unit)?, onAdd: (() -> Unit)? = null) {
+private fun SongRow(name: String, sub: String?, onSave: () -> Unit, onShare: () -> Unit, onDelete: (() -> Unit)?, onAdd: (() -> Unit)? = null,
+                    playing: Boolean = false, onPlay: (() -> Unit)? = null) {
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -146,6 +156,7 @@ private fun SongRow(name: String, sub: String?, onSave: () -> Unit, onShare: () 
             }
             @Composable fun act(label: String, icon: ImageVector, onClick: () -> Unit) =
                 IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = "$label $name" }) { SmallIcon(icon) }
+            if (onPlay != null) act(if (playing) "Stop" else "Play", if (playing) Icons.Default.Stop else Icons.Default.PlayArrow, onPlay)
             act("Save", Icons.Default.Download, onSave)
             act("Share", Icons.Default.Share, onShare)
             if (onAdd != null) act("Add to songs", Icons.Default.Add, onAdd)

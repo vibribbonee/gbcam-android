@@ -531,7 +531,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun scanCard(said: Boolean = false) = viewModelScope.launch {
         val tree = cardTree ?: return@launch
         val found = withContext(Dispatchers.IO) {
-            val r = ctx.contentResolver; val out = ArrayList<CardFile>(); var seen = 0
+            val r = ctx.contentResolver; val out = ArrayList<CardFile>(); var seen = 0; val roms = ArrayList<Uri>()
             fun walk(doc: String, path: String, depth: Int) {
                 val kids = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, doc)
                 val cols = arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID, android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -543,6 +543,12 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                         val id = c.getString(0); val name = c.getString(1) ?: continue
                         if (c.getString(2) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) { if (!name.startsWith(".")) dirs += id to name; continue }
                         val ext = name.substringAfterLast('.', "").lowercase(); val size = c.getLong(3)
+                        if (ext == "gb" && size in 0x8000L..0x800000L) {
+                            val u = android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id)
+                            val head = runCatching { r.openInputStream(u)!!.use { s -> ByteArray(0x150).also { b -> var o = 0; while (o < b.size) { val k = s.read(b, o, b.size - o); if (k < 0) break; o += k } } } }.getOrNull()
+                            if (head != null && LsdjSave.isLsdj(String(head, 0x134, 11, Charsets.US_ASCII))) roms += u
+                            continue
+                        }
                         val kind = when {
                             ext == "lsdsng" || ext == "lsdprj" -> CardKind.SONG.takeIf { size > LsdjSave.NAME + 1 }
                             ext != "sav" && ext != "srm" -> null
@@ -560,6 +566,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 if (depth < 4) dirs.forEach { (id, n) -> walk(id, if (path.isEmpty()) n else "$path/$n", depth + 1) }
             }
             runCatching { walk(android.provider.DocumentsContract.getTreeDocumentId(tree), "", 0) }
+            cardRoms = roms
             out
         }
         cardSaves = found
@@ -582,6 +589,68 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun saveCardSong(f: CardFile) = viewModelScope.launch { cardSong(f)?.let { saveSong(it) } }
     /** Into the save that's open (cartridge, backup or the card's own save). */
     fun addCardSong(f: CardFile) = viewModelScope.launch { cardSong(f)?.let { addSongFiles(listOf(it)) } }
+
+    // ----- playing songs -----
+    /** The row playing ("slot:3", "working", "card:<uri>"), or null. */
+    var playingSong by mutableStateOf<String?>(null); private set
+    /** Set when Play needs the user's LSDj game file: the Songs page opens the picker. */
+    var lsdjRomWanted by mutableStateOf(false)
+    private var playJob: kotlinx.coroutines.Job? = null
+    private var pendingPlay: Pair<String, LsdjSave.SongFile>? = null
+    /** The user's own LSDj, kept in the app's files only (never shipped). */
+    private val lsdjRomFile get() = java.io.File(ctx.filesDir, "lsdj.gb")
+    /** LSDj game files found on the SD card. */
+    private var cardRoms: List<Uri> = emptyList()
+
+    /** The newest LSDj there is: on the card (kept from then on) or kept from before. */
+    private suspend fun lsdjRom(): ByteArray? = withContext(Dispatchers.IO) {
+        fun version(b: ByteArray) = String(b, 0x134, 11, Charsets.US_ASCII)
+        val kept = lsdjRomFile.takeIf { it.exists() }?.readBytes()?.takeIf(LsdjPlayer::isLsdjRom)
+        val card = cardRoms.mapNotNull { u -> runCatching { bytes(u) }.getOrNull()?.takeIf(LsdjPlayer::isLsdjRom) }.maxByOrNull(::version)
+        if (card != null && (kept == null || version(card) > version(kept))) { lsdjRomFile.writeBytes(card); card } else kept
+    }
+
+    /** The user picked their LSDj game file: kept, then the song they wanted plays. */
+    fun useLsdjRom(uri: Uri) = viewModelScope.launch {
+        val b = runCatching { withContext(Dispatchers.IO) { bytes(uri) } }.getOrNull()
+        if (b == null || !LsdjPlayer.isLsdjRom(b)) { sfx(Sfx.ERROR); message = "That isn't LSDj."; pendingPlay = null; return@launch }
+        withContext(Dispatchers.IO) { lsdjRomFile.writeBytes(b) }
+        pendingPlay?.let { (k, f) -> pendingPlay = null; playSong(k, f) }
+    }
+
+    /** Plays [f] the way LSDj does (the user's LSDj on the built-in Game Boy), as it's made; again = stop. */
+    fun playSong(key: String, f: LsdjSave.SongFile) {
+        if (playingSong == key) { stopSong(); return }
+        stopSong()
+        viewModelScope.launch {
+            val rom = lsdjRom() ?: run { pendingPlay = key to f; message = "Pick your LSDj game file to play songs."; lsdjRomWanted = true; return@launch }
+            playingSong = key
+            playJob = launch(Dispatchers.Default) {
+                val rate = 44100
+                val track = android.media.AudioTrack.Builder()
+                    .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
+                    .setAudioFormat(android.media.AudioFormat.Builder().setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).setSampleRate(rate)
+                        .setChannelMask(android.media.AudioFormat.CHANNEL_OUT_STEREO).build())
+                    .setTransferMode(android.media.AudioTrack.MODE_STREAM)
+                    .setBufferSizeInBytes(rate * 4 / 2).build()
+                try {
+                    val type = SgbBorder.Header(rom).type
+                    val p = LsdjPlayer(rom.size / 0x4000, type) { n -> rom.copyOfRange(n * 0x4000, n * 0x4000 + 0x4000) }
+                    track.play()
+                    // Writing waits while the buffer is full, so it plays in time however fast it's made.
+                    p.stream(LsdjSave.empty(f.song).bytes, cancel = { !isActive }) { pcm, _ -> track.write(pcm, 0, pcm.size) }
+                    if (isActive) kotlinx.coroutines.delay(500)
+                } catch (e: Exception) {
+                    if (e !is kotlinx.coroutines.CancellationException) withContext(Dispatchers.Main) { sfx(Sfx.ERROR); message = "Couldn't play ${f.name}." }
+                } finally {
+                    runCatching { track.stop() }; track.release()
+                    withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) { if (playingSong == key) playingSong = null }
+                }
+            }
+        }
+    }
+
+    fun stopSong() { playJob?.cancel(); playJob = null; playingSong = null }
 
     private fun noCamera(e: Exception) = e.message?.let { "No cartridge found" in it || "Can't read this cartridge" in it || "Flash cart with an SD card" in it || "isn't a Game Boy Camera" in it } == true
 
