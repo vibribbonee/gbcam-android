@@ -175,7 +175,7 @@ internal fun SettingsScreen(
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             if (!vm.isSaved(vm.palette)) AssistChip(onClick = { vm.saveCurrentPalette() }, border = chipBorder(),
-                                label = { Text("Save as my palette") })
+                                label = { Text("Keep as my palette") })
                             else AssistChip(onClick = { vm.sfx(Sfx.CLICK); vm.deleteSavedPalette(vm.palette) }, border = chipBorder(),
                                 label = { Text("Remove ${vm.palette.name}") })
                         }

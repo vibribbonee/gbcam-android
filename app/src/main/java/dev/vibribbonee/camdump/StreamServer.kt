@@ -3,7 +3,6 @@ package dev.vibribbonee.camdump
 import android.content.Context
 import android.graphics.Bitmap
 import android.net.ConnectivityManager
-import java.io.ByteArrayOutputStream
 import java.io.OutputStream
 import java.net.Inet4Address
 import java.net.ServerSocket
@@ -78,7 +77,7 @@ class StreamServer(private val frame: () -> Bitmap?, private val version: () -> 
         }
     }
 
-    private fun jpeg(): ByteArray? = frame()?.let { b -> ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 95, it) }.toByteArray() }
+    private fun jpeg(): ByteArray? = frame()?.let { jpeg(it) }
 
     private fun header(type: String, len: Int) =
         "HTTP/1.0 200 OK\r\nContent-Type: $type\r\nContent-Length: $len\r\nCache-Control: no-cache\r\nConnection: close\r\n\r\n".toByteArray()

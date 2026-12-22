@@ -885,8 +885,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 val lx = mx + maxOf(0, -dx); val ly = my + maxOf(0, -dy)
                 val lc = android.graphics.Bitmap.createBitmap(l, lx, ly, cols, rows)
                 val rc = android.graphics.Bitmap.createBitmap(r, lx + dx, ly + dy, cols, rows)
-                fun jpg(bm: android.graphics.Bitmap) = java.io.ByteArrayOutputStream().also { bm.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
-                Stereo.mpo(jpg(lc), jpg(rc))
+                Stereo.mpo(jpeg(lc, 92), jpeg(rc, 92))
             }
             if (mpo == null) { sfx(Sfx.ERROR); message = if (flat) "No depth: slide the phone, don't turn it." else "Slide the phone a bit further."; return@launch }
             // A 3DS only shows files named like its own.
@@ -1015,7 +1014,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** 3D photos and videos to share: one as itself, several as one `.zip` (GBCam opens it back into 3D photos). */
     suspend fun stereoShareUris(photos: List<CameraSave.Photo>): ArrayList<Uri> = withContext(Dispatchers.IO) {
-        val dir = java.io.File(ctx.cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+        val dir = Storage.shareDir(ctx)
         val files = photos.mapNotNull { it.stereo }
         fun uri(f: java.io.File) = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
         if (files.size > 1) return@withContext runCatching {
@@ -1051,6 +1050,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     init { Wiggle.ms = prefs.getInt("wiggleMs", 140) }
     /** The coloured glasses exports are made for (Red / cyan unless another pair was picked). */
     var glasses by mutableStateOf(Stereo.Glasses.entries.getOrElse(prefs.getInt("glasses", 0)) { Stereo.Glasses.RED_CYAN }); private set
+    /** The 3D viewer's **Export as** pick, kept (null = Wiggle GIF). */
+    var stereoExportAs by mutableStateOf(prefs.getString("stereoExportAs", null)?.let { n -> Stereo.Layout.entries.firstOrNull { it.name == n } }); private set
+    fun pickStereoExport(l: Stereo.Layout?) { stereoExportAs = l; prefs.edit().putString("stereoExportAs", l?.name).apply() }
     fun pickGlasses(g: Stereo.Glasses) { glasses = g; prefs.edit().putInt("glasses", g.ordinal).apply() }
     fun turnStereoWiggle(on: Boolean) { stereoWiggle = on; prefs.edit().putBoolean("stereoWiggle", on).apply(); sfx(Sfx.CLICK) }
     // ----- Each 3D photo's depth (the point that stays still), kept in GBCam: by name and size, so a kept copy has it too -----
@@ -1298,7 +1300,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             val k = atFrame.coerceIn(0, maxOf(0, a.frames - 1))
             val dx = StereoVideo.frame(b, a, k, 0)?.let { lb -> StereoVideo.frame(b, a, k, 1)?.let { rb ->
                 Stereo.align(luma(lb), luma(rb), lb.width, lb.height, at?.x, at?.y).first } } ?: 0
-            val dir = java.io.File(ctx.cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+            val dir = Storage.shareDir(ctx)
             made = if (kind == null) java.io.File(dir, "$stem-wiggle.gif").also { it.writeBytes(StereoVideo.gif(b, a, dx, wiggleMs)) } to "image/gif"
                 else java.io.File(dir, Stereo.fileName(kind, stem, glasses, "mp4")).also { StereoVideo.mp4(b, a, kind, glasses, dx, it, crossDots) { p -> progress = p } } to "video/mp4"
         } }.onFailure { sfx(Sfx.ERROR); message = "Couldn't make it." } }

@@ -78,9 +78,12 @@ object Storage {
                 if (n.endsWith(".mpo", true)) add(Taken(n, android.content.ContentUris.withAppendedId(c, q.getLong(0)), q.getLong(2) * 1000, q.getLong(3))) } } }
     }.getOrNull().orEmpty()
 
+    /** The one folder share sheets read from, emptied first: what was shared before goes. */
+    fun shareDir(context: Context): File = File(context.cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+
     /** Several PNGs for one share sheet; replaces whatever was shared before. */
     fun shareFiles(context: Context, items: List<Pair<String, Bitmap>>): List<File> {
-        val dir = File(context.cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+        val dir = shareDir(context)
         return items.map { (name, bmp) -> File(dir, "$name.png").also { f -> f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) } } }
     }
 
@@ -109,7 +112,7 @@ object Storage {
 
     /** A file for one share sheet, in the share folder. */
     fun shareBytes(context: Context, name: String, data: ByteArray): File {
-        val dir = File(context.cacheDir, "share").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+        val dir = shareDir(context)
         return File(dir, name).also { it.writeBytes(data) }
     }
 }

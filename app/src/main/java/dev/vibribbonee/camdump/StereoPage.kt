@@ -311,7 +311,8 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
             onDragEnd = { if (kotlin.math.abs(swept) > 60.dp.toPx()) onSwipe(if (swept < 0) 1 else -1) }) { _, d -> swept += d }
     }
     // What it's saved as (owner: like picking a palette, see it first): null = the wiggle, else a layout shown in place.
-    var saveAs by remember(f.uri) { mutableStateOf<Stereo.Layout?>(null) }
+    // The last pick stays, photo to photo and next time (owner kept switching to glasses); null = Wiggle GIF.
+    val saveAs = vm.stereoExportAs
     val laid: ImageBitmap? = remember(saveAs, vm.glasses, vm.crossDots, crops, pair, now) { saveAs?.let { lay ->
         // Glasses use the lined-up crops (the still point on the screen); the rest the whole eyes.
         val (l, r) = (if (Stereo.lined(lay)) crops else (now ?: pair)) ?: return@remember null
@@ -400,9 +401,9 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
     // then Export or Share makes the file. Keep / Save at the top are for the 3D photo itself.
     GroupLabel("Export as")
     ChipRow {
-        PxChip(saveAs == null, { vm.sfx(Sfx.CLICK); saveAs = null }, { Text("Wiggle GIF") })
+        PxChip(saveAs == null, { vm.sfx(Sfx.CLICK); vm.pickStereoExport(null) }, { Text("Wiggle GIF") })
         for (l in listOf(Stereo.Layout.VR, Stereo.Layout.CROSS, Stereo.Layout.TV_SIDE, Stereo.Layout.TV_TOP, Stereo.Layout.GLASSES, Stereo.Layout.FLAT))
-            PxChip(saveAs == l, { vm.sfx(Sfx.CLICK); saveAs = l }, { Text(l.label) })
+            PxChip(saveAs == l, { vm.sfx(Sfx.CLICK); vm.pickStereoExport(l) }, { Text(l.label) })
     }
     if (saveAs == Stereo.Layout.GLASSES) ChipRow { for (g in Stereo.Glasses.entries) PxChip(vm.glasses == g, { vm.sfx(Sfx.CLICK); vm.pickGlasses(g) }, { Text(g.label) }) }
     if (saveAs == Stereo.Layout.CROSS) ChipRow { PxChip(vm.crossDots, { vm.turnCrossDots(!vm.crossDots) }, { Text("Dots") }) }

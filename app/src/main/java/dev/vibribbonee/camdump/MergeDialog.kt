@@ -215,7 +215,7 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
                     AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = {
                         scope.launch { vm.gifUri(lined, delays[speed])?.let { shareUris(context, arrayListOf(it), "image/gif") } }
                     }) { GbIcon(androidx.compose.material.icons.Icons.Default.Share); Text("Share") }
-                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.saveGif(lined, delays[speed]); onDismiss() }) { Text("Save GIF") }
+                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.saveGif(lined, delays[speed]); onDismiss() }) { Text("Export") }
                 }
                 // Cancel here too: as the dialog's own dismiss button it landed on top of this column.
                 AppTextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") }
