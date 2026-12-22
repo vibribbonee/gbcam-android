@@ -71,12 +71,13 @@ object Stereo {
      * picture has moved closest to [target] pixels sideways with the least up-down slip: (first, second, dx, dy),
      * the first being the left eye. Null when no two moved enough.
      */
-    fun pickPair(frames: List<IntArray>, w: Int, h: Int, target: Int): IntArray? {
+    fun pickPair(frames: List<IntArray>, w: Int, h: Int, target: Int, turned: (Int, Int) -> Float = { _, _ -> 0f }): IntArray? {
         var best: IntArray? = null; var cost = Float.MAX_VALUE
         for (i in frames.indices) for (j in i + 1 until frames.size) {
             val (dx, dy) = align(frames[i], frames[j], w, h)
             if (kotlin.math.abs(dx) < target / 2) continue
-            val c = kotlin.math.abs(kotlin.math.abs(dx) - target) + 3f * kotlin.math.abs(dy)
+            // [turned]: degrees the phone turned or tipped between them (gyro); a turned pair gives sore eyes.
+            val c = kotlin.math.abs(kotlin.math.abs(dx) - target) + 3f * kotlin.math.abs(dy) + 2f * turned(i, j)
             // The scene slides left in the picture taken further right: that one is the right eye.
             if (c < cost) { cost = c; best = if (dx <= 0) intArrayOf(i, j, dx, dy) else intArrayOf(j, i, -dx, -dy) }
         }

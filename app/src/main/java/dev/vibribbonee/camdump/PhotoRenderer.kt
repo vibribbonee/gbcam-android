@@ -64,8 +64,10 @@ data class FrameSpec(
     val bottom: String = "",
     val textColor: Int = 3,
     val bigText: Boolean = false,
+    /** A font by name from [LetterFonts] (the camera's, Photo!'s); empty = GBCam's 5×7. */
+    val font: String = "",
 ) {
-    fun encode(): String = listOf(border, pattern.name, patternColor, outline, outlineColor, textColor, bigText).joinToString(",") +
+    fun encode(): String = listOf(border, pattern.name, patternColor, outline, outlineColor, textColor, bigText, font.replace(",", "")).joinToString(",") +
         "\n" + top + "\n" + bottom
 
     companion object {
@@ -77,7 +79,7 @@ data class FrameSpec(
             return runCatching {
                 val (head, top, bottom) = s.split("\n", limit = 3).let { Triple(it[0], it.getOrElse(1) { "" }, it.getOrElse(2) { "" }) }
                 val f = head.split(",")
-                FrameSpec(f[0].toInt(), FramePattern.valueOf(f[1]), f[2].toInt(), f[3].toBoolean(), f[4].toInt(), top, bottom, f[5].toInt(), f[6].toBoolean())
+                FrameSpec(f[0].toInt(), FramePattern.valueOf(f[1]), f[2].toInt(), f[3].toBoolean(), f[4].toInt(), top, bottom, f[5].toInt(), f[6].toBoolean(), f.getOrElse(7) { "" })
             }.getOrDefault(FrameSpec())
         }
     }
@@ -118,8 +120,17 @@ object PhotoRenderer {
         val size = if (spec.bigText) 2 else 1
         val textH = PixelFont.H * size
         val tc = palette.argb(spec.textColor)
+        val letters = spec.font.takeIf { it.isNotEmpty() }?.let { LetterFonts.byName[it] }
         fun line(text: String, bandTop: Int) {
             val t = text.take(FrameSpec.maxChars(spec.bigText))
+            // Another font: Draw's text stamp, in the middle of the 15-row band (what's past it is cut).
+            if (letters != null) {
+                val st = Draw.textStamp(t, spec.textColor, false, letters, emojiMax = 13) ?: return
+                val x0 = (w - st.w) / 2; val y0 = bandTop + (15 - st.h) / 2
+                for (i in st.px.indices) { val y = y0 + i / st.w
+                    if (st.px[i] >= 0 && y in bandTop until bandTop + 15) set(x0 + i % st.w, y, palette.argb(st.px[i])) }
+                return
+            }
             // Emoji with no drawing of ours come from the phone's emoji font as four-shade pixel art, as tall as the band allows.
             val parts = EmojiPixels.graphemes(t)
             val eh = 13

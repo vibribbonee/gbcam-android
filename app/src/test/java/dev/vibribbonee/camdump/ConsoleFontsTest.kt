@@ -120,4 +120,26 @@ class ConsoleFontsTest {
         assertNull(CartFont.find(ByteArray(0x4000) { 0x55 }))
         assertNull(CartFont.find(ByteArray(10)))
     }
+
+    /** A made-up variable-width font laid out as Photo! keeps its own: found by its shape, letters come back by character. */
+    @Test fun photoFontsAreFoundByTheirShape() {
+        val bank = ByteArray(0x4000)
+        val n = 96; val table = 0x200; val widths = table + 256; val bitmaps = widths + n
+        // Character c → glyph c − 0x20 from a space up; below that glyph 0.
+        for (c in 0x20 until 0x80) bank[table + c] = (c - 0x20).toByte()
+        for (g in 0 until n) { bank[widths + g] = (if (g == 0) 3 else 1 + g % 6).toByte()
+            for (r in 0 until 8) bank[bitmaps + 8 * g + r] = if (g == 0) 0 else (0x80 ushr (r % 2)).toByte() }
+        fun le(o: Int, v: Int) { bank[o] = v.toByte(); bank[o + 1] = (v shr 8).toByte() }
+        bank[0x40] = 2; le(0x41, 0x4000 + table); le(0x43, 0x4000 + widths); le(0x45, 0x4000 + bitmaps)
+        val found = VwfFont.find(bank)
+        assertEquals(1, found.size)
+        val g = VwfFont.glyphs(found[0])!!
+        val a = g.getValue('A'.code)
+        assertEquals(1 + ('A'.code - 0x20) % 6, a.w); assertEquals(8, a.h)
+        assertTrue(a[0, 0]); assertFalse(a[0, 1]); assertTrue(a[1, 1] || a.w == 1)
+        assertEquals(3, g.getValue(' '.code).adv)
+        // Nothing like it in a blank or noisy bank.
+        assertTrue(VwfFont.find(ByteArray(0x4000)).isEmpty())
+        assertTrue(VwfFont.find(ByteArray(0x4000) { (it * 7).toByte() }).isEmpty())
+    }
 }

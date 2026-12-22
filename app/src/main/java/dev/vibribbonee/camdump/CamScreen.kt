@@ -1606,7 +1606,15 @@ private fun BorderEditor(vm: CamViewModel, photo: CameraSave.Photo? = null, onDi
                             }) { FontGlyph(c) }
                         }
                     }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
+                    // The camera's and Photo!'s fonts, once read (the same list as Draw's Text).
+                    if (vm.letterFonts.isNotEmpty()) {
+                        Text("Font", style = MaterialTheme.typography.titleSmall)
+                        ChipRow {
+                            (listOf("GBCam") + vm.letterFonts.map { it.first }).forEach { n -> val k = if (n == "GBCam") "" else n
+                                PxChip(spec.font == k, { vm.sfx(Sfx.CLICK); spec = spec.copy(font = k, bigText = spec.bigText && k.isEmpty()) }, label = { Text(n) }, modifier = Modifier.chosen(spec.font == k)) }
+                        }
+                    }
+                    if (spec.font.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
                         PxSwitch(spec.bigText, { big ->
                             val m = FrameSpec.maxChars(big)
                             spec = spec.copy(bigText = big, top = takeLetters(spec.top, m), bottom = takeLetters(spec.bottom, m))

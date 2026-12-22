@@ -270,15 +270,28 @@ fun StereoShoot(vm: CamViewModel, onDismiss: () -> Unit) {
     var preview by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var shooting by remember { mutableStateOf(false) }
     val burst = remember { java.util.Collections.synchronizedList(mutableListOf<PhoneFrames.Frame>()) }
+    // Which way the phone faces (gyro, a rotation quaternion) as each frame comes in: a pair taken while it turned is avoided.
+    val facing = remember { java.util.Collections.synchronizedList(mutableListOf<FloatArray?>()) }
+    var now by remember { mutableStateOf<FloatArray?>(null) }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        val sm = ctx.getSystemService(android.content.Context.SENSOR_SERVICE) as android.hardware.SensorManager
+        val sensor = sm.getDefaultSensor(android.hardware.Sensor.TYPE_GAME_ROTATION_VECTOR)
+        val l = object : android.hardware.SensorEventListener {
+            override fun onSensorChanged(e: android.hardware.SensorEvent) { now = FloatArray(4).also { android.hardware.SensorManager.getQuaternionFromVector(it, e.values) } }
+            override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
+        }
+        if (sensor != null) sm.registerListener(l, sensor, android.hardware.SensorManager.SENSOR_DELAY_GAME)
+        onDispose { sm.unregisterListener(l) }
+    }
     val progress = remember { androidx.compose.animation.core.Animatable(0f) }
     PhoneCameraFeed(on, front = false, onFrame = { f ->
-        if (shooting && burst.size < 48) burst.add(f)
+        if (shooting && burst.size < 48) { burst.add(f); facing.add(now) }
         preview = PhoneFrames.bitmap(f, 2).asImageBitmap()
     }, onCamera = { }, onError = { vm.onPhoneError(it); onDismiss() })
     LaunchedEffect(shooting) {
         if (!shooting) return@LaunchedEffect
         progress.snapTo(0f); progress.animateTo(1f, androidx.compose.animation.core.tween(1400, easing = androidx.compose.animation.core.LinearEasing))
-        shooting = false; vm.make3d(burst.toList()); burst.clear(); onDismiss()
+        shooting = false; vm.make3d(burst.toList(), facing.toList()); burst.clear(); facing.clear(); onDismiss()
     }
     AlertDialog(onDismissRequest = { if (!shooting) onDismiss() }, title = { Text("3D camera") }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -290,6 +303,6 @@ fun StereoShoot(vm: CamViewModel, onDismiss: () -> Unit) {
             Text(if (shooting) "Slide right…" else "Tap Shoot, then slide the phone right a hand's width.", style = MaterialTheme.typography.bodySmall)
         }
     }, confirmButton = {
-        AppButton(shape = btnShape(), enabled = on && !shooting && preview != null, onClick = { vm.sfx(Sfx.SHUTTER); burst.clear(); shooting = true }) { Text("Shoot") }
+        AppButton(shape = btnShape(), enabled = on && !shooting && preview != null, onClick = { vm.sfx(Sfx.SHUTTER); burst.clear(); facing.clear(); shooting = true }) { Text("Shoot") }
     }, dismissButton = { TextButton(onClick = onDismiss, enabled = !shooting) { Text("Cancel") } })
 }

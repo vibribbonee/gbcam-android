@@ -175,6 +175,76 @@ object CartFont {
 }
 
 /**
+ * The fonts read so far besides GBCam's own (the camera's, Photo!'s), by name: Draw's Text and My border pick from them.
+ * Set by [CamViewModel] (one list, `letterFonts`), read where a border is drawn.
+ */
+object LetterFonts {
+    @Volatile var byName: Map<String, Map<Int, PxGlyph>> = emptyMap()
+}
+
+/**
+ * Photo!'s fonts (the gb-photo camera ROM, read from the user's own file like its frames; never shipped). It writes with
+ * GBDK's variable-width font code: a descriptor of an attr byte (bit 0: a 128-entry recode table, else 256) and three
+ * pointers into the same bank (recode table: character → glyph; widths; 8 bytes per glyph, one row a byte, left bit
+ * first). Found by that shape in any bank, so no symbol file is needed.
+ */
+object VwfFont {
+    /** The fonts in [bank] (16 KB, seen at 0x4000), each in the kept form: table size / 128, recode table, widths, bitmaps. */
+    fun find(bank: ByteArray): List<ByteArray> {
+        fun u16(o: Int) = (bank[o].toInt() and 255) or ((bank[o + 1].toInt() and 255) shl 8)
+        val out = ArrayList<ByteArray>()
+        for (o in 0 until bank.size - 7) {
+            val attr = bank[o].toInt() and 255
+            if (attr > 7) continue
+            val p1 = u16(o + 1); val p2 = u16(o + 3); val p3 = u16(o + 5)
+            if (p1 !in 0x4000..0x7FFF || p2 !in 0x4000..0x7FFF || p3 !in 0x4000..0x7FFF) continue
+            val table = if (attr and 1 != 0) 128 else 256
+            val n = p3 - p2
+            if (p2 - p1 != table || n !in 32..256 || p3 + 8 * n > 0x8000) continue
+            val r = p1 - 0x4000; val wd = p2 - 0x4000; val bm = p3 - 0x4000
+            // Every character points at a glyph there is; every width fits the 8-pixel cell; most glyphs have ink.
+            if ((0 until table).any { (bank[r + it].toInt() and 255) >= n }) continue
+            if ((0 until n).any { (bank[wd + it].toInt() and 255) !in 1..8 }) continue
+            if ((0 until n).count { g -> (0 until 8).any { bank[bm + 8 * g + it].toInt() != 0 } } < n * 3 / 4) continue
+            out += byteArrayOf((table / 128).toByte()) + bank.copyOfRange(r, r + table) + bank.copyOfRange(wd, wd + n) + bank.copyOfRange(bm, bm + 8 * n)
+        }
+        return out
+    }
+
+    /** Letters by character (from a space up: below that are its icons), 8 pixels tall; null if [data] isn't one. */
+    fun glyphs(data: ByteArray): Map<Int, PxGlyph>? {
+        if (data.isEmpty()) return null
+        val table = 128 * (data[0].toInt() and 3); if (table == 0 || data.size < 1 + table) return null
+        val n = (data.size - 1 - table) / 9; if (n < 32) return null
+        val wd = 1 + table; val bm = wd + n
+        val out = HashMap<Int, PxGlyph>()
+        for (c in 0x20 until table) {
+            val g = data[1 + c].toInt() and 255
+            if (g >= n || (g == 0 && c != 0x20)) continue
+            val w = data[wd + g].toInt() and 255
+            out[c] = PxGlyph(w, 8, BooleanArray(w * 8) { i -> (data[bm + 8 * g + i / w].toInt() shr (7 - i % w)) and 1 != 0 }, w)
+        }
+        if (out.size < 60) return null
+        if (!out.containsKey(' '.code)) out[' '.code] = PxGlyph(0, 8, BooleanArray(0), 3)
+        return out
+    }
+
+    /** Its icons (the glyphs below a space: battery, sun, clock, buttons…) as black stamps, each once, see-through round. */
+    fun icons(data: ByteArray): List<Draw.Stamp> {
+        val table = 128 * (data.getOrElse(0) { 0 }.toInt() and 3); if (table == 0 || data.size < 1 + table) return emptyList()
+        val n = (data.size - 1 - table) / 9; val wd = 1 + table; val bm = wd + n
+        return (1 until 0x20).map { data[1 + it].toInt() and 255 }.filter { it in 1 until n }.distinct().mapNotNull { g ->
+            val w = data[wd + g].toInt() and 255
+            val px = IntArray(w * 8) { i -> if ((data[bm + 8 * g + i / w].toInt() shr (7 - i % w)) and 1 != 0) 3 else -1 }
+            // Narrow ones are pieces of a wider drawing (the battery's ends).
+            if (w < 5 || px.count { it == 3 } < 4) null else Draw.Stamp(w, 8, px)
+        }
+    }
+
+    fun file(k: Int) = "photofont_$k.bin"
+}
+
+/**
  * A TrueType font from bitmap glyphs: every lit run of a row is one square outline, so the letters stay exact pixels at
  * any size. [em] pixels to the em; a glyph's top row starts [top] pixels above the baseline. Code points above 0xFFFF
  * are left out (cmap format 4). The same tables as tools/make_pixel_font.py writes for the res font.

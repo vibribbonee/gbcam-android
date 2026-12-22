@@ -991,6 +991,25 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     println("SYMBOLS ${l.size}"); val bm = Bitmap.createBitmap(16 * 36, ((l.size + 15) / 16) * 36, Bitmap.Config.ARGB_8888); bm.eraseColor(0xFFC0C0FF.toInt())
     l.forEachIndexed { k, st -> for (i in st.px.indices) if (st.px[i] >= 0) bm.setPixel(k % 16 * 36 + 2 + i % st.w, k / 16 * 36 + 2 + i / st.w, intArrayOf(-1, 0xFFAAAAAA.toInt(), 0xFF555555.toInt(), 0xFF000000.toInt())[st.px[i]]) }
     File(out, "camSymbols.png").outputStream().use { Bitmap.createScaledBitmap(bm, bm.width * 3, bm.height * 3, false).compress(Bitmap.CompressFormat.PNG, 100, it) } }
+  /** Photo!'s fonts ([VwfFont]) from photo.gbc next to the output folder (never in the repo), a line of text in each. */
+  fun photoFonts() { val f = File(out, "../photo.gbc"); if (!f.exists()) { println("PHOTOFONTS no rom"); return }
+    val rom = f.readBytes(); val fonts = (1 until minOf(rom.size / 0x4000, 16)).flatMap { VwfFont.find(rom.copyOfRange(it * 0x4000, (it + 1) * 0x4000)) }
+    println("PHOTOFONTS ${fonts.size} ${fonts.map { VwfFont.glyphs(it)?.size }}")
+    val lines = listOf("Hello, Photo! 0123456789", "The quick brown fox jumps.", "ÀÉÎÕÜ àéîõü ß ñ ¿?")
+    val stamps = fonts.mapNotNull { VwfFont.glyphs(it) }.flatMap { g -> lines.mapNotNull { Draw.textStamp(it, 3, false, g) } } +
+      fonts.firstOrNull()?.let { VwfFont.icons(it) }.orEmpty().also { println("PHOTOICONS ${it.size}") }.chunked(16).map { row ->
+        val w = row.sumOf { it.w + 3 }; Draw.Stamp(w, 8, IntArray(w * 8) { i -> var x = i % w; var r = -1
+          for (st in row) { if (x < st.w) { r = st.px[(i / w) * st.w + x]; break }; x -= st.w + 3; if (x < 0) break }; r }) }
+    val bm = Bitmap.createBitmap(200, stamps.size * 12 + 4, Bitmap.Config.ARGB_8888); bm.eraseColor(-1)
+    stamps.forEachIndexed { k, st -> for (i in st.px.indices) if (st.px[i] >= 0 && 2 + i % st.w < 200) bm.setPixel(2 + i % st.w, 2 + k * 12 + i / st.w, intArrayOf(-1, 0xFFAAAAAA.toInt(), 0xFF555555.toInt(), 0xFF000000.toInt())[st.px[i]]) }
+    File(out, "photoFonts.png").outputStream().use { Bitmap.createScaledBitmap(bm, bm.width * 4, bm.height * 4, false).compress(Bitmap.CompressFormat.PNG, 100, it) }
+    // My border in each font (and GBCam's), as the viewer draws it.
+    val named = fonts.mapIndexedNotNull { k, d -> VwfFont.glyphs(d)?.let { (if (k == 0) "Photo!" else "Photo! ${k + 1}") to it } }
+    LetterFonts.byName = named.toMap()
+    val borders = (listOf("") + named.map { it.first }).map { n -> PhotoRenderer.madeFrame(FrameSpec(border = 1, top = "Hello, Photo! ❤️", bottom = "Summer 1998 ☀️", font = n), Palettes.builtIn[0]) }
+    val sheet = Bitmap.createBitmap(borders.size * 164, 144, Bitmap.Config.ARGB_8888); val c = android.graphics.Canvas(sheet)
+    borders.forEachIndexed { i, b -> c.drawBitmap(b, i * 164f, 0f, null) }
+    File(out, "photoBorders.png").outputStream().use { Bitmap.createScaledBitmap(sheet, sheet.width * 3, sheet.height * 3, false).compress(Bitmap.CompressFormat.PNG, 100, it) } }
   /** The frames of each camera ROM next to the output folder (camera.gb, pocket.gb; never in the repo), one sheet. */
   fun camFrames() { val roms = listOf("camera.gb", "pocket.gb").map { File(out, "../$it") }.filter { it.exists() }
     val all = roms.flatMap { f -> val rom = f.readBytes(); val two = rom.copyOfRange(CartFrames.FIRST_BANK * 0x4000, (CartFrames.FIRST_BANK + 2) * 0x4000)

@@ -11,13 +11,13 @@ object Draw {
      * [text] in GBCam's own 5 × 7 letters as a stamp in [shade] (letters it hasn't got are left as a gap), with a
      * one-pixel edge in the opposite shade when [outline], so it reads on any part of a photo.
      */
-    fun textStamp(text: String, shade: Int, outline: Boolean, font: Map<Int, PxGlyph>? = null): Stamp? {
+    fun textStamp(text: String, shade: Int, outline: Boolean, font: Map<Int, PxGlyph>? = null, emojiMax: Int = Int.MAX_VALUE): Stamp? {
         // Our 5×7 unless another font (the camera's own lettering, [CartFont.glyphs]) is given.
         val glyphs = font ?: PixelFont.glyphs.mapValues { (_, b) -> PxGlyph(PixelFont.W, PixelFont.H, b, PixelFont.ADVANCE) }
         val lineH = glyphs.values.maxOf { it.h }
         // Emoji with no drawing of ours are drawn from the phone's emoji font ([EmojiPixels]), a little taller than
         // the letters (twice the 5×7), letters sitting on the same bottom line.
-        val emojiH = if (lineH < 12) 2 * lineH else lineH
+        val emojiH = minOf(emojiMax, if (lineH < 12) 2 * lineH else lineH)
         class Piece(val g: PxGlyph?, val shades: IntArray?, val w: Int, val adv: Int)
         val pieces = EmojiPixels.graphemes(text).map { gr ->
             val c = gr.codePointAt(0); val one = gr.codePointCount(0, gr.length) == 1
@@ -34,7 +34,8 @@ object Draw {
         val w = maxOf(1, pieces.sumOf { it.adv } - (pieces.last().adv - pieces.last().w)) + 2 * m; val h = tall + 2 * m
         val out = IntArray(w * h) { -1 }; var at = m
         pieces.forEach { p ->
-            p.g?.let { g -> val top = m + tall - g.h; for (y in 0 until g.h) for (x in 0 until g.w) if (g[x, y] && at + x < w) out[(top + y) * w + at + x] = shade }
+            // Letters on one line, its middle on the emoji's.
+            p.g?.let { g -> val top = m + (tall - lineH) / 2 + lineH - g.h; for (y in 0 until g.h) for (x in 0 until g.w) if (g[x, y] && at + x < w) out[(top + y) * w + at + x] = shade }
             p.shades?.let { e -> val top = m + tall - emojiH; for (i in e.indices) if (e[i] >= 0 && at + i % emojiH < w) out[(top + i / emojiH) * w + at + i % emojiH] = e[i] }
             at += p.adv
         }

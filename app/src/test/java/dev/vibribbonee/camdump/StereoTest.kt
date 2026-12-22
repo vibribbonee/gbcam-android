@@ -3,6 +3,7 @@ package dev.vibribbonee.camdump
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StereoTest {
@@ -91,5 +92,8 @@ class StereoTest {
         // Frame f shows the scene from 3f further right: the later one is the right eye; 4 frames apart = 12 px.
         assertEquals(4, kotlin.math.abs(p[1] - p[0])); assertEquals(0, p[3])
         assertEquals(-12, p[2])
+        // The phone turned while frames 0 to 4 came in: another pair the same distance apart wins.
+        val q = Stereo.pickPair(frames, w, h, 12) { i, j -> if (minOf(i, j) == 0) 10f else 0f }!!
+        assertEquals(4, kotlin.math.abs(q[1] - q[0])); assertTrue(minOf(q[0], q[1]) != 0)
     }
 }

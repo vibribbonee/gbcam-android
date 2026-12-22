@@ -263,6 +263,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             !camera -> emptyList()
             CartFrames.knownTitle(name) -> { keepStamps(once(CartStamps.BANK)); keepSymbols(once(CartSymbols.BANK)); keepPics(once(CartPics.BANK)); keepMoreFonts(once(CartFont.MORE_BANK)); keepCameraFont(once(CartFont.BANK)); keepCartFrames(once(CartFrames.FIRST_BANK) + once(CartFrames.FIRST_BANK + 1), CartFrames.name(name)) }
             else -> withContext(Dispatchers.Default) { PhotoFrames.find(h.banks, once) }.map { f -> keepShades(f.name, f.shades, f.height, f.top) }
+                .also { if (it.isNotEmpty()) keepPhotoFonts(h.banks, once) }
         }
         if (around.isEmpty() && own.isEmpty()) throw java.io.IOException("Couldn't find frames in $name.")
         return Kept(around + own, (around + own).distinct().filter { it.id !in had })
@@ -661,16 +662,20 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      * the width at the middle, the least up-down slip) become the eyes, cut to what both see up and down, written as
      * an `.MPO` a 3DS can show (Download/GBCam/3D; on the 3DS card it goes in DCIM/100NIN03), then opened here.
      */
-    fun make3d(frames: List<PhoneFrames.Frame>) = viewModelScope.launch {
+    fun make3d(frames: List<PhoneFrames.Frame>, facing: List<FloatArray?> = emptyList()) = viewModelScope.launch {
         if (frames.size < 2) { sfx(Sfx.ERROR); message = "Slide the phone while it shoots."; return@launch }
         busy = "Making a 3D photo…"
+        var turnedBy = 0f
         try {
             val mpo = withContext(Dispatchers.Default) {
                 val small = frames.map { PhoneFrames.bitmap(it, 4) }
                 val w = small[0].width; val h = small[0].height
                 val luma = small.map { b -> IntArray(w * h).also { b.getPixels(it, 0, w, 0, 0, w, h) }
                     .let { px -> IntArray(px.size) { i -> val c = px[i]; ((c shr 16 and 255) * 299 + (c shr 8 and 255) * 587 + (c and 255) * 114) / 1000 } } }
-                val p = Stereo.pickPair(luma, w, h, target = maxOf(4, w / 25)) ?: return@withContext null
+                fun turned(i: Int, j: Int): Float { val a = facing.getOrNull(i) ?: return 0f; val b = facing.getOrNull(j) ?: return 0f
+                    return Math.toDegrees(kotlin.math.acos(kotlin.math.abs(a.indices.sumOf { (a[it] * b[it]).toDouble() }).coerceAtMost(1.0)) * 2).toFloat() }
+                val p = Stereo.pickPair(luma, w, h, target = maxOf(4, w / 25), turned = ::turned) ?: return@withContext null
+                turnedBy = turned(p[0], p[1])
                 val l = PhoneFrames.bitmap(frames[p[0]]); val r = PhoneFrames.bitmap(frames[p[1]])
                 // right(x + dx, y + dy) ≈ left(x, y): cut both to the rows they share.
                 val dy = p[3] * 4; val cut = kotlin.math.abs(dy).coerceAtMost(l.height / 4); val rows = l.height - cut
@@ -685,6 +690,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             val uri = withContext(Dispatchers.IO) { Storage.saveDownload(ctx, mpo, name, "3D") }
             sfx(Sfx.SAVED)
             openStereoFiles(listOf(uri))
+            if (turnedBy > 4f) message = "Keep the phone straight as it slides."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
         finally { busy = null }
     }
@@ -1445,7 +1451,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     private var cameraSymbols by mutableStateOf<List<Draw.Stamp>>(emptyList())
     /** Its second sheet of picture stamps ([CartPics]). */
     private var cameraPics by mutableStateOf<List<Draw.Stamp>>(emptyList())
-    val stamps: List<Draw.Stamp> get() = cameraStamps + cameraPics + cameraSymbols + Draw.OWN
+    val stamps: List<Draw.Stamp> get() = cameraStamps + cameraPics + cameraSymbols + photoIcons + Draw.OWN
+    /** Photo!'s little icons, from its main font ([VwfFont.icons]). */
+    private val photoIcons: List<Draw.Stamp> by androidx.compose.runtime.derivedStateOf { photoFonts.firstOrNull()?.let(VwfFont::icons).orEmpty() }
     init { viewModelScope.launch { withContext(Dispatchers.IO) { cameraStamps = CartStamps.load(ctx); cameraPics = CartPics.load(ctx); cameraSymbols = CartSymbols.load(ctx) } } }
     /** Retro mode in the Player theme: not pixels but the console's own menus ([PlayerLook]). */
     val playerLook: Boolean get() = gbMode && (introOnce ?: theme) == IntroStyle.GBP
@@ -1464,6 +1472,26 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Its other fonts ([CartFont.MORE]: handwritten, italic) by name, for Draw's Text. */
     var cameraMoreFonts by mutableStateOf<Map<String, ByteArray>>(emptyMap()); private set
     init { viewModelScope.launch { cameraMoreFonts = withContext(Dispatchers.IO) { CartFont.MORE.indices.mapNotNull { k -> CartFont.load(ctx, CartFont.moreFile(k))?.let { CartFont.MORE[k].first to it } }.toMap() } } }
+    /** Every font read so far besides GBCam's, by name, in the order Draw and My border show them ([LetterFonts]). */
+    val letterFonts: List<Pair<String, Map<Int, PxGlyph>>> by androidx.compose.runtime.derivedStateOf {
+        (listOfNotNull(cameraFontData?.let { d -> CartFont.glyphs(d)?.let { "Camera" to it } }) +
+            cameraMoreFonts.mapNotNull { (n, d) -> CartFont.glyphs(d)?.let { n to it } } +
+            photoFonts.mapIndexedNotNull { k, d -> VwfFont.glyphs(d)?.let { (if (k == 0) "Photo!" else "Photo! ${k + 1}") to it } })
+            .also { LetterFonts.byName = it.toMap() }
+    }
+    // Kept filled from the start: borders are drawn without anything else reading it.
+    init { viewModelScope.launch { androidx.compose.runtime.snapshotFlow { letterFonts }.collect { } } }
+    /** Photo!'s own fonts ([VwfFont]), read along with its frames; Draw's Text offers them. */
+    var photoFonts by mutableStateOf<List<ByteArray>>(emptyList()); private set
+    init { viewModelScope.launch { photoFonts = withContext(Dispatchers.IO) { generateSequence(0) { it + 1 }.map { CartFont.load(ctx, VwfFont.file(it)) }.takeWhile { it != null }.filterNotNull().toList() } } }
+    /** Its fonts sit in its first banks (4 and 6 in the builds seen); only those are looked through. */
+    private suspend fun keepPhotoFonts(banks: Int, bank: (Int) -> ByteArray) {
+        if (photoFonts.isNotEmpty()) return
+        val got = withContext(Dispatchers.Default) { (1 until minOf(banks, 16)).flatMap { VwfFont.find(bank(it)) }.filter { VwfFont.glyphs(it) != null } }
+        if (got.isEmpty()) return
+        withContext(Dispatchers.IO) { got.forEachIndexed { k, d -> CartFont.store(ctx, d, VwfFont.file(k)) } }
+        photoFonts = got
+    }
     private suspend fun keepMoreFonts(bank: ByteArray) {
         if (cameraMoreFonts.size == CartFont.MORE.size) return
         val got = withContext(Dispatchers.Default) { CartFont.MORE.mapIndexedNotNull { k, (name, at) -> CartFont.find(bank, at)?.let { Triple(k, name, it) } } }
