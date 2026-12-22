@@ -31,9 +31,11 @@ object PhoneFrames {
     class Frame(
         val y: ByteArray, val u: ByteArray, val v: ByteArray, val w: Int, val h: Int,
         val yStride: Int, val uvStride: Int, val uvPixel: Int, val rotation: Int, val mirror: Boolean,
+        /** When the sensor took it (ns, the camera's clock; 0 = unknown). */
+        val time: Long = 0L,
     ) {
         /** The same frame turned [deg] further clockwise (the phone was held sideways). */
-        fun turned(deg: Int) = if (deg == 0) this else Frame(y, u, v, w, h, yStride, uvStride, uvPixel, (rotation + deg) % 360, mirror)
+        fun turned(deg: Int) = if (deg == 0) this else Frame(y, u, v, w, h, yStride, uvStride, uvPixel, (rotation + deg) % 360, mirror, time)
     }
 
     /**
@@ -179,7 +181,7 @@ fun PhoneCameraFeed(on: Boolean, front: Boolean, onFrame: (PhoneFrames.Frame) ->
                         val (yp, up, vp) = img.planes
                         fun bytes(b: java.nio.ByteBuffer) = ByteArray(b.remaining()).also { b.get(it) }
                         onFrame(PhoneFrames.Frame(bytes(yp.buffer), bytes(up.buffer), bytes(vp.buffer), img.width, img.height,
-                            yp.rowStride, up.rowStride, up.pixelStride, img.imageInfo.rotationDegrees, front))
+                            yp.rowStride, up.rowStride, up.pixelStride, img.imageInfo.rotationDegrees, front, img.imageInfo.timestamp))
                     } catch (_: Exception) {
                     } finally { img.close() }
                 }

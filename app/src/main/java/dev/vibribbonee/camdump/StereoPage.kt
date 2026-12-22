@@ -430,10 +430,11 @@ internal fun layOut(l: Bitmap, r: Bitmap, layout: Stereo.Layout, g: Stereo.Glass
 internal fun jpeg(b: Bitmap): ByteArray = java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 95, it) }.toByteArray()
 
 /**
- * The 3DS camera (Camera page → 3D): the phone's back camera, held upright or sideways. Shoot (after an optional 3-2-1) and slide
- * the phone right: the preview wiggles between the first frame and now so the depth shows, a bar fills to "enough",
- * and it stops by itself once far enough (at most [STEREO_MAX_MS]). [CamViewModel.make3d] picks the two frames best
- * apart; the 3D photo opens right here.
+ * The 3DS camera (Camera page → 3D): the phone's back camera, held upright or sideways. Shoot (after an optional 3-2-1)
+ * and slide the phone right. Every frame is tracked against the first ([StereoTrack]): the gyro says how much the phone
+ * turned, the picture how far everything moved, and only what turning doesn't explain counts as sliding. One instruction
+ * at the top, an arrow travelling to "enough"; it stops by itself once far enough (at most [STEREO_MAX_MS]).
+ * [CamViewModel.make3d] picks the two best frames and lines them up; the 3D photo opens right here.
  */
 @Composable
 fun StereoShootPanel(vm: CamViewModel) {
@@ -443,29 +444,25 @@ fun StereoShootPanel(vm: CamViewModel) {
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) on = true else vm.onPhoneError("Needs camera permission.") }
     LaunchedEffect(Unit) { if (!on) ask.launch(android.Manifest.permission.CAMERA) }
     var preview by remember { mutableStateOf<ImageBitmap?>(null) }
-    var first by remember { mutableStateOf<ImageBitmap?>(null) }
     var counting by remember { mutableIntStateOf(0) }
     var shooting by remember { mutableStateOf(false) }
-    // What the guide shows, measured on every frame against the first (see Guide).
     var g by remember { mutableStateOf(Guide()) }
-    val burst = remember { java.util.Collections.synchronizedList(mutableListOf<PhoneFrames.Frame>()) }
-    // Which way the phone faces (gyro, a rotation quaternion) as each frame comes in: a pair taken while it turned is avoided.
-    val facing = remember { java.util.Collections.synchronizedList(mutableListOf<FloatArray?>()) }
-    var now by remember { mutableStateOf<FloatArray?>(null) }
+    val shots = remember { java.util.Collections.synchronizedList(mutableListOf<StereoShot>()) }
+    val gyro = remember { GyroLog() }
     /** How far the phone is rolled (degrees, + = its right side up), from the gyro. */
     var roll by remember { mutableStateOf(0f) }
     /** Upright or sideways; fixed while it shoots, so all of a burst is turned the same. */
     var hold by remember { mutableStateOf(PhoneFrames.Hold.UPRIGHT) }
-    var firstLuma by remember { mutableStateOf<IntArray?>(null) }
-    var firstFacing by remember { mutableStateOf<FloatArray?>(null) }
-    var startedAt by remember { mutableStateOf(0L) }
+    /** The camera's focal length in widths of the picture's long side (from the camera when it says). */
+    var focal by remember { mutableStateOf(StereoTurn.FOCAL_LONG) }
+    var track by remember { mutableStateOf<StereoTrack?>(null) }
     androidx.compose.runtime.DisposableEffect(Unit) {
         val sm = ctx.getSystemService(android.content.Context.SENSOR_SERVICE) as android.hardware.SensorManager
         val sensor = sm.getDefaultSensor(android.hardware.Sensor.TYPE_GAME_ROTATION_VECTOR)
         val rm = FloatArray(9)
         val l = object : android.hardware.SensorEventListener {
             override fun onSensorChanged(e: android.hardware.SensorEvent) {
-                now = FloatArray(4).also { android.hardware.SensorManager.getQuaternionFromVector(it, e.values) }
+                gyro.add(e.timestamp, FloatArray(4).also { android.hardware.SensorManager.getQuaternionFromVector(it, e.values) })
                 android.hardware.SensorManager.getRotationMatrixFromVector(rm, e.values)
                 // The heights in the world of the phone's own x axis (across the screen) and y axis (up it).
                 if (!shooting) hold = PhoneFrames.Hold.of(rm[6], rm[7], hold)
@@ -473,47 +470,49 @@ fun StereoShootPanel(vm: CamViewModel) {
             }
             override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
         }
-        if (sensor != null) sm.registerListener(l, sensor, android.hardware.SensorManager.SENSOR_DELAY_GAME)
+        if (sensor != null) sm.registerListener(l, sensor, android.hardware.SensorManager.SENSOR_DELAY_FASTEST)
         onDispose { sm.unregisterListener(l) }
     }
     PhoneCameraFeed(on && vm.busy == null, front = false, onFrame = { f ->
-        val shown = PhoneFrames.bitmap(f, 2).asImageBitmap()
-        if (shooting && burst.size < STEREO_MAX_FRAMES) {
-            val up = f.turned(hold.turn); burst.add(up); facing.add(now)
-            val small = PhoneFrames.bitmap(up, 4); val w = small.width; val h = small.height
-            val luma = IntArray(w * h).also { small.getPixels(it, 0, w, 0, 0, w, h) }.let { px -> IntArray(px.size) { i -> val c = px[i]; ((c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)) / 10 } }
-            val f0 = firstLuma
-            if (f0 == null || f0.size != luma.size) { firstLuma = luma; first = shown; firstFacing = now; startedAt = System.currentTimeMillis() }
-            else g = Guide.measure(f0, luma, w, h, turned(firstFacing, now), roll, g, System.currentTimeMillis() - startedAt)
-        }
-        preview = shown
-    }, onCamera = { }, onError = { vm.onPhoneError(it) })
+        preview = PhoneFrames.bitmap(f, 2).asImageBitmap()
+        if (!shooting || shots.size >= STEREO_MAX_FRAMES) return@PhoneCameraFeed
+        val up = f.turned(hold.turn); val q = gyro.at(f.time)
+        val small = PhoneFrames.bitmap(up, 4); val w = small.width; val h = small.height
+        val luma = IntArray(w * h).also { small.getPixels(it, 0, w, 0, 0, w, h) }.let { px -> IntArray(px.size) { i -> val c = px[i]; ((c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)) / 10 } }
+        val t = track?.takeIf { it.w == w && it.h == h } ?: StereoTrack(luma, q, w, h, focal * maxOf(w, h).toDouble(), hold.turn).also { track = it }
+        val at = t.add(luma, q, System.currentTimeMillis())
+        shots.add(StereoShot(up, q, at[0] / w, at[1] / w, Stereo.sharpness(luma, w, h)))
+        g = t.guide
+    }, onCamera = { c -> c?.let(::focalOf)?.let { focal = it } }, onError = { vm.onPhoneError(it) })
+    fun go() { shots.clear(); track = null; g = Guide(); vm.sfx(Sfx.SHUTTER); shooting = true }
     // The countdown, then the burst until it has slid far enough (net of any turning) or time is up.
     LaunchedEffect(counting) {
         if (counting <= 0) return@LaunchedEffect
         kotlinx.coroutines.delay(700); vm.sfx(Sfx.CLICK)
-        if (counting > 1) counting-- else { counting = 0; start(burst, facing) { firstLuma = null; first = null; g = Guide(); vm.sfx(Sfx.SHUTTER); shooting = true } }
+        if (counting > 1) counting-- else { counting = 0; go() }
     }
     LaunchedEffect(shooting) {
         if (!shooting) return@LaunchedEffect
         val t0 = System.currentTimeMillis()
-        while (System.currentTimeMillis() - t0 < STEREO_MAX_MS && g.slide < 1.5f) kotlinx.coroutines.delay(50)
+        while (System.currentTimeMillis() - t0 < STEREO_MAX_MS && g.slide < STEREO_DONE) kotlinx.coroutines.delay(40)
+        // A moment more once it's there, so the frames either side of "enough" are in.
+        if (g.slide >= STEREO_DONE) kotlinx.coroutines.delay(120)
         shooting = false
-        vm.make3d(burst.toList(), facing.toList()); burst.clear(); facing.clear(); first = null
+        vm.make3d(shots.toList(), focal, hold.turn); shots.clear(); track = null
     }
     LaunchedEffect(counting, shooting) { vm.stereoShot = if (shooting) 2 else if (counting > 0) 1 else 0 }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { vm.stereoShot = 0 } }
     val say = when {
         counting > 0 -> "Hold still"
         shooting -> g.say
-        kotlin.math.abs(roll) > 3f -> "Hold it level"
+        kotlin.math.abs(roll) > 4f -> "Hold it level"
         else -> "Shoot, then slide right"
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        StereoViewfinder(preview, if (shooting) first else null, g, roll, shooting, counting, hold, say)
+        StereoViewfinder(preview, g, roll, shooting, counting, hold, say)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             AppButton(shape = btnShape(), enabled = on && vm.busy == null && !shooting && counting == 0 && preview != null,
-                onClick = { vm.sfx(Sfx.CLICK); if (vm.stereoCountdown) counting = 3 else start(burst, facing) { firstLuma = null; first = null; g = Guide(); vm.sfx(Sfx.SHUTTER); shooting = true } }) {
+                onClick = { vm.sfx(Sfx.CLICK); if (vm.stereoCountdown) counting = 3 else go() }) {
                 // The icon turns with the phone; pixels jump there, the rest eases.
                 val turn by androidx.compose.animation.core.animateFloatAsState(hold.shown, if (LocalGbLook.current) androidx.compose.animation.core.snap() else androidx.compose.animation.core.spring(), label = "turn")
                 Box(Modifier.graphicsLayer { rotationZ = turn }) { GbIcon(Icons.Default.PhotoCamera, gap = false) }
@@ -524,14 +523,63 @@ fun StereoShootPanel(vm: CamViewModel) {
     }
 }
 
+/** The camera's focal length over its sensor's long side, as the phone reports it (null when it doesn't, or it's odd). */
+@androidx.annotation.OptIn(androidx.camera.camera2.interop.ExperimentalCamera2Interop::class)
+private fun focalOf(c: androidx.camera.core.Camera): Float? = runCatching {
+    val info = androidx.camera.camera2.interop.Camera2CameraInfo.from(c.cameraInfo)
+    val f = info.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)?.firstOrNull()
+    val s = info.getCameraCharacteristic(android.hardware.camera2.CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+    if (f == null || s == null) null else (f / maxOf(s.width, s.height)).takeIf { it in 0.4f..1.5f }
+}.getOrNull()
+
+/** One frame of a 3D burst: the frame (upright), which way the phone faced, how far it had slid from the first (net of turning, in widths: sideways, up-down) and how sharp it is. */
+class StereoShot(val frame: PhoneFrames.Frame, val q: FloatArray?, val par: Float, val parY: Float, val sharp: Float)
+
+/** The last second or so of gyro readings, so each camera frame gets the one taken with it. */
+internal class GyroLog {
+    private val t = LongArray(128); private val q = arrayOfNulls<FloatArray>(128); private var n = 0
+    @Synchronized fun add(time: Long, v: FloatArray) { t[n % t.size] = time; q[n % t.size] = v; n++ }
+    /** The reading nearest [time] (the camera's clock is the sensors' on nearly every phone); the latest when none is near. */
+    @Synchronized fun at(time: Long): FloatArray? {
+        if (n == 0) return null
+        val latest = q[(n - 1) % t.size]; if (time == 0L) return latest
+        var best = -1; var d = Long.MAX_VALUE
+        for (k in maxOf(0, n - t.size) until n) { val e = kotlin.math.abs(t[k % t.size] - time); if (e < d) { d = e; best = k } }
+        return if (best >= 0 && d < 200_000_000L) q[best % t.size] else latest
+    }
+}
+
+/**
+ * Follows a 3D burst frame by frame against its [first] (brightness, [w] × [h]; [q0] the gyro then, [f] the focal
+ * length in pixels, [turn] how the frames were turned up). Each frame: what turning moved (gyro), where the picture
+ * actually is (looked for near where it was plus that turn, to a fraction of a pixel), and the difference: how far the
+ * phone slid. [guide] is what to show.
+ */
+internal class StereoTrack(private val first: IntArray, private val q0: FloatArray?, val w: Int, val h: Int, private val f: Double, private val turn: Int) {
+    private var gx = 0f; private var gy = 0f; private var rx = 0.0; private var ry = 0.0
+    var guide = Guide(); private set
+    /** (sideways, up-down) slid since the first frame, in pixels, net of turning. */
+    fun add(luma: IntArray, q: FloatArray?, ms: Long): FloatArray {
+        val m = if (q0 != null && q != null) StereoTurn.between(q0, q, turn) else null
+        val rot = m?.let { StereoTurn.shift(it, f) } ?: doubleArrayOf(0.0, 0.0)
+        val ex = gx + (rot[0] - rx).toFloat(); val ey = gy + (rot[1] - ry).toFloat()
+        var s = Stereo.shift(first, luma, w, h, ex, ey, 4)
+        // Unsure (it jumped, or something passed in front): look wider.
+        if (s[2] < 0.15f) {
+            val wide = Stereo.shift(first, luma, w, h, s[0], s[1], 12); if (wide[2] >= s[2]) s = wide }
+        gx = s[0]; gy = s[1]; rx = rot[0]; ry = rot[1]
+        val par = s[0] - rot[0].toFloat(); val parY = s[1] - rot[1].toFloat()
+        guide = guide.next(par / w, parY / w, m, s[2], ms)
+        return floatArrayOf(par, parY)
+    }
+}
+
 /** What the camera sees with the guide over it. The picture turns with the phone by itself; the guide is turned to stay upright. */
 @Composable
-internal fun StereoViewfinder(preview: ImageBitmap?, first: ImageBitmap?, g: Guide, roll: Float, shooting: Boolean, counting: Int, hold: PhoneFrames.Hold, say: String) {
+internal fun StereoViewfinder(preview: ImageBitmap?, g: Guide, roll: Float, shooting: Boolean, counting: Int, hold: PhoneFrames.Hold, say: String) {
     androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(3f / 4f).clip(MaterialTheme.shapes.medium).background(Color.Black).noGrid(), contentAlignment = Alignment.Center) {
+        // Just the camera: no ghost of the first frame over it (the owner: it read as blur).
         preview?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
-        // The first frame, faint and still, over the live one: things pull apart as it slides, and the nearer
-        // ones further (no wiggle: the owner found it jarring).
-        first?.let { Image(it, null, Modifier.fillMaxSize().graphicsLayer { alpha = 0.35f }, contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
         val side = hold != PhoneFrames.Hold.UPRIGHT
         Box(Modifier.requiredSize(if (side) maxHeight else maxWidth, if (side) maxWidth else maxHeight).graphicsLayer { rotationZ = hold.shown }, contentAlignment = Alignment.Center) {
             GuideOverlay(g, roll, shooting, counting > 0)
@@ -543,46 +591,43 @@ internal fun StereoViewfinder(preview: ImageBitmap?, first: ImageBitmap?, g: Gui
     }
 }
 
-private fun start(burst: MutableList<PhoneFrames.Frame>, facing: MutableList<FloatArray?>, go: () -> Unit) { burst.clear(); facing.clear(); go() }
-
-/** Degrees turned between two gyro quaternions (null = unknown, 0). */
-private fun turned(a: FloatArray?, b: FloatArray?): Float {
-    if (a == null || b == null) return 0f
-    return Math.toDegrees(kotlin.math.acos(kotlin.math.abs(a.indices.sumOf { (a[it] * b[it]).toDouble() }).coerceAtMost(1.0)) * 2).toFloat()
-}
-
 /**
- * Where a 3D shot is (measured each frame against the first): [slide] = how far it really slid, net of turning, against
- * what's wanted (1 = enough); [dyL] / [dyR] = how far the left and right of the picture have gone up or down (of its
- * height; both the same = moved up or down, apart = rolled); [turned] degrees; [fast] = sliding too quickly to stay sharp.
+ * Where a 3D shot is: [slide] = how far it slid sideways, net of turning, against what's wanted (1 = enough; [shown] the
+ * same, smoothed for the arrow); [height] = how far it went up or down, on the same scale; [turned] / [roll] degrees
+ * since the first frame (both are undone afterwards; only a lot of either loses picture); [fast] = sliding too quickly
+ * to stay sharp; [lost] = nothing to follow (a blank wall).
  */
-data class Guide(val slide: Float = 0f, val dyL: Float = 0f, val dyR: Float = 0f, val turned: Float = 0f, val roll: Float = 0f, val fast: Boolean = false, val ms: Long = 0) {
-    val matched get() = kotlin.math.abs(dyL) < 0.02f && kotlin.math.abs(dyR) < 0.02f && turned < 2.5f
+data class Guide(val slide: Float = 0f, val shown: Float = 0f, val height: Float = 0f, val turned: Float = 0f, val roll: Float = 0f,
+                 val fast: Boolean = false, val lost: Boolean = false, val speed: Float = 0f, val ms: Long = 0) {
+    val level get() = kotlin.math.abs(roll) < 3f && kotlin.math.abs(height) < 0.35f
     val say: String get() = when {
-        turned > 2.5f -> "Don't turn it, slide it"
-        kotlin.math.abs(roll) > 4f -> "Keep it level"
-        kotlin.math.abs(dyL + dyR) / 2 > 0.03f -> "Keep it at the same height"
+        lost -> "Aim at something with detail"
+        turned > 12f -> "Don't turn it, slide it"
+        kotlin.math.abs(roll) > 10f -> "Keep it level"
+        kotlin.math.abs(height) > 0.5f && kotlin.math.abs(height) > slide * 0.6f -> "Keep it at the same height"
         fast -> "Slower"
-        slide < 0.15f -> "Slide right →"
-        slide < 1f -> "Good, keep going"
-        else -> "Great! Hold on…"
+        slide < 0.12f -> "Slide right →"
+        slide < 1f -> "Keep going →"
+        else -> "Got it!"
     }
-    companion object {
-        fun measure(f0: IntArray, now: IntArray, w: Int, h: Int, turned: Float, roll: Float, last: Guide, ms: Long): Guide {
-            val (dx, _) = Stereo.align(f0, now, w, h, 0.5f, 0.5f)
-            val l = Stereo.align(f0, now, w, h, 0.2f, 0.5f).second; val r = Stereo.align(f0, now, w, h, 0.8f, 0.5f).second
-            val slide = Stereo.netSlide(dx / w.toFloat(), turned) / Stereo.SLIDE
-            // More than a third of the way in a tenth of a second blurs.
-            val fast = ms > last.ms && (slide - last.slide) / (ms - last.ms) * 100f > 0.33f
-            return Guide(slide, l / h.toFloat(), r / h.toFloat(), turned, roll, fast, ms)
-        }
+
+    /** The next frame: [par] / [parY] slid since the first (widths), [m] the turn since ([StereoTurn.between]), [quality] how sure the match was. */
+    fun next(par: Float, parY: Float, m: DoubleArray?, quality: Float, ms: Long): Guide {
+        // Either way counts: a slide left just swaps the eyes.
+        val s = kotlin.math.abs(par) / Stereo.SLIDE
+        val dt = (ms - this.ms).coerceAtLeast(1L)
+        // Per tenth of a second, smoothed; over a third of the way in one blurs the frames.
+        val v = if (this.ms == 0L) 0f else speed * 0.6f + 0.4f * (s - slide) / dt * 100f
+        return Guide(s, if (this.ms == 0L) s else shown + (s - shown) * 0.45f, parY / Stereo.SLIDE,
+            m?.let { StereoTurn.degrees(it).toFloat() } ?: 0f, m?.let { StereoTurn.roll(it).toFloat() } ?: 0f,
+            v > 0.33f, quality < 0.06f, v, ms)
     }
 }
 
 /**
- * Drawn over the viewfinder: before shooting, a level line (green when level); while shooting, lines along the top
- * and bottom that tip and move as the picture slips up or down against the first frame (green while matched, else
- * amber), and an arrow in the middle travelling right with how far it has slid, to a mark where it's enough.
+ * Drawn over the viewfinder. Before shooting: a level line (green when level). While shooting: a track across the
+ * middle with a mark where it's enough and an arrow travelling there (green once it's there), and lines along the top
+ * and bottom that tip with any roll and move with any up-down drift (green while the two eyes still match).
  */
 @Composable
 private fun GuideOverlay(g: Guide, roll: Float, shooting: Boolean, counting: Boolean) {
@@ -597,29 +642,54 @@ private fun GuideOverlay(g: Guide, roll: Float, shooting: Boolean, counting: Boo
             drawLine(Color.White.copy(alpha = 0.5f), Offset(size.width * 0.87f, center.y), Offset(size.width * 0.92f, center.y), sw)
             if (counting) return@Canvas
         } else {
-            // Top and bottom: where the picture is up or down against the first frame (×3, so a small slip shows).
-            val c = if (g.matched) green else amber
-            for (y in listOf(size.height * 0.12f, size.height * 0.88f)) {
-                drawLine(Color.White.copy(alpha = 0.35f), Offset(0f, y), Offset(size.width, y), 1.dp.toPx())
-                drawLine(c, Offset(0f, y + g.dyL * size.height * 3), Offset(size.width, y + g.dyR * size.height * 3), sw)
+            val c = if (g.level) green else amber
+            val dy = (g.height * Stereo.SLIDE * size.width).coerceIn(-size.height * 0.08f, size.height * 0.08f)
+            for (y in listOf(size.height * 0.1f, size.height * 0.9f)) {
+                drawLine(Color.White.copy(alpha = 0.3f), Offset(size.width * 0.06f, y), Offset(size.width * 0.94f, y), 1.dp.toPx())
+                rotate(g.roll.coerceIn(-15f, 15f), Offset(center.x, y)) {
+                    drawLine(c, Offset(size.width * 0.06f, y + dy), Offset(size.width * 0.94f, y + dy), sw) }
             }
         }
         // The track, the mark where it's enough, and the arrow.
         val x0 = size.width * 0.18f; val x1 = size.width * 0.82f; val y = center.y
-        val enough = x0 + (x1 - x0) / 1.5f
+        val enough = x0 + (x1 - x0) / STEREO_DONE
+        val ax = if (shooting) x0 + (x1 - x0) * (g.shown / STEREO_DONE).coerceIn(0f, 1f) else center.x
+        val done = shooting && g.slide >= 1f
         if (shooting) {
-            drawLine(Color.White.copy(alpha = 0.4f), Offset(x0, y), Offset(x1, y), sw)
-            drawLine(Color.White.copy(alpha = 0.8f), Offset(enough, y - 10.dp.toPx()), Offset(enough, y + 10.dp.toPx()), sw)
+            drawLine(Color.Black.copy(alpha = 0.3f), Offset(x0, y), Offset(x1, y), sw * 2.4f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawLine(Color.White.copy(alpha = 0.45f), Offset(x0, y), Offset(x1, y), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawLine(if (done) green else Color.White, Offset(x0, y), Offset(ax, y), sw * 1.4f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawLine(Color.White.copy(alpha = 0.9f), Offset(enough, y - 10.dp.toPx()), Offset(enough, y + 10.dp.toPx()), sw)
         }
-        val ax = if (shooting) x0 + (x1 - x0) * (g.slide / 1.5f).coerceIn(0f, 1f) else center.x
-        val a = 14.dp.toPx(); val col = if (shooting && g.slide >= 1f) green else Color.White
+        val a = 14.dp.toPx(); val col = if (done) green else Color.White
         val path = androidx.compose.ui.graphics.Path().apply { moveTo(ax - a, y - a); lineTo(ax, y); lineTo(ax - a, y + a) }
         drawPath(path, Color.Black.copy(alpha = 0.4f), style = Stroke(sw * 2.4f, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
         drawPath(path, col, style = Stroke(sw * 1.4f, cap = androidx.compose.ui.graphics.StrokeCap.Round, join = androidx.compose.ui.graphics.StrokeJoin.Round))
     }
 }
 
+/** Where a burst stops: a quarter past "enough", so there are frames on both sides of it to choose from. */
+const val STEREO_DONE = 1.25f
 /** The longest a 3D burst runs (slow sliders get time); it stops sooner once the phone has slid far enough. */
 const val STEREO_MAX_MS = 4500L
 /** The most frames a burst keeps. */
 const val STEREO_MAX_FRAMES = 130
+
+/**
+ * [r] made as bright, and the same colour, as [l] (the camera's exposure and white balance can change while it slides):
+ * each of red, green and blue scaled so its average over the middle (inside [mx], [my]) matches.
+ */
+internal fun matchLight(l: Bitmap, r: Bitmap, mx: Int, my: Int): Bitmap {
+    val w = l.width; val h = l.height
+    fun means(b: Bitmap): DoubleArray { val s = DoubleArray(3); var n = 0
+        for (y in maxOf(my, h / 6) until h - maxOf(my, h / 6) step 4) for (x in maxOf(mx, w / 6) until w - maxOf(mx, w / 6) step 4) {
+            val c = b.getPixel(x, y); s[0] += c shr 16 and 255; s[1] += c shr 8 and 255; s[2] += c and 255; n++ }
+        return DoubleArray(3) { s[it] / maxOf(1, n) } }
+    val a = means(l); val b = means(r)
+    val k = FloatArray(3) { (a[it] / maxOf(b[it], 1.0)).toFloat().coerceIn(0.7f, 1.4f) }
+    if (k.all { kotlin.math.abs(it - 1f) < 0.01f }) return r
+    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    android.graphics.Canvas(out).drawBitmap(r, 0f, 0f, android.graphics.Paint().apply {
+        colorFilter = android.graphics.ColorMatrixColorFilter(android.graphics.ColorMatrix().apply { setScale(k[0], k[1], k[2], 1f) }) })
+    return out
+}

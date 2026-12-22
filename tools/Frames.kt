@@ -449,9 +449,9 @@ abstract class AnimBase {
       prefs.edit().putStringSet("unlocked", if (n == "locked") setOf("DMG") else all).commit()
       start("gbMode" to (look != null), "intro" to (look ?: "OFF"), "theme" to (look ?: "DMG")); hit("Later"); r.runOnUiThread { vm.wantPage = Page.CAMERA }; step(1500); if (n != "locked") hit("3D"); step(600); snap(n) }
     val pic = Bitmap.createBitmap(480, 640, Bitmap.Config.ARGB_8888).also { b -> val c = android.graphics.Canvas(b); val p = android.graphics.Paint(); c.drawColor(0xFF6FA8DC.toInt()); p.color = 0xFF4E7D3A.toInt(); c.drawRect(0f, 0f, 190f, 640f, p); p.color = 0xFF8A5A3B.toInt(); c.drawRect(120f, 280f, 330f, 340f, p) }.asImageBitmap()
-    for ((h, t) in listOf(PhoneFrames.Hold.UPRIGHT to false, PhoneFrames.Hold.RIGHT_UP to false, PhoneFrames.Hold.RIGHT_UP to true, PhoneFrames.Hold.LEFT_UP to true)) {
+    for ((h, t) in listOf(PhoneFrames.Hold.UPRIGHT to false, PhoneFrames.Hold.UPRIGHT to true, PhoneFrames.Hold.RIGHT_UP to false, PhoneFrames.Hold.RIGHT_UP to true, PhoneFrames.Hold.LEFT_UP to true)) {
       r.runOnUiThread { act.setContent { androidx.compose.material3.MaterialTheme { androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.padding(16.dp)) {
-        StereoViewfinder(pic, null, Guide(slide = 0.6f, dyL = 0.01f, dyR = 0.01f), 4f, t, 0, h, if (t) "Good, keep going" else "Hold it level") } } } }; step(400); snap("$h ${if (t) "shooting" else "ready"}") }
+        Guide(slide = 0.6f, shown = 0.6f, height = 0.1f, roll = 1f).let { g -> StereoViewfinder(pic, g, 4f, t, 0, h, if (t) g.say else "Hold it level") } } } } }; step(400); snap("$h ${if (t) "shooting" else "ready"}") }
     board("stereoCam", 3, 5) }
   /** Opened 3D photos are copied into GBCam: after a new look for photos (as at every start) they're still there, once each, also with the opened file gone. */
   fun stereoKeep() { val app = RuntimeEnvironment.getApplication(); start(); hit("Later"); val log = StringBuilder()

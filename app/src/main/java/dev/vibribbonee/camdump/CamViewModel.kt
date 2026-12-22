@@ -793,55 +793,83 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (open) { sdOpen = true; wantPage = Page.ALBUM; scanStereo(said = true); scanCard() } else scanStereo()
     }
     /**
-     * The 3DS camera's shot: a burst taken while the phone slid sideways. The two frames best apart (about a 25th of
-     * the width at the middle, the least up-down slip) become the eyes, cut to what both see up and down, written as
-     * an `.MPO` a 3DS can show (Download/GBCam/3D; on the 3DS card it goes in DCIM/100NIN03), then opened here.
+     * The 3DS camera's shot: a burst taken while the phone slid sideways ([StereoShot]s, tracked as they came in;
+     * [focal] the camera's focal length in long sides, [turn] how the frames were turned up). Made like this:
+     * 1. the two frames closest to a 25th of the width apart by sliding alone, with the least up-down drift, turning
+     *    and shake, become the eyes (`Stereo.choosePair`);
+     * 2. any turn or roll between them (gyro) is undone on the right eye, if that lines them up better;
+     * 3. what's still up or down is moved to meet the left eye point by point (`Stereo.verticalFit`), so only depth is left;
+     * 4. the right eye is brightened or darkened to match, and the middle of the picture put on the screen (no
+     *    sideways shift there: nearer things come out, further ones go in);
+     * 5. both are cut to what they share and written as an `.MPO` a 3DS can show (Download/GBCam/3D), then opened here.
      */
-    fun make3d(frames: List<PhoneFrames.Frame>, facing: List<FloatArray?> = emptyList()) = viewModelScope.launch {
-        if (frames.size < 2) { sfx(Sfx.ERROR); message = "Slide the phone while it shoots."; return@launch }
+    fun make3d(shots: List<StereoShot>, focal: Float = StereoTurn.FOCAL_LONG, turn: Int = 0) = viewModelScope.launch {
+        if (shots.size < 2) { sfx(Sfx.ERROR); message = "Slide the phone while it shoots."; return@launch }
         busy = "Making a 3D photo…"
         var turnedBy = 0f; var flat = false
         try {
             val mpo = withContext(Dispatchers.Default) {
-                val small = frames.map { PhoneFrames.bitmap(it, 4) }
-                val w = small[0].width; val h = small[0].height
-                val luma = small.map { b -> IntArray(w * h).also { b.getPixels(it, 0, w, 0, 0, w, h) }
-                    .let { px -> IntArray(px.size) { i -> val c = px[i]; ((c shr 16 and 255) * 299 + (c shr 8 and 255) * 587 + (c and 255) * 114) / 1000 } } }
-                fun turned(i: Int, j: Int): Float { val a = facing.getOrNull(i) ?: return 0f; val b = facing.getOrNull(j) ?: return 0f
-                    return Math.toDegrees(kotlin.math.acos(kotlin.math.abs(a.indices.sumOf { (a[it] * b[it]).toDouble() }).coerceAtMost(1.0)) * 2).toFloat() }
-                val p = Stereo.pickPair(luma, w, h, target = maxOf(4, w / 25), turned = ::turned) ?: return@withContext null
-                turnedBy = turned(p[0], p[1])
-                // A pair whose shift turning explains has no depth: say so rather than save a flat "3D" photo.
-                if (Stereo.netSlide(p[2] / w.toFloat(), turnedBy) < Stereo.SLIDE * 0.5f) { flat = true; return@withContext null }
-                val l = PhoneFrames.bitmap(frames[p[0]]); var r = PhoneFrames.bitmap(frames[p[1]])
+                fun turned(i: Int, j: Int): Float { val a = shots[i].q ?: return 0f; val b = shots[j].q ?: return 0f
+                    return StereoTurn.degrees(StereoTurn.between(a, b, turn)).toFloat() }
+                val p = Stereo.choosePair(shots.map { it.par }, shots.map { it.parY }, shots.map { it.sharp }, Stereo.SLIDE, ::turned)
+                if (p == null) {
+                    // It moved the picture but didn't slide: turned only. Say so rather than save a flat "3D" photo.
+                    flat = shots.maxOf { kotlin.math.abs(it.par) } < Stereo.SLIDE * 0.3f && (1 until shots.size).any { turned(0, it) > 3f }
+                    return@withContext null
+                }
+                val a = shots[p[0]]; val b = shots[p[1]]
+                val l = PhoneFrames.bitmap(a.frame); var r = PhoneFrames.bitmap(b.frame)
                 val fw = l.width; val fh = l.height
-                fun lumaOf(b: android.graphics.Bitmap) = IntArray(fw * fh).also { b.getPixels(it, 0, fw, 0, 0, fw, fh) }
+                fun lumaOf(bm: android.graphics.Bitmap) = IntArray(fw * fh).also { bm.getPixels(it, 0, fw, 0, 0, fw, fh) }
                     .let { px -> IntArray(px.size) { i -> val c = px[i]; ((c shr 16 and 255) * 299 + (c shr 8 and 255) * 587 + (c and 255) * 114) / 1000 } }
                 val ll = lumaOf(l)
-                // A tilt between the two shots (one side higher in one eye) is turned out of the right eye, else the
-                // eyes would have to look up and down differently.
-                val tilt = Stereo.tilt(ll, lumaOf(r), fw, fh).takeIf { kotlin.math.abs(it) in 0.3f..8f } ?: 0f
-                var margin = 0
-                if (tilt != 0f) {
-                    val turned = android.graphics.Bitmap.createBitmap(fw, fh, android.graphics.Bitmap.Config.ARGB_8888)
-                    android.graphics.Canvas(turned).apply { rotate(-tilt, fw / 2f, fh / 2f); drawBitmap(r, 0f, 0f, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)) }
-                    r = turned; margin = kotlin.math.ceil(kotlin.math.sin(Math.toRadians(kotlin.math.abs(tilt).toDouble())) * fw / 2).toInt() + 2
+                fun misfit(bm: android.graphics.Bitmap) = Stereo.verticalFit(ll, lumaOf(bm), fw, fh)?.let { Stereo.slipMax(it, fw, fh) } ?: Double.MAX_VALUE
+                // What to cut off each side (turned-in corners, rows moved in from outside).
+                var mx = 0; var my = 0
+                // 2. The turn between the two (gyro), undone on the right eye, kept only if they then line up better.
+                val m = if (a.q != null && b.q != null) StereoTurn.between(a.q, b.q, turn) else null
+                turnedBy = m?.let { StereoTurn.degrees(it).toFloat() } ?: 0f
+                if (m != null && turnedBy > 0.2f) {
+                    val h = StereoTurn.undo(m, focal * maxOf(fw, fh).toDouble(), fw / 2.0, fh / 2.0)
+                    val warped = android.graphics.Bitmap.createBitmap(fw, fh, android.graphics.Bitmap.Config.ARGB_8888)
+                    android.graphics.Canvas(warped).drawBitmap(r, android.graphics.Matrix().apply { setValues(FloatArray(9) { h[it].toFloat() }) },
+                        android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                    if (misfit(warped) <= misfit(r) + 0.5) {
+                        r = warped
+                        val c = listOf(0.0 to 0.0, fw.toDouble() to 0.0, 0.0 to fh.toDouble(), fw.toDouble() to fh.toDouble()).map { (x, y) -> StereoTurn.map(h, x, y) }
+                        mx = kotlin.math.ceil(maxOf(c[0][0], c[2][0], fw - c[1][0], fw - c[3][0], 0.0)).toInt().coerceAtMost(fw / 4)
+                        my = kotlin.math.ceil(maxOf(c[0][1], c[1][1], fh - c[2][1], fh - c[3][1], 0.0)).toInt().coerceAtMost(fh / 4)
+                    }
+                } else if (m == null) {
+                    // No gyro: a tilt between them (one side higher in one eye) is turned out of the right eye.
+                    val tilt = Stereo.tilt(ll, lumaOf(r), fw, fh).takeIf { kotlin.math.abs(it) in 0.3f..8f } ?: 0f
+                    if (tilt != 0f) {
+                        val t = android.graphics.Bitmap.createBitmap(fw, fh, android.graphics.Bitmap.Config.ARGB_8888)
+                        android.graphics.Canvas(t).apply { rotate(-tilt, fw / 2f, fh / 2f); drawBitmap(r, 0f, 0f, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)) }
+                        r = t; mx = kotlin.math.ceil(kotlin.math.sin(Math.toRadians(kotlin.math.abs(tilt).toDouble())) * fw / 2).toInt() + 2; my = mx
+                    }
                 }
-                // Then every point is moved up or down to meet its match in the left eye (a slip, what's left of a
-                // roll, one eye nearer or tipped, the keystone of a turn: Stereo.verticalFit), so only the depth is left.
+                // 3. Every point moved up or down to meet its match in the left eye.
                 val fit = Stereo.verticalFit(ll, lumaOf(r), fw, fh)?.takeIf { Stereo.slipMax(it, fw, fh) < fh / 6.0 }
                 if (fit != null) {
                     val px = IntArray(fw * fh).also { r.getPixels(it, 0, fw, 0, 0, fw, fh) }
                     r = android.graphics.Bitmap.createBitmap(Stereo.rectify(px, fw, fh, fit), fw, fh, android.graphics.Bitmap.Config.ARGB_8888)
+                    my += kotlin.math.ceil(Stereo.slipMax(fit, fw, fh)).toInt() + 1
                 }
-                // right(x + dx, y + dy) ≈ left(x, y): cut both to the rows they share, and off the turned corners.
-                val dy = if (fit != null) 0 else Stereo.align(ll, lumaOf(r), fw, fh).second
-                val cut = if (fit != null) 0 else kotlin.math.abs(dy).coerceAtMost(fh / 4)
-                val edge = margin + (fit?.let { kotlin.math.ceil(Stereo.slipMax(it, fw, fh)).toInt() + 1 } ?: 0)
-                val rows = fh - cut - 2 * edge; val cols = fw - 2 * margin
-                val lc = android.graphics.Bitmap.createBitmap(l, margin, edge + if (dy < 0) cut else 0, cols, rows)
-                val rc = android.graphics.Bitmap.createBitmap(r, margin, edge + if (dy > 0) cut else 0, cols, rows)
-                fun jpg(b: android.graphics.Bitmap) = java.io.ByteArrayOutputStream().also { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
+                // 4. The same brightness and colour in both eyes (the camera's exposure can change as it slides).
+                r = matchLight(l, r, mx, my)
+                val lr = lumaOf(r)
+                // Without a fit, cut both to the rows they share.
+                val dy = if (fit != null) 0 else Stereo.align(ll, lr, fw, fh).second.coerceIn(-fh / 4, fh / 4)
+                // The middle on the screen: the right eye's cut starts where the left eye's middle is in it.
+                val dx = Stereo.align(ll, lr, fw, fh).first.coerceIn(-fw / 8, fw / 8)
+                // 5. Both cut to what they share.
+                val cols = fw - 2 * mx - kotlin.math.abs(dx); val rows = fh - 2 * my - kotlin.math.abs(dy)
+                if (cols < fw / 2 || rows < fh / 2) return@withContext null
+                val lx = mx + maxOf(0, -dx); val ly = my + maxOf(0, -dy)
+                val lc = android.graphics.Bitmap.createBitmap(l, lx, ly, cols, rows)
+                val rc = android.graphics.Bitmap.createBitmap(r, lx + dx, ly + dy, cols, rows)
+                fun jpg(bm: android.graphics.Bitmap) = java.io.ByteArrayOutputStream().also { bm.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
                 Stereo.mpo(jpg(lc), jpg(rc))
             }
             if (mpo == null) { sfx(Sfx.ERROR); message = if (flat) "No depth: slide the phone, don't turn it." else "Slide the phone a bit further."; return@launch }
@@ -852,7 +880,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             // Opened where it was taken; the 3D photos page has it too.
             ownStereoFiles = listOf(StereoFile(name, uri, System.currentTimeMillis())) + ownStereoFiles
             showStereo(go = false); stereoOpen = ownStereoFiles.first(); unlock(IntroStyle.CTR)
-            if (turnedBy > 4f) message = "Keep the phone straight as it slides."
+            if (turnedBy > 10f) message = "Keep the phone straight as it slides."
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
         finally { busy = null }
     }

@@ -91,20 +91,62 @@ class StereoTest {
         assertArrayEquals(l.copyOfRange(2, l.size), a.copyOfRange(a.size - (l.size - 2), a.size))
     }
 
-    /** A burst of a patterned scene moving left 0, 3, 6 … pixels a frame: the pair closest to 12 apart is picked, left eye first. */
-    @Test fun picksTheBestSpacedPair() {
-        val w = 160; val h = 120; val rnd = java.util.Random(3)
-        val scene = IntArray((w + 60) * h) { 0 }
-        for (k in 0 until 400) { val x = rnd.nextInt(w + 50); val y = rnd.nextInt(h - 6); val v = rnd.nextInt(255)
-            for (dy in 0 until 6) for (dx in 0 until 6) scene[(y + dy) * (w + 60) + x + dx] = v }
-        val frames = (0 until 6).map { f -> IntArray(w * h) { i -> scene[(i / w) * (w + 60) + i % w + 3 * f] } }
-        val p = Stereo.pickPair(frames, w, h, 12)!!
-        // Frame f shows the scene from 3f further right: the later one is the right eye; 4 frames apart = 12 px.
-        assertEquals(4, kotlin.math.abs(p[1] - p[0])); assertEquals(0, p[3])
-        assertEquals(-12, p[2])
-        // The phone turned while frames 0 to 4 came in: another pair the same distance apart wins.
-        val q = Stereo.pickPair(frames, w, h, 12) { i, j -> if (minOf(i, j) == 0) 10f else 0f }!!
-        assertEquals(4, kotlin.math.abs(q[1] - q[0])); assertTrue(minOf(q[0], q[1]) != 0)
+    /** A burst sliding right a hundredth of the width a frame: the pair a 25th apart, left eye first; a blurred or turned frame is left out. */
+    @Test fun picksTheBestPair() {
+        val par = List(8) { -0.01f * it }; val parY = List(8) { 0f }
+        val p = Stereo.choosePair(par, parY, List(8) { 10f }, 0.04f)!!
+        assertEquals(4, p[1] - p[0])
+        // Frame 0 shaken: 1 and 5 instead.
+        assertArrayEquals(intArrayOf(1, 5), Stereo.choosePair(par, parY, List(8) { if (it == 0) 3f else 10f }, 0.04f))
+        // Slid left instead: the later frame is the left eye.
+        val q = Stereo.choosePair(List(8) { 0.01f * it }, parY, List(8) { 10f }, 0.04f)!!
+        assertEquals(4, q[0] - q[1])
+        // Not far enough: none.
+        assertEquals(null, Stereo.choosePair(List(8) { -0.003f * it }, parY, List(8) { 10f }, 0.04f))
+    }
+
+    /** A smooth scene moved by a fraction of a pixel is found to within a quarter pixel, also with the exposure changed. */
+    @Test fun shiftFindsSubPixelMoves() {
+        val w = 120; val h = 160
+        fun scene(x: Double, y: Double) = 128 + 45 * kotlin.math.sin(0.21 * x + 0.13 * y) + 35 * kotlin.math.sin(0.07 * x - 0.17 * y) + 25 * kotlin.math.sin(0.31 * y + 0.05 * x)
+        val a = IntArray(w * h) { i -> scene((i % w).toDouble(), (i / w).toDouble()).toInt() }
+        for ((dx, dy) in listOf(2.3 to -1.6, -3.7 to 0.4, 0.0 to 0.0)) {
+            val b = IntArray(w * h) { i -> (scene(i % w - dx, i / w - dy) + 12).toInt() }
+            val s = Stereo.shift(a, b, w, h, 0f, 0f, 4)
+            assertEquals("dx", dx, s[0].toDouble(), 0.25); assertEquals("dy", dy, s[1].toDouble(), 0.25)
+            assertTrue("quality ${s[2]}", s[2] > 0.3f)
+        }
+        // Further than it looks: found from a guess near it, or by looking wider.
+        val b = IntArray(w * h) { i -> scene(i % w - 9.4, i / w + 0.0).toInt() }
+        assertEquals(9.4, Stereo.shift(a, b, w, h, 8f, 0f, 4)[0].toDouble(), 0.25)
+        assertEquals(9.4, Stereo.shift(a, b, w, h, 0f, 0f, 12)[0].toDouble(), 0.25)
+        // A blank wall: nothing to be sure of.
+        assertTrue(Stereo.shift(IntArray(w * h) { 90 }, IntArray(w * h) { 90 }, w, h)[2] < 0.06f)
+    }
+
+    /**
+     * The gyro's turn in the picture's axes: turning the phone left (about its up axis) moves the scene right by f·tan,
+     * held upright or sideways; tipping it back moves it down; rolling it (right side up) reads as roll +; and the undo
+     * map puts the new middle back where it was.
+     */
+    @Test fun gyroTurnsMoveThePictureTheRightWay() {
+        fun q(ax: Double, ay: Double, az: Double, deg: Double): FloatArray { val h = Math.toRadians(deg) / 2
+            return floatArrayOf(kotlin.math.cos(h).toFloat(), (ax * kotlin.math.sin(h)).toFloat(), (ay * kotlin.math.sin(h)).toFloat(), (az * kotlin.math.sin(h)).toFloat()) }
+        val id = floatArrayOf(1f, 0f, 0f, 0f); val f = 500.0; val t = f * kotlin.math.tan(Math.toRadians(3.0))
+        // Upright, turned left 3° (about the phone's y): the scene moves right.
+        val m = StereoTurn.between(id, q(0.0, 1.0, 0.0, 3.0), 0)
+        assertEquals(t, StereoTurn.shift(m, f)[0], 0.5); assertEquals(0.0, StereoTurn.shift(m, f)[1], 0.5)
+        assertEquals(3.0, StereoTurn.degrees(m), 0.01)
+        // Sideways, right side up: the picture's up is the phone's x.
+        assertEquals(t, StereoTurn.shift(StereoTurn.between(id, q(1.0, 0.0, 0.0, 3.0), 270), f)[0], 0.5)
+        assertEquals(t, StereoTurn.shift(StereoTurn.between(id, q(-1.0, 0.0, 0.0, 3.0), 90), f)[0], 0.5)
+        // Upright, tipped to look up (about the phone's x): the scene moves down.
+        assertEquals(t, StereoTurn.shift(StereoTurn.between(id, q(1.0, 0.0, 0.0, 3.0), 0), f)[1], 0.5)
+        // Rolled 2° counter-clockwise (about z, out of the screen): right side up.
+        assertEquals(2.0, StereoTurn.roll(StereoTurn.between(id, q(0.0, 0.0, 1.0, 2.0), 0)), 0.01)
+        // The undo map takes the turned camera's middle to where that spot was before it turned.
+        val u = StereoTurn.map(StereoTurn.undo(m, f, 60.0, 80.0), 60.0, 80.0)
+        assertEquals(60.0 - t, u[0], 0.5); assertEquals(80.0, u[1], 0.5)
     }
 
     /** A right eye sheared down toward its right side reads as tilted clockwise by about that slope. */
@@ -143,14 +185,31 @@ class StereoTest {
             assertTrue("dy at $px,$py", kotlin.math.abs(Stereo.align(l, fixed, w, h, px, py).second) <= 1)
     }
 
-    /** Turning the phone moves the picture as much as sliding it would; only what turning can't explain counts. */
-    @Test fun turningIsNotSliding() {
-        // 3° of turn moves the picture about 4 % of its width: no slide left.
-        assertEquals(0f, Stereo.netSlide(0.04f, 3f), 0.002f)
-        // Held straight, the whole shift is slide, whichever way.
-        assertEquals(0.05f, Stereo.netSlide(-0.05f, 0f), 1e-6f)
-        // A slide with a little turn keeps most of it.
-        assertTrue(Stereo.netSlide(0.06f, 1f) in 0.044f..0.048f)
+    /**
+     * The tracker on a made-up burst, frame by frame: sliding right while turning left counts only the slide; turning
+     * alone counts as nothing (the owner barely moved and it passed); sliding far enough says so.
+     */
+    @Test fun trackerCountsSlidingNotTurning() {
+        val w = 120; val h = 160; val f = 0.72 * h
+        fun scene(x: Double, y: Double) = 128 + 45 * kotlin.math.sin(0.21 * x + 0.13 * y) + 35 * kotlin.math.sin(0.07 * x - 0.17 * y) + 25 * kotlin.math.sin(0.31 * y + 0.05 * x)
+        fun frame(dx: Double) = IntArray(w * h) { i -> scene(i % w - dx, (i / w).toDouble()).toInt() }
+        fun yaw(deg: Double) = floatArrayOf(kotlin.math.cos(Math.toRadians(deg) / 2).toFloat(), 0f, kotlin.math.sin(Math.toRadians(deg) / 2).toFloat(), 0f)
+        fun run(slidePx: Double, turnDeg: Double): Pair<FloatArray, Guide> {
+            val t = StereoTrack(frame(0.0), yaw(0.0), w, h, f, 0); var at = floatArrayOf(0f, 0f)
+            for (i in 1..12) { val turn = f * kotlin.math.tan(Math.toRadians(turnDeg * i))
+                at = t.add(frame(-slidePx * i + turn), yaw(turnDeg * i), 100L * i) }
+            return at to t.guide
+        }
+        // 0.4 px a frame right, while turning 0.4° a frame left (the scene shifts the other way): 4.8 px of slide.
+        val (a, ga) = run(0.4, 0.4)
+        assertEquals(-4.8, a[0].toDouble(), 0.5); assertEquals(0.0, a[1].toDouble(), 0.5)
+        assertEquals(4.8 / (w * Stereo.SLIDE), ga.slide.toDouble(), 0.12)
+        // Turning only: no slide, and it says not to turn.
+        val (b, gb) = run(0.0, 1.2)
+        assertEquals(0.0, b[0].toDouble(), 0.5); assertTrue(gb.slide < 0.12f); assertEquals("Don't turn it, slide it", gb.say)
+        // Held straight and slid a 25th of the width: enough.
+        val (_, gc) = run(w * Stereo.SLIDE * 1.1 / 12, 0.0)
+        assertTrue("slide ${gc.slide}", gc.slide >= 1f); assertEquals("Got it!", gc.say)
     }
 
     @Test fun openedPhotosAreKeptOnce() {

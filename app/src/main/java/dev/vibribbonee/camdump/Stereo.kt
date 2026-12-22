@@ -131,32 +131,80 @@ object Stereo {
     fun slipMax(k: DoubleArray, w: Int, h: Int): Double =
         listOf(0 to 0, w - 1 to 0, 0 to h - 1, w - 1 to h - 1, w / 2 to 0, w / 2 to h - 1).maxOf { (x, y) -> kotlin.math.abs(slip(k, x, y, w, h)) }
 
-    /**
-     * How much of a sideways shift [dxFrac] (of the picture's width) the phone really slid for, once what [turnedDeg]
-     * of turning explains is taken out: turning moves the whole picture too, but gives no depth (a phone camera sees
-     * about 65° across, so a degree moves it about 1.4 % of the width). Never below 0.
-     */
-    fun netSlide(dxFrac: Float, turnedDeg: Float): Float =
-        maxOf(0f, kotlin.math.abs(dxFrac) - FOCAL * kotlin.math.tan(Math.toRadians(turnedDeg.toDouble())).toFloat())
-    /** A phone camera's focal length in picture widths (about 65° across). */
-    const val FOCAL = 0.785f
     /** How far the picture should shift for a good 3D photo: a 25th of its width. */
     const val SLIDE = 1f / 25f
 
     /**
-     * Out of a burst taken while the phone moved sideways ([frames]: brightness, [w] × [h] each), the two whose
-     * picture has moved closest to [target] pixels sideways with the least up-down slip: (first, second, dx, dy),
-     * the first being the left eye. Null when no two moved enough.
+     * How far everything in [b] has moved against [a] (brightness, [w] × [h]): (dx, dy, quality), to a fraction of a pixel,
+     * so b(x + dx, y + dy) ≈ a(x, y). Looked for within [radius] pixels of the guess ([gx], [gy]: where it was last time,
+     * plus what the gyro says the phone turned since), over the middle 60 % (brightness changes from the camera's
+     * exposure taken out). Quality: how much better the best place matched than the average one (0 = not at all, a
+     * blank wall; above ~0.3 it's sure). A best on the edge of the search is followed a few times.
      */
-    fun pickPair(frames: List<IntArray>, w: Int, h: Int, target: Int, turned: (Int, Int) -> Float = { _, _ -> 0f }): IntArray? {
+    fun shift(a: IntArray, b: IntArray, w: Int, h: Int, gx: Float = 0f, gy: Float = 0f, radius: Int = 4, depth: Int = 0): FloatArray {
+        val x0 = w / 5; val x1 = w - w / 5; val y0 = h / 5; val y1 = h - h / 5
+        var ma = 0L; var mb = 0L; var n = 0
+        var y = y0; while (y < y1) { var x = x0; while (x < x1) { ma += a[y * w + x]; mb += b[y * w + x]; n++; x += 2 }; y += 2 }
+        val off = ((mb - ma) / maxOf(1, n)).toInt()
+        val cx = kotlin.math.round(gx).toInt(); val cy = kotlin.math.round(gy).toInt(); val side = 2 * radius + 1
+        val costs = DoubleArray(side * side)
+        fun cost(dx: Int, dy: Int): Double {
+            var s = 0L; var k = 0
+            var yy = y0; while (yy < y1) { val by = yy + dy
+                if (by in 0 until h) { var xx = x0; while (xx < x1) { val bx = xx + dx
+                    if (bx in 0 until w) { val d = a[yy * w + xx] + off - b[by * w + bx]; s += d * d; k++ }; xx += 2 } }
+                yy += 2 }
+            return if (k < 32) Double.MAX_VALUE else s.toDouble() / k
+        }
+        var bi = 0; var sum = 0.0; var cnt = 0
+        for (i in costs.indices) { costs[i] = cost(cx + i % side - radius, cy + i / side - radius)
+            if (costs[i] < costs[bi]) bi = i; if (costs[i] < Double.MAX_VALUE) { sum += costs[i]; cnt++ } }
+        val bx = bi % side; val by = bi / side
+        // Best on the edge of where it looked: it may be further, so look again round there.
+        if ((bx == 0 || by == 0 || bx == side - 1 || by == side - 1) && depth < 3)
+            return shift(a, b, w, h, (cx + bx - radius).toFloat(), (cy + by - radius).toFloat(), radius, depth + 1)
+        // Squared differences round the best make a bowl: one fitted through the 3 × 3 round it (x and y together, as a
+        // slanted pattern ties them) has its lowest point between pixels.
+        val c = costs[bi]; var fx = 0.0; var fy = 0.0
+        if (bx in 1 until side - 1 && by in 1 until side - 1) {
+            var sv = 0.0; var sx = 0.0; var sy = 0.0; var sxx = 0.0; var syy = 0.0; var sxy = 0.0; var ok = true
+            for (yy in -1..1) for (xx in -1..1) { val v = costs[bi + yy * side + xx]; if (v == Double.MAX_VALUE) ok = false
+                sv += v; sx += xx * v; sy += yy * v; sxx += xx * xx * v; syy += yy * yy * v; sxy += xx * yy * v }
+            if (ok) {
+                val u = (sxx + syy - 4 * sv / 3) / 2; val d = (u + (sxx - syy) / 2) / 2; val f = (u - (sxx - syy) / 2) / 2
+                val gx1 = sx / 6; val gy1 = sy / 6; val e = sxy / 4; val det = 4 * d * f - e * e
+                if (d > 0 && det > 1e-9) { fx = ((-2 * f * gx1 + e * gy1) / det).coerceIn(-0.75, 0.75); fy = ((-2 * d * gy1 + e * gx1) / det).coerceIn(-0.75, 0.75) }
+            }
+        }
+        val mean = if (cnt > 0) sum / cnt else c
+        val q = if (mean <= 0.0 || c == Double.MAX_VALUE) 0.0 else (1 - c / mean)
+        return floatArrayOf((cx + bx - radius + fx).toFloat(), (cy + by - radius + fy).toFloat(), q.toFloat())
+    }
+
+    /** How sharp a picture is (brightness, [w] × [h]): the average step between neighbours; shaken or blurred ones score lower. */
+    fun sharpness(a: IntArray, w: Int, h: Int): Float {
+        var s = 0L; var n = 0
+        for (y in 1 until h - 1 step 2) for (x in 1 until w - 1 step 2) { val i = y * w + x
+            s += kotlin.math.abs(4 * a[i] - a[i - 1] - a[i + 1] - a[i - w] - a[i + w]); n++ }
+        return if (n == 0) 0f else s.toFloat() / n
+    }
+
+    /**
+     * Which two frames of a burst become the eyes. [par] / [parY]: how far each frame's picture had moved from the first
+     * from sliding alone (the turning taken out; pixels, sideways and up-down), [sharp] how sharp it is ([sharpness]),
+     * [turned] the degrees the phone turned between two frames. The pair whose sideways move is closest to [target]
+     * with the least up-down move, the least turning and the sharpest frames: (left eye, right eye). Null when no two
+     * moved even 60 % of the way.
+     */
+    fun choosePair(par: List<Float>, parY: List<Float>, sharp: List<Float>, target: Float, turned: (Int, Int) -> Float = { _, _ -> 0f }): IntArray? {
+        val top = sharp.maxOrNull()?.takeIf { it > 0f } ?: 1f
         var best: IntArray? = null; var cost = Float.MAX_VALUE
-        for (i in frames.indices) for (j in i + 1 until frames.size) {
-            val (dx, dy) = align(frames[i], frames[j], w, h)
-            if (kotlin.math.abs(dx) < target / 2) continue
-            // [turned]: degrees the phone turned or tipped between them (gyro); a turned pair gives sore eyes.
-            val c = kotlin.math.abs(kotlin.math.abs(dx) - target) + 3f * kotlin.math.abs(dy) + 2f * turned(i, j)
-            // The scene slides left in the picture taken further right: that one is the right eye.
-            if (c < cost) { cost = c; best = if (dx <= 0) intArrayOf(i, j, dx, dy) else intArrayOf(j, i, -dx, -dy) }
+        for (i in par.indices) for (j in i + 1 until par.size) {
+            val d = par[j] - par[i]; if (kotlin.math.abs(d) < target * 0.6f) continue
+            val c = kotlin.math.abs(kotlin.math.abs(d) - target) / target + 2f * kotlin.math.abs(parY[j] - parY[i]) / target +
+                0.05f * turned(i, j) + 0.6f * ((1 - sharp[i] / top) + (1 - sharp[j] / top))
+            // Sliding right moves the scene left: the frame whose picture moved further left was taken further right.
+            if (c < cost) { cost = c; best = if (d <= 0) intArrayOf(i, j) else intArrayOf(j, i) }
         }
         return best
     }
@@ -284,6 +332,68 @@ internal object StereoBin {
     fun read(f: java.io.File): Map<String, Long> = runCatching { f.readLines().mapNotNull { l ->
         val k = l.lastIndexOf('\t'); if (k <= 0) null else l.substring(k + 1).toLongOrNull()?.let { l.substring(0, k) to it } }.toMap() }.getOrDefault(emptyMap())
     fun write(f: java.io.File, m: Map<String, Long>) = f.writeText(m.entries.joinToString("") { "${it.key}\t${it.value}\n" })
+}
+
+/**
+ * The gyro side of the 3D camera. Quaternions are (w, x, y, z) as Android's rotation vector gives them (the phone's
+ * own axes: x right, y up the screen, z out of it, into the world). Turns are worked out in the picture's axes (x
+ * right, y down, z out of the back camera), which depend on how the phone is held ([turn]: how far the frame is
+ * turned clockwise to stand up, as in PhoneFrames.Hold).
+ */
+object StereoTurn {
+    private fun mul(a: FloatArray, b: FloatArray) = floatArrayOf(
+        a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+        a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0])
+
+    /** The picture's right, down and forward (out of the back camera), in the phone's axes. */
+    private fun axes(turn: Int): Array<DoubleArray> {
+        val (r, u) = when (turn) { 270 -> doubleArrayOf(0.0, -1.0, 0.0) to doubleArrayOf(1.0, 0.0, 0.0)
+            90 -> doubleArrayOf(0.0, 1.0, 0.0) to doubleArrayOf(-1.0, 0.0, 0.0)
+            else -> doubleArrayOf(1.0, 0.0, 0.0) to doubleArrayOf(0.0, 1.0, 0.0) }
+        return arrayOf(r, DoubleArray(3) { -u[it] }, doubleArrayOf(0.0, 0.0, -1.0))
+    }
+
+    /**
+     * The turn between frame [a] and frame [b] as a 3 × 3 matrix (row-major) in the picture's axes: it takes a direction
+     * as camera b sees it to how camera a sees it.
+     */
+    fun between(a: FloatArray, b: FloatArray, turn: Int): DoubleArray {
+        val q = mul(floatArrayOf(a[0], -a[1], -a[2], -a[3]), b)
+        val w = q[0].toDouble(); val x = q[1].toDouble(); val y = q[2].toDouble(); val z = q[3].toDouble()
+        val m = arrayOf(doubleArrayOf(1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)),
+            doubleArrayOf(2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)),
+            doubleArrayOf(2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)))
+        val c = axes(turn)
+        // C · M · Cᵀ
+        return DoubleArray(9) { k -> val i = k / 3; val j = k % 3
+            var s = 0.0; for (p in 0..2) for (r in 0..2) s += c[i][p] * m[p][r] * c[j][r]; s }
+    }
+
+    /** How far turning alone ([m], [between]) moved what's in the middle of the picture: (dx, dy) in pixels, for a focal length of [f] pixels. */
+    fun shift(m: DoubleArray, f: Double): DoubleArray = doubleArrayOf(-f * m[2] / m[8], -f * m[5] / m[8])
+
+    /** How many degrees [m] turns in all. */
+    fun degrees(m: DoubleArray): Double = Math.toDegrees(kotlin.math.acos(((m[0] + m[4] + m[8] - 1) / 2).coerceIn(-1.0, 1.0)))
+
+    /** How many degrees the phone rolled in [m] (+ = its right side up, as seen from the front; the picture turns the other way). */
+    fun roll(m: DoubleArray): Double = -Math.toDegrees(kotlin.math.atan2(m[3], m[0]))
+
+    /**
+     * The picture-to-picture map (3 × 3, row-major, for android.graphics.Matrix) that redraws camera b's picture as if it
+     * had faced like camera a ([m], [between]): K · M · K⁻¹ for a focal length of [f] pixels and a middle at ([cx], [cy]).
+     */
+    fun undo(m: DoubleArray, f: Double, cx: Double, cy: Double): DoubleArray {
+        val k = doubleArrayOf(f, 0.0, cx, 0.0, f, cy, 0.0, 0.0, 1.0); val ki = doubleArrayOf(1 / f, 0.0, -cx / f, 0.0, 1 / f, -cy / f, 0.0, 0.0, 1.0)
+        fun mm(a: DoubleArray, b: DoubleArray) = DoubleArray(9) { i -> (0..2).sumOf { a[i / 3 * 3 + it] * b[it * 3 + i % 3] } }
+        return mm(mm(k, m), ki)
+    }
+
+    /** Where [h] ([undo]) puts pixel ([x], [y]). */
+    fun map(h: DoubleArray, x: Double, y: Double): DoubleArray { val z = h[6] * x + h[7] * y + h[8]
+        return doubleArrayOf((h[0] * x + h[1] * y + h[2]) / z, (h[3] * x + h[4] * y + h[5]) / z) }
+
+    /** A phone camera's focal length in widths of the long side when the phone can't say (about 70° across). */
+    const val FOCAL_LONG = 0.72f
 }
 
 /** Photos kept in a folder of the app's own. */
