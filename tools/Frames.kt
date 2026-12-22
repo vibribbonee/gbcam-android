@@ -284,12 +284,19 @@ abstract class AnimBase {
     did("back") { back() }
   }
   /** Play on the Songs page: the user's own LSDj (lsdj.gb next to the output folder, never in the repo) plays a real song (prj/). */
-  fun songPlay() { val rom = File(out, "../lsdj.gb"); val sf = File(out, "../prj").listFiles()?.minByOrNull { it.name }; if (!rom.exists() || sf == null) { println("PLAY none"); return }
-    start("nosave" to true); val app = RuntimeEnvironment.getApplication(); rom.copyTo(File(app.filesDir, "lsdj.gb"), overwrite = true)
-    val song = LsdjSave.readFile(sf.readBytes()); r.runOnUiThread { vm.openSongsFile(Uri.parse("content://example/lsdj.sav"), LsdjSave.empty(song.song).bytes) }; step(800)
-    r.runOnUiThread { vm.playSong("working", vm.lsdj!!.working()) }
-    for (k in 1..6) { Thread.sleep(500); step(200); println("PLAY ${k * 0.5}s playing=${vm.playingSong} message=${vm.message}") }
-    r.runOnUiThread { vm.stopSong() }; step(400); println("PLAY stopped playing=${vm.playingSong}") }
+  fun songPlay() { val rom = File(out, "../lsdj.gb"); val files = File(out, "../prj").listFiles()?.sortedBy { it.name }; if (!rom.exists() || files.isNullOrEmpty()) { println("PLAY none"); return }
+    val app = RuntimeEnvironment.getApplication()
+    for (gb in listOf(true, false)) { start("nosave" to true, "gbMode" to gb); hit("Later"); rom.copyTo(File(app.filesDir, "lsdj.gb"), overwrite = true)
+      var sav = LsdjSave.empty(LsdjSave.readFile(files[0].readBytes()).song)
+      files.forEach { sav = sav.with(LsdjSave.readFile(it.readBytes()))!!.first }
+      r.runOnUiThread { vm.openSongsFile(Uri.parse("content://example/lsdj.sav"), sav.bytes) }; step(1500)
+      println("PLAY nodes=${r.onAllNodes(androidx.compose.ui.test.hasContentDescription("Play Not saved yet")).fetchSemanticsNodes().size} songs=${vm.lsdj?.songs?.size} rom=${vm.lsdjRomName}"); r.onAllNodes(androidx.compose.ui.test.hasContentDescription("Play Not saved yet")).onFirst().performClick(); step(300); if (vm.playingSong == null) { println("PLAY direct"); r.runOnUiThread { vm.playSong("working", vm.lsdj!!.working()) } }
+      for (k in 1..4) { Thread.sleep(500); step(200); println("PLAY ${k * 0.5}s playing=${vm.playingSong} ${vm.playingName} ${vm.playedSecs} message=${vm.message}") }
+      snap("playing $gb")
+      r.runOnUiThread { vm.skipSong(1) }; Thread.sleep(600); step(300); println("PLAY next: ${vm.playingSong} ${vm.playingName}")
+      r.runOnUiThread { vm.stopSong() }; step(400); println("PLAY stopped playing=${vm.playingSong}") }
+    board("songPlay", 2, 4) }
+
   /** The Player theme's own sounds, in stereo, one after another (playerSounds.wav), to compare by ear. */
   fun playerSounds() { val order = listOf(Sfx.CLICK, Sfx.CLICK, Sfx.OPEN, Sfx.CLOSE, Sfx.POP, Sfx.SAVED, Sfx.DELETED, Sfx.DETECTED, Sfx.HEAVENLY, Sfx.SHUTTER, Sfx.PRINT, Sfx.WARNING, Sfx.ERROR, Sfx.STAMP, Sfx.EXPLODE, Sfx.LAND, Sfx.SWISH)
     val gap = ShortArray(PlayerSounds.RATE / 3 * 2); val pcm = order.flatMap { PlayerSounds.sound(it)!!.toList() + gap.toList() }
@@ -331,6 +338,8 @@ abstract class AnimBase {
       val pc = p.render(sav, maxSeconds = 45)
       println("  ${pc.size / 2 / p.rate} s audio in ${(System.nanoTime() - t0) / 1_000_000} ms, peak ${pc.maxOfOrNull { kotlin.math.abs(it.toInt()) }}")
       File(out, "lsdj_${sf.nameWithoutExtension}.wav").writeBytes(GbApu.wav(pc, p.rate))
+      val hum = ArrayList<Short>(); p.stream(sav, maxSeconds = 20, hum = true) { c, _ -> c.forEach { hum += it } }
+      File(out, "lsdj_${sf.nameWithoutExtension}_hum.wav").writeBytes(GbApu.wav(hum.toShortArray(), p.rate))
     }
   }
   fun epson() = vm.addPrinter(SavedPrinter(PrinterModel.EPSON, "Receipt printer", "192.0.2.10", 9100, PrinterModel.EPSON.media.first().id))

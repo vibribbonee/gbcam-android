@@ -210,7 +210,7 @@ internal fun SettingsScreen(
                     }
                     SettingsPage.SOUND -> {
                         if (vm.gbMode) Group("Sounds") {
-                            if (vm.gbMode) SettingRow("Sounds", icon = Icons.Default.MusicNote, subtitle = null) { PxSwitch(vm.gbSounds, { vm.toggleGbSounds() }) }
+                            if (vm.gbMode) SettingRow("Sounds", icon = androidx.compose.material.icons.Icons.Default.MusicNote, subtitle = null) { PxSwitch(vm.gbSounds, { vm.toggleGbSounds() }) }
                             if (vm.gbMode && vm.gbSounds) SettingRow("Sounds in silent mode", icon = Icons.Default.MusicNote, subtitle = null) {
                                 PxSwitch(vm.soundsInSilent, { vm.toggleSoundsInSilent() })
                             }
@@ -411,6 +411,15 @@ internal fun SettingsScreen(
                             }
                             SettingRow("Find color sets", icon = Icons.Default.Palette, subtitle = "Filter shots that go together") {
                                 PxSwitch(vm.findSets, { vm.toggleFindSets() })
+                            }
+                        }
+                        if (MenuPages.songs) Group("LSDj") {
+                            val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { u -> if (u != null) vm.useLsdjRom(u) }
+                            SettingRow("LSDj game file", icon = Icons.Default.MusicNote, subtitle = vm.lsdjRomName ?: "To play songs") {
+                                androidx.compose.foundation.layout.Row(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                                    if (vm.lsdjRomName != null) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.forgetLsdjRom() }) { Text("Remove") }
+                                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); pick.launch(arrayOf("*/*")) }) { Text(if (vm.lsdjRomName == null) "Add…" else "Change…") }
+                                }
                             }
                         }
                         Group("Reader") {

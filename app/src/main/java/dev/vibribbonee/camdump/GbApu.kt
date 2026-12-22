@@ -4,7 +4,8 @@ package dev.vibribbonee.camdump
  * The Game Boy's sound chip, for [MiniGb]: two pulse channels (one with sweep), the wave channel and noise, the 512 Hz
  * frame sequencer (length, sweep, envelope), panning and master volume, as Pan Docs describes them. Output is stereo
  * 16-bit at [rate], each sample the average over its clock ticks, then the DMG's output capacitor (a high-pass).
- * Hardware quirks some trackers lean on (zombie volume, wave RAM corruption on retrigger) aren't copied.
+ * "Zombie" volume (writing a playing channel's volume register nudges its volume, as on the DMG) is copied: LSDj's
+ * soft envelopes use it. Wave RAM corruption on retrigger isn't (LSDj turns the wave channel off before writing it).
  */
 class GbApu(val rate: Int = 44100) {
     private val reg = IntArray(0x30)
@@ -47,13 +48,16 @@ class GbApu(val rate: Int = 44100) {
             return
         }
         if (!on || r !in 0x10..0x25) return
+        val old = reg[r - 0x10]
         reg[r - 0x10] = v
         when (r) {
             0x11 -> length[0] = 64 - (v and 0x3F)
             0x16 -> length[1] = 64 - (v and 0x3F)
             0x1B -> length[2] = 256 - v
             0x20 -> length[3] = 64 - (v and 0x3F)
-            0x12, 0x17, 0x21 -> { val c = if (r == 0x12) 0 else if (r == 0x17) 1 else 3; if (v and 0xF8 == 0) enabled[c] = false }
+            0x12, 0x17, 0x21 -> { val c = if (r == 0x12) 0 else if (r == 0x17) 1 else 3
+                if (enabled[c]) zombie(c, old, v)
+                if (v and 0xF8 == 0) enabled[c] = false }
             0x1A -> if (v and 0x80 == 0) enabled[2] = false
             0x13 -> freq[0] = (freq[0] and 0x700) or v
             0x18 -> freq[1] = (freq[1] and 0x700) or v
@@ -63,6 +67,17 @@ class GbApu(val rate: Int = 44100) {
             0x1E -> { freq[2] = (freq[2] and 0xFF) or ((v and 7) shl 8); lengthOn[2] = v and 0x40 != 0; if (v and 0x80 != 0) trigger(2) }
             0x23 -> { lengthOn[3] = v and 0x40 != 0; if (v and 0x80 != 0) trigger(3) }
         }
+    }
+
+    // The envelope stops once it reaches 0 or 15.
+    private val envDone = BooleanArray(4)
+
+    /** DMG "zombie mode": the volume of a playing channel changes on a write to its envelope register (SameBoy's rules). */
+    private fun zombie(c: Int, old: Int, new: Int) {
+        var v = vol[c]
+        if (old and 7 == 0 && !envDone[c]) v++ else if (old and 8 == 0) v += 2
+        if ((old xor new) and 8 != 0) v = 16 - v
+        vol[c] = v and 15
     }
 
     private fun envReg(c: Int) = reg[intArrayOf(0x12, 0x17, 0, 0x21)[c] - 0x10]
@@ -76,7 +91,7 @@ class GbApu(val rate: Int = 44100) {
             2 -> { timer[2] = (2048 - freq[2]) * 2 + 6; wavePos = 0 }
             3 -> { timer[3] = noisePeriod(); lfsr = 0x7FFF }
         }
-        if (c != 2) { val e = envReg(c); vol[c] = e shr 4; envTimer[c] = e and 7 }
+        if (c != 2) { val e = envReg(c); vol[c] = e shr 4; envTimer[c] = e and 7; envDone[c] = false }
         if (c == 0) {
             val s = reg[0]; shadow = freq[0]; sweepTimer = ((s shr 4) and 7).let { if (it == 0) 8 else it }
             sweepOn = (s shr 4) and 7 != 0 || s and 7 != 0
@@ -108,7 +123,7 @@ class GbApu(val rate: Int = 44100) {
             val e = envReg(c); val p = e and 7
             if (p != 0 && --envTimer[c] <= 0) {
                 envTimer[c] = p
-                if (e and 8 != 0 && vol[c] < 15) vol[c]++ else if (e and 8 == 0 && vol[c] > 0) vol[c]--
+                if (e and 8 != 0 && vol[c] < 15) vol[c]++ else if (e and 8 == 0 && vol[c] > 0) vol[c]-- else envDone[c] = true
             }
         }
         seqStep = (seqStep + 1) and 7
@@ -155,7 +170,7 @@ class GbApu(val rate: Int = 44100) {
         }
     }
     // At most 4 channels × 8 (master volume) a side: full scale with a little headroom.
-    private fun clip(x: Double) = (x / 32.0 * 32767 * 0.9).coerceIn(-32767.0, 32767.0).toInt().toShort()
+    private fun clip(x: Double) = (x / 32.0 * 32767 * 0.8).coerceIn(-32767.0, 32767.0).toInt().toShort()
 
     companion object {
         private val MASK = intArrayOf(0x80, 0x3F, 0x00, 0xFF, 0xBF, 0xFF, 0x3F, 0x00, 0xFF, 0xBF, 0x7F, 0xFF, 0x9F, 0xFF, 0xBF, 0xFF,

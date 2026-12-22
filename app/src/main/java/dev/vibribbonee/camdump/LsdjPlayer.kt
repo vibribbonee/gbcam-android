@@ -49,7 +49,8 @@ class LsdjPlayer(private val banks: Int, private val type: Int, private val rom:
      * The same as [render], handing over each quarter second as it's made ([onChunk] gets the stereo samples and the time
      * played so far): for playing while it runs.
      */
-    fun stream(save: ByteArray, maxSeconds: Int = 600, quiet: Double = 3.0, cancel: () -> Boolean = { false }, onChunk: (ShortArray, Double) -> Unit) {
+    fun stream(save: ByteArray, maxSeconds: Int = 600, quiet: Double = 3.0, cancel: () -> Boolean = { false }, hum: Boolean = false, onChunk: (ShortArray, Double) -> Unit) {
+        val buzz = if (hum) Hum(rate) else null
         val gb = boot(save)
         gb.apu!!.drain()
         press(gb, START)
@@ -60,8 +61,27 @@ class LsdjPlayer(private val banks: Int, private val type: Int, private val rom:
             val pcm = gb.apu!!.drain()
             val peak = pcm.maxOfOrNull { kotlin.math.abs(it.toInt()) } ?: 0
             if (peak > 300) { played = true; silent = 0.0 } else if (played) silent += chunk
+            buzz?.add(pcm)
             t += chunk; onChunk(pcm, t)
             if (played && silent >= quiet) break
+        }
+    }
+
+    /**
+     * What a real Game Boy adds under its sound: the screen's buzz (a raspy 59.7 Hz with its overtones, from the LCD
+     * drawing each frame) and a little hiss. Quiet; our own model of it, not a recording.
+     */
+    class Hum(private val rate: Int) {
+        private var t = 0.0; private var lp = 0.0; private var hp = 0.0; private val rnd = java.util.Random(3)
+        fun add(pcm: ShortArray) {
+            for (i in 0 until pcm.size / 2) {
+                t += 59.73 / rate; if (t >= 1) t -= 1
+                // A short pulse each frame, softened: the buzz; then the hiss.
+                val pulse = if (t < 0.06) 1.0 else if (t < 0.12) -0.5 else 0.0
+                lp += (pulse - lp) * 0.25; val b = lp - hp; hp += (lp - hp) * 0.01
+                val x = (b * 0.022 + (rnd.nextDouble() * 2 - 1) * 0.0025) * 32767
+                for (k in 0..1) pcm[2 * i + k] = (pcm[2 * i + k] + x).coerceIn(-32767.0, 32767.0).toInt().toShort()
+            }
         }
     }
 

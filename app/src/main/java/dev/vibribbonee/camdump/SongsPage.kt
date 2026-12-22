@@ -21,6 +21,12 @@ import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.SdCard
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -71,6 +77,8 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
     var deleting by remember { mutableStateOf<LsdjSave.Song?>(null) }
     val s = vm.lsdj
     val idle = vm.busy == null
+    // The list Play moves through: saved songs in order, then the working one.
+    fun queue() = vm.lsdj?.let { l -> l.songs.map { "slot:${it.slot}" to l.file(it.slot) } + ("working" to l.working()) }
     fun share(f: LsdjSave.SongFile) = scope.launch {
         vm.songUri(f)?.let { u ->
             vm.sfx(Sfx.CLICK)
@@ -81,7 +89,7 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
     Scaffold(topBar = {
         TopAppBar(title = { BarTitle(vm, Page.SONGS.label) }, navigationIcon = { if (!vm.menuRight) NavButton(vm, onMenu) },
             actions = { if (vm.menuRight) NavButton(vm, onMenu) }, modifier = Modifier.gridCover().barEdge(), colors = gbBarColors(vm.gbTheme))
-    }) { pad ->
+    }, bottomBar = { if (vm.playingSong != null) NowPlaying(vm) }) { pad ->
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp, pad.calculateTopPadding() + 8.dp, 16.dp, pad.calculateBottomPadding() + 24.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)) {
             item(key = "top") {
@@ -118,19 +126,19 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
                     } else SongRow(f.path, if (f.kind == CamViewModel.CardKind.WORKING) "One song (working)" else "Song file",
                         { vm.saveCardSong(f) }, { scope.launch { vm.cardSong(f)?.let { share(it) } } }, null,
                         onAdd = if (s != null && idle) ({ vm.addCardSong(f) }) else null,
-                        playing = vm.playingSong == "card:${f.uri}", onPlay = { scope.launch { vm.cardSong(f)?.let { vm.playSong("card:${f.uri}", it) } } })
+                        playing = vm.playingSong == "card:${f.uri}", onPlay = { scope.launch { vm.cardSong(f)?.let { vm.playSong("card:${f.uri}", it, listOf("card:${f.uri}" to it)) } } })
                 }
             }
             if (s != null) {
                 item(key = "workingLabel") { GroupLabel("Working on") }
                 item(key = "working") { SongRow(s.workingName ?: "Not saved yet", null, { vm.saveSong(s.working()) }, { share(s.working()) }, null,
-                    playing = vm.playingSong == "working", onPlay = { vm.playSong("working", s.working()) }) }
+                    playing = vm.playingSong == "working", onPlay = { vm.playSong("working", s.working(), queue()) }) }
                 item(key = "savedLabel") { GroupLabel("Saved songs") }
                 if (s.songs.isEmpty()) item(key = "none") { Text("None yet.", style = MaterialTheme.typography.bodyMedium) }
                 items(s.songs, key = { "song${it.slot}" }) { song ->
                     SongRow("%02d  %s".format(song.slot + 1, song.name.ifEmpty { "(no name)" }), "v.%02X · %d blocks".format(song.version, song.blocks.size),
                         { vm.saveSong(s.file(song.slot)) }, { share(s.file(song.slot)) }, if (idle) ({ vm.sfx(Sfx.CLICK); deleting = song }) else null,
-                        playing = vm.playingSong == "slot:${song.slot}", onPlay = { vm.playSong("slot:${song.slot}", s.file(song.slot)) })
+                        playing = vm.playingSong == "slot:${song.slot}", onPlay = { vm.playSong("slot:${song.slot}", s.file(song.slot), queue()) })
                 }
             }
         }
@@ -142,6 +150,31 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
             confirmButton = { AppButton(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
                 onClick = { deleting = null; vm.deleteSong(song.slot) }) { Text("Delete") } },
             dismissButton = { TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); deleting = null }) { Text("Cancel") } })
+    }
+}
+
+/** What's playing: name, time, previous / stop / next and the Game Boy hum. */
+@Composable
+private fun NowPlaying(vm: CamViewModel) {
+    AppCard(Modifier.fillMaxWidth().gridCover().padding(horizontal = 12.dp, vertical = 8.dp)
+        .windowInsetsPadding(androidx.compose.foundation.layout.WindowInsets.Companion.navigationBars)) {
+        Column(Modifier.padding(12.dp, 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(vm.playingName, style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.weight(1f))
+                val t = vm.playedSecs.toInt()
+                Text("%d:%02d".format(t / 60, t % 60), style = MaterialTheme.typography.bodyMedium)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                @Composable fun act(label: String, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) =
+                    IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.semantics { contentDescription = label }) { GbIcon(icon) }
+                act("Previous", Icons.Default.SkipPrevious) { vm.skipSong(-1) }
+                act("Stop", Icons.Default.Stop) { vm.sfx(Sfx.CLOSE); vm.stopSong() }
+                act("Next", Icons.Default.SkipNext, vm.canSkip) { vm.skipSong(1) }
+                Text("Hum", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(start = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
+                Spacer(Modifier.width(8.dp))
+                PxSwitch(vm.songHum) { vm.toggleSongHum() }
+            }
+        }
     }
 }
 

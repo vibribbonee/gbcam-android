@@ -615,17 +615,41 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val b = runCatching { withContext(Dispatchers.IO) { bytes(uri) } }.getOrNull()
         if (b == null || !LsdjPlayer.isLsdjRom(b)) { sfx(Sfx.ERROR); message = "That isn't LSDj."; pendingPlay = null; return@launch }
         withContext(Dispatchers.IO) { lsdjRomFile.writeBytes(b) }
-        pendingPlay?.let { (k, f) -> pendingPlay = null; playSong(k, f) }
+        lsdjRomName = romTitle(b)
+        pendingPlay?.let { (k, f) -> pendingPlay = null; playSong(k, f) } ?: run { sfx(Sfx.SAVED); message = "LSDj added." }
+    }
+
+    /** The kept LSDj's title ("LSDj-v9.4.2"), or null when there's none. */
+    var lsdjRomName by mutableStateOf<String?>(null); private set
+    private fun romTitle(b: ByteArray) = String(b, 0x134, 15, Charsets.US_ASCII).trimEnd('\u0000', ' ').filter { it in ' '..'~' }
+    init { viewModelScope.launch(Dispatchers.IO) { lsdjRomFile.takeIf { it.exists() }?.readBytes()?.takeIf(LsdjPlayer::isLsdjRom)?.let { lsdjRomName = romTitle(it) } } }
+    fun forgetLsdjRom() { stopSong(); lsdjRomFile.delete(); lsdjRomName = null; sfx(Sfx.CLOSE) }
+
+    // What plays next: the page's list in order (saved songs, then the working one).
+    private var playQueue: List<Pair<String, LsdjSave.SongFile>> = emptyList()
+    var playingName by mutableStateOf(""); private set
+    /** Seconds of the song played so far. */
+    var playedSecs by mutableStateOf(0.0); private set
+    val canSkip get() = playQueue.size > 1
+
+    /** Next (+1) or previous (-1) song of the list; at the start of a song, previous plays it again. */
+    fun skipSong(by: Int) {
+        val i = playQueue.indexOfFirst { it.first == playingSong }; if (i < 0 || playQueue.isEmpty()) return
+        sfx(Sfx.CLICK)
+        val j = if (by < 0 && playedSecs > 3) i else Math.floorMod(i + by, playQueue.size)
+        val (k, f) = playQueue[j]; stopSong(); playSong(k, f)
     }
 
     /** Plays [f] the way LSDj does (the user's LSDj on the built-in Game Boy), as it's made; again = stop. */
-    fun playSong(key: String, f: LsdjSave.SongFile) {
+    fun playSong(key: String, f: LsdjSave.SongFile, queue: List<Pair<String, LsdjSave.SongFile>>? = null) {
+        if (queue != null) playQueue = queue
         if (playingSong == key) { stopSong(); return }
         stopSong()
         viewModelScope.launch {
             val rom = lsdjRom() ?: run { pendingPlay = key to f; message = "Pick your LSDj game file to play songs."; lsdjRomWanted = true; return@launch }
-            playingSong = key
+            playingSong = key; playingName = f.name.ifBlank { "(no name)" }; playedSecs = 0.0
             playJob = launch(Dispatchers.Default) {
+                var ended = false
                 val rate = 44100
                 val track = android.media.AudioTrack.Builder()
                     .setAudioAttributes(android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_MEDIA).setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build())
@@ -638,19 +662,33 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                     val p = LsdjPlayer(rom.size / 0x4000, type) { n -> rom.copyOfRange(n * 0x4000, n * 0x4000 + 0x4000) }
                     track.play()
                     // Writing waits while the buffer is full, so it plays in time however fast it's made.
-                    p.stream(LsdjSave.empty(f.song).bytes, cancel = { !isActive }) { pcm, _ -> track.write(pcm, 0, pcm.size) }
-                    if (isActive) kotlinx.coroutines.delay(500)
+                    p.stream(LsdjSave.empty(f.song).bytes, cancel = { !isActive }, hum = songHum) { pcm, t ->
+                        track.write(pcm, 0, pcm.size); playedSecs = (t - 0.5).coerceAtLeast(0.0) }
+                    if (isActive) { kotlinx.coroutines.delay(500); ended = true }
                 } catch (e: Exception) {
                     if (e !is kotlinx.coroutines.CancellationException) withContext(Dispatchers.Main) { sfx(Sfx.ERROR); message = "Couldn't play ${f.name}." }
                 } finally {
                     runCatching { track.stop() }; track.release()
                     withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Main) { if (playingSong == key) playingSong = null }
                 }
+                // A song that played to its end goes on to the next one.
+                if (ended) withContext(Dispatchers.Main) {
+                    val i = playQueue.indexOfFirst { it.first == key }
+                    if (i >= 0 && i + 1 < playQueue.size && playingSong == null) { val (k, nf) = playQueue[i + 1]; playSong(k, nf) }
+                }
             }
         }
     }
 
     fun stopSong() { playJob?.cancel(); playJob = null; playingSong = null }
+
+    /** The Game Boy's own hum under songs played (off by default); changing it restarts what's playing. */
+    var songHum by mutableStateOf(prefs.getBoolean("songHum", false)); private set
+    fun toggleSongHum() {
+        songHum = !songHum; prefs.edit().putBoolean("songHum", songHum).apply()
+        // Heard from the start of the song again, with or without.
+        playQueue.firstOrNull { it.first == playingSong }?.let { (k, f) -> stopSong(); playSong(k, f) }
+    }
 
     private fun noCamera(e: Exception) = e.message?.let { "No cartridge found" in it || "Can't read this cartridge" in it || "Flash cart with an SD card" in it || "isn't a Game Boy Camera" in it } == true
 
