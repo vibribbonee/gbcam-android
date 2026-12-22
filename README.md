@@ -56,7 +56,7 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 **LSDj songs**
 - Put LSDj in the reader: a **Songs** page lists the songs in its save
 - Save or share songs as `.lsdsng`, add `.lsdsng` songs into free slots, delete songs, back up the whole save
-- **Play**: plays a song the way LSDj does, on GBCam's built-in Game Boy. It needs your own LSDj game file: found on the SD card, or picked once (Settings → LSDj). The music bar skips between songs and can add the Game Boy's own hum
+- **Play**: plays a song the way LSDj does, on GBCam's built-in Game Boy. It needs your own LSDj game file: found on the SD card, or picked once (Settings → LSDj). The music bar skips between songs and can add the Game Boy's own hum. **Audio** saves or shares a song as M4A or WAV; **Record** on the music bar keeps what you hear, skips included, to share or save
 - **SD card…**: allow a flash cart's microSD card (EZ-Flash Junior, EverDrive) once, and its LSDj saves are found by themselves: whole saves (`.sav`, `.srm`), one-song saves (32 KB) and song files (`.lsdsng`, `.lsdprj`). One-song files can be saved, shared or added to the open save
 - Also works on an LSDj `.sav` backup. Only the free blocks and the list are written; the songs already there stay as they are
 - Not tried on a real LSDj cartridge yet: back up first

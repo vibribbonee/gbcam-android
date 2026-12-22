@@ -663,7 +663,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                     track.play()
                     // Writing waits while the buffer is full, so it plays in time however fast it's made.
                     p.stream(LsdjSave.empty(f.song).bytes, cancel = { !isActive }, hum = songHum) { pcm, t ->
-                        track.write(pcm, 0, pcm.size); playedSecs = (t - 0.5).coerceAtLeast(0.0) }
+                        track.write(pcm, 0, pcm.size); recordChunk(pcm); playedSecs = (t - 0.5).coerceAtLeast(0.0) }
                     if (isActive) { kotlinx.coroutines.delay(500); ended = true }
                 } catch (e: Exception) {
                     if (e !is kotlinx.coroutines.CancellationException) withContext(Dispatchers.Main) { sfx(Sfx.ERROR); message = "Couldn't play ${f.name}." }
@@ -681,6 +681,83 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stopSong() { playJob?.cancel(); playJob = null; playingSong = null }
+
+    /** How far making an audio file is (0..1), or null when none is being made. */
+    var audioProgress by mutableStateOf<Float?>(null); private set
+    private var audioJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * [f] as an audio file (M4A, or WAV with [wav]): played on the built-in Game Boy until it ends (3 s of silence) or for
+     * [seconds] at most, the cut faded out. Saved to Download/GBCam/LSDj, or handed to [onShare].
+     */
+    fun songAudio(f: LsdjSave.SongFile, wav: Boolean, seconds: Int, onShare: ((Uri) -> Unit)? = null) {
+        if (audioJob?.isActive == true) return
+        audioJob = viewModelScope.launch {
+            val rom = lsdjRom() ?: run { message = "Pick your LSDj game file first."; lsdjRomWanted = true; return@launch }
+            audioProgress = 0f
+            try {
+                val pcm = withContext(Dispatchers.Default) {
+                    val p = LsdjPlayer(rom.size / 0x4000, SgbBorder.Header(rom).type) { n -> rom.copyOfRange(n * 0x4000, n * 0x4000 + 0x4000) }
+                    p.render(LsdjSave.empty(f.song).bytes, maxSeconds = seconds, hum = songHum,
+                        progress = { audioProgress = it * if (wav) 1f else 0.8f }, cancel = { !isActive })
+                        .also { if (it.size / 2 >= (seconds - 0.5) * p.rate) SongAudio.fadeOut(it, p.rate) }
+                }
+                deliverAudio(pcm, f.name.ifBlank { "song" }, wav, 0.8f, onShare)
+            } catch (e: Exception) {
+                if (e !is kotlinx.coroutines.CancellationException) { sfx(Sfx.ERROR); message = "Couldn't make ${f.name}." }
+            } finally { audioProgress = null }
+        }
+    }
+
+    fun cancelSongAudio() { audioJob?.cancel(); audioJob = null; audioProgress = null }
+
+    /** [pcm] (stereo, 44.1 kHz) as `<stem>.m4a` / `.wav`: shared through [onShare], else saved to Download/GBCam/LSDj. */
+    private suspend fun deliverAudio(pcm: ShortArray, stem: String, wav: Boolean, from: Float, onShare: ((Uri) -> Unit)?) {
+        val rate = 44100; val name = "$stem.${if (wav) "wav" else "m4a"}"
+        val data: ByteArray = withContext(Dispatchers.Default) {
+            if (wav) GbApu.wav(pcm, rate)
+            else java.io.File(ctx.cacheDir, "song.m4a").let { out -> SongAudio.m4a(pcm, rate, out) { audioProgress = from + it * (1 - from) }; out.readBytes().also { out.delete() } }
+        }
+        if (onShare != null) {
+            val u = withContext(Dispatchers.IO) { androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", Storage.shareBytes(ctx, name, data)) }
+            onShare(u)
+        } else {
+            withContext(Dispatchers.IO) { Storage.saveDownload(ctx, data, name, "LSDj", if (wav) "audio/x-wav" else "audio/mp4") }
+            sfx(Sfx.SAVED); message = "Saved $name to Download/GBCam/LSDj."
+        }
+    }
+
+    // ----- recording what plays -----
+    /** Recording what's heard (songs, skips, hum) while it plays. */
+    var recording by mutableStateOf(false); private set
+    var recordedSecs by mutableStateOf(0.0); private set
+    private val takeParts = ArrayList<ShortArray>()
+    /** A finished recording waiting to be shared or saved, as stereo samples. */
+    var take by mutableStateOf<ShortArray?>(null); private set
+
+    fun toggleRecord() {
+        if (!recording) { synchronized(takeParts) { takeParts.clear() }; recordedSecs = 0.0; recording = true; sfx(Sfx.CLICK); return }
+        recording = false; sfx(Sfx.CLOSE)
+        val parts = synchronized(takeParts) { takeParts.toList().also { takeParts.clear() } }
+        val all = ShortArray(parts.sumOf { it.size }); var o = 0; parts.forEach { it.copyInto(all, o); o += it.size }
+        if (all.isNotEmpty()) take = all
+    }
+    private fun recordChunk(pcm: ShortArray) {
+        if (!recording) return
+        synchronized(takeParts) { takeParts += pcm.copyOf() }; recordedSecs += pcm.size / 2 / 44100.0
+    }
+    fun dropTake() { take = null }
+
+    fun keepTake(wav: Boolean, onShare: ((Uri) -> Unit)? = null) {
+        val pcm = take ?: return
+        if (audioJob?.isActive == true) return
+        audioJob = viewModelScope.launch {
+            audioProgress = 0f
+            try { deliverAudio(pcm, "LSDj ${Storage.stamp()}", wav, 0f, onShare); take = null }
+            catch (e: Exception) { if (e !is kotlinx.coroutines.CancellationException) { sfx(Sfx.ERROR); message = "Couldn't make the recording." } }
+            finally { audioProgress = null }
+        }
+    }
 
     /** The Game Boy's own hum under songs played (off by default); changing it restarts what's playing. */
     var songHum by mutableStateOf(prefs.getBoolean("songHum", false)); private set

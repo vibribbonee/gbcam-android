@@ -20,11 +20,15 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.SaveAlt
 import androidx.compose.material.icons.filled.SdCard
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.FiberManualRecord
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.material.icons.filled.Stop
@@ -75,6 +79,7 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
     val romPick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) vm.useLsdjRom(u) }
     androidx.compose.runtime.LaunchedEffect(vm.lsdjRomWanted) { if (vm.lsdjRomWanted) { vm.lsdjRomWanted = false; romPick.launch(arrayOf("*/*")) } }
     var deleting by remember { mutableStateOf<LsdjSave.Song?>(null) }
+    var audioOf by remember { mutableStateOf<LsdjSave.SongFile?>(null) }
     val s = vm.lsdj
     val idle = vm.busy == null
     // The list Play moves through: saved songs in order, then the working one.
@@ -126,23 +131,34 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
                     } else SongRow(f.path, if (f.kind == CamViewModel.CardKind.WORKING) "One song (working)" else "Song file",
                         { vm.saveCardSong(f) }, { scope.launch { vm.cardSong(f)?.let { share(it) } } }, null,
                         onAdd = if (s != null && idle) ({ vm.addCardSong(f) }) else null,
-                        playing = vm.playingSong == "card:${f.uri}", onPlay = { scope.launch { vm.cardSong(f)?.let { vm.playSong("card:${f.uri}", it, listOf("card:${f.uri}" to it)) } } })
+                        playing = vm.playingSong == "card:${f.uri}", onPlay = { scope.launch { vm.cardSong(f)?.let { vm.playSong("card:${f.uri}", it, listOf("card:${f.uri}" to it)) } } },
+                        onAudio = { scope.launch { vm.cardSong(f)?.let { vm.sfx(Sfx.CLICK); audioOf = it } } })
                 }
             }
             if (s != null) {
                 item(key = "workingLabel") { GroupLabel("Working on") }
                 item(key = "working") { SongRow(s.workingName ?: "Not saved yet", null, { vm.saveSong(s.working()) }, { share(s.working()) }, null,
-                    playing = vm.playingSong == "working", onPlay = { vm.playSong("working", s.working(), queue()) }) }
+                    playing = vm.playingSong == "working", onPlay = { vm.playSong("working", s.working(), queue()) }, onAudio = { vm.sfx(Sfx.CLICK); audioOf = s.working() }) }
                 item(key = "savedLabel") { GroupLabel("Saved songs") }
                 if (s.songs.isEmpty()) item(key = "none") { Text("None yet.", style = MaterialTheme.typography.bodyMedium) }
                 items(s.songs, key = { "song${it.slot}" }) { song ->
-                    SongRow("%02d  %s".format(song.slot + 1, song.name.ifEmpty { "(no name)" }), "v.%02X · %d blocks".format(song.version, song.blocks.size),
+                    SongRow("%02d  %s".format(song.slot + 1, song.name.ifEmpty { "(no name)" }), "v.%02X · %d bl.".format(song.version, song.blocks.size),
                         { vm.saveSong(s.file(song.slot)) }, { share(s.file(song.slot)) }, if (idle) ({ vm.sfx(Sfx.CLICK); deleting = song }) else null,
-                        playing = vm.playingSong == "slot:${song.slot}", onPlay = { vm.playSong("slot:${song.slot}", s.file(song.slot), queue()) })
+                        playing = vm.playingSong == "slot:${song.slot}", onPlay = { vm.playSong("slot:${song.slot}", s.file(song.slot), queue()) }, onAudio = { vm.sfx(Sfx.CLICK); audioOf = s.file(song.slot) })
                 }
             }
         }
     }
+    // A recording ends once nothing has played for a moment (not between songs).
+    androidx.compose.runtime.LaunchedEffect(vm.playingSong, vm.recording) {
+        if (vm.playingSong == null && vm.recording) { kotlinx.coroutines.delay(1500); if (vm.playingSong == null && vm.recording) vm.toggleRecord() }
+    }
+    vm.take?.let { t -> TakeDialog(vm, t.size / 2 / 44100, onShare = { u ->
+        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(context.contentResolver.getType(u) ?: "audio/*")
+            .putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)) }) }
+    audioOf?.let { f -> SongAudioDialog(vm, f, onShare = { u ->
+        context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(context.contentResolver.getType(u) ?: "audio/*")
+            .putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)); audioOf = null }, onDone = { audioOf = null }) }
     deleting?.let { song ->
         AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { deleting = null },
             title = { Text("Delete ${song.name}?") },
@@ -153,6 +169,48 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
     }
 }
 
+/** A song as an audio file: length, M4A or WAV, share or save. */
+@Composable
+private fun SongAudioDialog(vm: CamViewModel, f: LsdjSave.SongFile, onShare: (android.net.Uri) -> Unit, onDone: () -> Unit) {
+    var minutes by remember { mutableStateOf(3) }
+    var wav by remember { mutableStateOf(false) }
+    val making = vm.audioProgress
+    AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { if (making == null) { vm.sfx(Sfx.CLOSE); onDone() } },
+        title = { Text("${f.name.ifBlank { "Song" }} as audio") },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (making != null) { Text("Making it…", style = MaterialTheme.typography.bodyMedium); PxProgress(making) }
+            else {
+                Text("At most", style = MaterialTheme.typography.titleSmall)
+                ChipRow { listOf(1, 3, 5, 10).forEach { m -> PxChip(minutes == m, { vm.sfx(Sfx.CLICK); minutes = m }, { Text("$m min") }) } }
+                Text("Format", style = MaterialTheme.typography.titleSmall)
+                ChipRow { PxChip(!wav, { vm.sfx(Sfx.CLICK); wav = false }, { Text("M4A") }); PxChip(wav, { vm.sfx(Sfx.CLICK); wav = true }, { Text("WAV") }) }
+            }
+        } },
+        confirmButton = { if (making == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.songAudio(f, wav, minutes * 60, onShare) }) { Text("Share") }
+            AppButton(shape = btnShape(), onClick = { vm.songAudio(f, wav, minutes * 60); onDone() }) { Text("Save") }
+        } },
+        dismissButton = { TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); if (making != null) vm.cancelSongAudio(); onDone() }) { Text("Cancel") } })
+}
+
+/** A finished recording: M4A or WAV, share, save or throw away. */
+@Composable
+private fun TakeDialog(vm: CamViewModel, seconds: Int, onShare: (android.net.Uri) -> Unit) {
+    var wav by remember { mutableStateOf(false) }
+    val making = vm.audioProgress
+    AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = {},
+        title = { Text("Recording %d:%02d".format(seconds / 60, seconds % 60)) },
+        text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (making != null) { Text("Making it…", style = MaterialTheme.typography.bodyMedium); PxProgress(making) }
+            else ChipRow { PxChip(!wav, { vm.sfx(Sfx.CLICK); wav = false }, { Text("M4A") }); PxChip(wav, { vm.sfx(Sfx.CLICK); wav = true }, { Text("WAV") }) }
+        } },
+        confirmButton = { if (making == null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.keepTake(wav, onShare) }) { Text("Share") }
+            AppButton(shape = btnShape(), onClick = { vm.keepTake(wav) }) { Text("Save") }
+        } },
+        dismissButton = { TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); if (making != null) vm.cancelSongAudio() else vm.dropTake() }) { Text(if (making != null) "Cancel" else "Delete") } })
+}
+
 /** What's playing: name, time, previous / stop / next and the Game Boy hum. */
 @Composable
 private fun NowPlaying(vm: CamViewModel) {
@@ -161,6 +219,8 @@ private fun NowPlaying(vm: CamViewModel) {
         Column(Modifier.padding(12.dp, 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(vm.playingName, style = MaterialTheme.typography.titleMedium, maxLines = 1, modifier = Modifier.weight(1f))
+                if (vm.recording) { val r = vm.recordedSecs.toInt()
+                    Text("REC %d:%02d  ".format(r / 60, r % 60), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
                 val t = vm.playedSecs.toInt()
                 Text("%d:%02d".format(t / 60, t % 60), style = MaterialTheme.typography.bodyMedium)
             }
@@ -168,8 +228,9 @@ private fun NowPlaying(vm: CamViewModel) {
                 @Composable fun act(label: String, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) =
                     IconButton(onClick = onClick, enabled = enabled, modifier = Modifier.semantics { contentDescription = label }) { GbIcon(icon) }
                 act("Previous", Icons.Default.SkipPrevious) { vm.skipSong(-1) }
-                act("Stop", Icons.Default.Stop) { vm.sfx(Sfx.CLOSE); vm.stopSong() }
+                act("Stop", Icons.Default.Stop) { vm.sfx(Sfx.CLOSE); if (vm.recording) vm.toggleRecord(); vm.stopSong() }
                 act("Next", Icons.Default.SkipNext, vm.canSkip) { vm.skipSong(1) }
+                act(if (vm.recording) "Stop recording" else "Record", if (vm.recording) Icons.Default.StopCircle else Icons.Default.FiberManualRecord) { vm.toggleRecord() }
                 Text("Hum", style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(start = 8.dp), textAlign = androidx.compose.ui.text.style.TextAlign.End)
                 Spacer(Modifier.width(8.dp))
                 PxSwitch(vm.songHum) { vm.toggleSongHum() }
@@ -180,16 +241,17 @@ private fun NowPlaying(vm: CamViewModel) {
 
 @Composable
 private fun SongRow(name: String, sub: String?, onSave: () -> Unit, onShare: () -> Unit, onDelete: (() -> Unit)?, onAdd: (() -> Unit)? = null,
-                    playing: Boolean = false, onPlay: (() -> Unit)? = null) {
+                    playing: Boolean = false, onPlay: (() -> Unit)? = null, onAudio: (() -> Unit)? = null) {
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall)
+                Text(name, style = MaterialTheme.typography.titleMedium, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if (sub != null) Text(sub, style = MaterialTheme.typography.bodySmall, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             }
             @Composable fun act(label: String, icon: ImageVector, onClick: () -> Unit) =
-                IconButton(onClick = onClick, modifier = Modifier.semantics { contentDescription = "$label $name" }) { SmallIcon(icon) }
+                IconButton(onClick = onClick, modifier = Modifier.size(40.dp).semantics { contentDescription = "$label $name" }) { SmallIcon(icon) }
             if (onPlay != null) act(if (playing) "Stop" else "Play", if (playing) Icons.Default.Stop else Icons.Default.PlayArrow, onPlay)
+            if (onAudio != null) act("Audio", Icons.Default.MusicNote, onAudio)
             act("Save", Icons.Default.Download, onSave)
             act("Share", Icons.Default.Share, onShare)
             if (onAdd != null) act("Add to songs", Icons.Default.Add, onAdd)

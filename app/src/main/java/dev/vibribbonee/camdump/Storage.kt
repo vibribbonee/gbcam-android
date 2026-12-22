@@ -51,10 +51,10 @@ object Storage {
     fun saveSav(context: Context, data: ByteArray, name: String): Uri = saveDownload(context, data, "$name.sav")
 
     /** [data] as [fileName] in Download/GBCam, or a folder in it ([sub]). */
-    fun saveDownload(context: Context, data: ByteArray, fileName: String, sub: String = ""): Uri {
+    fun saveDownload(context: Context, data: ByteArray, fileName: String, sub: String = "", mime: String = "application/octet-stream"): Uri {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-            put(MediaStore.Downloads.MIME_TYPE, "application/octet-stream")
+            put(MediaStore.Downloads.MIME_TYPE, mime)
             put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$FOLDER" + if (sub.isEmpty()) "" else "/$sub")
             put(MediaStore.Downloads.IS_PENDING, 1)
         }

@@ -32,9 +32,9 @@ class LsdjPlayer(private val banks: Int, private val type: Int, private val rom:
      * Plays [save]'s working song from the top for up to [maxSeconds]: stereo 16-bit at [rate]. Stops early after
      * [quiet] seconds of silence once it has played. [progress] gets 0..1; [cancel] stops it.
      */
-    fun render(save: ByteArray, maxSeconds: Int = 180, quiet: Double = 3.0, progress: (Float) -> Unit = {}, cancel: () -> Boolean = { false }): ShortArray {
+    fun render(save: ByteArray, maxSeconds: Int = 180, quiet: Double = 3.0, progress: (Float) -> Unit = {}, cancel: () -> Boolean = { false }, hum: Boolean = false): ShortArray {
         val out = java.io.ByteArrayOutputStream()
-        stream(save, maxSeconds, quiet, cancel) { pcm, t ->
+        stream(save, maxSeconds, quiet, cancel, hum) { pcm, t ->
             val b = java.nio.ByteBuffer.allocate(pcm.size * 2).order(java.nio.ByteOrder.LITTLE_ENDIAN); pcm.forEach { b.putShort(it) }
             out.write(b.array()); progress((t / maxSeconds).toFloat())
         }

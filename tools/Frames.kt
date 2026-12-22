@@ -297,6 +297,32 @@ abstract class AnimBase {
       r.runOnUiThread { vm.stopSong() }; step(400); println("PLAY stopped playing=${vm.playingSong}") }
     board("songPlay", 2, 4) }
 
+  /** A song as audio: the window, then a WAV and an M4A made (needs lsdj.gb and prj/ next to the output folder). */
+  fun songAudio() { val rom = File(out, "../lsdj.gb"); val files = File(out, "../prj").listFiles()?.sortedBy { it.name }; if (!rom.exists() || files.isNullOrEmpty()) { println("AUDIO none"); return }
+    val app = RuntimeEnvironment.getApplication()
+    for (gb in listOf(true, false)) { start("nosave" to true, "gbMode" to gb); hit("Later"); rom.copyTo(File(app.filesDir, "lsdj.gb"), overwrite = true)
+      val sav = LsdjSave.empty(LsdjSave.readFile(files[0].readBytes()).song)
+      r.runOnUiThread { vm.openSongsFile(Uri.parse("content://example/lsdj.sav"), sav.bytes) }; step(1500)
+      r.onAllNodes(androidx.compose.ui.test.hasContentDescription("Audio Not saved yet")).onLast().performClick(); step(800); snap("audio $gb")
+      if (gb) for (wav in listOf(true, false)) { r.runOnUiThread { vm.songAudio(vm.lsdj!!.working(), wav, 20) }
+        for (k in 1..40) { Thread.sleep(500); step(100); if (vm.audioProgress == null) break }
+        println("AUDIO wav=$wav progress=${vm.audioProgress} message=${vm.message}") }
+      back() }
+    board("songAudio", 2, 4) }
+  /** Record on the music bar: play, record across a skip, stop, the take's window, save it as WAV. */
+  fun songRecord() { val rom = File(out, "../lsdj.gb"); val files = File(out, "../prj").listFiles()?.sortedBy { it.name }; if (!rom.exists() || files.isNullOrEmpty()) { println("REC none"); return }
+    val app = RuntimeEnvironment.getApplication()
+    for (gb in listOf(true, false)) { start("nosave" to true, "gbMode" to gb); hit("Later"); rom.copyTo(File(app.filesDir, "lsdj.gb"), overwrite = true)
+      var sav = LsdjSave.empty(LsdjSave.readFile(files[0].readBytes()).song); files.forEach { sav = sav.with(LsdjSave.readFile(it.readBytes()))!!.first }
+      r.runOnUiThread { vm.openSongsFile(Uri.parse("content://example/lsdj.sav"), sav.bytes) }; step(1500)
+      r.runOnUiThread { val l = vm.lsdj!!; vm.playSong("slot:0", l.file(0), l.songs.map { "slot:${it.slot}" to l.file(it.slot) } + ("working" to l.working())) }; Thread.sleep(400); step(200)
+      r.runOnUiThread { vm.toggleRecord() }; Thread.sleep(600); step(200); snap("rec $gb")
+      r.runOnUiThread { vm.skipSong(1) }; Thread.sleep(600); step(200)
+      r.runOnUiThread { vm.toggleRecord() }; step(600); println("REC $gb take=${vm.take?.let { it.size / 2 / 44100.0 }} secs=${vm.recordedSecs} playing=${vm.playingName}")
+      snap("take $gb")
+      if (gb) { r.runOnUiThread { vm.keepTake(true) }; for (k in 1..30) { Thread.sleep(300); step(100); if (vm.audioProgress == null && vm.take == null) break }; println("REC saved: ${vm.message} take=${vm.take}") } else r.runOnUiThread { vm.dropTake() }
+      r.runOnUiThread { vm.stopSong() }; step(300); back() }
+    board("songRecord", 2, 4) }
   /** The Player theme's own sounds, in stereo, one after another (playerSounds.wav), to compare by ear. */
   fun playerSounds() { val order = listOf(Sfx.CLICK, Sfx.CLICK, Sfx.OPEN, Sfx.CLOSE, Sfx.POP, Sfx.SAVED, Sfx.DELETED, Sfx.DETECTED, Sfx.HEAVENLY, Sfx.SHUTTER, Sfx.PRINT, Sfx.WARNING, Sfx.ERROR, Sfx.STAMP, Sfx.EXPLODE, Sfx.LAND, Sfx.SWISH)
     val gap = ShortArray(PlayerSounds.RATE / 3 * 2); val pcm = order.flatMap { PlayerSounds.sound(it)!!.toList() + gap.toList() }
