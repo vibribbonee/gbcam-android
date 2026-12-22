@@ -167,32 +167,43 @@ object CtrControls {
     }
 
     /**
-     * The page behind it all: rows of soft rounded squares in two layers drifting slowly past each other, light grey
-     * on the menu pages, cream on Settings (as its System Settings). [t] goes 0..1 over a minute; 0 = still.
+     * The page behind it all: a set of big soft rounded squares scrolling slowly up and to the left over the page's
+     * own pale colour (each page its dock tile's colour; Settings cream, as its System Settings), with a second,
+     * fainter set of bigger ones drifting the other way behind. Still with effects off.
      */
     @Composable
-    fun Backdrop(cream: Boolean, moving: Boolean) {
+    fun Backdrop(page: Page, moving: Boolean) {
         val t = if (moving) androidx.compose.animation.core.rememberInfiniteTransition(label = "ctrDrift")
             .animateFloat(0f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(60_000, easing = androidx.compose.animation.core.LinearEasing)), label = "drift")
             else null
-        val base = androidx.compose.animation.animateColorAsState(if (cream) Color(0xFFF6EBBE) else Color(0xFFE9E9E9), androidx.compose.animation.core.tween(400), label = "page")
+        val base = androidx.compose.animation.animateColorAsState(pageColor(page), androidx.compose.animation.core.tween(500), label = "page")
         Canvas(Modifier.fillMaxSize()) { drift(base.value, t?.value ?: 0f) }
     }
 
+    /** Each page's pale colour behind it. */
+    fun pageColor(p: Page): Color = if (p.home == Page.SETTINGS) Color(0xFFF6EBBE)
+        else androidx.compose.ui.graphics.lerp(CtrLook.tint(p.home), Color(0xFFEDEDED), 0.84f)
+
     private fun DrawScope.drift(base: Color, t: Float) {
-        drawRect(Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(base, Color.White, 0.45f), base)))
-        // Far layer: big squares, faint, drifting right and a little up; one step a minute.
-        layer(step = 104.dp.toPx(), side = 78.dp.toPx(), alpha = 0.22f, dx = t, dy = -t / 2)
-        // Near layer: the HOME menu's rows of small squares, drifting left twice as fast.
-        layer(step = 46.dp.toPx(), side = 36.dp.toPx(), alpha = 0.42f, dx = -2 * t, dy = 0f)
+        drawRect(Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(base, Color.White, 0.5f), base)))
+        // Behind: huge squares, faint, drifting right; one step a minute.
+        layer(step = 230.dp.toPx(), side = 190.dp.toPx(), alpha = 0.16f, dx = t, dy = t / 3)
+        // In front: the big set, scrolling up-left, a step every 10 s.
+        layer(step = 124.dp.toPx(), side = 104.dp.toPx(), alpha = 0.36f, dx = -6 * t, dy = -6 * t)
     }
 
     private fun DrawScope.layer(step: Float, side: Float, alpha: Float, dx: Float, dy: Float) {
         val ox = ((dx * step) % step + step) % step - step; val oy = ((dy * step) % step + step) % step - step
-        val r = CornerRadius(side * 0.25f); val m = (step - side) / 2
+        val r = CornerRadius(side * 0.22f); val m = (step - side) / 2
         var y = oy
         while (y < size.height) { var x = ox
             while (x < size.width) { drawRoundRect(Color.White.copy(alpha = alpha), Offset(x + m, y + m), Size(side, side), r); x += step }
             y += step }
     }
+}
+
+/** A finished picture is on screen (viewer, 3D photo, combine): the 3DS music plays its whole band while it is. */
+@Composable
+fun ShowingPicture(vm: CamViewModel) {
+    androidx.compose.runtime.DisposableEffect(Unit) { vm.showingPicture++; onDispose { vm.showingPicture-- } }
 }

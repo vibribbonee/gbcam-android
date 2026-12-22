@@ -110,4 +110,26 @@ class StereoTest {
         assertTrue("tilt $t", t in 2.0f..3.8f)
         assertEquals(0f, Stereo.tilt(l, l, w, h), 0.01f)
     }
+
+    /**
+     * A right eye slipped down, rolled, nearer and turned (dy = 3 + 2u - 1.5v + uv pixels) is measured to within a
+     * pixel everywhere, and after [Stereo.rectify] every part lines up with the left eye up and down.
+     */
+    @Test fun rectifyLinesUpEveryPart() {
+        val w = 320; val h = 240; val sw = w + 60; val sh = h + 60
+        val rnd = java.util.Random(9); val scene = IntArray(sw * sh)
+        for (k in 0 until 2500) { val x = rnd.nextInt(sw - 6); val y = rnd.nextInt(sh - 6); val v = rnd.nextInt(255)
+            for (dy in 0 until 6) for (dx in 0 until 6) scene[(y + dy) * sw + x + dx] = v }
+        fun truth(x: Int, y: Int): Double { val u = x * 2.0 / w - 1; val v = y * 2.0 / h - 1; return 3 + 2 * u - 1.5 * v + u * v }
+        val l = IntArray(w * h) { i -> scene[(i / w + 30) * sw + i % w + 30] }
+        // right(x + 8, y + D) = left(x, y).
+        val r = IntArray(w * h) { i -> val x = i % w; val y = i / w; scene[(y + 30 - kotlin.math.round(truth(x, y)).toInt()) * sw + x - 8 + 30] }
+        val k = Stereo.verticalFit(l, r, w, h)!!
+        for ((x, y) in listOf(40 to 40, w - 40 to 40, 40 to h - 40, w - 40 to h - 40, w / 2 to h / 2))
+            assertEquals("at $x,$y", truth(x, y), Stereo.slip(k, x, y, w, h), 1.2)
+        val grey = IntArray(w * h) { (0xFF shl 24) or (r[it] shl 16) or (r[it] shl 8) or r[it] }
+        val fixed = Stereo.rectify(grey, w, h, k).map { it and 255 }.toIntArray()
+        for ((px, py) in listOf(0.2f to 0.25f, 0.8f to 0.25f, 0.2f to 0.75f, 0.8f to 0.75f))
+            assertTrue("dy at $px,$py", kotlin.math.abs(Stereo.align(l, fixed, w, h, px, py).second) <= 1)
+    }
 }

@@ -66,6 +66,8 @@ private const val PICTURE_BYTES = 0xE00
 val SHOT_NAMES = listOf("Red filter", "Green filter", "Blue filter", "No filter")
 
 class CamViewModel(app: Application) : AndroidViewModel(app) {
+    /** The 3DS music's mixer (one, so sounds can cue it). First, so it's there before anything can play a sound. */
+    private val ctrMusic = CtrMusic.Mixer()
     private val ctx get() = getApplication<Application>()
     private val prefs = app.getSharedPreferences("settings", 0)
     private val usb = UsbAccess(app)
@@ -692,11 +694,20 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                     android.graphics.Canvas(turned).apply { rotate(-tilt, fw / 2f, fh / 2f); drawBitmap(r, 0f, 0f, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)) }
                     r = turned; margin = kotlin.math.ceil(kotlin.math.sin(Math.toRadians(kotlin.math.abs(tilt).toDouble())) * fw / 2).toInt() + 2
                 }
+                // Then every point is moved up or down to meet its match in the left eye (a slip, what's left of a
+                // roll, one eye nearer or tipped, the keystone of a turn: Stereo.verticalFit), so only the depth is left.
+                val fit = Stereo.verticalFit(ll, lumaOf(r), fw, fh)?.takeIf { Stereo.slipMax(it, fw, fh) < fh / 6.0 }
+                if (fit != null) {
+                    val px = IntArray(fw * fh).also { r.getPixels(it, 0, fw, 0, 0, fw, fh) }
+                    r = android.graphics.Bitmap.createBitmap(Stereo.rectify(px, fw, fh, fit), fw, fh, android.graphics.Bitmap.Config.ARGB_8888)
+                }
                 // right(x + dx, y + dy) ≈ left(x, y): cut both to the rows they share, and off the turned corners.
-                val dy = Stereo.align(ll, lumaOf(r), fw, fh).second; val cut = kotlin.math.abs(dy).coerceAtMost(fh / 4)
-                val rows = fh - cut - 2 * margin; val cols = fw - 2 * margin
-                val lc = android.graphics.Bitmap.createBitmap(l, margin, margin + if (dy < 0) cut else 0, cols, rows)
-                val rc = android.graphics.Bitmap.createBitmap(r, margin, margin + if (dy > 0) cut else 0, cols, rows)
+                val dy = if (fit != null) 0 else Stereo.align(ll, lumaOf(r), fw, fh).second
+                val cut = if (fit != null) 0 else kotlin.math.abs(dy).coerceAtMost(fh / 4)
+                val edge = margin + (fit?.let { kotlin.math.ceil(Stereo.slipMax(it, fw, fh)).toInt() + 1 } ?: 0)
+                val rows = fh - cut - 2 * edge; val cols = fw - 2 * margin
+                val lc = android.graphics.Bitmap.createBitmap(l, margin, edge + if (dy < 0) cut else 0, cols, rows)
+                val rc = android.graphics.Bitmap.createBitmap(r, margin, edge + if (dy > 0) cut else 0, cols, rows)
                 fun jpg(b: android.graphics.Bitmap) = java.io.ByteArrayOutputStream().also { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray()
                 Stereo.mpo(jpg(lc), jpg(rc))
             }
@@ -1162,10 +1173,15 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var shownPage by mutableStateOf(Page.ALBUM)
     /** The 3D camera: counting down (1) or sliding (2), else 0 (for the 3DS music). */
     var stereoShot by mutableIntStateOf(0)
+    /** How many finished pictures are shown full size ([ShowingPicture]): the 3DS music then plays every part. */
+    var showingPicture by mutableIntStateOf(0)
     /** What the 3DS music plays now: a tune and the parts in it (see [CtrMusic]). */
     private fun ctrMix(): Pair<CtrMusic.Tune, Set<CtrMusic.Part>> {
         if (busy != null || combining != null || saving != null) return CtrMusic.Tune.BUSY to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.BEAT)
-        val drums = if (stereoShot == 2 || stereoOpen != null) setOf(CtrMusic.Part.BEAT, CtrMusic.Part.DRUMS) else emptySet()
+        // A finished picture shown: the whole band, so it feels done.
+        val tune = if (shownPage == Page.CAMERA) CtrMusic.Tune.CAMERA else CtrMusic.Tune.HOME
+        if (showingPicture > 0 && stereoShot == 0) return tune to CtrMusic.Part.entries.toSet()
+        val drums = if (stereoShot == 2) setOf(CtrMusic.Part.BEAT, CtrMusic.Part.DRUMS) else emptySet()
         if (shownPage == Page.CAMERA) {
             // Each colour shot brings an instrument in; the 3D slide brings the drums.
             val built = when {
@@ -1190,12 +1206,13 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         // One loop: renders the music the first time it's wanted, fades out quickly when it isn't, back in slowly.
         viewModelScope.launch(Dispatchers.Default) {
             var pcm: ShortArray? = null; var track: android.media.AudioTrack? = null; var pos = 0; var gain = 0.0
-            val ctr = CtrMusic.Mixer(); val mixed = ShortArray(MenuMusic.RATE / 10 * 2); var ctrOn = false
+            val ctr = ctrMusic; val mixed = ShortArray(MenuMusic.RATE / 10 * 2); var ctrOn = false
             val chunk = MenuMusic.RATE / 10 * 2; val buf = ShortArray(chunk)
             try {
                 while (isActive) {
                     if (playingSong != null || recording || audioProgress != null) lsdjTouched()
                     val want = musicWanted
+                    if (!want && gain <= 0.0) ctr.reset()
                     if (!want && gain <= 0.0) { if (track?.playState == android.media.AudioTrack.PLAYSTATE_PLAYING) track.pause(); kotlinx.coroutines.delay(250); continue }
                     // The 3DS theme's own music, mixed as it goes. Switching between the two themes fades one out
                     // (wantNow false) and only then starts the other.
@@ -1253,6 +1270,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             if (settingsPage != "LOOK") { openSettings("LOOK"); settle() }
             kotlinx.coroutines.delay(300)
             spotlight = if (first) "retro" else "theme"
+            if (theme == IntroStyle.CTR && menuMusic) ctrMusic.cue(CtrMusic.Cue.FANFARE)
             message = if (first) "Retro mode is on. Switch it off here." else "New: ${g.label} intro and theme."
             kotlinx.coroutines.delay(3200); spotlight = null
         }
@@ -1335,6 +1353,13 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         lastSfx = s; lastSfxAt = now
         heard?.invoke(s)
         if (sounds) fx.play(s); if (haptics) buzz.play(s)
+        // The 3DS music answers on the beat: photos coming in climb a scale, things done get a fill, unlocks a fanfare.
+        if (theme == IntroStyle.CTR && menuMusic) when (s) {
+            Sfx.POP -> ctrMusic.cue(CtrMusic.Cue.NOTE)
+            Sfx.SAVED, Sfx.PRINT -> ctrMusic.cue(CtrMusic.Cue.FILL)
+            Sfx.HEAVENLY -> ctrMusic.cue(CtrMusic.Cue.FANFARE)
+            else -> {}
+        }
     }
     init { UiSfx.play = { sfx(it) } }
     /** Every sound asked for, sounds on or not (tools/Frames.kt listens). */

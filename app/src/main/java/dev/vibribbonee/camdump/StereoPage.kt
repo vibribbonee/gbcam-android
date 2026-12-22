@@ -160,6 +160,7 @@ private fun StereoTile(vm: CamViewModel, f: CamViewModel.StereoFile, picked: Boo
  */
 @Composable
 fun StereoDialog(vm: CamViewModel, f: CamViewModel.StereoFile, onDismiss: () -> Unit) {
+    ShowingPicture(vm)
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val pair by produceState<Pair<Bitmap, Bitmap>?>(null, f.uri) { value = vm.stereoPair(f) ?: run { onDismiss(); null } }

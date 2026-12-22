@@ -93,7 +93,7 @@ class MainActivity : ComponentActivity() {
                             CompositionLocalProvider(LocalScreenGrid provides if (gb) GridSpec(cell.toInt(), dark || player, show = vm.gbGrid && pixels, fine = fine) else null,
                                 LocalSuper provides if (gb) SuperColors.of(console, vm.gameInks, dark || player) else null) {
                                 // 3DS: its page drifts on its own canvas behind, so only that redraws as it moves.
-                                if (ctr) CtrControls.Backdrop(cream = vm.shownPage == Page.SETTINGS, moving = vm.extrasOn)
+                                if (ctr) CtrControls.Backdrop(vm.shownPage, moving = vm.extrasOn)
                                 Box(Modifier.fillMaxSize().then(if (player) with(PlayerLook) { Modifier.backdrop() } else Modifier).screenGrid()) { CamScreen(vm) }
                             }
                             if (!gb) vm.introStartedAt?.let { PlainIntro(APP_NAME, it) { vm.introStartedAt = null } }

@@ -76,6 +76,62 @@ object Stereo {
     }
 
     /**
+     * How far up or down the right eye sits against the left across the picture (in pixels, right(x + dx, y + dy) ≈
+     * left(x, y)): dy = a + b·u + c·v + d·u·v, u and v going -1..1 across and down. a = a plain slip, b = a roll,
+     * c = one eye nearer or tipped forward, d = the keystone a turn leaves. Measured at 15 points; ones that don't
+     * fit (a blank wall, something that moved) are dropped. Null when too few points agree.
+     */
+    fun verticalFit(l: IntArray, r: IntArray, w: Int, h: Int): DoubleArray? {
+        val pts = ArrayList<DoubleArray>()
+        for (py in listOf(0.2f, 0.5f, 0.8f)) for (px in listOf(0.15f, 0.325f, 0.5f, 0.675f, 0.85f)) {
+            val (_, dy) = align(l, r, w, h, px, py); pts += doubleArrayOf(px * 2.0 - 1, py * 2.0 - 1, dy.toDouble())
+        }
+        fun fit(ps: List<DoubleArray>): DoubleArray? {
+            // Least squares on the four terms (normal equations, Gaussian elimination).
+            val m = Array(4) { DoubleArray(5) }
+            for (p in ps) { val f = doubleArrayOf(1.0, p[0], p[1], p[0] * p[1])
+                for (i in 0..3) { for (j in 0..3) m[i][j] += f[i] * f[j]; m[i][4] += f[i] * p[2] } }
+            for (c in 0..3) {
+                val piv = (c..3).maxBy { kotlin.math.abs(m[it][c]) }; if (kotlin.math.abs(m[piv][c]) < 1e-9) return null
+                val t = m[c]; m[c] = m[piv]; m[piv] = t
+                for (r2 in 0..3) if (r2 != c) { val k = m[r2][c] / m[c][c]; for (j in c..4) m[r2][j] -= k * m[c][j] }
+            }
+            return DoubleArray(4) { m[it][4] / m[it][it] }
+        }
+        fun at(k: DoubleArray, p: DoubleArray) = k[0] + k[1] * p[0] + k[2] * p[1] + k[3] * p[0] * p[1]
+        var k = fit(pts) ?: return null
+        val res = pts.map { kotlin.math.abs(at(k, it) - it[2]) }
+        val keep = pts.filterIndexed { i, _ -> res[i] <= maxOf(1.5, 2.5 * res.sorted()[res.size / 2]) }
+        if (keep.size < 8) return null
+        k = fit(keep) ?: return null
+        return k
+    }
+
+    /** The up-down slip [k] ([verticalFit]) at pixel (x, y) of a [w] × [h] picture. */
+    fun slip(k: DoubleArray, x: Int, y: Int, w: Int, h: Int): Double {
+        val u = x * 2.0 / w - 1; val v = y * 2.0 / h - 1
+        return k[0] + k[1] * u + k[2] * v + k[3] * u * v
+    }
+
+    /**
+     * [r] (ARGB, the right eye) with every point moved up or down by its [slip], so each lines up with the left eye's
+     * and only the sideways shift (the depth) is left. Rows from outside are left black: cut [slipMax] off both eyes.
+     */
+    fun rectify(r: IntArray, w: Int, h: Int, k: DoubleArray): IntArray = IntArray(w * h) { i ->
+        val x = i % w; val y = i / w; val sy = y + slip(k, x, y, w, h)
+        val y0 = kotlin.math.floor(sy).toInt(); val f = sy - y0
+        if (y0 < 0 || y0 + 1 >= h) 0xFF000000.toInt() else {
+            val a = r[y0 * w + x]; val b = r[(y0 + 1) * w + x]
+            fun ch(s: Int) = ((((a shr s) and 255) * (1 - f) + ((b shr s) and 255) * f) + 0.5).toInt()
+            (0xFF shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
+        }
+    }
+
+    /** The most a [slip] moves anything, over the picture's edge (where it is largest). */
+    fun slipMax(k: DoubleArray, w: Int, h: Int): Double =
+        listOf(0 to 0, w - 1 to 0, 0 to h - 1, w - 1 to h - 1, w / 2 to 0, w / 2 to h - 1).maxOf { (x, y) -> kotlin.math.abs(slip(k, x, y, w, h)) }
+
+    /**
      * Out of a burst taken while the phone moved sideways ([frames]: brightness, [w] × [h] each), the two whose
      * picture has moved closest to [target] pixels sideways with the least up-down slip: (first, second, dx, dy),
      * the first being the left eye. Null when no two moved enough.

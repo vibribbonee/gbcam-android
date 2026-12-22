@@ -914,6 +914,7 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List<CameraSave.Photo>, waitingTitle: String = "", entrance: Boolean = false, onGo: (CameraSave.Photo) -> Unit, onPrint: () -> Unit, onEditBorder: () -> Unit, onRecover: () -> Unit, onForget: () -> Unit, onUnkeep: () -> Unit = {}, onPut: () -> Unit = {}, onColors: () -> Unit = {}, onDelete: () -> Unit = {}, onDone: () -> Unit) {
+    ShowingPicture(vm)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // GB mode: it grows out of its tile, in steps, and goes back into the tile of the photo that's open then.
@@ -2410,6 +2411,7 @@ private class Combine(val photos: List<CameraSave.Photo>, val picks: List<ColorC
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CombineDialog(vm: CamViewModel, job: Combine, onDismiss: () -> Unit) {
+    ShowingPicture(vm)
     val photos = job.photos
     val order = ColorCombine.Channel.entries
     var picks by remember(job) { mutableStateOf(job.picks ?: photos.indices.map { order[it] }) }

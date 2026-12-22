@@ -14,6 +14,8 @@ internal object CtrMusic {
     enum class Tune { HOME, CAMERA, BUSY }
     /** [BEAT] = kick and shaker (a light pulse), [DRUMS] = the snare and extra kicks on top. */
     enum class Part { KEYS, BASS, LEAD, ARP, BEAT, DRUMS }
+    /** Things that happen, played over the music on the beat: a photo coming in, something done, an unlock. */
+    enum class Cue { NOTE, FILL, FANFARE }
 
     /** About 115 beats a minute; 8 bars of 4. */
     private const val BEAT = 520
@@ -115,61 +117,114 @@ internal object CtrMusic {
 
     /**
      * Plays the parts together. Changes wait for the next bar line, then parts come in at once and leave over a
-     * beat; the tunes keep time, as they share their bars. A tune is rendered on the side the first time
+     * beat; the tunes keep time, as they share their bars. A tune's parts are made on two threads the first time
+     * it's wanted, keys first, and each joins once made, so the music starts within a moment, not after all of it. A tune is rendered on the side the first time
      * it's wanted (all three stay, ~26 MB); until it's ready the one playing carries on, so the sound never stops.
      */
     class Mixer {
-        private val stems = java.util.concurrent.ConcurrentHashMap<Tune, Array<ShortArray>>()
-        private val making = java.util.Collections.synchronizedSet(mutableSetOf<Tune>())
+        /** Each tune's parts as they get made; a part plays once it's there (keys first, so sound starts at once). */
+        private val stems = java.util.concurrent.ConcurrentHashMap<Tune, Array<ShortArray?>>()
         private val gain = Array(Tune.entries.size) { DoubleArray(Part.entries.size) }
         private var pos = 0
+        /** Two threads make parts in this order: what carries the tune first. */
+        private val order = listOf(Part.KEYS, Part.BASS, Part.BEAT, Part.ARP, Part.LEAD, Part.DRUMS)
+        private val makers = java.util.concurrent.Executors.newFixedThreadPool(2) { r -> Thread(r, "ctrMusic").apply { isDaemon = true; priority = Thread.MIN_PRIORITY + 1 } }
         private fun ready(t: Tune): Boolean {
-            if (stems.containsKey(t)) return true
-            if (making.add(t)) Thread { stems[t] = Array(Part.entries.size) { render(t, Part.entries[it]) } }.apply { isDaemon = true; start() }
-            return false
+            val st = stems[t] ?: arrayOfNulls<ShortArray>(Part.entries.size).also { a -> stems[t] = a
+                order.forEach { p -> makers.execute { a[p.ordinal] = render(t, p) } } }
+            return st[Part.KEYS.ordinal] != null
         }
 
         /** Renders [tunes] now (for scenes and tests, which can't wait). */
-        fun warm(vararg tunes: Tune) = tunes.forEach { t -> making.add(t); stems.getOrPut(t) { Array(Part.entries.size) { render(t, Part.entries[it]) } } }
+        fun warm(vararg tunes: Tune) = tunes.forEach { t -> stems[t] = Array(Part.entries.size) { render(t, Part.entries[it]) } }
 
         /** What plays now; a new wish waits for the next bar line ([fill]). */
         private var playingTune: Tune? = null
         private var playingParts: Set<Part> = emptySet()
         private val barFrames = (BEAT * 4L * RATE / 1000).toInt()
+        /** Bars since the music started, while it's still building up one part a bar ([order]); -1 once it's all in. */
+        private var building = -1
+        /** Frames played since the start, for cues. */
+        private var clock = 0L
+        private class Playing(val pcm: ShortArray, val at: Long)
+        private val cues = java.util.concurrent.ConcurrentLinkedQueue<Cue>()
+        private val sounding = ArrayList<Playing>()
+        private var climb = 0; private var lastNote = 0L
+
+        /** Starts over: the next [fill] builds up again from the keys. */
+        fun reset() { playingTune = null; building = -1; sounding.clear(); cues.clear() }
+
+        /** Something happened ([Cue]); it's played on the next eighth, beat or bar, in the tune's key. */
+        fun cue(c: Cue) { cues.add(c) }
+
+        private fun staged(p: Set<Part>) = if (building < 0) p else p.filter { order.indexOf(it) <= building }.toSet()
 
         /**
          * Fills [buf] (stereo) with the next part of the loop, toward [tune0] with [parts0] on. A change lands on the
          * next bar line, like a band changing parts: what comes in is there within a tenth of a second of the
-         * downbeat, what goes fades over about a beat; a new tune takes over the same way.
+         * downbeat, what goes fades over about a beat; a new tune takes over the same way. Starting, the band comes
+         * in one part a bar.
          */
         fun fill(buf: ShortArray, tune0: Tune, parts0: Set<Part>) {
             val ok = ready(tune0)
-            if (playingTune == null) { if (!ok) { buf.fill(0); return }; playingTune = tune0; playingParts = parts0 }
+            if (playingTune == null) { if (!ok) { buf.fill(0); return }; playingTune = tune0; building = 0; playingParts = staged(parts0) }
+            while (true) { val c = cues.poll() ?: break; schedule(c) }
             val frames = buf.size / 2; var i = 0
             while (i < frames) {
-                val changing = ok && (tune0 != playingTune || parts0 != playingParts)
+                val changing = ok && (tune0 != playingTune || staged(parts0) != playingParts)
                 val toBar = barFrames - (pos / 2) % barFrames
-                val seg = if (changing) minOf(frames - i, toBar) else frames - i
+                val seg = if (changing || building >= 0) minOf(frames - i, toBar) else frames - i
                 mix(buf, i, seg); i += seg
-                if (changing && (pos / 2) % barFrames == 0) { playingTune = tune0; playingParts = parts0 }
+                if ((pos / 2) % barFrames == 0 && seg == toBar) {
+                    if (building >= 0) building++
+                    if (ok) { playingTune = tune0; playingParts = staged(parts0) }
+                    if (building >= 0 && playingParts == parts0) building = -1
+                }
             }
         }
 
+        /** The notes of a cue, at the next eighth (a note), beat (a fill) or bar (a fanfare). */
+        private fun schedule(c: Cue) {
+            val tune = playingTune ?: return
+            val eighth = barFrames / 8L
+            val step = when (c) { Cue.NOTE -> eighth; Cue.FILL -> 2 * eighth; Cue.FANFARE -> barFrames.toLong() }
+            val at = (clock / step + 1) * step
+            val sc = SCALE.getValue(tune); val chord = CHORDS.getValue(tune)[((pos / 2) / barFrames) % BARS]
+            val e = BEAT / 2
+            val notes = when (c) {
+                // Photos coming in: each one the next note up the scale, so a read plays a little run.
+                Cue.NOTE -> { if (clock - lastNote > 2L * RATE) climb = 0; lastNote = clock
+                    listOf(Note(0, hz(sc[climb++ % sc.size]) * (if (climb > sc.size) 2 else 1), 700, attack = 3, vol = 0.16, decay = 1.3, bright = 0.3, pan = if (climb % 2 == 0) -0.4 else 0.4)) }
+                // Kept, saved, printed: a quick snare run into a crash.
+                Cue.FILL -> List(4) { k -> Note(k * e / 2, 0.0, 90, attack = 1, vol = 0.1 + 0.05 * k, decay = 2.5, noise = true, pan = -0.3 + 0.2 * k) } +
+                    Note(2 * e, 0.0, 1100, attack = 2, vol = 0.12, decay = 0.9, noise = true, pan = 0.2) + Note(2 * e, 110.0, 200, toHz = 40.0, attack = 2, vol = 0.5, decay = 1.5, bright = 0.0)
+                // Unlocked: the chord run up two octaves, a crash, a held chord.
+                Cue.FANFARE -> chord.tones.flatMapIndexed { k, n -> listOf(Note(k * e / 2, hz(n) * 2, 500, attack = 3, vol = 0.14, decay = 1.2, bright = 0.3, pan = -0.5 + k * 0.25)) } +
+                    chord.tones.map { Note(2 * e, hz(it) * 4, 1800, attack = 6, vol = 0.07, decay = 0.6, bright = 0.2, wide = true) } +
+                    Note(2 * e, 0.0, 1400, attack = 2, vol = 0.13, decay = 0.8, noise = true)
+            }
+            sounding += Playing(PlayerSounds.render(notes, PlayerSounds.Echo(ms = BEAT * 3 / 4, fb = 0.3, first = 0.25), gain = 0.8), at)
+        }
+
         private fun mix(buf: ShortArray, from: Int, count: Int) {
+            sounding.removeAll { (clock - it.at) * 2 >= it.pcm.size }
             val tune = playingTune ?: return; val parts = playingParts
             val inStep = 1.0 / (0.1 * RATE); val outStep = 1.0 / (0.6 * RATE)
             val playing = Tune.entries.filter { t -> (t == tune || gain[t.ordinal].any { it > 0 }) && stems.containsKey(t) }
-            val st = playing.map { stems.getValue(it) }; val g = playing.map { gain[it.ordinal] }
-            val want = playing.map { t -> BooleanArray(Part.entries.size) { t == tune && Part.entries[it] in parts } }
-            val n = st[0][0].size
+            // A part not made yet stays silent and joins once it is.
+            val st = playing.map { stems.getValue(it).copyOf() }; val g = playing.map { gain[it.ordinal] }
+            val want = playing.mapIndexed { k, t -> BooleanArray(Part.entries.size) { t == tune && Part.entries[it] in parts && st[k][it] != null } }
+            val n = (loopMs.toLong() * RATE / 1000 * 2).toInt()
             for (i in from until from + count) {
                 var l = 0.0; var r = 0.0
                 for (k in playing.indices) for (p in st[k].indices) {
                     val gg = (g[k][p] + if (want[k][p]) inStep else -outStep).coerceIn(0.0, 1.0); g[k][p] = gg
-                    if (gg > 0) { val a = gg * gg; l += st[k][p][pos] * a; r += st[k][p][pos + 1] * a }
+                    val sp = st[k][p]
+                    if (gg > 0 && sp != null) { val a = gg * gg; l += sp[pos] * a; r += sp[pos + 1] * a }
                 }
+                for (c in sounding) { val k = ((clock - c.at) * 2).toInt(); if (k >= 0 && k + 1 < c.pcm.size) { l += c.pcm[k]; r += c.pcm[k + 1] } }
                 buf[2 * i] = l.toInt().coerceIn(-32767, 32767).toShort(); buf[2 * i + 1] = r.toInt().coerceIn(-32767, 32767).toShort()
-                pos = (pos + 2) % n
+                pos = (pos + 2) % n; clock++
             }
         }
     }

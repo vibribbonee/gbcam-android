@@ -338,7 +338,7 @@ abstract class AnimBase {
     File(out, "menuMusic.wav").writeBytes(GbApu.wav(p + p, MenuMusic.RATE)) }
   /**
    * The 3DS theme's music as you'd hear it going round the app (ctrMusic.wav): Library, Camera, the camera on (the beat),
-   * a colour shot building up, the 3D slide's drums, something being made, back to the menu. Peak and loudness per stop.
+   * a colour shot building up, with cues (photos landing, a save, an unlock); the start builds up a part a bar, the 3D slide's drums, something being made, back to the menu. Peak and loudness per stop.
    */
   fun ctrMusic() { val t0 = System.nanoTime()
     val stops = listOf("library" to (CtrMusic.Tune.HOME to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.ARP)), "camera" to (CtrMusic.Tune.CAMERA to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP)), "camera on" to (CtrMusic.Tune.CAMERA to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.ARP, CtrMusic.Part.BEAT)),
@@ -346,7 +346,12 @@ abstract class AnimBase {
       "busy" to (CtrMusic.Tune.BUSY to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS, CtrMusic.Part.LEAD, CtrMusic.Part.BEAT)), "settings" to (CtrMusic.Tune.HOME to setOf(CtrMusic.Part.KEYS, CtrMusic.Part.BASS)))
     val m = CtrMusic.Mixer().apply { warm(*CtrMusic.Tune.entries.toTypedArray()) }; val all = ArrayList<Short>(); val chunk = ShortArray(CtrMusic.RATE / 10 * 2)
     for ((name, mix) in stops) { val from = all.size
-      repeat(80) { m.fill(chunk, mix.first, mix.second); chunk.forEach { all += it } }
+      repeat(80) { k ->
+        // Photos landing during "library", a save in "color 1", an unlock in "settings".
+        if (name == "library" && k in 20..60 && k % 4 == 0) m.cue(CtrMusic.Cue.NOTE)
+        if (name == "color 1" && k == 30) m.cue(CtrMusic.Cue.FILL)
+        if (name == "settings" && k == 20) m.cue(CtrMusic.Cue.FANFARE)
+        m.fill(chunk, mix.first, mix.second); chunk.forEach { all += it } }
       val part = all.subList(from, all.size); println("CTRM $name peak ${part.maxOf { kotlin.math.abs(it.toInt()) }} rms ${kotlin.math.sqrt(part.sumOf { it.toDouble() * it } / part.size).toInt()}") }
     println("CTRM ${all.size / 2 / CtrMusic.RATE} s made in ${(System.nanoTime() - t0) / 1_000_000} ms")
     File(out, "ctrMusic.wav").writeBytes(GbApu.wav(all.toShortArray(), CtrMusic.RATE)) }
