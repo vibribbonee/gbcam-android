@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.Collections
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.ViewInAr
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Bookmarks
 import androidx.compose.material.icons.filled.SdCard
@@ -82,6 +83,7 @@ enum class Page(val label: String, val icon: ImageVector, val hint: String) {
     LIBRARY("Library", Icons.Default.PhotoLibrary, "Photos kept on this phone"),
     FRAMES("Frames", Icons.Default.CropOriginal, "What goes around your photos"),
     SONGS("Songs", Icons.Default.LibraryMusic, "LSDj songs"),
+    STEREO("3D photos", Icons.Default.ViewInAr, "From a 3DS"),
     CAMERA("Camera", Icons.Default.PhotoCamera, "See what the camera sees"),
     SETTINGS("Settings", Icons.Default.Settings, "Pictures, printing, app, cartridge"),
 }

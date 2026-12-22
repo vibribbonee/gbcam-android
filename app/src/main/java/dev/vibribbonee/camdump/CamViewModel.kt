@@ -628,6 +628,70 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var cardSaves by mutableStateOf<List<CardFile>>(emptyList()); private set
     var cardTree by mutableStateOf(prefs.getString("lsdjTree", null)?.let(Uri::parse)); private set
 
+    /** 3D photos: a 3DS's SD card (or any folder) picked once, searched for `.MPO` files; the 3D page shows them. */
+    class StereoFile(val name: String, val uri: Uri, val date: Long)
+    var stereoTree by mutableStateOf(prefs.getString("stereoTree", null)?.let(Uri::parse)); private set
+    var stereoFiles by mutableStateOf<List<StereoFile>>(emptyList()); private set
+    var stereoOpen by mutableStateOf<StereoFile?>(null)
+    init { MenuPages.stereo = prefs.getBoolean("stereoOpen", false) }
+    private fun showStereo() { if (!MenuPages.stereo) { MenuPages.stereo = true; prefs.edit().putBoolean("stereoOpen", true).apply() }; wantPage = Page.STEREO }
+    fun useStereoTree(tree: Uri) {
+        runCatching { ctx.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        stereoTree = tree; prefs.edit().putString("stereoTree", tree.toString()).apply()
+        showStereo(); scanStereo(said = true)
+    }
+    /** Files picked one by one (no folder): shown until the next scan. */
+    fun openStereoFiles(uris: List<Uri>) {
+        val r = ctx.contentResolver
+        stereoFiles = uris.map { u -> StereoFile(r.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: u.lastPathSegment?.substringAfterLast('/') ?: "3D photo", u, 0L) } + stereoFiles
+        showStereo(); if (uris.size == 1) stereoOpen = stereoFiles.first()
+    }
+    /** Every `.MPO` in the folder (4 levels down, so DCIM/100NIN03 on a 3DS card), newest first. */
+    fun scanStereo(said: Boolean = false) = viewModelScope.launch {
+        val tree = stereoTree ?: return@launch
+        val found = withContext(Dispatchers.IO) {
+            val r = ctx.contentResolver; val out = ArrayList<StereoFile>(); var seen = 0
+            fun walk(doc: String, depth: Int) {
+                val kids = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, doc)
+                val cols = arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID, android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    android.provider.DocumentsContract.Document.COLUMN_MIME_TYPE, android.provider.DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+                val dirs = ArrayList<String>()
+                runCatching { r.query(kids, cols, null, null, null) }.getOrNull()?.use { c ->
+                    while (c.moveToNext() && seen < 8000) {
+                        seen++
+                        val id = c.getString(0); val name = c.getString(1) ?: continue
+                        if (c.getString(2) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) { if (!name.startsWith(".") && depth < 4) dirs += id; continue }
+                        if (name.endsWith(".mpo", ignoreCase = true)) out += StereoFile(name, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id), c.getLong(3))
+                    }
+                }
+                dirs.forEach { walk(it, depth + 1) }
+            }
+            runCatching { walk(android.provider.DocumentsContract.getTreeDocumentId(tree), 0) }
+            out.sortedWith(compareByDescending<StereoFile> { it.name.substringBeforeLast('.') }.thenByDescending { it.date })
+        }
+        stereoFiles = found
+        if (said) message = if (found.isEmpty()) "No 3D photos there." else null
+    }
+    /** The two eyes of an MPO, decoded (left, right), or null with a message. */
+    suspend fun stereoPair(f: StereoFile): Pair<android.graphics.Bitmap, android.graphics.Bitmap>? = withContext(Dispatchers.IO) {
+        val bytes = runCatching { ctx.contentResolver.openInputStream(f.uri)!!.use { it.readBytes() } }.getOrNull()
+        val pair = bytes?.let(Stereo::split)
+        val l = pair?.first?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+        val r = pair?.second?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }
+        if (l == null || r == null || l.width != r.width || l.height != r.height) { withContext(Dispatchers.Main) { sfx(Sfx.ERROR); message = "Not a 3D photo." }; null } else l to r
+    }
+    /** A made 3D file to Pictures/GBCam/3D, with the save effect. */
+    fun saveStereo(data: ByteArray, fileName: String, mime: String, what: String) = viewModelScope.launch {
+        try {
+            withContext(Dispatchers.IO) { Storage.saveImage(ctx, data, fileName, mime, "3D") }
+            playSave(SaveFx.Kind.PHOTO, emptyList())
+            sfx(Sfx.SAVED); message = "Saved $what to Pictures/GBCam/3D."
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
+    }
+    suspend fun stereoShareUri(data: ByteArray, fileName: String): Uri? = try {
+        withContext(Dispatchers.IO) { androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", Storage.shareBytes(ctx, fileName, data)) }
+    } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; null }
+
     /** The folder (an SD card) picked once: kept, then searched. */
     fun useCard(tree: Uri) {
         runCatching { ctx.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
@@ -1568,10 +1632,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     /** A merged picture into the library, the photos flying together first. */
     fun keepMerged(px: ByteArray, w: Int, h: Int, label: String, from: List<CameraSave.Photo>, color: ColorCombine.Layers? = null,
-                   mix: CombineMix = CombineMix.AVERAGE, at: List<Pair<Int, Int>>? = null) = viewModelScope.launch {
+                   mix: CombineMix = CombineMix.AVERAGE, at: List<Pair<Int, Int>>? = null,
+                   /** What flies in, when not [from] itself (a montage's pieces). */ shots: List<CameraSave.Photo>? = null) = viewModelScope.launch {
         val p = CameraSave.Photo(96, -1, w, h, px, deleted = false, empty = false, label = label, color = color)
         val old = dropEdited()
-        val shown = if (old == null) playCombine(from, from.map { 0 }, p, mix, at = at) else null
+        val shown = if (old == null) (shots ?: from).let { playCombine(it, it.map { 0 }, p, mix, at = at) } else null
         landing(shown) {
             library = withContext(Dispatchers.IO) {
                 // An edit keeps its place (id and date) in the library, and the name if it was given one.

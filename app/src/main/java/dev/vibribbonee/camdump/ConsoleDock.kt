@@ -75,6 +75,7 @@ private val superIcons = mapOf(
     Page.LIBRARY.name to "....####### ....#.....# ..#######.# ..#.....#.# #######.#.# #.....#.#.# #.###.#.### #.###.#.#.. #.###.###.. #.....#.... #######....",
     Page.FRAMES.name to "########### #.........# #.#######.# #.#.....#.# #.#.....#.# #.#.....#.# #.#..#..#.# #.#.###.#.# #.#######.# #.........# ###########",
     Page.SONGS.name to "...######## ...######## ...#......# ...#......# ...#......# ...#......# .###....### ####...#### ####...#### .##.....##. ...........",
+    Page.STEREO.name to "...######## ..#......## .#......#.# ########..# #......#..# #......#..# #......#..# #......#.#. #......##.. ########... ...........",
     Page.CAMERA.name to "..###...... ########### #.........# #...###...# #..#...#..# #..#.#.#..# #..#...#..# #...###...# #.........# ########### ...........",
     Page.SETTINGS.name to "....###.... .##.###.##. .#########. ..#######.. ####...#### ####...#### ####...#### ..#######.. .#########. .##.###.##. ....###....",
 ).mapValues { (_, v) -> v.split(' ').joinToString("").map { it == '#' } }
@@ -82,7 +83,7 @@ private val superIcons = mapOf(
 /** Each page's own bright tile colour on the Super dock. */
 private fun superTint(p: Page) = when (p) {
     Page.ALBUM -> Color(0xFFF8F070); Page.LIBRARY -> Color(0xFFB0B0F8); Page.FRAMES -> Color(0xFFF0A098)
-    Page.CAMERA -> Color(0xFF98E890); Page.SETTINGS -> Color(0xFFA8E0F0); Page.SONGS -> Color(0xFFF0B8E8)
+    Page.CAMERA -> Color(0xFF98E890); Page.SETTINGS -> Color(0xFFA8E0F0); Page.SONGS -> Color(0xFFF0B8E8); Page.STEREO -> Color(0xFFF8C890)
 }
 
 @Composable

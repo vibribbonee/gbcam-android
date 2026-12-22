@@ -64,7 +64,8 @@ import kotlinx.coroutines.launch
 /** The pages in the menu and docks: Songs only once LSDj has been seen (set by [CamViewModel]). */
 object MenuPages {
     var songs by mutableStateOf(false)
-    val shown get() = Page.entries.filter { it != Page.SONGS || songs }
+    var stereo by mutableStateOf(false)
+    val shown get() = Page.entries.filter { (it != Page.SONGS || songs) && (it != Page.STEREO || stereo) }
 }
 
 /** LSDj's songs: on the cartridge in the reader, or in an opened backup. Save, share, add, delete. */

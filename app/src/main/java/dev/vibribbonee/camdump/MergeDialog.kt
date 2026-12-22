@@ -1,6 +1,8 @@
 package dev.vibribbonee.camdump
 
 import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -68,6 +70,9 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
     val delays = listOf(500, 250, 120)
     var speed by remember { mutableIntStateOf(vm.mergeItem?.frameMs?.takeIf { it > 0 }?.let { ms -> delays.indices.minBy { kotlin.math.abs(delays[it] - ms) } } ?: 1) }
     var adding by remember { mutableStateOf(false) }
+    // A montage: which photo each part comes from (tap a part on the picture, or its row of numbers).
+    var layout by remember { mutableStateOf(Merge.Layout.HALVES) }
+    var from by remember(layout, photos.size) { mutableStateOf(List(layout.parts.size) { it % photos.size }) }
     var chosen by remember(given) { mutableIntStateOf(0) }
     // How the panorama's photos join: matched by itself (null while it looks), until changed by hand. [joint] = the one the buttons change.
     var matched by remember { mutableStateOf<List<Merge.Join>?>(null) }
@@ -92,11 +97,12 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
         Merge.Mode.DOUBLE -> Triple(Merge.doubleExposure(layer, w, h, blend, mix / 16f), w, h)
         Merge.Mode.HDR -> Triple(Merge.hdr(layer, w, h), w, h)
         Merge.Mode.PANORAMA -> Merge.panorama(layer.mapIndexed { i, px -> Triple(px, sizes[i].first, sizes[i].second) }, vertical, joins)
+        Merge.Mode.MONTAGE -> Triple(Merge.montage(layer, w, h, layout, from), w, h)
         Merge.Mode.ANIMATION -> null
     }
-    val result: Triple<ByteArray, Int, Int>? = remember(lined, mode, blend, mix, vertical, joins) { mergeOf(pics, photos.map { it.width to it.height }) }
+    val result: Triple<ByteArray, Int, Int>? = remember(lined, mode, blend, mix, vertical, joins, layout, from) { mergeOf(pics, photos.map { it.width to it.height }) }
     // With a colour picture among them each channel is merged on its own, so the result is in colour.
-    val resultColor: ColorCombine.Layers? = remember(lined, mode, blend, mix, vertical, joins) {
+    val resultColor: ColorCombine.Layers? = remember(lined, mode, blend, mix, vertical, joins, layout, from) {
         if (mode == Merge.Mode.ANIMATION) null else photos.map { it.width to it.height }.let { sizes -> ColorCombine.perChannel(lined) { mergeOf(it, sizes) } }
     }
     // The animation's preview plays the frames at the chosen speed.
@@ -150,7 +156,14 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
                 // Fits inside the box whatever its shape (a stacked panorama is tall), so the buttons stay in view.
                 val ratio = shown.width.toFloat() / shown.height
                 androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().heightIn(max = 280.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                    Image(bmp, mode.label, Modifier.aspectRatio(ratio, matchHeightConstraintsFirst = ratio < 1f).noGrid().then(if (mode == Merge.Mode.PANORAMA) Modifier else Modifier.dragsLineUp(vm, line, w)), filterQuality = FilterQuality.Low)
+                    Image(bmp, mode.label, Modifier.aspectRatio(ratio, matchHeightConstraintsFirst = ratio < 1f).noGrid().then(if (mode == Merge.Mode.PANORAMA) Modifier else Modifier.dragsLineUp(vm, line, w))
+                        .then(if (mode == Merge.Mode.MONTAGE && line.moving == null) Modifier.pointerInput(layout, photos.size) {
+                            detectTapGestures { o ->
+                                val fx = o.x / size.width; val fy = o.y / size.height
+                                val k = layout.parts.indexOfFirst { (_, b) -> fx >= b[0] && fx < b[2] && fy >= b[1] && fy < b[3] }
+                                if (k >= 0) { vm.sfx(Sfx.CLICK); from = from.mapIndexed { i, v -> if (i == k) (v + 1) % photos.size else v } }
+                            }
+                        } else Modifier), filterQuality = FilterQuality.Low)
                 }
                 if (mode != Merge.Mode.PANORAMA) LineUpControls(vm, line, photos, photos.indices.map { "${it + 1}" }, 0)
                 when (mode) {
@@ -159,6 +172,18 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
                         if (blend == Merge.Blend.AVERAGE) Level(mix) { mix = it }
                     }
                     Merge.Mode.HDR -> Text("Same shot, different exposures.", style = MaterialTheme.typography.bodySmall)
+                    Merge.Mode.MONTAGE -> {
+                        ChipRow { Merge.Layout.entries.forEach { l -> PxChip(layout == l, { vm.sfx(Sfx.CLICK); layout = l }, { Text(l.label) }) } }
+                        layout.parts.forEachIndexed { k, (name, _) ->
+                            // The part's name, then its photo: one row that scrolls (never wraps).
+                            ChipRow {
+                                Text(name, style = MaterialTheme.typography.bodyMedium, softWrap = false, maxLines = 1)
+                                photos.indices.forEach { i ->
+                                    PxChip(from.getOrNull(k) == i, { vm.sfx(Sfx.CLICK); from = from.mapIndexed { j, v -> if (j == k) i else v } }, { Text("${i + 1}") })
+                                }
+                            }
+                        }
+                    }
                     Merge.Mode.PANORAMA -> {
                         ChipRow {
                             PxChip(!vertical, { vm.sfx(Sfx.CLICK); vertical = false }, { Text("Side by side") })
@@ -196,11 +221,19 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
                 TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") }
             } else AppButton(shape = btnShape(), enabled = result != null, onClick = {
                 val (px, rw, rh) = result ?: return@AppButton
+                // A montage's pieces fly into their own parts of the picture.
+                val pieces = if (mode != Merge.Mode.MONTAGE) null else layout.parts.mapIndexed { k, (_, part) ->
+                    val p = lined[from.getOrElse(k) { k } % lined.size]; val b = Merge.box(part, w, h)
+                    CameraSave.Photo(p.index, p.slot, b[2] - b[0], b[3] - b[1], Merge.cut(p.pixels, w, b), deleted = false, empty = false,
+                        color = p.color?.let { c -> ColorCombine.Layers(b[2] - b[0], b[3] - b[1], c.layers.map { l -> l?.let { Merge.cut(it, w, b) } }, c.gains) }) to (b[0] to b[1])
+                }
                 onDismiss(); vm.keepMerged(resultColor?.grey() ?: px, rw, rh, mode.label, photos, resultColor, when (mode) {
                     Merge.Mode.PANORAMA -> if (vertical) CombineMix.STACKED else CombineMix.BESIDE
+                    Merge.Mode.MONTAGE -> CombineMix.BESIDE
                     Merge.Mode.DOUBLE -> when (blend) { Merge.Blend.DARKEN -> CombineMix.DARKEN; Merge.Blend.LIGHTEN -> CombineMix.LIGHTEN; else -> CombineMix.AVERAGE }
                     else -> CombineMix.AVERAGE
-                }, if (mode == Merge.Mode.PANORAMA) Merge.places(photos.map { it.width to it.height }, vertical, joins).at else null)
+                }, if (mode == Merge.Mode.PANORAMA) Merge.places(photos.map { it.width to it.height }, vertical, joins).at else pieces?.map { it.second },
+                    pieces?.map { it.first })
             }) { Text("Keep in library") }
         },
         dismissButton = if (mode == Merge.Mode.ANIMATION) null else ({ TextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") } }),

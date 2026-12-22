@@ -6,7 +6,38 @@ package dev.vibribbonee.camdump
  * panorama, and an animation (a GIF). Pictures are 2-bit shades, 0 = lightest .. 3 = darkest, row by row.
  */
 object Merge {
-    enum class Mode(val label: String) { DOUBLE("Double exposure"), HDR("HDR"), PANORAMA("Panorama"), ANIMATION("Animation") }
+    enum class Mode(val label: String) { DOUBLE("Double exposure"), HDR("HDR"), PANORAMA("Panorama"), MONTAGE("Montage"), ANIMATION("Animation") }
+
+    /**
+     * The original camera's montages: parts of different photos put together. Each part is a box in fractions of
+     * the picture (left, top, right, bottom). Face = the camera's face montage: eyes, nose and mouth from different faces.
+     */
+    enum class Layout(val label: String, val parts: List<Pair<String, FloatArray>>) {
+        HALVES("Top / bottom", listOf("Top" to floatArrayOf(0f, 0f, 1f, 0.5f), "Bottom" to floatArrayOf(0f, 0.5f, 1f, 1f))),
+        SIDES("Left / right", listOf("Left" to floatArrayOf(0f, 0f, 0.5f, 1f), "Right" to floatArrayOf(0.5f, 0f, 1f, 1f))),
+        QUARTERS("Quarters", listOf("Top left" to floatArrayOf(0f, 0f, 0.5f, 0.5f), "Top right" to floatArrayOf(0.5f, 0f, 1f, 0.5f),
+            "Bottom left" to floatArrayOf(0f, 0.5f, 0.5f, 1f), "Bottom right" to floatArrayOf(0.5f, 0.5f, 1f, 1f))),
+        FACE("Face", listOf("Eyes" to floatArrayOf(0f, 0f, 1f, 0.5f), "Nose" to floatArrayOf(0f, 0.5f, 1f, 0.66f), "Mouth" to floatArrayOf(0f, 0.66f, 1f, 1f))),
+    }
+
+    /** A montage part in pixels: left, top, right, bottom (right and bottom not included). */
+    fun box(part: FloatArray, w: Int, h: Int) = intArrayOf(Math.round(part[0] * w), Math.round(part[1] * h), Math.round(part[2] * w), Math.round(part[3] * h))
+
+    /** Each part of [layout] from the photo [from] names for it (wrapping round when there are fewer photos). */
+    fun montage(pics: List<ByteArray>, w: Int, h: Int, layout: Layout, from: List<Int>): ByteArray {
+        require(pics.isNotEmpty() && pics.all { it.size == w * h })
+        val out = ByteArray(w * h)
+        layout.parts.forEachIndexed { k, (_, part) ->
+            val src = pics[Math.floorMod(from.getOrElse(k) { k }, pics.size)]
+            val (x0, y0, x1, y1) = box(part, w, h).toList()
+            for (y in y0 until y1) System.arraycopy(src, y * w + x0, out, y * w + x0, x1 - x0)
+        }
+        return out
+    }
+
+    /** One part cut out of a picture (for the montage's fly-in: each piece flies to its own place). */
+    fun cut(px: ByteArray, w: Int, b: IntArray): ByteArray { val bw = b[2] - b[0]
+        return ByteArray(bw * (b[3] - b[1])) { i -> px[(b[1] + i / bw) * w + b[0] + i % bw] } }
     enum class Blend(val label: String) { DARKEN("Darken"), LIGHTEN("Lighten"), AVERAGE("Mix"), CHECKER("Checker") }
 
     /** 4 × 4 ordered dither thresholds (0..1), for turning in-between shades back into the four. */
@@ -128,7 +159,7 @@ object Merge {
         frameMs > 0 -> Mode.ANIMATION to false
         w > first.first -> Mode.PANORAMA to false
         h > first.second -> Mode.PANORAMA to true
-        else -> (if (label == Mode.HDR.label) Mode.HDR else Mode.DOUBLE) to false
+        else -> (when (label) { Mode.HDR.label -> Mode.HDR; Mode.MONTAGE.label -> Mode.MONTAGE; else -> Mode.DOUBLE }) to false
     }
 
     /**
@@ -155,7 +186,26 @@ object Merge {
             else {
                 val used = n.indices.filter { n[it] > 0 }
                 fun mean(i: Int) = ((r[i] / n[i]).toInt() shl 16) or ((g[i] / n[i]).toInt() shl 8) or (b[i] / n[i]).toInt()
-                table = used.sortedByDescending { n[it] }.take(256).map(::mean).toIntArray()
+                // Median cut: the bins split into 256 boxes, each time the box with the widest spread of one channel
+                // (times how much of the picture it is) at its middle by count. Keeps a small bright patch (a purple
+                // sticker in a grey room) its own colour, where taking the 256 most used bins dropped it.
+                fun ch(i: Int, k: Int) = (mean(i) shr (16 - 8 * k)) and 255
+                val boxes = mutableListOf(used.toIntArray())
+                while (boxes.size < 256) {
+                    var pick = -1; var top = 0.0; var along = 0
+                    boxes.forEachIndexed { bi, box -> if (box.size > 1) for (k in 0..2) {
+                        var lo = 255; var hi = 0; for (i in box) { val v = ch(i, k); if (v < lo) lo = v; if (v > hi) hi = v }
+                        val score = (hi - lo) * Math.sqrt(box.sumOf { n[it] }.toDouble())
+                        if (score > top) { top = score; pick = bi; along = k }
+                    } }
+                    if (pick < 0) break
+                    val sorted = boxes[pick].sortedBy { ch(it, along) }
+                    val half = sorted.sumOf { n[it] } / 2; var acc = 0L; var cut = 1
+                    for ((j, i) in sorted.withIndex()) { acc += n[i]; if (acc >= half) { cut = (j + 1).coerceIn(1, sorted.size - 1); break } }
+                    boxes[pick] = sorted.subList(0, cut).toIntArray(); boxes += sorted.subList(cut, sorted.size).toIntArray()
+                }
+                table = boxes.map { box -> val t = box.sumOf { n[it] }.toDouble()
+                    (((box.sumOf { r[it] } / t).toInt() shl 16) or ((box.sumOf { g[it] } / t).toInt() shl 8) or (box.sumOf { b[it] } / t).toInt()) }.toIntArray()
                 for (i in used) { val c = mean(i); near[i] = table.indices.minBy { j ->
                     val a = table[j]; val dr = (a shr 16 and 255) - (c shr 16 and 255); val dg = (a shr 8 and 255) - (c shr 8 and 255); val db = (a and 255) - (c and 255)
                     dr * dr + dg * dg + db * db

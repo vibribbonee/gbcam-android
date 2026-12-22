@@ -104,4 +104,17 @@ class MergeTest {
         assertEquals(Merge.Mode.HDR to false, Merge.modeOf("HDR", 0, 128, 112, one))
         assertEquals(Merge.Mode.DOUBLE to false, Merge.modeOf("Double exposure", 0, 128, 112, one))
     }
+
+    @Test fun montageTakesEachPartFromItsPhoto() {
+        val a = pic { _, _ -> 0 }; val b = pic { _, _ -> 1 }; val c = pic { _, _ -> 2 }
+        val face = Merge.montage(listOf(a, b, c), w, h, Merge.Layout.FACE, listOf(2, 0, 1))
+        // Eyes from the third, nose from the first, mouth from the second; every row of a band from one photo.
+        assertEquals(2, face[10 * w + 5].toInt()); assertEquals(0, face[60 * w + 100].toInt()); assertEquals(1, face[100 * w].toInt())
+        val four = Merge.montage(listOf(a, b), w, h, Merge.Layout.QUARTERS, listOf(0, 1, 1, 0))
+        assertEquals(0, four[0].toInt()); assertEquals(1, four[w - 1].toInt()); assertEquals(1, four[(h - 1) * w].toInt()); assertEquals(0, four.last().toInt())
+        // A cut piece is that part of the picture.
+        val box = Merge.box(Merge.Layout.SIDES.parts[1].second, w, h)
+        assertArrayEquals(ByteArray((w - w / 2) * h) { 2 }, Merge.cut(Merge.montage(listOf(a, c), w, h, Merge.Layout.SIDES, listOf(0, 1)), w, box))
+        assertEquals(Merge.Mode.MONTAGE to false, Merge.modeOf("Montage", 0, 128, 112, 128 to 112))
+    }
 }

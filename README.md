@@ -41,7 +41,7 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 **Combine**
 - **Color**: three shots through red, green and blue filters become one color picture
 - **Game saves**: put any game in the reader (nanoloop, Pokémon, …) to back up its save, or put a backup on it
-- **Merge**: double exposure, HDR, panorama (finds where the photos overlap) or a looping GIF. Lighter-and-darker runs of one shot (Photo!'s bracketing) are offered as an HDR set
+- **Merge**: double exposure, HDR, panorama (finds where the photos overlap), montage (halves, quarters, or eyes, nose and mouth from different faces, like the camera's own) or a looping GIF. Lighter-and-darker runs of one shot (Photo!'s bracketing) are offered as an HDR set
 - Everything can be edited or split again later
 
 **Camera**
@@ -63,6 +63,13 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 - **SD card…**: allow a flash cart's microSD card (EZ-Flash Junior, EverDrive) once, and its LSDj saves are found by themselves: whole saves (`.sav`, `.srm`), one-song saves (32 KB) and song files (`.lsdsng`, `.lsdprj`). One-song files can be saved, shared or added to the open save
 - Also works on an LSDj `.sav` backup. Only the free blocks and the list are written; the songs already there stay as they are
 - Not tried on a real LSDj cartridge yet: back up first
+
+**3D photos**
+- Library → **3D photos…**: pick a 3DS's SD card (or open `.MPO` files). Its 3D photos get their own page
+- **Wiggle GIF**: the two eyes take turns. Tap what should stay still; three speeds; in color or as a Game Boy photo (keep it in the library like any animation)
+- **For VR**: a side-by-side picture (left eye left, `_SBS_LR.jpg`) for a headset's 3D photo viewer. On a Quest, the built-in gallery shows it flat; use a viewer that does side-by-side photos
+- **Red / cyan** for paper 3D glasses
+- 3DS 3D videos aren't read yet
 
 **And**
 - **Retro mode**: the whole app in Game Boy style, with sounds, effects and boot intros (Settings → Look). It unlocks with your first camera read; each console unlocks its own intro and theme when you load its games (Game Boy, Color, Advance, Super Game Boy borders, Game Boy Player disc). Pick a console under Theme: its colours, font, screen grid, top bar and boxes, and its intro if Intro is on. Super Game Boy and Game Boy Player have their own menus along the bottom; the Player theme is a dark glassy look with photos as cubes. Color and Advance photos default to that console's screen. There's an experimental Camera font (Settings → Look), read from your own camera cartridge and kept on your phone only. Themes also give the plain look its accents

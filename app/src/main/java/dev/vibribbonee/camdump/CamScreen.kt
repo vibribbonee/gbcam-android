@@ -254,6 +254,10 @@ fun CamScreen(vm: CamViewModel) {
         BackHandler { vm.sfx(Sfx.CLOSE); back() }
         CameraScreen(vm, onMenu = { navOpen = true })
     }
+    Page.STEREO -> {
+        BackHandler { vm.sfx(Sfx.CLOSE); back() }
+        StereoScreen(vm, onMenu = { navOpen = true })
+    }
     Page.SONGS -> {
         BackHandler { vm.sfx(Sfx.CLOSE); back() }
         SongsScreen(vm, onMenu = { navOpen = true })
@@ -1242,6 +1246,7 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
     var fromPrinter by remember { mutableStateOf(false) }
     // Your own picture: picked here, turned into a camera photo in the convert dialog, kept in the library.
     val pickPicture = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { it?.let(vm::startConvert) }
+    val pickStereo = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { it?.let(vm::useStereoTree) }
     val photos = vm.libraryPhotos
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -1309,6 +1314,10 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                                 }
                                 AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { fromPrinter = true }) {
                                     GbIcon(Icons.Default.Print); Text("From printer…")
+                                }
+                                // A 3DS's 3D photos: its SD card once, then the 3D photos page.
+                                if (!MenuPages.stereo) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); pickStereo.launch(null) }) {
+                                    GbIcon(Icons.Default.ViewInAr); Text("3D photos…")
                                 }
                             }
                         })

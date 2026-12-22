@@ -131,6 +131,10 @@ abstract class AnimBase {
     r.onAllNodes(hasText("Add…", ignoreCase = true) and hasClickAction()).onFirst().performClick(); step(400); pop("merge") }
   fun mergePlain() { start("gbMode" to false); vm.merging = cuts(); step(600)
     r.onAllNodes(hasText("Panorama", ignoreCase = true) and hasClickAction()).onFirst().performClick(); Thread.sleep(1500); step(600); pop("mergePlain") }
+  /** Merge… → Montage → Face on three library photos, then keeping it (the pieces fly into their parts). */
+  fun montage() { libPage(3); vm.mergeStart = Merge.Mode.MONTAGE; vm.merging = vm.libraryPhotos; step(600); pop("montage0")
+    r.onAllNodes(hasText("Quarters", ignoreCase = true) and hasClickAction()).onFirst().performClick(); step(300); pop("montage")
+    r.onAllNodes(hasText("Keep in library", ignoreCase = true) and hasClickAction()).onFirst().performClick(); step(16); sheet("montageFly", 32, 70) }
   /** Keeping the matched panorama, then Edit on it. */
   fun joined() { libPage(3); vm.merging = cuts(); step(600)
     r.onAllNodes(hasText("Panorama", ignoreCase = true) and hasClickAction()).onFirst().performClick(); Thread.sleep(1500); step(600)
@@ -350,6 +354,22 @@ abstract class AnimBase {
     hit(photos[0].title, last = false); hit("Print"); Thread.sleep(500); snap("print $gb"); back(); back()
     toPage("SETTINGS"); hit("Printers"); Thread.sleep(400); snap("printers $gb"); back(); back() }; board("printPanel", 2, 4) }
   /** The Songs page with a made-up LSDj save, in each look. */
+  /** 3D photos: the owner's own .MPO files next to the output folder (3ds/, never in the repo): the page, the dialog, every output. */
+  fun stereo() { val mpos = File(out, "../3ds").listFiles { f -> f.name.endsWith(".MPO", true) }!!.sorted()
+    for (f in mpos) { val (lj, rj) = Stereo.split(f.readBytes())!!
+      val l = android.graphics.BitmapFactory.decodeByteArray(lj, 0, lj.size); val rr = android.graphics.BitmapFactory.decodeByteArray(rj, 0, rj.size)
+      val t0 = System.currentTimeMillis(); val (dx, dy) = Stereo.align(luma(l), luma(rr), l.width, l.height)
+      println("STEREO ${f.name} ${l.width}x${l.height} shift $dx,$dy in ${System.currentTimeMillis() - t0} ms")
+      val (x0, y0, cw, ch) = Stereo.overlap(l.width, l.height, dx, dy).toList()
+      val a = Bitmap.createBitmap(l, x0, y0, cw, ch); val b = Bitmap.createBitmap(rr, x0 + dx, y0 + dy, cw, ch)
+      File(out, "stereo-${f.nameWithoutExtension}.gif").writeBytes(Merge.gif(2, cw, ch, 140) { k -> IntArray(cw * ch).also { (if (k == 0) a else b).getPixels(it, 0, cw, 0, 0, cw, ch) } })
+      File(out, "stereo-${f.nameWithoutExtension}-sbs.jpg").writeBytes(jpeg(sideBySide(l, rr)))
+      File(out, "stereo-${f.nameWithoutExtension}-ana.jpg").writeBytes(jpeg(anaglyph(a, b))) }
+    for (gb in listOf(true, false)) { start("gbMode" to gb); hit("Later")
+      r.runOnUiThread { vm.openStereoFiles(mpos.map { android.net.Uri.fromFile(it) }) }; step(1500); snap("page $gb")
+      r.runOnUiThread { vm.stereoOpen = vm.stereoFiles.first() }; Thread.sleep(1500); step(800); snap("dialog $gb")
+      hit("Game Boy"); Thread.sleep(800); step(600); snap("game boy $gb"); back(); step(300) }
+    board("stereo", 3, 3) }
   fun songs() { for (gb in listOf(true, false)) { start("gbMode" to gb); hit("Later")
       var sav = LsdjSave.empty(ByteArray(LsdjSave.SONG).also { for (m in listOf(0x1E78, 0x3E80, 0x7FF0)) { it[m] = 'r'.code.toByte(); it[m + 1] = 'b'.code.toByte() } })
       listOf("FIRST", "SUNRISE", "BOSSFITE").forEachIndexed { i, n -> val song = sav.working().song.copyOf(); val rnd = java.util.Random(i.toLong()); repeat(6000 + 4000 * i) { song[rnd.nextInt(0x1E00)] = rnd.nextInt(256).toByte() }
