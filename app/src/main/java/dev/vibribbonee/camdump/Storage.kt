@@ -31,42 +31,37 @@ object Storage {
         return "$stem-%08x".format(px.contentHashCode() xor (bitmap.width * 31 + bitmap.height))
     }
 
-    fun savePng(context: Context, bitmap: Bitmap, name: String, subfolder: String): Uri {
-        val values = ContentValues().apply {
-            put(MediaStore.Images.Media.DISPLAY_NAME, "$name.png")
-            put(MediaStore.Images.Media.MIME_TYPE, "image/png")
-            put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/$FOLDER/$subfolder")
-            put(MediaStore.Images.Media.IS_PENDING, 1)
-        }
+    /**
+     * The one MediaStore writer: a pending entry in [collection] at [folder], filled by [body], then shown. If writing
+     * fails the half-made entry is removed, so no empty file is left in the phone's gallery or Download.
+     */
+    private fun write(context: Context, collection: Uri, folder: String, fileName: String, mime: String, body: (java.io.OutputStream) -> Unit): Uri {
         val resolver = context.contentResolver
-        val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
-            ?: error("Couldn't create the picture file")
-        resolver.openOutputStream(uri)!!.use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-        values.clear()
-        values.put(MediaStore.Images.Media.IS_PENDING, 0)
-        resolver.update(uri, values, null, null)
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, folder)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = resolver.insert(collection, values) ?: error("Couldn't create $fileName")
+        try {
+            (resolver.openOutputStream(uri) ?: error("Couldn't write $fileName")).use(body)
+            resolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }, null, null)
+        } catch (e: Throwable) { runCatching { resolver.delete(uri, null, null) }; throw e }
         return uri
     }
+    private fun under(top: String, sub: String) = "$top/$FOLDER" + if (sub.isEmpty()) "" else "/$sub"
+
+    fun savePng(context: Context, bitmap: Bitmap, name: String, subfolder: String): Uri =
+        write(context, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, under(Environment.DIRECTORY_PICTURES, subfolder), "$name.png", "image/png") {
+            bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)
+        }
 
     fun saveSav(context: Context, data: ByteArray, name: String): Uri = saveDownload(context, data, "$name.sav")
 
     /** [data] as [fileName] in Download/GBCam, or a folder in it ([sub]). */
-    fun saveDownload(context: Context, data: ByteArray, fileName: String, sub: String = "", mime: String = "application/octet-stream"): Uri {
-        val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, fileName)
-            put(MediaStore.Downloads.MIME_TYPE, mime)
-            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/$FOLDER" + if (sub.isEmpty()) "" else "/$sub")
-            put(MediaStore.Downloads.IS_PENDING, 1)
-        }
-        val resolver = context.contentResolver
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            ?: error("Couldn't create the save file")
-        resolver.openOutputStream(uri)!!.use { it.write(data) }
-        values.clear()
-        values.put(MediaStore.Downloads.IS_PENDING, 0)
-        resolver.update(uri, values, null, null)
-        return uri
-    }
+    fun saveDownload(context: Context, data: ByteArray, fileName: String, sub: String = "", mime: String = "application/octet-stream"): Uri =
+        write(context, MediaStore.Downloads.EXTERNAL_CONTENT_URI, under(Environment.DIRECTORY_DOWNLOADS, sub), fileName, mime) { it.write(data) }
 
     data class Taken(val name: String, val uri: Uri, val at: Long, val size: Long)
     /** The 3D photos GBCam took (Download/GBCam/3D, `.MPO`): ones thrown away with another app are gone from it. */
@@ -99,18 +94,8 @@ object Storage {
      */
     fun saveImage(context: Context, data: ByteArray, fileName: String, mime: String, sub: String = ""): Uri {
         val video = mime.startsWith("video/")
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
-            put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(MediaStore.MediaColumns.RELATIVE_PATH, "${if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES}/$FOLDER" + if (sub.isEmpty()) "" else "/$sub")
-            put(MediaStore.MediaColumns.IS_PENDING, 1)
-        }
-        val resolver = context.contentResolver
-        val uri = resolver.insert(if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("Couldn't create the file")
-        resolver.openOutputStream(uri)!!.use { it.write(data) }
-        values.clear(); values.put(MediaStore.Images.Media.IS_PENDING, 0)
-        resolver.update(uri, values, null, null)
-        return uri
+        return write(context, if (video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            under(if (video) Environment.DIRECTORY_MOVIES else Environment.DIRECTORY_PICTURES, sub), fileName, mime) { it.write(data) }
     }
 
     /** A file for one share sheet, in the share folder. */

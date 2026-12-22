@@ -210,12 +210,21 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.Main) { storeKept(kept + f) }; f
         }
     }
-    fun saveKept(l: List<KeptFrame>) = viewModelScope.launch {
+    /**
+     * The one way a file is saved to the phone: [write] it, the save effect ([kind]; a file for frames, songs and
+     * backups), then where it went. Any failure, running out of memory too, is said, not a crash.
+     */
+    private fun saveFile(said: String, kind: SaveFx.Kind = SaveFx.Kind.BACKUP, write: () -> Unit) = viewModelScope.launch {
         try {
-            withContext(Dispatchers.IO) { l.forEach { f -> Storage.savePng(ctx, KeptFrames.picture(ctx, f.id) ?: error("That frame is gone."), "${f.name.replace(Regex("[^A-Za-z0-9 _-]"), "")}-${Storage.stamp()}", "") } }
-            sfx(Sfx.SAVED); message = "Saved to Pictures/GBCam."
-        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
+            withContext(Dispatchers.IO) { write() }
+            playSave(kind)
+            sfx(Sfx.SAVED); message = said
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+        } catch (e: OutOfMemoryError) { sfx(Sfx.ERROR); message = "Not enough memory to save that."
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message ?: "Couldn't save it." }
     }
+
+    fun saveKept(l: List<KeptFrame>) = saveFile("Saved to Pictures/GBCam.") { l.forEach { f -> Storage.savePng(ctx, KeptFrames.picture(ctx, f.id) ?: error("That frame is gone."), "${f.name.replace(Regex("[^A-Za-z0-9 _-]"), "")}-${Storage.stamp()}", "") } }
 
     /** Another game is in the reader, and it has a Super Game Boy border: asks whether to get it. */
     /** A game in the reader that isn't a camera, and what it has: a Super Game Boy border, a save (bytes). */
@@ -529,33 +538,17 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteSong(slot: Int) { val n = lsdj?.name(slot) ?: return
         changeSongs("Deleting $n…", "Deleted $n.") { it.without(slot) to listOf(LsdjSave.HEADER until LsdjSave.FIRST) } }
 
-    fun saveSong(f: LsdjSave.SongFile) = viewModelScope.launch {
-        try {
-            withContext(Dispatchers.IO) { Storage.saveDownload(ctx, f.bytes(), f.fileName, "LSDj") }
-            sfx(Sfx.SAVED); message = "Saved ${f.name} to Download/GBCam/LSDj."
-        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
-    }
+    fun saveSong(f: LsdjSave.SongFile) = saveFile("Saved ${f.name} to Download/GBCam/LSDj.") { Storage.saveDownload(ctx, f.bytes(), f.fileName, "LSDj") }
 
-    fun saveAllSongs() = viewModelScope.launch {
-        val s = lsdj ?: return@launch
-        try {
-            withContext(Dispatchers.IO) { s.songs.forEach { Storage.saveDownload(ctx, s.file(it.slot).bytes(), s.file(it.slot).fileName, "LSDj") } }
-            sfx(Sfx.SAVED); message = "Saved ${s.songs.size} songs to Download/GBCam/LSDj."
-        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
-    }
+    fun saveAllSongs() { val s = lsdj ?: return
+        saveFile("Saved ${s.songs.size} songs to Download/GBCam/LSDj.") { s.songs.forEach { Storage.saveDownload(ctx, s.file(it.slot).bytes(), s.file(it.slot).fileName, "LSDj") } } }
 
     suspend fun songUri(f: LsdjSave.SongFile): Uri? = try {
         withContext(Dispatchers.IO) { Storage.uriOf(ctx, Storage.shareBytes(ctx, f.fileName, f.bytes())) }
     } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; null }
 
-    fun backUpSongs() = viewModelScope.launch {
-        val s = lsdj ?: return@launch
-        try {
-            withContext(Dispatchers.IO) { Storage.saveDownload(ctx, s.bytes, "LSDj-${Storage.stamp()}.sav", "LSDj") }
-            playSave(SaveFx.Kind.BACKUP)
-            sfx(Sfx.SAVED); message = "Backup saved to Download/GBCam/LSDj."
-        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
-    }
+    fun backUpSongs() { val s = lsdj ?: return
+        saveFile("Backup saved to Download/GBCam/LSDj.") { Storage.saveDownload(ctx, s.bytes, "LSDj-${Storage.stamp()}.sav", "LSDj") } }
 
     // ----- kept songs: song files in the app's own files, played, shared or put back from there -----
     class KeptSong(val file: java.io.File, val song: LsdjSave.SongFile)
