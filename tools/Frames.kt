@@ -388,6 +388,19 @@ abstract class AnimBase {
     tab.performTouchInput { up() }; for (k in 1..6) { step(64); shot("dropped ${k * 64}") }; step(900); shot("still here ${vm.settingsPage}")
     tab.performTouchInput { down(center) }; step(200); tab.performTouchInput { up() }; for (k in 1..5) { step(48); shot("out ${k * 48}") }; step(600); shot("gone ${vm.settingsPage}")
     println("HEARD $said"); File(out, "ctrBack.txt").writeText("$said\n"); board("ctrBack", 2, 7) }
+  /** Changing LSDj's console both ways while it runs, every frame drawn: the old screen must not read the new machine. */
+  fun lsdjSwitch() { val rom = File(out, "../lsdj.gb"); val f = File(out, "../prj").listFiles()!!.first(); rom.copyTo(File(RuntimeEnvironment.getApplication().filesDir, "lsdj.gb"), overwrite = true)
+    start("nosave" to true, "gbMode" to true, "theme" to "GBC"); vm.message = null
+    r.runOnUiThread { vm.openSongsFile(Uri.parse("content://example/lsdj.sav"), LsdjSave.empty(LsdjSave.readFile(f.readBytes()).song).bytes) }; step(1500)
+    r.runOnUiThread { vm.openLsdj() }; for (k in 1..30) { Thread.sleep(100); step(50); if (vm.lsdjMachine != null) break }
+    Thread.sleep(3000); step(300); snap("color")
+    for (n in listOf("original", "color again")) { r.runOnUiThread { vm.toggleLsdjColor() }; repeat(25) { Thread.sleep(40); step(16); front() }; Thread.sleep(2500); step(300); snap(n) }
+    r.runOnUiThread { vm.closeLsdj(false) }; step(300); board("lsdjSwitch", 3, 3) }
+  /** The menu or dock in every theme, with Songs in it. */
+  fun menuOrder() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    for (look in listOf("DMG", "GBC", "GBA", "SGB", "GBP", "CTR", null)) { start("gbMode" to (look != null), "theme" to (look ?: "DMG"), "songsUnlocked" to true); hit("Later"); vm.message = null; step(1500)
+      if (!vm.docked) { hit("MENU", last = false); step(600) }; snap(look ?: "plain"); scen.close() }
+    board("menuOrder", 2, 7) }
   /** A tap on a song: its actions, and LSDj opened from there. */
   fun songTap() { val rom = File(out, "../lsdj.gb"); val f = File(out, "../prj").listFiles()!!.first(); rom.copyTo(File(RuntimeEnvironment.getApplication().filesDir, "lsdj.gb"), overwrite = true)
     start("nosave" to true, "gbMode" to true); vm.message = null

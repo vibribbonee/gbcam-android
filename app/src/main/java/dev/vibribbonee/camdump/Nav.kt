@@ -80,10 +80,11 @@ import androidx.compose.ui.unit.dp
 enum class Page(val label: String, val icon: ImageVector, val hint: String) {
     ALBUM("Cartridge", Icons.Default.SdCard, "Photos on the cartridge"),
     LIBRARY("Library", Icons.Default.PhotoLibrary, "Photos kept on this phone"),
+    // In the middle of the docks and menus (owner).
+    CAMERA("Camera", Icons.Default.PhotoCamera, "See what the camera sees"),
     FRAMES("Frames", FrameIcon, "What goes around your photos"),
     SONGS("Songs", Icons.Default.LibraryMusic, "LSDj songs"),
     STEREO("DS photos", Icons.Default.ViewInAr, "From a 3DS or DSi"),
-    CAMERA("Camera", Icons.Default.PhotoCamera, "See what the camera sees"),
     SETTINGS("Settings", Icons.Default.Settings, "Pictures, printing, app, cartridge"),
 }
 

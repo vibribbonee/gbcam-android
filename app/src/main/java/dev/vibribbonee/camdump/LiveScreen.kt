@@ -49,7 +49,8 @@ internal class LiveScreen private constructor(private val spec: LcdSpec, private
 
     /** Takes picture number [n] over from [m], once. */
     fun take(m: LsdjMachine, n: Int) {
-        if (n == last) return
+        // The console was just changed: this screen is for the other one, and stays as it was until the new one is made.
+        if (m.color != color || n == last) return
         last = n
         if (flats.isNotEmpty()) {
             synchronized(m.picture) { for (i in px.indices) px[i] = m.picture[i].toInt() }
