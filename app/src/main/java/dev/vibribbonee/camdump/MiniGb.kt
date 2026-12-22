@@ -174,14 +174,73 @@ class MiniGb(private val bankCount: Int, private val type: Int, private val bank
         if (io[0x40] and 0x80 == 0) { statLine = false; return }
         dot += cycles
         if (dot >= 456) {
+            if (draws && line < 144) drawLine(line)
             dot -= 456; line++
-            if (line == 144) { iff = iff or 1; onFrame() }
+            if (line == 144) { iff = iff or 1; winLine = 0; onFrame() }
             if (line > 153) line = 0
         }
         val s = io[0x41]; val m = lcdMode()
         val on = (s and 0x40 != 0 && line == io[0x45]) || (s and 0x20 != 0 && m == 2) || (s and 0x10 != 0 && m == 1) || (s and 0x08 != 0 && m == 0)
         if (on && !statLine) iff = iff or 2
         statLine = on
+    }
+
+    // ----- picture (only when asked for: a game run for its sound or border needs none) -----
+    /** Draw the picture into [screen] as it goes. */
+    var draws = false
+    /** 160 × 144 shades, 0 (lightest) to 3, after the game's palettes. */
+    val screen = ByteArray(160 * 144)
+    private var winLine = 0
+    private val bgIndex = IntArray(160)
+
+    private fun tilePixel(tile: Int, x: Int, y: Int, low: Boolean): Int {
+        // Tile data at 0x8000 by number (sprites, or LCDC bit 4), else 0x9000 signed.
+        val base = if (low) tile * 16 else 0x1000 + (tile.toByte().toInt()) * 16
+        val l = vram[base + y * 2].toInt(); val h = vram[base + y * 2 + 1].toInt()
+        val b = 7 - x
+        return ((l shr b) and 1) or (((h shr b) and 1) shl 1)
+    }
+
+    private fun drawLine(y: Int) {
+        val c = io[0x40]; val row = y * 160
+        val bgOn = c and 1 != 0; val low = c and 0x10 != 0
+        val wx = io[0x4B] - 7; val wy = io[0x4A]; val winOn = bgOn && c and 0x20 != 0 && y >= wy && wx < 160
+        for (x in 0 until 160) {
+            var ci = 0
+            if (bgOn) {
+                if (winOn && x >= wx) {
+                    val map = if (c and 0x40 != 0) 0x1C00 else 0x1800
+                    val tx = x - wx; val t = vram[map + (winLine / 8) * 32 + tx / 8].toInt() and 0xFF
+                    ci = tilePixel(t, tx and 7, winLine and 7, low)
+                } else {
+                    val map = if (c and 0x08 != 0) 0x1C00 else 0x1800
+                    val sx = (x + io[0x43]) and 0xFF; val sy = (y + io[0x42]) and 0xFF
+                    val t = vram[map + (sy / 8) * 32 + sx / 8].toInt() and 0xFF
+                    ci = tilePixel(t, sx and 7, sy and 7, low)
+                }
+            }
+            bgIndex[x] = ci
+            screen[row + x] = ((io[0x47] shr (ci * 2)) and 3).toByte()
+        }
+        if (winOn) winLine++
+        if (c and 2 == 0) return
+        // Sprites: ten a line at most, the leftmost (then the first) on top.
+        val tall = c and 4 != 0; val h = if (tall) 16 else 8
+        val on = ArrayList<Int>(10)
+        for (i in 0 until 40) { val sy = (oam[i * 4].toInt() and 0xFF) - 16; if (y >= sy && y < sy + h) { on += i; if (on.size == 10) break } }
+        on.sortedWith(compareByDescending<Int> { oam[it * 4 + 1].toInt() and 0xFF }.thenByDescending { it }).forEach { i ->
+            val sy = (oam[i * 4].toInt() and 0xFF) - 16; val sx = (oam[i * 4 + 1].toInt() and 0xFF) - 8
+            var t = oam[i * 4 + 2].toInt() and 0xFF; val f = oam[i * 4 + 3].toInt()
+            var ty = y - sy; if (f and 0x40 != 0) ty = h - 1 - ty
+            if (tall) { t = t and 0xFE; if (ty >= 8) { t++; ty -= 8 } }
+            val pal = io[if (f and 0x10 != 0) 0x49 else 0x48]
+            for (k in 0 until 8) {
+                val x = sx + k; if (x !in 0 until 160) continue
+                val ci = tilePixel(t, if (f and 0x20 != 0) 7 - k else k, ty, true)
+                if (ci == 0 || (f and 0x80 != 0 && bgIndex[x] != 0)) continue
+                screen[row + x] = ((pal shr (ci * 2)) and 3).toByte()
+            }
+        }
     }
 
     // ----- processor -----

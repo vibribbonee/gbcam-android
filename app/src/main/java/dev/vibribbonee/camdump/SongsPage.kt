@@ -5,6 +5,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -32,6 +33,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.VideogameAsset
+import androidx.compose.material.icons.filled.LibraryAdd
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -80,6 +84,8 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
     androidx.compose.runtime.LaunchedEffect(vm.lsdjRomWanted) { if (vm.lsdjRomWanted) { vm.lsdjRomWanted = false; romPick.launch(arrayOf("*/*")) } }
     var deleting by remember { mutableStateOf<LsdjSave.Song?>(null) }
     var audioOf by remember { mutableStateOf<LsdjSave.SongFile?>(null) }
+    var forgetting by remember { mutableStateOf<CamViewModel.KeptSong?>(null) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { vm.loadKept() }
     val s = vm.lsdj
     val idle = vm.busy == null
     // The list Play moves through: saved songs in order, then the working one.
@@ -91,6 +97,13 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
                 .putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
         }
     }
+    // What every song can do from its ⋮ menu; [get] hands over the song when it's there.
+    fun common(get: ((LsdjSave.SongFile) -> Unit) -> Unit, keep: Boolean = true, edit: Boolean = false) = listOfNotNull(
+        RowAct("Audio", Icons.Default.MusicNote) { get { vm.sfx(Sfx.CLICK); audioOf = it } },
+        RowAct("Save", Icons.Default.Download) { get { vm.saveSong(it) } },
+        RowAct("Share", Icons.Default.Share) { get { share(it) } },
+        if (keep) RowAct("Keep in GBCam", Icons.Default.LibraryAdd) { get { vm.keepSongs(listOf(it)) } } else null,
+        if (edit) RowAct("Open in LSDj", Icons.Default.VideogameAsset) { get { vm.openLsdj(it) } } else null)
     Scaffold(topBar = {
         TopAppBar(title = { BarTitle(vm, Page.SONGS.label) }, navigationIcon = { if (!vm.menuRight) NavButton(vm, onMenu) },
             actions = { if (vm.menuRight) NavButton(vm, onMenu) }, modifier = Modifier.gridCover().barEdge(), colors = gbBarColors(vm.gbTheme))
@@ -113,7 +126,9 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
                         AppButton(shape = btnShape(), enabled = vm.readerPresent && idle, onClick = { vm.readSongs() }) { GbIcon(Icons.Default.SdCard); Text(if (s == null) "Read cartridge" else "Read again") }
                         if (s != null) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = idle, onClick = { vm.sfx(Sfx.CLICK); add.launch(arrayOf("*/*")) }) { GbIcon(Icons.Default.Add); Text("Add songs…") }
                         if (s != null && s.songs.isNotEmpty()) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.saveAllSongs() }) { GbIcon(Icons.Default.Download); Text("Save all") }
+                        if (s != null && s.songs.isNotEmpty()) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.keepSongs(s.songs.map { s.file(it.slot) }) }) { GbIcon(Icons.Default.LibraryAdd); Text("Keep all") }
                         if (s != null) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.backUpSongs() }) { GbIcon(Icons.Default.SaveAlt); Text("Back up") }
+                        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = idle, onClick = { vm.openLsdj() }) { GbIcon(Icons.Default.VideogameAsset); Text("LSDj") }
                         AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = idle, onClick = { vm.sfx(Sfx.CLICK); open.launch(arrayOf("*/*")) }) { GbIcon(Icons.Default.FolderOpen); Text("Open a backup…") }
                         AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); card.launch(vm.cardTree) }) { GbIcon(Icons.Default.SdCard); Text(if (vm.cardTree == null) "SD card…" else "Other SD card…") }
                     }
@@ -128,23 +143,31 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
                             if (vm.songsUri != f.uri) AppTonalButton(shape = btnShape(), enabled = idle, onClick = { vm.openCardSave(f.uri) }) { Text("Open") }
                         }
                         HorizontalDivider()
-                    } else SongRow(f.path, if (f.kind == CamViewModel.CardKind.WORKING) "One song (working)" else "Song file",
-                        { vm.saveCardSong(f) }, { scope.launch { vm.cardSong(f)?.let { share(it) } } }, null,
-                        onAdd = if (s != null && idle) ({ vm.addCardSong(f) }) else null,
-                        playing = vm.playingSong == "card:${f.uri}", onPlay = { scope.launch { vm.cardSong(f)?.let { vm.playSong("card:${f.uri}", it, listOf("card:${f.uri}" to it)) } } },
-                        onAudio = { scope.launch { vm.cardSong(f)?.let { vm.sfx(Sfx.CLICK); audioOf = it } } })
+                    } else SongRow(vm, f.path, if (f.kind == CamViewModel.CardKind.WORKING) "One song (working)" else "Song file",
+                        vm.playingSong == "card:${f.uri}", { scope.launch { vm.cardSong(f)?.let { vm.playSong("card:${f.uri}", it, listOf("card:${f.uri}" to it)) } } },
+                        common({ scope.launch { vm.cardSong(f)?.let(it) } }, edit = true),
+                        add = if (s != null && idle) RowAct("Add to songs", Icons.Default.Add) { vm.addCardSong(f) } else null)
                 }
             }
             if (s != null) {
                 item(key = "workingLabel") { GroupLabel("Working on") }
-                item(key = "working") { SongRow(s.workingName ?: "Not saved yet", null, { vm.saveSong(s.working()) }, { share(s.working()) }, null,
-                    playing = vm.playingSong == "working", onPlay = { vm.playSong("working", s.working(), queue()) }, onAudio = { vm.sfx(Sfx.CLICK); audioOf = s.working() }) }
+                item(key = "working") { SongRow(vm, s.workingName ?: "Not saved yet", null, vm.playingSong == "working", { vm.playSong("working", s.working(), queue()) },
+                    common({ it(s.working()) })) }
                 item(key = "savedLabel") { GroupLabel("Saved songs") }
                 if (s.songs.isEmpty()) item(key = "none") { Text("None yet.", style = MaterialTheme.typography.bodyMedium) }
                 items(s.songs, key = { "song${it.slot}" }) { song ->
-                    SongRow("%02d  %s".format(song.slot + 1, song.name.ifEmpty { "(no name)" }), "v.%02X · %d bl.".format(song.version, song.blocks.size),
-                        { vm.saveSong(s.file(song.slot)) }, { share(s.file(song.slot)) }, if (idle) ({ vm.sfx(Sfx.CLICK); deleting = song }) else null,
-                        playing = vm.playingSong == "slot:${song.slot}", onPlay = { vm.playSong("slot:${song.slot}", s.file(song.slot), queue()) }, onAudio = { vm.sfx(Sfx.CLICK); audioOf = s.file(song.slot) })
+                    SongRow(vm, "%02d  %s".format(song.slot + 1, song.name.ifEmpty { "(no name)" }), "v.%02X · %d bl.".format(song.version, song.blocks.size),
+                        vm.playingSong == "slot:${song.slot}", { vm.playSong("slot:${song.slot}", s.file(song.slot), queue()) },
+                        common({ it(s.file(song.slot)) }) + listOfNotNull(if (idle) RowAct("Delete", Icons.Default.Delete) { vm.sfx(Sfx.CLICK); deleting = song } else null))
+                }
+            }
+            if (vm.keptSongs.isNotEmpty()) {
+                item(key = "keptLabel") { GroupLabel("Kept in GBCam") }
+                items(vm.keptSongs, key = { "kept${it.file.name}" }) { k ->
+                    SongRow(vm, k.song.name.ifBlank { "(no name)" }, k.file.nameWithoutExtension.takeIf { it != k.song.name.trim() }, vm.playingSong == "kept:${k.file.name}",
+                        { vm.playSong("kept:${k.file.name}", k.song, vm.keptSongs.map { "kept:${it.file.name}" to it.song }) },
+                        common({ it(k.song) }, keep = false, edit = true) + RowAct("Remove", Icons.Default.Delete) { vm.sfx(Sfx.CLICK); forgetting = k },
+                        add = if (s != null && idle) RowAct("Put back", Icons.Default.Add) { vm.putBack(k) } else null)
                 }
             }
         }
@@ -159,6 +182,15 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
     audioOf?.let { f -> SongAudioDialog(vm, f, onShare = { u ->
         context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType(context.contentResolver.getType(u) ?: "audio/*")
             .putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)); audioOf = null }, onDone = { audioOf = null }) }
+    forgetting?.let { k ->
+        AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { forgetting = null },
+            title = { Text("Remove ${k.song.name.ifBlank { "this song" }}?") },
+            text = { Text("From GBCam.") },
+            confirmButton = { AppButton(shape = btnShape(), colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error),
+                onClick = { forgetting = null; vm.forgetKept(k) }) { Text("Remove") } },
+            dismissButton = { TextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); forgetting = null }) { Text("Cancel") } })
+    }
+    LsdjDialog(vm)
     deleting?.let { song ->
         AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { deleting = null },
             title = { Text("Delete ${song.name}?") },
@@ -172,7 +204,8 @@ fun SongsScreen(vm: CamViewModel, onMenu: () -> Unit) {
 /** A song as an audio file: length, M4A or WAV, share or save. */
 @Composable
 private fun SongAudioDialog(vm: CamViewModel, f: LsdjSave.SongFile, onShare: (android.net.Uri) -> Unit, onDone: () -> Unit) {
-    var minutes by remember { mutableStateOf(3) }
+    // 0: once round.
+    var minutes by remember { mutableStateOf(0) }
     var wav by remember { mutableStateOf(false) }
     val making = vm.audioProgress
     AlertDialog(modifier = Modifier.popOpen().screenGrid(), onDismissRequest = { if (making == null) { vm.sfx(Sfx.CLOSE); onDone() } },
@@ -180,8 +213,8 @@ private fun SongAudioDialog(vm: CamViewModel, f: LsdjSave.SongFile, onShare: (an
         text = { Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (making != null) { Text("Making it…", style = MaterialTheme.typography.bodyMedium); PxProgress(making) }
             else {
-                Text("At most", style = MaterialTheme.typography.titleSmall)
-                ChipRow { listOf(1, 3, 5, 10).forEach { m -> PxChip(minutes == m, { vm.sfx(Sfx.CLICK); minutes = m }, { Text("$m min") }) } }
+                Text("Length", style = MaterialTheme.typography.titleSmall)
+                ChipRow { listOf(0, 1, 3, 5, 10).forEach { m -> PxChip(minutes == m, { vm.sfx(Sfx.CLICK); minutes = m }, { Text(if (m == 0) "Once" else "$m min") }) } }
                 Text("Format", style = MaterialTheme.typography.titleSmall)
                 ChipRow { PxChip(!wav, { vm.sfx(Sfx.CLICK); wav = false }, { Text("M4A") }); PxChip(wav, { vm.sfx(Sfx.CLICK); wav = true }, { Text("WAV") }) }
             }
@@ -239,9 +272,11 @@ private fun NowPlaying(vm: CamViewModel) {
     }
 }
 
+private class RowAct(val label: String, val icon: ImageVector, val onClick: () -> Unit)
+
+/** A song: Play and Add (or Put back) in reach, the rest under ⋮. */
 @Composable
-private fun SongRow(name: String, sub: String?, onSave: () -> Unit, onShare: () -> Unit, onDelete: (() -> Unit)?, onAdd: (() -> Unit)? = null,
-                    playing: Boolean = false, onPlay: (() -> Unit)? = null, onAudio: (() -> Unit)? = null) {
+private fun SongRow(vm: CamViewModel, name: String, sub: String?, playing: Boolean, onPlay: () -> Unit, more: List<RowAct>, add: RowAct? = null) {
     Column {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
@@ -250,12 +285,18 @@ private fun SongRow(name: String, sub: String?, onSave: () -> Unit, onShare: () 
             }
             @Composable fun act(label: String, icon: ImageVector, onClick: () -> Unit) =
                 IconButton(onClick = onClick, modifier = Modifier.size(40.dp).semantics { contentDescription = "$label $name" }) { SmallIcon(icon) }
-            if (onPlay != null) act(if (playing) "Stop" else "Play", if (playing) Icons.Default.Stop else Icons.Default.PlayArrow, onPlay)
-            if (onAudio != null) act("Audio", Icons.Default.MusicNote, onAudio)
-            act("Save", Icons.Default.Download, onSave)
-            act("Share", Icons.Default.Share, onShare)
-            if (onAdd != null) act("Add to songs", Icons.Default.Add, onAdd)
-            if (onDelete != null) act("Delete", Icons.Default.Delete, onDelete)
+            act(if (playing) "Stop" else "Play", if (playing) Icons.Default.Stop else Icons.Default.PlayArrow, onPlay)
+            add?.let { act(it.label, it.icon, it.onClick) }
+            var open by remember { mutableStateOf(false) }
+            Box {
+                act("More", Icons.Default.MoreVert) { vm.sfx(Sfx.CLICK); open = true }
+                androidx.compose.material3.DropdownMenu(open, { open = false }) {
+                    more.forEach { a ->
+                        androidx.compose.material3.DropdownMenuItem(text = { Text(a.label) }, leadingIcon = { SmallIcon(a.icon) },
+                            onClick = { open = false; a.onClick() }, modifier = Modifier.semantics { contentDescription = "${a.label} $name" })
+                    }
+                }
+            }
         }
         HorizontalDivider()
     }

@@ -303,6 +303,7 @@ abstract class AnimBase {
     for (gb in listOf(true, false)) { start("nosave" to true, "gbMode" to gb); hit("Later"); rom.copyTo(File(app.filesDir, "lsdj.gb"), overwrite = true)
       val sav = LsdjSave.empty(LsdjSave.readFile(files[0].readBytes()).song)
       r.runOnUiThread { vm.openSongsFile(Uri.parse("content://example/lsdj.sav"), sav.bytes) }; step(1500)
+      r.onAllNodes(androidx.compose.ui.test.hasContentDescription("More Not saved yet")).onLast().performClick(); step(400)
       r.onAllNodes(androidx.compose.ui.test.hasContentDescription("Audio Not saved yet")).onLast().performClick(); step(800); snap("audio $gb")
       if (gb) for (wav in listOf(true, false)) { r.runOnUiThread { vm.songAudio(vm.lsdj!!.working(), wav, 20) }
         for (k in 1..40) { Thread.sleep(500); step(100); if (vm.audioProgress == null) break }
@@ -349,12 +350,55 @@ abstract class AnimBase {
       listOf("FIRST", "SUNRISE", "BOSSFITE").forEachIndexed { i, n -> val song = sav.working().song.copyOf(); val rnd = java.util.Random(i.toLong()); repeat(6000 + 4000 * i) { song[rnd.nextInt(0x1E00)] = rnd.nextInt(256).toByte() }
         sav = sav.with(LsdjSave.SongFile(n, i * 7, song))!!.first }
       r.runOnUiThread { vm.openSongsFile(android.net.Uri.parse("content://example/lsdj.sav"), sav.bytes) }; step(1500); snap("songs $gb")
-      r.onAllNodes(androidx.compose.ui.test.hasContentDescription("Delete 01  FIRST")).onFirst().performClick(); step(800); snap("delete $gb"); back() }
-    board("songs", 2, 4) }
+      r.onAllNodes(androidx.compose.ui.test.hasContentDescription("More 01  FIRST")).onFirst().performClick(); step(500); snap("menu $gb")
+      r.onAllNodes(androidx.compose.ui.test.hasContentDescription("Delete 01  FIRST")).onLast().performClick(); step(800); snap("delete $gb"); back(); step(300)
+      // Kept in GBCam: all of them, then one put back.
+      r.runOnUiThread { vm.keepSongs(vm.lsdj!!.songs.map { vm.lsdj!!.file(it.slot) }) }; for (k in 1..30) { Thread.sleep(100); step(100); if (vm.keptSongs.size == 3) break }; vm.message = null; step(300)
+      r.runOnUiThread { vm.deleteSong(0) }; Thread.sleep(400); step(600); vm.message = null
+      r.onAllNodes(androidx.compose.ui.test.hasScrollToKeyAction()).onLast().performScrollToKey("keptLabel"); step(800); snap("kept $gb")
+      r.runOnUiThread { vm.putBack(vm.keptSongs.first { it.song.name == "FIRST" }) }; Thread.sleep(400); step(600); println("KEPT ${vm.keptSongs.map { it.file.name }} slots ${vm.lsdj!!.songs.map { it.name }} msg ${vm.message}")
+      vm.keptSongs.forEach { it.file.delete() }; back() }
+    board("songs", 3, 6) }
   /**
    * LSDj songs to audio, with the owner's own ROM and songs (lsdj.gb and prj/ next to the output folder, never in the
    * repo): each played as the working song, written as lsdj_<file>.wav.
    */
+  /** LSDj in GBCam: opened on the save, a few keys, then leaving with a change (the question), in each look. */
+  fun lsdjEditor() { val rom = File(out, "../lsdj.gb"); val files = File(out, "../prj").listFiles()?.sortedBy { it.name }; if (rom.exists().not() || files.isNullOrEmpty()) { println("EDIT none"); return }
+    val app = RuntimeEnvironment.getApplication()
+    for (gb in listOf(true, false)) { start("nosave" to true, "gbMode" to gb); hit("Later"); rom.copyTo(File(app.filesDir, "lsdj.gb"), overwrite = true)
+      val sav = LsdjSave.empty(LsdjSave.readFile(files[0].readBytes()).song)
+      r.runOnUiThread { vm.openSongsFile(Uri.parse("content://example/lsdj.sav"), sav.bytes) }; step(1500)
+      r.runOnUiThread { vm.openLsdj() }; for (k in 1..30) { Thread.sleep(100); step(50); if (vm.lsdjMachine != null) break }
+      val m = vm.lsdjMachine!!; Thread.sleep(2500); step(100); snap("song $gb")
+      fun key(b: Int) { m.held = b; Thread.sleep(150); m.held = 0; Thread.sleep(250); step(50) }
+      key(0x14); key(0x14); snap("phrase $gb"); key(0x80); key(0x11); key(0x11); Thread.sleep(300); step(100); snap("edited $gb")
+      println("EDIT changed=${vm.lsdjChanged()} failed=${m.failed} frames=${m.frames}")
+      val d = org.robolectric.shadows.ShadowDialog.getShownDialogs().last { it.isShowing }; r.runOnUiThread { (d as androidx.activity.ComponentDialog).onBackPressedDispatcher.onBackPressed() }
+      step(600); snap("ask $gb")
+      r.runOnUiThread { vm.closeLsdj(false) }; step(400) }
+    board("lsdjEditor", 4, 8) }
+  /** LSDj's own screens drawn by MiniGb (owner's lsdj.gb next to the output folder): boot, then each screen by its keys. */
+  fun lsdjScreen() {
+    val f = File(out, "../lsdj.gb"); if (!f.exists()) { println("no lsdj.gb"); return }
+    val romBytes = f.readBytes(); val h = SgbBorder.Header(romBytes)
+    val p = LsdjPlayer(romBytes.size / 0x4000, h.type) { n -> romBytes.copyOfRange(n * 0x4000, n * 0x4000 + 0x4000) }
+    val sf = File(out, "../prj").listFiles()?.sortedBy { it.name }?.first() ?: return
+    val gb = MiniGb(romBytes.size / 0x4000, h.type) { n -> romBytes.copyOfRange(n * 0x4000, n * 0x4000 + 0x4000) }
+    gb.apu = GbApu(p.rate); gb.draws = true
+    LsdjSave.empty(LsdjSave.readFile(sf.readBytes()).song).bytes.copyInto(gb.saveRam)
+    val shots = ArrayList<Pair<String, IntArray>>()
+    fun shot(n: String) { val shade = intArrayOf(0xFFE0F0D0.toInt(), 0xFF88C070.toInt(), 0xFF346856.toInt(), 0xFF081820.toInt()); shots += n to IntArray(160 * 144) { shade[gb.screen[it].toInt()] } }
+    p.run(gb, 3.0); shot("boot")
+    fun key(b: Int, n: String) { p.press(gb, b); p.run(gb, 0.3); gb.apu!!.drain(); shot(n) }
+    val R = 0x10; val L = 0x20; val U = 0x40; val D = 0x80; val A = 1; val B = 2; val SEL = 4; val ST = 8
+    key(SEL or R, "chain"); key(SEL or R, "phrase"); key(SEL or R, "instr"); key(SEL or D, "table"); key(SEL or U, "back")
+    key(SEL or L, "phrase2"); key(D, "down"); key(A or R, "edit")
+    val cols = 4; val rows = (shots.size + cols - 1) / cols
+    val sheet = Bitmap.createBitmap(cols * 170, rows * 154, Bitmap.Config.ARGB_8888); sheet.eraseColor(0xFF666666.toInt())
+    shots.forEachIndexed { i, (n, px) -> sheet.setPixels(px, 0, 160, (i % cols) * 170 + 5, (i / cols) * 154 + 5, 160, 144); println("SHOT $i $n") }
+    File(out, "lsdjScreen.png").outputStream().use { Bitmap.createScaledBitmap(sheet, sheet.width * 3, sheet.height * 3, false).compress(Bitmap.CompressFormat.PNG, 100, it) }
+  }
   fun lsdjRender() {
     val f = File(out, "../lsdj.gb"); if (!f.exists()) { println("no lsdj.gb"); return }
     val romBytes = f.readBytes(); val h = SgbBorder.Header(romBytes)
@@ -369,6 +413,9 @@ abstract class AnimBase {
       val pc = p.render(sav, maxSeconds = 45)
       println("  ${pc.size / 2 / p.rate} s audio in ${(System.nanoTime() - t0) / 1_000_000} ms, peak ${pc.maxOfOrNull { kotlin.math.abs(it.toInt()) }}")
       File(out, "lsdj_${sf.nameWithoutExtension}.wav").writeBytes(GbApu.wav(pc, p.rate))
+      val t1 = System.nanoTime(); val once = p.render(sav, maxSeconds = 300, onePass = true)
+      println("  one pass: ${once.size / 2.0 / p.rate} s in ${(System.nanoTime() - t1) / 1_000_000} ms")
+      File(out, "lsdj_${sf.nameWithoutExtension}_once.wav").writeBytes(GbApu.wav(once, p.rate))
       val hum = ArrayList<Short>(); p.stream(sav, maxSeconds = 20, hum = true) { c, _ -> c.forEach { hum += it } }
       File(out, "lsdj_${sf.nameWithoutExtension}_hum.wav").writeBytes(GbApu.wav(hum.toShortArray(), p.rate))
     }
