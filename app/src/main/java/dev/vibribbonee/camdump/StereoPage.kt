@@ -10,6 +10,7 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.VideogameAsset
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -132,11 +133,14 @@ fun StereoScreen(vm: CamViewModel, onMenu: () -> Unit, card: Boolean = false) {
                 AppCard(Modifier.fillMaxWidth()) { Column(Modifier.padding(16.dp, 12.dp)) {
                     val counts = shown.count { !it.flat }.let { d3 -> listOfNotNull(if (d3 > 0) "$d3 in 3D" else null,
                         (shown.size - d3).takeIf { it > 0 }?.let { "$it in 2D" }).joinToString(" · ") }
-                    Text(when { card && shown.isNotEmpty() -> "SD card · $counts"; card -> "No DS photos on the SD card"
-                        shown.isNotEmpty() -> counts; else -> "No DS photos yet" }, style = MaterialTheme.typography.titleSmall)
+                    Text(when { card && shown.isNotEmpty() -> "SD card · $counts"; card && (vm.cardGames.isNotEmpty() || vm.cardHasLsdj) -> "SD card"
+                        card -> "Nothing for GBCam on this card"; shown.isNotEmpty() -> counts; else -> "No DS photos yet" }, style = MaterialTheme.typography.titleSmall)
                     ChipRow(Modifier.padding(top = 4.dp)) {
                         if (card) {
                             // Games on the card: their frames and borders, read only when asked (a flash cart's card can hold hundreds).
+                            // LSDj's saves and songs on the card: the Songs page (its game file there unlocks it).
+                            if (vm.cardHasLsdj) AppButton(shape = btnShape(), enabled = vm.busy == null, onClick = { vm.sfx(Sfx.CLICK); vm.cardLsdj() }) {
+                                GbIcon(Icons.Default.VideogameAsset); Text(vm.cardSaves.size.let { n -> if (n == 0) "LSDj" else if (n == 1) "LSDj · 1 save" else "LSDj · $n saves" }) }
                             if (vm.cardGames.isNotEmpty()) AppButton(shape = btnShape(), enabled = vm.busy == null, onClick = { vm.sfx(Sfx.CLICK); vm.openGames(vm.cardGames, fromCard = true) }) {
                                 GbIcon(FrameIcon); Text(if (vm.cardGames.size == 1) "Frames from 1 game" else "Frames from ${vm.cardGames.size} games") }
                             AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); vm.scanStereo(said = true) }) { GbIcon(Icons.Default.Refresh); Text("Look again") }

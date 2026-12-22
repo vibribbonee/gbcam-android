@@ -229,9 +229,9 @@ fun CamScreen(vm: CamViewModel) {
         // Read, keep everything in the library, free the camera: back to shooting in seconds.
         NavAction("Move all to the library", Icons.Default.MoveToInbox, enabled = vm.readerPresent && vm.busy == null) { askNotify { vm.quickDump() } },
     ) + listOfNotNull(
-        // A DS's SD card opens here like a cartridge, once DS photos are found.
-        if (MenuPages.stereo) NavAction(if (vm.sdOpen) "Close SD card" else "Open SD card…", Icons.Default.SdCard) {
-            when { vm.sdOpen -> vm.sdOpen = false; vm.stereoTree == null -> pickCard.launch(null); else -> vm.openCard() } } else null,
+        // An SD card opens on the Cartridge page like a cartridge: DS photos, games, LSDj.
+        NavAction(if (vm.sdOpen) "Close SD card" else "Open SD card…", Icons.Default.SdCard) {
+            when { vm.sdOpen -> vm.sdOpen = false; vm.stereoTree == null -> pickCard.launch(null); else -> vm.openCard() } },
     )
     NavShell(vm, navOpen, { navOpen = it }, page, ::go, navActions) {
     Box(Modifier.fillMaxSize()) {
@@ -661,8 +661,8 @@ internal fun ReaderCard(vm: CamViewModel, onOpenBackup: () -> Unit, onSdCard: ()
                         contentPadding = PaddingValues(horizontal = 8.dp)) {
                         GbIcon(Icons.Default.FolderOpen); Text("Open a backup…", maxLines = 1)
                     }
-                    // A DS's SD card opens here like a cartridge (once DS photos are found; Library is in the menu).
-                    if (MenuPages.stereo) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); onSdCard() }, modifier = Modifier.weight(1f).height(52.dp),
+                    // An SD card opens here like a cartridge: DS photos, games, LSDj (Library is in the menu).
+                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); onSdCard() }, modifier = Modifier.weight(1f).height(52.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp)) {
                         GbIcon(Icons.Default.SdCard); Text("SD card", maxLines = 1)
                     }

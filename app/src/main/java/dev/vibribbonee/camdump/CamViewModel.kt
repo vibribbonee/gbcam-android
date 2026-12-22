@@ -463,11 +463,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         songsUnlocked = true; songsOn = true; MenuPages.songs = true; prefs.edit().putBoolean("songsUnlocked", true).putBoolean("songsOn", true).apply()
         wantPage = Page.SONGS; sfx(if (new) Sfx.HEAVENLY else Sfx.SAVED); message = if (new) "LSDj unlocked Songs." else "Songs is back on."
     }
-    /** Everything Songs keeps on the phone goes: kept songs, the game file, the SD card's permission. The page hides until the game file is opened again. */
+    /** Everything Songs keeps on the phone goes: kept songs, the game file. The page hides until the game file is opened again. The SD card stays picked: it's shared. */
     fun wipeSongs() = viewModelScope.launch {
         stopSong(); lsdj = null; songsUri = null
-        cardTree?.let { t -> runCatching { ctx.contentResolver.releasePersistableUriPermission(t, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } }
-        cardTree = null; cardSaves = emptyList(); cardRoms = emptyList(); romHeld = null; lsdjRomName = null; keptSongs = emptyList()
+        cardSaves = emptyList(); cardRoms = emptyList(); romHeld = null; lsdjRomName = null; keptSongs = emptyList()
         withContext(Dispatchers.IO) { keptDir.deleteRecursively(); lsdjRomFile.delete(); ctx.filesDir.listFiles { f -> f.name.startsWith("lsdj-new-") }?.forEach { it.delete() } }
         songsUnlocked = false; MenuPages.songs = false; prefs.edit().remove("songsUnlocked").remove("lsdjTree").apply()
         sfx(Sfx.DELETED); message = "Songs' data is deleted."
@@ -702,12 +701,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     enum class CardKind { SAVE, WORKING, SONG }
     data class CardFile(val path: String, val uri: Uri, val kind: CardKind)
     var cardSaves by mutableStateOf<List<CardFile>>(emptyList()); private set
-    var cardTree by mutableStateOf(prefs.getString("lsdjTree", null)?.let(Uri::parse)); private set
+    /** The SD card: one for everything (DS photos, games, LSDj), picked on the Cartridge page or the Songs page. */
+    val cardTree: Uri? get() = stereoTree
 
     /** 3D photos: a 3DS's SD card (or any folder) picked once, searched for `.MPO` files; the 3D page shows them. */
     /** [flat]: a 2D photo (a DSi's, or a 3DS's 2D shot): it opens as Add a picture…. */
     class StereoFile(val name: String, val uri: Uri, val date: Long, val flat: Boolean = false, val size: Long = 0)
-    var stereoTree by mutableStateOf(prefs.getString("stereoTree", null)?.let(Uri::parse)); private set
+    // Songs had its own card until 0.3.26 ("lsdjTree"): that one is the card now if none was picked here.
+    var stereoTree by mutableStateOf((prefs.getString("stereoTree", null) ?: prefs.getString("lsdjTree", null))?.let(Uri::parse)); private set
     /**
      * The SD card works like the cartridge: opened on the Cartridge page ([sdOpen]), its photos ([cardStereo]) are
      * kept into DS photos, GBCam's own ([ownStereo]: the library), and put back onto a card from there.
@@ -758,15 +759,21 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         return false
     }
     private fun showStereo(go: Boolean = true) { findStereo(); if (go) wantPage = Page.STEREO }
-    /** The picked SD card, opened on the Cartridge page. */
-    fun openCard() { findStereo(); sdOpen = true; wantPage = Page.ALBUM; scanStereo() }
+    /** The picked SD card, opened on the Cartridge page: what's on it for GBCam (DS photos, games, LSDj). */
+    fun openCard() { sdOpen = true; wantPage = Page.ALBUM; scanStereo(); scanCard() }
+    /** The card's LSDj: the Songs page, unlocked by the LSDj game file on the card if it isn't yet. */
+    fun cardLsdj() = viewModelScope.launch {
+        if (MenuPages.songs) { wantPage = Page.SONGS; return@launch }
+        val rom = withContext(Dispatchers.IO) { cardRoms.mapNotNull { u -> runCatching { bytes(u) }.getOrNull()?.takeIf(LsdjPlayer::isLsdjRom) }.firstOrNull() }
+        if (rom != null) keepLsdjRom(rom) else { sfx(Sfx.WARNING); message = "Open your LSDj game file to see its songs." }
+    }
     fun useStereoTree(tree: Uri, open: Boolean = true) {
         // Write too, so photos can be deleted from the card.
         runCatching { ctx.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
             .onFailure { runCatching { ctx.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
         stereoTree = tree; prefs.edit().putString("stereoTree", tree.toString()).apply()
         // Opened like a cartridge: on the Cartridge page.
-        if (open) { findStereo(); sdOpen = true; wantPage = Page.ALBUM; scanStereo(said = true) } else scanStereo()
+        if (open) { sdOpen = true; wantPage = Page.ALBUM; scanStereo(said = true); scanCard() } else scanStereo()
     }
     /**
      * The 3DS camera's shot: a burst taken while the phone slid sideways. The two frames best apart (about a 25th of
@@ -912,7 +919,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             out.sortedWith(compareByDescending<StereoFile> { it.name.substringBeforeLast('.') }.thenByDescending { it.date })
         }
         ownStereoFiles = own; cardStereo = found
-        if (said) message = if (found.isEmpty()) "No DS photos there." else null
+        // DS photos on the card open their page up, as opening one does.
+        if (found.isNotEmpty()) findStereo()
+        if (said) message = null
         // 3D photos from a 3DS bring its theme.
         if (found.any { !it.flat }) unlock(IntroStyle.CTR)
     }
@@ -987,7 +996,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
     /**
      * [mpo] as a 3DS would have taken it ([CtrPhoto]): each eye fitted into 640 × 480, or 480 × 640 when upright (the
-     * two sizes a 3DS was seen to show; black edges rather than cropping), with quarter-size previews; null if it isn't a 3D photo.
+     * two sizes a 3DS was seen to show; filled, a little off the edges rather than black bars), with quarter-size previews; null if it isn't a 3D photo.
      */
     private fun ctrPhoto(mpo: ByteArray, time: Long, sample: CtrPhoto.Sample?): CtrPhoto.Out? {
         val (l, r) = Stereo.split(mpo) ?: return null
@@ -995,7 +1004,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val right = android.graphics.BitmapFactory.decodeByteArray(r, 0, r.size) ?: return null
         fun fit(b: android.graphics.Bitmap, w: Int, h: Int): android.graphics.Bitmap {
             val out = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
-            val k = minOf(w.toFloat() / b.width, h.toFloat() / b.height); val dw = b.width * k; val dh = b.height * k
+            // Filled, the middle kept: both eyes are cut the same, so the depth stays (owner: no borders).
+            val k = maxOf(w.toFloat() / b.width, h.toFloat() / b.height); val dw = b.width * k; val dh = b.height * k
             android.graphics.Canvas(out).apply { drawColor(android.graphics.Color.BLACK)
                 drawBitmap(b, null, android.graphics.RectF((w - dw) / 2, (h - dh) / 2, (w + dw) / 2, (h + dh) / 2), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)) }
             return out
@@ -1028,11 +1038,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; null }
 
     /** The folder (an SD card) picked once: kept, then searched. */
-    fun useCard(tree: Uri) {
-        runCatching { ctx.contentResolver.takePersistableUriPermission(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION) }
-        cardTree = tree; prefs.edit().putString("lsdjTree", tree.toString()).apply()
-        scanCard(said = true)
-    }
+    fun useCard(tree: Uri) { useStereoTree(tree, open = false); scanCard(said = true) }
 
     /** Looks through the allowed folder (4 levels, a few thousand files at most) for 128 KB saves marked as LSDj's. */
     fun scanCard(said: Boolean = false) = viewModelScope.launch {
@@ -1107,7 +1113,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** The user's own LSDj, kept in the app's files only (never shipped). */
     private val lsdjRomFile get() = java.io.File(ctx.filesDir, "lsdj.gb")
     /** LSDj game files found on the SD card. */
-    private var cardRoms: List<Uri> = emptyList()
+    var cardRoms by mutableStateOf<List<Uri>>(emptyList()); private set
+    /** The card has LSDj on it: its game file or its saves and songs. */
+    val cardHasLsdj: Boolean get() = cardRoms.isNotEmpty() || cardSaves.isNotEmpty()
 
     /** The newest LSDj there is: on the card (kept from then on) or kept from before. */
     private suspend fun lsdjRom(): ByteArray? = romHeld?.takeIf { it.first == cardRoms }?.second ?: withContext(Dispatchers.IO) {
