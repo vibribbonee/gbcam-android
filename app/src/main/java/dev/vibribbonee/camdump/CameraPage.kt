@@ -97,12 +97,12 @@ fun CameraScreen(vm: CamViewModel, onMenu: () -> Unit) {
             }
             PhoneCameraFeed(vm.phoneOn, vm.phoneFront, vm::onPhoneFrame, vm::onPhoneCamera, vm::onPhoneError, unprocessed = vm.phoneRaw) { ns, iso -> vm.phoneExposure = ns to iso }
             // Which camera looks: the cartridge or the phone (only once the phone camera is turned on in Settings).
-            // 3D: the 3DS theme's own camera.
-            val in3d = vm.camera3d && vm.ctrLook
-            if (vm.phoneCamera || vm.ctrLook) ChipRow {
+            // 3D: found with the first 3DS photo, then there in every look.
+            val in3d = vm.camera3d && vm.has3d
+            if (vm.phoneCamera || vm.has3d) ChipRow {
                 PxChip(!vm.phoneSource && !in3d, { vm.pickSource(false) }, { Text("Camera cart") }, icon = Icons.Default.VideogameAsset)
                 if (vm.phoneCamera) PxChip(vm.phoneSource && !in3d, { vm.pickSource(true) }, { Text("Phone camera") }, icon = Icons.Default.PhotoCamera)
-                if (vm.ctrLook) PxChip(in3d, { vm.pick3d() }, { Text("3D") }, icon = Icons.Default.ViewInAr)
+                if (vm.has3d) PxChip(in3d, { vm.pick3d() }, { Text("3D") }, icon = Icons.Default.ViewInAr)
             }
             if (in3d) {
                 StereoShootPanel(vm)

@@ -31,7 +31,24 @@ object PhoneFrames {
     class Frame(
         val y: ByteArray, val u: ByteArray, val v: ByteArray, val w: Int, val h: Int,
         val yStride: Int, val uvStride: Int, val uvPixel: Int, val rotation: Int, val mirror: Boolean,
-    )
+    ) {
+        /** The same frame turned [deg] further clockwise (the phone was held sideways). */
+        fun turned(deg: Int) = if (deg == 0) this else Frame(y, u, v, w, h, yStride, uvStride, uvPixel, (rotation + deg) % 360, mirror)
+    }
+
+    /**
+     * How the phone is held. The app stays upright (portrait), so a frame taken sideways lies on its side: [turn]
+     * degrees clockwise puts it up. What's drawn for the eyes goes the other way ([shown]).
+     */
+    enum class Hold(val turn: Int, val shown: Float) { UPRIGHT(0, 0f), RIGHT_UP(270, 90f), LEFT_UP(90, -90f);
+        /** How far the picture's right side is up, in degrees; [x] and [y] as in [of]. */
+        fun roll(x: Float, y: Float): Float = Math.toDegrees(kotlin.math.asin((when (this) { UPRIGHT -> x; RIGHT_UP -> -y; LEFT_UP -> y }).coerceIn(-1f, 1f).toDouble())).toFloat()
+        companion object {
+            /** [x] / [y]: how far the phone's right / top edge points up (1 = straight up). Near a corner, or lying flat, it stays as it [was]. */
+            fun of(x: Float, y: Float, was: Hold): Hold { val ax = kotlin.math.abs(x); val ay = kotlin.math.abs(y)
+                return when { ax > 0.5f && ax > ay + 0.2f -> if (x > 0) RIGHT_UP else LEFT_UP; ay > 0.5f && ay > ax + 0.2f -> UPRIGHT; else -> was } }
+        }
+    }
 
     fun luma(f: Frame) = luma(f.y, f.w, f.h, f.yStride, f.rotation, f.mirror)
 

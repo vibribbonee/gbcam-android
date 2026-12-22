@@ -19,6 +19,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.unit.IntOffset
@@ -73,7 +75,7 @@ fun PageTurnOverlay(vm: CamViewModel, layer: GraphicsLayer) {
         if (turn == null) return@LaunchedEffect
         try {
             t = 0f; blank = false
-            old = kotlinx.coroutines.withTimeoutOrNull(300) { runCatching { layer.toImageBitmap() }.getOrNull() }
+            old = kotlinx.coroutines.withTimeoutOrNull(300) { runCatching { layer.toImageBitmap().soft() }.getOrNull() }
             turn.swap()
             if (old == null) return@LaunchedEffect
             // Fades and mosaics were silent on the consoles.
@@ -81,7 +83,7 @@ fun PageTurnOverlay(vm: CamViewModel, layer: GraphicsLayer) {
             suspend fun play() { val start = withFrameNanos { it }; while (t < 1f) t = ((withFrameNanos { it } - start) / 1e6f / turn.look.ms).coerceAtMost(1f) }
             // The new page draws once under the picture first.
             withFrameNanos { }
-            if (turn.cube || turn.look.both) { withFrameNanos { }; fresh = kotlinx.coroutines.withTimeoutOrNull(300) { runCatching { layer.toImageBitmap() }.getOrNull() } }
+            if (turn.cube || turn.look.both) { withFrameNanos { }; fresh = kotlinx.coroutines.withTimeoutOrNull(300) { runCatching { layer.toImageBitmap().soft() }.getOrNull() } }
             if (turn.cube) { val start = withFrameNanos { it }; while (t < 1f) t = ((withFrameNanos { it } - start) / 1e6f / CUBE_MS).coerceAtMost(1f) }
             else play()
             if (turn.preview) { blank = true; t = 0f; play() }
@@ -168,6 +170,14 @@ internal fun DrawScope.drawTurn(turn: PageTurn, pic: ImageBitmap?, fill: Color, 
         }
     }
 }
+
+/**
+ * A picture of the screen comes as a hardware bitmap (it lives on the graphics chip), which crashes the app as soon as
+ * anything draws it into another picture ([mosaic]) or reads its pixels: a normal copy of it.
+ */
+internal suspend fun ImageBitmap.soft(): ImageBitmap { val b = asAndroidBitmap()
+    return if (b.config != android.graphics.Bitmap.Config.HARDWARE) this
+        else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { b.copy(android.graphics.Bitmap.Config.ARGB_8888, false).asImageBitmap() } }
 
 /** [pic] in blocks [b] wide: each block one sample of it (drawn small, then blown up without smoothing). */
 private fun DrawScope.mosaic(pic: ImageBitmap, b: Float) {

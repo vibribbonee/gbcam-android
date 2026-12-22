@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -289,7 +291,7 @@ internal fun anaglyph(a: Bitmap, b: Bitmap): Bitmap { val w = a.width; val h = a
 internal fun jpeg(b: Bitmap): ByteArray = java.io.ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.JPEG, 95, it) }.toByteArray()
 
 /**
- * The 3DS camera (Camera page → 3D, 3DS theme only): the phone's back camera. Shoot (after an optional 3-2-1) and slide
+ * The 3DS camera (Camera page → 3D): the phone's back camera, held upright or sideways. Shoot (after an optional 3-2-1) and slide
  * the phone right: the preview wiggles between the first frame and now so the depth shows, a bar fills to "enough",
  * and it stops by itself once far enough (at most [STEREO_MAX_MS]). [CamViewModel.make3d] picks the two frames best
  * apart; the 3D photo opens right here.
@@ -313,6 +315,8 @@ fun StereoShootPanel(vm: CamViewModel) {
     var now by remember { mutableStateOf<FloatArray?>(null) }
     /** How far the phone is rolled (degrees, + = its right side up), from the gyro. */
     var roll by remember { mutableStateOf(0f) }
+    /** Upright or sideways; fixed while it shoots, so all of a burst is turned the same. */
+    var hold by remember { mutableStateOf(PhoneFrames.Hold.UPRIGHT) }
     var firstLuma by remember { mutableStateOf<IntArray?>(null) }
     var firstFacing by remember { mutableStateOf<FloatArray?>(null) }
     var startedAt by remember { mutableStateOf(0L) }
@@ -324,8 +328,9 @@ fun StereoShootPanel(vm: CamViewModel) {
             override fun onSensorChanged(e: android.hardware.SensorEvent) {
                 now = FloatArray(4).also { android.hardware.SensorManager.getQuaternionFromVector(it, e.values) }
                 android.hardware.SensorManager.getRotationMatrixFromVector(rm, e.values)
-                // The phone's own x axis (across the screen) against level: its height in the world.
-                roll = Math.toDegrees(kotlin.math.asin(rm[6].coerceIn(-1f, 1f).toDouble())).toFloat()
+                // The heights in the world of the phone's own x axis (across the screen) and y axis (up it).
+                if (!shooting) hold = PhoneFrames.Hold.of(rm[6], rm[7], hold)
+                roll = hold.roll(rm[6], rm[7])
             }
             override fun onAccuracyChanged(s: android.hardware.Sensor?, a: Int) {}
         }
@@ -335,8 +340,8 @@ fun StereoShootPanel(vm: CamViewModel) {
     PhoneCameraFeed(on && vm.busy == null, front = false, onFrame = { f ->
         val shown = PhoneFrames.bitmap(f, 2).asImageBitmap()
         if (shooting && burst.size < STEREO_MAX_FRAMES) {
-            burst.add(f); facing.add(now)
-            val small = PhoneFrames.bitmap(f, 4); val w = small.width; val h = small.height
+            val up = f.turned(hold.turn); burst.add(up); facing.add(now)
+            val small = PhoneFrames.bitmap(up, 4); val w = small.width; val h = small.height
             val luma = IntArray(w * h).also { small.getPixels(it, 0, w, 0, 0, w, h) }.let { px -> IntArray(px.size) { i -> val c = px[i]; ((c shr 16 and 255) * 3 + (c shr 8 and 255) * 6 + (c and 255)) / 10 } }
             val f0 = firstLuma
             if (f0 == null || f0.size != luma.size) { firstLuma = luma; first = shown; firstFacing = now; startedAt = System.currentTimeMillis() }
@@ -366,23 +371,35 @@ fun StereoShootPanel(vm: CamViewModel) {
         else -> "Shoot, then slide right"
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(Modifier.fillMaxWidth().aspectRatio(3f / 4f).clip(MaterialTheme.shapes.medium).background(Color.Black).noGrid(), contentAlignment = Alignment.Center) {
-            preview?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
-            // The first frame, faint and still, over the live one: things pull apart as it slides, and the nearer
-            // ones further (no wiggle: the owner found it jarring).
-            if (shooting) first?.let { Image(it, null, Modifier.fillMaxSize().graphicsLayer { alpha = 0.35f }, contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
+        StereoViewfinder(preview, if (shooting) first else null, g, roll, shooting, counting, hold, say)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            AppButton(shape = btnShape(), enabled = on && vm.busy == null && !shooting && counting == 0 && preview != null,
+                onClick = { vm.sfx(Sfx.CLICK); if (vm.stereoCountdown) counting = 3 else start(burst, facing) { firstLuma = null; first = null; g = Guide(); vm.sfx(Sfx.SHUTTER); shooting = true } }) {
+                // The icon turns with the phone; pixels jump there, the rest eases.
+                val turn by androidx.compose.animation.core.animateFloatAsState(hold.shown, if (LocalGbLook.current) androidx.compose.animation.core.snap() else androidx.compose.animation.core.spring(), label = "turn")
+                Box(Modifier.graphicsLayer { rotationZ = turn }) { GbIcon(Icons.Default.PhotoCamera, gap = false) }
+                androidx.compose.foundation.layout.Spacer(Modifier.width(6.dp)); Text("Shoot")
+            }
+            PxChip(vm.stereoCountdown, { vm.toggleStereoCountdown() }, { Text("3-2-1") })
+        }
+    }
+}
+
+/** What the camera sees with the guide over it. The picture turns with the phone by itself; the guide is turned to stay upright. */
+@Composable
+internal fun StereoViewfinder(preview: ImageBitmap?, first: ImageBitmap?, g: Guide, roll: Float, shooting: Boolean, counting: Int, hold: PhoneFrames.Hold, say: String) {
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(3f / 4f).clip(MaterialTheme.shapes.medium).background(Color.Black).noGrid(), contentAlignment = Alignment.Center) {
+        preview?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
+        // The first frame, faint and still, over the live one: things pull apart as it slides, and the nearer
+        // ones further (no wiggle: the owner found it jarring).
+        first?.let { Image(it, null, Modifier.fillMaxSize().graphicsLayer { alpha = 0.35f }, contentScale = androidx.compose.ui.layout.ContentScale.Crop) }
+        val side = hold != PhoneFrames.Hold.UPRIGHT
+        Box(Modifier.requiredSize(if (side) maxHeight else maxWidth, if (side) maxWidth else maxHeight).graphicsLayer { rotationZ = hold.shown }, contentAlignment = Alignment.Center) {
             GuideOverlay(g, roll, shooting, counting > 0)
             if (counting > 0) Text("$counting", style = MaterialTheme.typography.displayLarge, color = Color.White)
             // What to do, inside the picture, at the top.
             Text(say, color = Color.White, style = MaterialTheme.typography.titleSmall,
                 modifier = Modifier.align(Alignment.TopCenter).padding(top = 10.dp).background(Color.Black.copy(alpha = 0.5f), MaterialTheme.shapes.small).padding(horizontal = 10.dp, vertical = 4.dp))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            AppButton(shape = btnShape(), enabled = on && vm.busy == null && !shooting && counting == 0 && preview != null,
-                onClick = { vm.sfx(Sfx.CLICK); if (vm.stereoCountdown) counting = 3 else start(burst, facing) { firstLuma = null; first = null; g = Guide(); vm.sfx(Sfx.SHUTTER); shooting = true } }) {
-                GbIcon(Icons.Default.PhotoCamera); Text("Shoot")
-            }
-            PxChip(vm.stereoCountdown, { vm.toggleStereoCountdown() }, { Text("3-2-1") })
         }
     }
 }
@@ -435,7 +452,8 @@ private fun GuideOverlay(g: Guide, roll: Float, shooting: Boolean, counting: Boo
         val sw = 2.5.dp.toPx()
         if (!shooting) {
             val c = if (kotlin.math.abs(roll) < 2f) green else amber
-            rotate(-roll, center) { drawLine(c.copy(alpha = 0.85f), Offset(size.width * 0.15f, center.y), Offset(size.width * 0.85f, center.y), sw) }
+            // Lies along the real horizon: right side of the phone up = the line's right end down.
+            rotate(roll, center) { drawLine(c.copy(alpha = 0.85f), Offset(size.width * 0.15f, center.y), Offset(size.width * 0.85f, center.y), sw) }
             drawLine(Color.White.copy(alpha = 0.5f), Offset(size.width * 0.08f, center.y), Offset(size.width * 0.13f, center.y), sw)
             drawLine(Color.White.copy(alpha = 0.5f), Offset(size.width * 0.87f, center.y), Offset(size.width * 0.92f, center.y), sw)
             if (counting) return@Canvas

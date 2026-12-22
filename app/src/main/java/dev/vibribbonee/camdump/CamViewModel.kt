@@ -2252,6 +2252,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         phoneCamera = !phoneCamera; prefs.edit().putBoolean("phoneCamera", phoneCamera).apply(); sfx(Sfx.CLICK)
     }
     /** The Camera page shows the 3D camera (3DS theme only, [StereoShootPanel]). */
+    /** The Camera page's 3D: in every theme and in plain mode, once a 3D photo from a 3DS was opened. */
+    val has3d: Boolean get() = IntroStyle.CTR in unlocked || ctrLook
     var camera3d by mutableStateOf(false); private set
     fun pick3d() { if (camera3d) return; stopLive(); lightOff(); liveFrame = null; camera3d = true; sfx(Sfx.CLICK) }
     /** A 3-2-1 before the 3D camera starts shooting (on unless turned off). */
