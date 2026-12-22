@@ -196,6 +196,7 @@ internal fun SettingsScreen(
                                 SettingRow("Dark mode", icon = Icons.Default.DarkMode, subtitle = null) {}
                                 ChipRow { CtrDark.entries.forEach { d -> PxChip(vm.ctrDark == d, { vm.pickCtrDark(d) }, label = { Text(d.label) }, modifier = Modifier.chosen(vm.ctrDark == d)) } }
                             }
+                            if (vm.playerLook) SettingRow("Glass front", icon = Icons.Default.ViewInAr, subtitle = null) { PxSwitch(vm.glassFront, { vm.pickGlassFront(!vm.glassFront) }) }
                             // Only the pixel themes draw the grid; Player and 3DS have their own page.
                             if (vm.gbMode && !vm.playerLook && !vm.ctrLook) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = null) { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
                             // The camera's own lettering, once read off a cartridge or ROM file.

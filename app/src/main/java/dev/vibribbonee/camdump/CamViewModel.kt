@@ -1837,6 +1837,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         ?: IntroStyle.DMG); private set
     /** The 3DS theme light or dark: as the phone, or picked. */
     var ctrDark by mutableStateOf(CtrDark.entries.firstOrNull { it.name == prefs.getString("ctrDark", null) } ?: CtrDark.AUTO); private set
+    /** The Player look's photo blocks with a closed glass front ([PlayerLook.closedFront]). */
+    var glassFront by mutableStateOf(prefs.getBoolean("glassFront", false).also { PlayerLook.closedFront = it }); private set
+    fun pickGlassFront(on: Boolean) { glassFront = on; PlayerLook.closedFront = on; prefs.edit().putBoolean("glassFront", on).apply(); sfx(Sfx.CLICK) }
     fun pickCtrDark(d: CtrDark) { ctrDark = d; prefs.edit().putString("ctrDark", d.name).apply(); sfx(Sfx.CLICK) }
     // ----- menu music (Player theme) -----
     /** The Player theme's menu music (off by default). */
@@ -2151,8 +2154,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (!gbMode || !printLook || photos.isEmpty()) { sfx(Sfx.PRINT); return }
         val p = Printing(photos)
         printing?.done?.complete(Unit); printing = p
-        kotlinx.coroutines.withTimeoutOrNull(5000) { p.done.await() }
-        if (printing === p) printing = null
+        try { kotlinx.coroutines.withTimeoutOrNull(5000) { p.done.await() } } finally { if (printing === p) printing = null }
     }
     /** Settings → Effects → Switching pages ([PageTurnOverlay]). */
     var pageLook by mutableStateOf(PageLook.entries.getOrNull(prefs.getInt("pageLook", 0)) ?: PageLook.SLIDE); private set
@@ -4417,23 +4419,30 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun print(photos: List<CameraSave.Photo>, printer: SavedPrinter) = viewModelScope.launch {
         if (photos.isEmpty()) return@launch
         busy = "Printing…"; progress = null
+        var show: kotlinx.coroutines.Job? = null
         try {
             val (host, port) = if (printer.isUsb) printer.host to printer.port else PrinterNet.locate(ctx, printer)
             if (host != printer.host || port != printer.port) savePrinter(printer.copy(host = host, port = port))
+            // The paper comes out while the photos go to the printer, not after.
+            show = launch { playPrint(photos) }
             val media = printer.media
             photos.forEachIndexed { i, p ->
                 val job = withContext(Dispatchers.Default) { PrintJobs.job(printPreview(p, media, printScale(printer)), media, printSpeed(printer)) }
                 if (printer.isUsb) UsbPrinter.send(ctx, printer.serviceName!!, job) else PrinterNet.send(host, port, job)
                 if (photos.size > 1) progress = (i + 1f) / photos.size
             }
-            message = if (photos.size == 1) "Sent ${photos[0].title} to the ${printer.model.label}." else "Sent ${photos.size} photos to the ${printer.model.label}."
             busy = null; progress = null
-            playPrint(photos)
+            show.join()
+            message = if (photos.size == 1) "Sent ${photos[0].title} to the ${printer.model.label}." else "Sent ${photos.size} photos to the ${printer.model.label}."
         } catch (e: java.net.SocketTimeoutException) {
+            show?.cancel()
             sfx(Sfx.ERROR); message = "The ${printer.model.label} didn't answer."
         } catch (e: java.io.IOException) {
+            show?.cancel()
             sfx(Sfx.ERROR); message = "Couldn't reach the ${printer.model.label}: ${e.message}"
+        } catch (e: kotlinx.coroutines.CancellationException) { show?.cancel(); throw e
         } catch (e: Exception) {
+            show?.cancel()
             sfx(Sfx.ERROR); message = "Printing failed: ${e.message ?: e.toString()}"
         } finally { busy = null; progress = null }
     }
