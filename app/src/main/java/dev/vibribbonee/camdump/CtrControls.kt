@@ -43,6 +43,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.onClick
@@ -195,8 +196,8 @@ object CtrControls {
 
     /**
      * The page behind it all: a set of big soft rounded squares scrolling slowly up and to the left over the page's
-     * own pale colour (each page its dock tile's colour; Settings grey), with a second, fainter set of the same ones
-     * standing still behind. In the dark, charcoal squares on near-black. Still with effects off.
+     * own pale colour (each page its dock tile's colour; Settings grey), over a fainter set of the same ones
+     * standing still. In the dark, charcoal squares on near-black. Still with effects off.
      */
     @Composable
     fun Backdrop(page: Page, moving: Boolean) {
@@ -207,53 +208,70 @@ object CtrControls {
             while (true) androidx.compose.runtime.withFrameMillis { now -> t.floatValue = ((now - start) % 60_000L) / 60_000f }
         }
         val base = androidx.compose.animation.animateColorAsState(pageColor(page), androidx.compose.animation.core.tween(500), label = "page")
-        Canvas(Modifier.fillMaxSize()) { drift(base.value, t.floatValue) }
+        val wall = remember { Wall() }
+        Canvas(Modifier.fillMaxSize()) { drift(wall, base.value, t.floatValue) }
     }
 
     /** Each page's colour behind it: a hint of its dock tile's (Settings' is grey). */
     fun pageColor(p: Page): Color = androidx.compose.ui.graphics.lerp(CtrLook.tint(p.home), CtrLook.page, if (CtrLook.dark) 0.93f else 0.84f)
 
-    private fun DrawScope.drift(base: Color, t: Float) {
+    private fun DrawScope.drift(wall: Wall, base: Color, t: Float) {
         val dark = CtrLook.dark
         drawRect(Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(base, if (dark) Color.Black else Color.White, if (dark) 0.25f else 0.5f), base)))
-        // Two sets of the same squares (the owner: exactly the same size) on a gently curved wall, in the same
-        // columns: the still one behind, fainter and half a step lower; the front one scrolling up and to the left, a
-        // step every 10 s (whole steps a round, so it goes on without a jump).
-        layer(alpha = if (dark) 0.035f else 0.18f, dx = 0f, dy = 0.5f)
-        layer(alpha = if (dark) 0.065f else 0.36f, dx = -6 * t, dy = -6 * t)
+        // Two sets of the same squares (the owner: exactly the same size): one still, one scrolling up and to the left
+        // over it, a step every 10 s. Both start in the same places, so they line up in x and y at once each time
+        // round (owner), and whole steps a round make it go on without a jump.
+        with(wall) {
+            layer(alpha = if (dark) 0.05f else 0.30f, scroll = 0f)
+            layer(alpha = if (dark) 0.085f else 0.50f, scroll = 6 * t)
+        }
     }
 
     /**
-     * Rounded squares on the inside of a wide cylinder seen from its middle (as the 3DS's page): the middle is
-     * nearest, toward the sides they turn away, narrower and a little smaller, the curve starting and ending just
-     * past the screen's edges. [dx] / [dy] scroll it in steps.
+     * Rounded squares on the inside of a round wall, seen from its middle (after the owner's picture of the console):
+     * straight ahead they are smallest, toward the sides nearer, so wider and taller, the rows fanning out. One square
+     * is a repeating picture stretched over a small mesh, so a whole wall is one cheap draw.
      */
-    private fun DrawScope.layer(alpha: Float, dx: Float, dy: Float) {
-        // Screen x = middle + r·sin(θ); the edge of the screen is at 58°, so the curve's ends sit just outside it.
-        val edge = 1.01f; val r = size.width / 2 / kotlin.math.sin(edge)
-        // Columns about 124 dp apart, a column in the middle, spaced so the outermost square on each side is half
-        // past the screen's edge (owner): the edge (arc r·edge) falls through its middle.
-        val n = kotlin.math.round(r * edge / 124.dp.toPx()).coerceAtLeast(1f)
-        val step = r * edge / n; val side = step * 104f / 124f
-        val ox = ((dx * step) % step + step) % step; val oy = ((dy * step) % step + step) % step
-        val cy = size.height / 2; val m = (step - side) / 2
-        val cols = (r * 1.5f / step).toInt() + 2
-        for (c in -cols..cols) {
-            // Along the wall (arc length), the middle of this column's square.
-            val a0 = c * step + ox - step / 2 + m; val a1 = a0 + side
-            val t0 = a0 / r; val t1 = a1 / r
-            if (t1 < -edge - 0.15f || t0 > edge + 0.15f) continue
-            val x0 = size.width / 2 + r * kotlin.math.sin(t0); val x1 = size.width / 2 + r * kotlin.math.sin(t1)
-            // Further away toward the sides: smaller up and down too, pulled toward the middle line.
-            val tm = (t0 + t1) / 2; val near = 1f / (1f + (1f - kotlin.math.cos(tm)) * 0.45f)
-            var y = oy - step
-            while (y < size.height + step) {
-                val ya = cy + (y + m - cy) * near; val h = side * near
-                if (ya < size.height && ya + h > 0f)
-                    drawRoundRect(Color.White.copy(alpha = alpha), Offset(x0, ya), Size(x1 - x0, h), CornerRadius(minOf(x1 - x0, h) * 0.24f))
-                y += step
-            }
+    private class Wall {
+        private val cols = 24; private val rows = 16
+        private val at = FloatArray((cols + 1) * (rows + 1) * 2); private val tex = FloatArray(at.size)
+        private val order = ShortArray(cols * rows * 6).also { o -> var i = 0
+            for (y in 0 until rows) for (x in 0 until cols) { val a = y * (cols + 1) + x; val c = a + cols + 1
+                for (v in intArrayOf(a, a + 1, c, a + 1, c + 1, c)) o[i++] = v.toShort() } }
+        private val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+        private var tile = 0
+
+        /** The square: a paler rim round a fainter middle, with room round it. */
+        private fun paintTile(side: Int) {
+            tile = side
+            val b = android.graphics.Bitmap.createBitmap(side, side, android.graphics.Bitmap.Config.ARGB_8888); val c = android.graphics.Canvas(b)
+            val gap = side * 0.08f; val rim = side * 0.075f; val r = side * 0.2f
+            val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = 0x99FFFFFF.toInt() }
+            c.drawRoundRect(gap, gap, side - gap, side - gap, r, r, p)
+            p.style = android.graphics.Paint.Style.STROKE; p.strokeWidth = rim; p.color = 0x66FFFFFF
+            c.drawRoundRect(gap + rim / 2, gap + rim / 2, side - gap - rim / 2, side - gap - rim / 2, r - rim / 2, r - rim / 2, p)
+            paint.shader = android.graphics.BitmapShader(b, android.graphics.Shader.TileMode.REPEAT, android.graphics.Shader.TileMode.REPEAT)
         }
+
+        fun DrawScope.layer(alpha: Float, scroll: Float) {
+            // Along the wall a point is at angle θ; on the screen that's f·tan θ, and everything there is 1/cos θ as tall.
+            val f = size.width / 2 / kotlin.math.tan(EDGE); val arc = f * EDGE
+            // About 124 dp a square straight ahead, spaced so the outermost one on each side is half past the screen's
+            // edge at rest (owner): the edge falls through a square's middle, with a square or a gap in the centre.
+            val n = (kotlin.math.round(arc / 124.dp.toPx() * 2) / 2).coerceAtLeast(1f); val step = arc / n
+            val shift = if (n % 1f == 0f) 0.5f else 0f
+            val side = kotlin.math.ceil(step).toInt().coerceIn(8, 1024); if (side != tile) paintTile(side)
+            var i = 0
+            for (y in 0..rows) for (x in 0..cols) {
+                val th = EDGE * (2f * x / cols - 1); val h = size.height * (y / rows.toFloat() - 0.5f)
+                at[i] = size.width / 2 + f * kotlin.math.tan(th); at[i + 1] = size.height / 2 + h / kotlin.math.cos(th)
+                tex[i] = (f * th / step + shift + scroll) * side; tex[i + 1] = (h / step + 0.5f + scroll) * side
+                i += 2
+            }
+            paint.alpha = (alpha * 255).toInt()
+            drawContext.canvas.nativeCanvas.drawVertices(android.graphics.Canvas.VertexMode.TRIANGLES, at.size, at, 0, tex, 0, null, 0, order, 0, order.size, paint)
+        }
+        private companion object { /** The angle at the screen's sides: how strong the curve is (gentle: squares there 1.08 times as wide; the owner found 1.2 too strong). */ const val EDGE = 0.28f }
     }
 }
 

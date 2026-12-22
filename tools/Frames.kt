@@ -1001,6 +1001,11 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
   /** The 3DS theme: Cartridge, Library, a photo, the dock's menu, Settings, DS photos. */
   fun ctrTheme() = ctrPages("ctrTheme", CtrDark.LIGHT)
   fun ctrDark() = ctrPages("ctrDark", CtrDark.DARK)
+  /** The page's squares a second and a half apart through one step, light then dark. */
+  fun ctrWall() { start("nosave" to true); hit("Later"); r.runOnUiThread { vm.pickTheme(IntroStyle.CTR); vm.pickCtrDark(CtrDark.LIGHT) }; step(900); vm.message = null
+    for (d in listOf(CtrDark.LIGHT, CtrDark.DARK)) { r.runOnUiThread { vm.pickCtrDark(d); act.setContent { CtrLook.dark = d == CtrDark.DARK; CtrControls.Backdrop(Page.SETTINGS, true) } }; step(300)
+      for (k in 0 until 5) { snap("$d ${k * 2.5} s"); step(2500) } }
+    board("ctrWall", 3, 5) }
   private fun ctrPages(name: String, look: CtrDark) { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     many(12); r.runOnUiThread { vm.pickTheme(IntroStyle.CTR); vm.pickCtrDark(look) }; step(1200); vm.message = null; snap("cartridge")
     hit(photos[0].title, last = false); step(900); snap("viewer"); back(); step(600)
