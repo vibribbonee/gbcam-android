@@ -352,7 +352,7 @@ fun CamScreen(vm: CamViewModel) {
             update.newer?.takeIf { !updateLater }?.let { r ->
                 item(span = { GridItemSpan(maxLineSpan) }) { UpdateCard(vm, r, update.progress, onUpdate = updater::install, onLater = { updateLater = true }) }
             }
-            item(span = { GridItemSpan(maxLineSpan) }) { ReaderCard(vm, onOpenBackup = { openSav.launch(arrayOf("*/*")) }, onLibrary = { go(Page.LIBRARY) }) }
+            item(span = { GridItemSpan(maxLineSpan) }) { ReaderCard(vm, onOpenBackup = { openSav.launch(arrayOf("*/*")) }, onSdCard = { if (vm.stereoTree == null) pickCard.launch(null) else vm.openCard() }) }
 
             val live = vm.live
             if (live != null) {
@@ -582,7 +582,7 @@ internal sealed class ConfirmAction(val title: String, val text: String, val but
 private val CART = listOf("#######.", "#.....##", "#.oooo.#", "#.oooo.#", "#.oooo.#", "#......#", "#......#", "########")
 
 @Composable
-internal fun ReaderCard(vm: CamViewModel, onOpenBackup: () -> Unit, onLibrary: () -> Unit, present: Boolean = vm.readerPresent, cartIn: Boolean? = vm.cartIn) {
+internal fun ReaderCard(vm: CamViewModel, onOpenBackup: () -> Unit, onSdCard: () -> Unit, present: Boolean = vm.readerPresent, cartIn: Boolean? = vm.cartIn) {
     val gb = LocalGbLook.current
     val density = androidx.compose.ui.platform.LocalDensity.current
     val cell = LocalScreenGrid.current?.cellPx?.toFloat() ?: with(density) { 3.dp.toPx() }
@@ -661,9 +661,10 @@ internal fun ReaderCard(vm: CamViewModel, onOpenBackup: () -> Unit, onLibrary: (
                         contentPadding = PaddingValues(horizontal = 8.dp)) {
                         GbIcon(Icons.Default.FolderOpen); Text("Open a backup…", maxLines = 1)
                     }
-                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = onLibrary, modifier = Modifier.weight(1f).height(52.dp),
+                    // A DS's SD card opens here like a cartridge (once DS photos are found; Library is in the menu).
+                    if (MenuPages.stereo) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); onSdCard() }, modifier = Modifier.weight(1f).height(52.dp),
                         contentPadding = PaddingValues(horizontal = 8.dp)) {
-                        GbIcon(Icons.Default.PhotoLibrary); Text("Library", maxLines = 1)
+                        GbIcon(Icons.Default.SdCard); Text("SD card", maxLines = 1)
                     }
                 } else AppButton(shape = btnShape(), onClick = { vm.readCamera() }, modifier = Modifier.fillMaxWidth().height(52.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = lit, contentColor = litText)) {

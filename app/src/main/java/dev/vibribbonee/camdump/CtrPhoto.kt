@@ -140,12 +140,12 @@ object CtrPhoto {
     }
 
     /** The EXIF APP1 segment (marker included) a 3DS writes for one eye. [date] is "yyyy:MM:dd HH:mm:ss". */
-    internal fun exif(date: String, thumb: ByteArray, sample: Sample?): ByteArray {
+    internal fun exif(date: String, thumb: ByteArray, sample: Sample?, w: Int = W, h: Int = H): ByteArray {
         val maker = sample?.maker
         fun ifd0(exifAt: Int) = listOfNotNull(asc(0x10F, "Nintendo"), asc(0x110, "Nintendo 3DS"), rational(0x11A, 72, 1), rational(0x11B, 72, 1),
             short(0x128, 2), sample?.software?.let { asc(0x131, it) }, asc(0x132, date), short(0x213, 2), long(0x8769, exifAt))
         fun exifIfd(interopAt: Int) = listOfNotNull(und(0x9000, "0220"), asc(0x9003, date), asc(0x9004, date), Tag(0x9101, 7, 4, byteArrayOf(1, 2, 3, 0)),
-            maker?.let { Tag(0x927C, 7, it.size, it) }, und(0xA000, "0100"), short(0xA001, 1), long(0xA002, W), long(0xA003, H), long(0xA005, interopAt))
+            maker?.let { Tag(0x927C, 7, it.size, it) }, und(0xA000, "0100"), short(0xA001, 1), long(0xA002, w), long(0xA003, h), long(0xA005, interopAt))
         val interop = listOf(asc(0x0001, "R98"), und(0x0002, "0100"), asc(0x1000, "JPEG Exif Ver 2.2"))
         fun ifd1(thumbAt: Int) = listOf(short(0x103, 6), rational(0x11A, 72, 1), rational(0x11B, 72, 1), short(0x128, 2), long(0x201, thumbAt), long(0x202, thumb.size))
         // Offsets from the TIFF start; sizes don't depend on the pointers' values, so one pass with zeros lays it out.
@@ -198,12 +198,12 @@ object CtrPhoto {
     }
 
     /**
-     * The MPO and its flat JPG from two eyes already encoded at 640 × 480 ([left], [right]) and the left eye's 160 × 120
-     * preview ([leftThumb], [rightThumb] for the right eye).
+     * The MPO and its flat JPG from two eyes already encoded at [w] × [h] ([left], [right]: 640 × 480, or 480 × 640
+     * upright, both shown by a 3DS) and the left eye's quarter-size preview ([leftThumb], [rightThumb] for the right eye).
      */
-    fun build(left: ByteArray, right: ByteArray, leftThumb: ByteArray, rightThumb: ByteArray, date: String, sample: Sample?): Out {
+    fun build(left: ByteArray, right: ByteArray, leftThumb: ByteArray, rightThumb: ByteArray, date: String, sample: Sample?, w: Int = W, h: Int = H): Out {
         val soi = byteArrayOf(0xFF.toByte(), 0xD8.toByte())
-        val exL = exif(date, soi + bare(leftThumb), sample); val exR = exif(date, soi + bare(rightThumb), sample)
+        val exL = exif(date, soi + bare(leftThumb), sample, w, h); val exR = exif(date, soi + bare(rightThumb), sample, w, h)
         val bodyL = bare(left); val bodyR = bare(right)
         val second = soi + exR + mpfRight() + bodyR
         val mpfLen = mpfLeft(0, 0, 0).size

@@ -713,6 +713,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      * kept into DS photos, GBCam's own ([ownStereo]: the library), and put back onto a card from there.
      */
     var cardStereo by mutableStateOf<List<StereoFile>>(emptyList()); private set
+    /** Game files on the card (a flash cart's, or an emulator's): offered for their frames and borders, read only when asked. */
+    var cardGames by mutableStateOf<List<Uri>>(emptyList()); private set
     var ownStereoFiles by mutableStateOf<List<StereoFile>>(emptyList()); private set
     val stereoFiles: List<StereoFile> get() = ownStereoFiles + cardStereo
     /** The SD card is open on the Cartridge page. */
@@ -881,8 +883,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun scanStereo(said: Boolean = false) = viewModelScope.launch {
         val tree = stereoTree
         val own = withContext(Dispatchers.IO) { ownStereo() }
+        if (tree == null) cardGames = emptyList()
         val found = if (tree == null) emptyList() else withContext(Dispatchers.IO) {
-            val r = ctx.contentResolver; val out = ArrayList<StereoFile>(); var seen = 0
+            val r = ctx.contentResolver; val out = ArrayList<StereoFile>(); var seen = 0; val games = ArrayList<Uri>()
             fun walk(doc: String, depth: Int, ds: Boolean) {
                 val kids = android.provider.DocumentsContract.buildChildDocumentsUriUsingTree(tree, doc)
                 val cols = arrayOf(android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID, android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME,
@@ -895,6 +898,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                         val id = c.getString(0); val name = c.getString(1) ?: continue
                         if (c.getString(2) == android.provider.DocumentsContract.Document.MIME_TYPE_DIR) { if (!name.startsWith(".") && depth < 4) dirs += id to Regex("^\\d{3}NIN\\d\\d$").matches(name.uppercase()); continue }
                         val flat = ds && (name.endsWith(".jpg", ignoreCase = true) || name.endsWith(".jpeg", ignoreCase = true))
+                        if (name.substringAfterLast('.', "").lowercase() in GAME_FILES) games += android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id)
                         if (flat || name.endsWith(".mpo", ignoreCase = true)) out += StereoFile(name, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, id), c.getLong(3), flat, if (c.isNull(4)) 0L else c.getLong(4))
                     }
                 }
@@ -904,6 +908,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             // A 3DS also saves the left eye as a .JPG with the same name: that one isn't a photo of its own.
             val pairs = out.filter { !it.flat }.map { it.name.substringBeforeLast('.').uppercase() }.toSet()
             out.removeAll { it.flat && it.name.substringBeforeLast('.').uppercase() in pairs }
+            cardGames = games
             out.sortedWith(compareByDescending<StereoFile> { it.name.substringBeforeLast('.') }.thenByDescending { it.date })
         }
         ownStereoFiles = own; cardStereo = found
@@ -959,7 +964,10 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                     CtrPhoto.sample(head.copyOf(n)) } }.getOrNull() }.firstOrNull()
             fun put(name: String, mime: String, data: ByteArray): Boolean {
                 val out = android.provider.DocumentsContract.createDocument(r, android.provider.DocumentsContract.buildDocumentUriUsingTree(tree, folder), mime, name) ?: return false
-                return r.openOutputStream(out, "w")?.use { it.write(data); true } ?: false
+                // Synced to the card before it counts as copied: a card taken out right after kept only empty files.
+                val ok = runCatching { r.openFileDescriptor(out, "w")!!.use { fd -> java.io.FileOutputStream(fd.fileDescriptor).run { write(data); flush() }; fd.fileDescriptor.sync() }; true }.getOrDefault(false)
+                if (!ok) runCatching { android.provider.DocumentsContract.deleteDocument(r, out) }
+                return ok
             }
             var done = 0
             for (f in todo) {
@@ -978,8 +986,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (n <= 0) { sfx(Sfx.ERROR); message = "Couldn't write to the card." } else { sfx(Sfx.SAVED); message = if (n == 1) "On the SD card." else "$n photos on the SD card."; scanStereo() }
     }
     /**
-     * [mpo] as a 3DS would have taken it ([CtrPhoto]): each eye fitted into 640 × 480 (a 3DS photo is landscape, so
-     * a portrait one gets black sides rather than losing half), with 160 × 120 previews; null if it isn't a 3D photo.
+     * [mpo] as a 3DS would have taken it ([CtrPhoto]): each eye fitted into 640 × 480, or 480 × 640 when upright (the
+     * two sizes a 3DS was seen to show; black edges rather than cropping), with quarter-size previews; null if it isn't a 3D photo.
      */
     private fun ctrPhoto(mpo: ByteArray, time: Long, sample: CtrPhoto.Sample?): CtrPhoto.Out? {
         val (l, r) = Stereo.split(mpo) ?: return null
@@ -993,9 +1001,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             return out
         }
         fun jpeg(b: android.graphics.Bitmap, q: Int) = java.io.ByteArrayOutputStream().also { b.compress(android.graphics.Bitmap.CompressFormat.JPEG, q, it) }.toByteArray()
-        val fl = fit(left, CtrPhoto.W, CtrPhoto.H); val fr = fit(right, CtrPhoto.W, CtrPhoto.H)
-        return CtrPhoto.build(jpeg(fl, 92), jpeg(fr, 92), jpeg(fit(fl, CtrPhoto.TW, CtrPhoto.TH), 80), jpeg(fit(fr, CtrPhoto.TW, CtrPhoto.TH), 80),
-            CtrPhoto.date(if (time > 0) time else System.currentTimeMillis()), sample)
+        // Upright ones stay upright at 480 × 640: a 3DS shows those too.
+        val up = left.height > left.width; val w = if (up) CtrPhoto.H else CtrPhoto.W; val h = if (up) CtrPhoto.W else CtrPhoto.H
+        val fl = fit(left, w, h); val fr = fit(right, w, h)
+        return CtrPhoto.build(jpeg(fl, 92), jpeg(fr, 92), jpeg(fit(fl, w / 4, h / 4), 80), jpeg(fit(fr, w / 4, h / 4), 80),
+            CtrPhoto.date(if (time > 0) time else System.currentTimeMillis()), sample, w, h)
     }
     /** The two eyes of an MPO, decoded (left, right), or null with a message. */
     suspend fun stereoPair(f: StereoFile): Pair<android.graphics.Bitmap, android.graphics.Bitmap>? = withContext(Dispatchers.IO) {
@@ -3596,8 +3606,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
     private suspend fun bytes(uri: Uri) = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }
     /** Borders and frames out of several files at once. */
-    fun openGames(uris: List<Uri>) {
-        if (uris.size == 1) { openSaveFile(uris[0]); return }
+    fun openGames(uris: List<Uri>, fromCard: Boolean = false) {
+        if (uris.size == 1 && !fromCard) { openSaveFile(uris[0]); return }
         if (uris.isEmpty() || busy != null) return
         viewModelScope.launch {
             val all = ArrayList<KeptFrame>(); val new = ArrayList<KeptFrame>(); var bare = 0; val gens = LinkedHashSet<IntroStyle>()
@@ -3899,3 +3909,6 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
 /** How long after LSDj last did something the menu music comes back. */
 private const val MUSIC_BACK_MS = 30_000L
+
+/** Game files whose frames and borders GBCam can read (Super Game Boy borders, Photo!'s frames, the Super Game Boy's own). */
+private val GAME_FILES = setOf("gb", "gbc", "sgb", "sfc", "smc")

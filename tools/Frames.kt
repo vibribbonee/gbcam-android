@@ -477,11 +477,13 @@ abstract class AnimBase {
     for ((n, look) in listOf("plain" to null, "gb" to "DMG", "3ds" to "CTR")) {
       start("gbMode" to (look != null), "intro" to (look ?: "OFF"), "theme" to (look ?: "DMG"), "stereoOpen" to true); hit("Later")
       r.runOnUiThread { vm.openStereoFiles(listOf(android.net.Uri.fromFile(files[0]))) }; repeat(12) { Thread.sleep(50); step(48) }; r.runOnUiThread { vm.stereoOpen = null; vm.message = null }
+      r.runOnUiThread { vm.wantPage = Page.ALBUM }; step(1500); snap("cartridge $n")
       r.runOnUiThread { vm.sdOpen = true; vm.wantPage = Page.ALBUM }; step(1500)
-      r.runOnUiThread { setCard.invoke(vm, files.map { CamViewModel.StereoFile(it.name, android.net.Uri.fromFile(it), it.lastModified(), size = it.length()) }) }; Thread.sleep(600); step(800); snap("card $n")
+      val setGames = CamViewModel::class.java.getDeclaredMethod("setCardGames", List::class.java).apply { isAccessible = true }
+      r.runOnUiThread { setCard.invoke(vm, files.map { CamViewModel.StereoFile(it.name, android.net.Uri.fromFile(it), it.lastModified(), size = it.length()) }); setGames.invoke(vm, List(12) { android.net.Uri.parse("content://example/game$it.gb") }) }; Thread.sleep(600); step(800); snap("card $n")
       hit("HNI_0002", long = true); hit("HNI_0003"); step(300); snap("card picked $n")
       hit("Cancel"); r.runOnUiThread { vm.wantPage = Page.STEREO }; Thread.sleep(600); step(1500); snap("library $n") }
-    board("sdCard", 3, 3) }
+    board("sdCard", 3, 4) }
   fun stereo() { val mpos = File(out, "../3ds").listFiles { f -> f.name.endsWith(".MPO", true) }!!.sorted()
     for (f in mpos) { val (lj, rj) = Stereo.split(f.readBytes())!!
       val l = android.graphics.BitmapFactory.decodeByteArray(lj, 0, lj.size); val rr = android.graphics.BitmapFactory.decodeByteArray(rj, 0, rj.size)

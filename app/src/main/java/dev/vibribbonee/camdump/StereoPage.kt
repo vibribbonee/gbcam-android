@@ -136,6 +136,9 @@ fun StereoScreen(vm: CamViewModel, onMenu: () -> Unit, card: Boolean = false) {
                         shown.isNotEmpty() -> counts; else -> "No DS photos yet" }, style = MaterialTheme.typography.titleSmall)
                     ChipRow(Modifier.padding(top = 4.dp)) {
                         if (card) {
+                            // Games on the card: their frames and borders, read only when asked (a flash cart's card can hold hundreds).
+                            if (vm.cardGames.isNotEmpty()) AppButton(shape = btnShape(), enabled = vm.busy == null, onClick = { vm.sfx(Sfx.CLICK); vm.openGames(vm.cardGames, fromCard = true) }) {
+                                GbIcon(FrameIcon); Text(if (vm.cardGames.size == 1) "Frames from 1 game" else "Frames from ${vm.cardGames.size} games") }
                             AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); vm.scanStereo(said = true) }) { GbIcon(Icons.Default.Refresh); Text("Look again") }
                             AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLOSE); vm.sdOpen = false }) { GbIcon(Icons.Default.Close); Text("Close") }
                             AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.sfx(Sfx.CLICK); tree.launch(vm.stereoTree) }) { GbIcon(Icons.Default.SdCard); Text("Other SD card…") }
