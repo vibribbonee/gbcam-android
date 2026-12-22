@@ -751,6 +751,18 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     pic.performTouchInput { down(androidx.compose.ui.geometry.Offset(width * 0.5f, height * 0.85f)); up() }; step(300); snap("text")
     hit("Mirror"); step(300); snap("mirror"); hit("Undo"); step(300); snap("undo")
     r.onAllNodes(hasText("Keep in library")).onFirst().performClick(); step(16); sheet("drawKeep", 12, 60, 6); board("drawTool", 3, 3) }
+  /** Text in the camera's own letters (camera.gb next to the output folder, never in the repo), ours beside it. */
+  fun drawText() { val rom = File(out, "../camera.gb"); if (!rom.exists()) { println("TEXT no rom"); return }
+    val app = RuntimeEnvironment.getApplication(); val bank = rom.readBytes().copyOfRange(CartFont.BANK * 0x4000, CartFont.BANK * 0x4000 + 0x4000)
+    CartFont.find(bank)?.let { CartFont.store(app, it) } ?: run { println("TEXT not found"); return }
+    start(); hit("Later"); vm.addToLibrary(photos.take(1)); step(3000); toPage("Library"); step(900)
+    r.runOnUiThread { vm.drawPhoto(vm.library[0].photo(0)) }; step(700)
+    val pic = r.onAllNodes(hasContentDescription("Drawing")).onFirst()
+    hit("Text"); step(300); r.onAllNodes(androidx.compose.ui.test.hasSetTextAction()).onFirst().performTextInput("Hello!"); step(300)
+    pic.performTouchInput { down(androidx.compose.ui.geometry.Offset(width * 0.5f, height * 0.15f)); up() }; step(300); snap("ours")
+    hit("Camera letters"); step(300); hit("×1"); step(200)
+    pic.performTouchInput { down(androidx.compose.ui.geometry.Offset(width * 0.5f, height * 0.85f)); up() }; step(300); snap("camera")
+    board("drawText", 2, 1) }
   /** Your own picture as a border (covering, then repeated), and a drawn border. */
   fun myBorders() { val app = RuntimeEnvironment.getApplication(); val pic = Bitmap.createScaledBitmap(shotPicture(), 48, 30, false); KeptFrames.write(app, 7L, pic)
     KeptFrames.store(app, listOf(KeptFrame(7, "Pic", false))); start(); hit("Later"); toPage("Frames"); step(900)

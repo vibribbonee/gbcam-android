@@ -11,14 +11,17 @@ object Draw {
      * [text] in GBCam's own 5 × 7 letters as a stamp in [shade] (letters it hasn't got are left as a gap), with a
      * one-pixel edge in the opposite shade when [outline], so it reads on any part of a photo.
      */
-    fun textStamp(text: String, shade: Int, outline: Boolean): Stamp? {
-        val cps = text.codePoints().toArray().map { c -> if (PixelFont.glyphs.containsKey(c)) c else Character.toUpperCase(c) }
+    fun textStamp(text: String, shade: Int, outline: Boolean, font: Map<Int, PxGlyph>? = null): Stamp? {
+        // Our 5×7 unless another font (the camera's own lettering, [CartFont.glyphs]) is given.
+        val glyphs = font ?: PixelFont.glyphs.mapValues { (_, b) -> PxGlyph(PixelFont.W, PixelFont.H, b, PixelFont.ADVANCE) }
+        val cps = text.codePoints().toArray().map { c -> if (glyphs.containsKey(c)) c else Character.toUpperCase(c) }
         if (cps.isEmpty()) return null
         val m = if (outline) 1 else 0
-        val w = cps.size * PixelFont.ADVANCE - 1 + 2 * m; val h = PixelFont.H + 2 * m
-        val ink = BooleanArray(w * h)
-        cps.forEachIndexed { k, c -> val g = PixelFont.glyphs[c] ?: return@forEachIndexed
-            for (y in 0 until PixelFont.H) for (x in 0 until PixelFont.W) if (g[y * PixelFont.W + x]) ink[(y + m) * w + k * PixelFont.ADVANCE + x + m] = true }
+        val lineH = glyphs.values.maxOf { it.h }
+        val adv = cps.map { glyphs[it]?.adv ?: (glyphs[' '.code]?.adv ?: PixelFont.ADVANCE) }
+        val w = maxOf(1, adv.sum() - (adv.last() - (glyphs[cps.last()]?.w ?: 0))) + 2 * m; val h = lineH + 2 * m
+        val ink = BooleanArray(w * h); var at = m
+        cps.forEachIndexed { k, c -> glyphs[c]?.let { g -> for (y in 0 until g.h) for (x in 0 until g.w) if (g[x, y] && at + x < w) ink[(y + m) * w + at + x] = true }; at += adv[k] }
         val edge = if (shade >= 2) 0 else 3
         return Stamp(w, h, IntArray(w * h) { i -> val x = i % w; val y = i / w
             when {

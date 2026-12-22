@@ -61,7 +61,10 @@ fun DrawDialog(vm: CamViewModel, job: Draw.Job, onDismiss: () -> Unit) {
     var picked by remember { mutableIntStateOf(0) }
     var words by remember { mutableStateOf("") }
     var outline by remember { mutableStateOf(true) }
-    val wordStamp = remember(words, shade, outline) { Draw.textStamp(words, shade, outline) }
+    // The camera's own lettering, once read off a cartridge or ROM file.
+    val cameraLetters = remember(vm.cameraFontData) { vm.cameraFontData?.let { CartFont.glyphs(it) } }
+    var useCamera by remember { mutableStateOf(false) }
+    val wordStamp = remember(words, shade, outline, useCamera, cameraLetters) { Draw.textStamp(words, shade, outline, cameraLetters.takeIf { useCamera }) }
     val stamps = vm.stamps
     val pal = vm.palette
     // Read through [steps], so the buttons follow the lists.
@@ -124,6 +127,7 @@ fun DrawDialog(vm: CamViewModel, job: Draw.Job, onDismiss: () -> Unit) {
                 if (tool != Draw.Tool.FILL) ChipRow {
                     (1..3).forEach { n -> PxChip(pen == n, { vm.sfx(Sfx.CLICK); pen = n }, { Text(if (tool == Draw.Tool.PEN) "$n px" else "×$n") }) }
                     if (tool == Draw.Tool.TEXT) PxChip(outline, { vm.sfx(Sfx.CLICK); outline = !outline }, { Text("Outline") })
+                    if (tool == Draw.Tool.TEXT && cameraLetters != null) PxChip(useCamera, { vm.sfx(Sfx.CLICK); useCamera = !useCamera }, { Text("Camera letters") })
                 }
                 // Type, then tap or drag on the picture to place it.
                 if (tool == Draw.Tool.TEXT) androidx.compose.material3.OutlinedTextField(words, { words = it.take(40) }, Modifier.fillMaxWidth(), singleLine = true,
