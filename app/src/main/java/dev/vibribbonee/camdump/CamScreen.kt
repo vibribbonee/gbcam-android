@@ -399,6 +399,8 @@ fun CamScreen(vm: CamViewModel) {
                                 onSaveAll = if (ready) ({ vm.askSaveAll() }) else null,
                                 onShareAll = if (ready) ({ sharePhotos(context, scope, vm, vm.bulkPhotos()); Unit }) else null,
                                 showDeleted = vm.showDeletedOn, onShowDeleted = if (vm.partial) null else ({ vm.toggleShowDeleted() }),
+                                // As in the Library: with nothing to save or hold, no Save all / Share all or hint.
+                                showAll = shown.isNotEmpty(), hint = if (shown.isEmpty()) "" else null,
                                 sets = sets.map { l -> l.first().title.removePrefix("Photo ") + "–" + l.last().title.removePrefix("Photo ") to { vm.sfx(Sfx.OPEN); combining = Combine(l) } } +
                                     brackets.map { l -> "HDR set " + l.first().title.removePrefix("Photo ") + "–" + l.last().title.removePrefix("Photo ") to { vm.sfx(Sfx.OPEN); vm.mergeStart = Merge.Mode.HDR; vm.merging = l } })
                             // An opened backup that was edited: write it back.
@@ -410,7 +412,7 @@ fun CamScreen(vm: CamViewModel) {
                 }
                 if (shown.isEmpty()) {
                     item(span = { GridItemSpan(maxLineSpan) }) {
-                        Text("No photos on the cartridge.", Modifier.padding(vertical = 24.dp), style = MaterialTheme.typography.bodyLarge)
+                        EmptyNote(vm, "No photos on the cartridge.")
                     }
                 }
                 items(places, key = { "slot${it.first}" }) { (_, photo) ->
@@ -1422,12 +1424,7 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                 }
             }
             if (photos.isEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-                Box(Modifier.fillMaxWidth().padding(vertical = 64.dp), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        if (vm.extrasOn) EmptyEnvelope(vm)
-                        Text("Nothing here yet.", style = MaterialTheme.typography.bodyLarge)
-                    }
-                }
+                EmptyNote(vm, "Nothing here yet.")
             }
             // Grouped by the day they came in: a header per day with Save (that day to the phone) and Select.
             days.forEach { (day, list) ->
@@ -1584,6 +1581,17 @@ private fun CtrThumb(vm: CamViewModel, p: CameraSave.Photo, boomAt: Int, playful
         picked = picked, onLongClick = onLongClick, onClick = tap, cubed = false, near = { near.value }, framed = true, pictures = pics)
 
 /** Where a photo was until it was deleted just now: its place stays empty, so the others stay where they are. */
+/** An empty page, the same on every page: its picture for the look (when extras are on) and [text]. */
+@Composable
+private fun EmptyNote(vm: CamViewModel, text: String) {
+    Box(Modifier.fillMaxWidth().padding(vertical = 64.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (vm.extrasOn) EmptyEnvelope(vm)
+            Text(text, style = MaterialTheme.typography.bodyLarge)
+        }
+    }
+}
+
 @Composable
 private fun EmptyPlace() = if (LocalPlayerLook.current) with(PlayerLook) { EmptyCube(99) }
     else Box(Modifier.fillMaxWidth().aspectRatio(128f / 112f).border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f), pxShape(6.dp)))

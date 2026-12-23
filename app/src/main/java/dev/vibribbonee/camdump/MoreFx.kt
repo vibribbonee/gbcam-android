@@ -252,6 +252,17 @@ internal fun EmptyEnvelope(vm: CamViewModel) {
         fun moth() {
             if (f <= 0f || f >= 1f) return
             val c = Offset(snap(size.width / 2f + kotlin.math.sin(f * 15f) * 22f * cell * f), snap(at.y + 8 * cell - f * (at.y + 14 * cell) + kotlin.math.sin(f * 40f) * 2f * cell))
+            if (FxLook.soft) {
+                // The 3DS look: a soft moth, its wings beating smoothly instead of in two pixel poses.
+                val beat = kotlin.math.sin(f * 48f * 3.1416f); val body = Offset(size.width / 2f + kotlin.math.sin(f * 15f) * 22f * cell * f, c.y)
+                for (side in intArrayOf(-1, 1)) {
+                    val ww = 3.5f * cell * (0.35f + 0.65f * kotlin.math.abs(beat)); val wh = 2.6f * cell
+                    drawOval(shades[2].copy(alpha = 0.85f), body + Offset(if (side < 0) -ww else 0f, -wh * 0.8f + beat * cell), Size(ww, wh))
+                    drawOval(shades[2].copy(alpha = 0.6f), body + Offset(if (side < 0) -ww * 0.7f else 0f, wh * 0.05f), Size(ww * 0.7f, wh * 0.75f))
+                }
+                drawOval(shades[3], body - Offset(0.6f * cell, 1.5f * cell), Size(1.2f * cell, 3.4f * cell))
+                return
+            }
             val up = (f * 48f).toInt() % 2 == 0
             drawRect(shades[3], c, Size(cell, 3 * cell))
             for (side in intArrayOf(-1, 1)) for (k in 1..3) drawRect(shades[if (k == 3) 3 else 2], c + Offset(side * k * cell, if (up) -k * cell else (k - 1) * cell), Size(cell, 2 * cell))

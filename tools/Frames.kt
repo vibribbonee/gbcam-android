@@ -428,6 +428,14 @@ abstract class AnimBase {
     sheet("blockEmptyIn", 8, 220, 8, 3); step(1500)
     r.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("again") { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick)?.label == "Again" }).onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
     sheet("blockEmptyTap", 16, 250, 8, 3) }
+  /** A cartridge with no photos, in four looks: the same empty page as the Library's. */
+  fun emptyCart() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    for (look in listOf("DMG", "GBC", "GBP", "CTR")) { start("nosave" to true, "gbMode" to true, "intro" to look, "theme" to look); hit("Later")
+      val f = File(RuntimeEnvironment.getApplication().cacheDir, "empty.sav"); f.writeBytes(save(0)); vm.openSaveFile(Uri.fromFile(f)); step(2500); vm.message = null; step(1500); snap(look); scen.close(); step(200) }
+    board("emptyCart", 3, 4) }
+  /** The empty page's moth in the 3DS look, light and dark. */
+  fun ctrMoth() { for (dark in listOf("LIGHT", "DARK")) { start("gbMode" to true, "intro" to "CTR", "theme" to "CTR", "ctrDark" to dark); hit("Later")
+    r.runOnUiThread { vm.wantPage = Page.STEREO }; step(700); sheet("ctrMoth$dark", 8, 330, 8, 2); scen.close(); step(200) } }
   /** The empty 3D page in each look: its title and the envelope's size. */
   fun emptyLooks() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     for (look in listOf("DMG", "GBA", "GBP", "CTR")) { start("gbMode" to true, "intro" to look, "theme" to look); hit("Later")
