@@ -1504,6 +1504,15 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     r.runOnUiThread { vm.pickTheme(IntroStyle.DMG); for ((m, id) in listOf(PrinterModel.QL to "62", PrinterModel.QL to "62x29", PrinterModel.EPSON to PrinterModel.EPSON.media.first().id)) vm.addPrinter(SavedPrinter(m, "Printer $id", "192.0.2.1${id.length}", 9100, id)) }; step(600)
     hit("Print"); repeat(10) { Thread.sleep(40); step(120) }; got += "print" to allWindows()
     board("tallFrames", 1, 8) }
+  /** Draw's stamps by kind, off both cameras' ROMs next to the output folder (never in the repo), one of each put on. */
+  fun stampKinds() { val roms = listOf("camera.gb", "pocket.gb").map { File(out, "../$it") }.filter { it.exists() }
+    inLook(IntroStyle.DMG, 9); r.runOnUiThread { vm.addToLibrary(photos.take(2)) }; step(3000)
+    for ((k, f) in roms.withIndex()) { r.runOnUiThread { vm.openGames(listOf(android.net.Uri.fromFile(f))) }; repeat(160) { Thread.sleep(25); step(50) }; println("STAMPS $k ${vm.stamps.map { it.first to it.second.size }}") }
+    vm.message = null; r.runOnUiThread { vm.wantPage = Page.ALBUM; vm.pickAround(0L); vm.updateFrame(FrameMode.NONE) }; step(1500)
+    hit("01"); repeat(8) { Thread.sleep(40); step(100) }; hit("Draw"); step(900); hit("Stamp"); step(400)
+    for (n in listOf("Faces", "Pictures", "Symbols", "GBCam")) { hit(n); step(400); got += n to allWindows() }
+    for (t in listOf(IntroStyle.SGB, IntroStyle.GBP, IntroStyle.CTR)) { r.runOnUiThread { vm.pickTheme(t) }; repeat(8) { Thread.sleep(30); step(120) }; hit("Pictures"); step(400); got += t.name to allWindows() }
+    board("stampKinds", 1, 7) }
   /** Super: its own send is the vacuum. */
   fun superVacuum() { inLook(IntroStyle.SGB, 9); r.runOnUiThread { vm.pickSendLook(null); kotlinx.coroutines.MainScope().launch { vm.playSend(vm.save!!.photos.filter { !it.empty }.take(3), move = false) } }; peeks("${vm.sendLookNow}", 12, 260); board("superVacuum", 2, 6) }
   /** Skipping an intro stops its sound, in every look; watched to the end it rings out. Printed: which sounds play before and after the tap. */
@@ -1734,7 +1743,7 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     hit("Library"); step(800); snap("library"); step(3000); snap("library 3 s on"); hit("Camera"); step(800); snap("camera"); board(name, 3, 5) }
   /** The camera's symbols as stamps, from the owner's camera.gb next to the output folder (never in the repo). */
   fun camSymbols() { val rom = File(out, "../camera.gb").readBytes(); fun bank(n: Int) = rom.copyOfRange(n * 0x4000, (n + 1) * 0x4000)
-    val pics = CartPics.find(bank(CartPics.BANK)); println("PICS ${pics.size}")
+    val pics = CartPics.find(bank(CartStamps.BANK) + bank(CartStamps.BANK + 1)); println("PICS ${pics.size}")
     val l = pics + CartSymbols.find(bank(CartSymbols.BANK))
     println("SYMBOLS ${l.size}"); val bm = Bitmap.createBitmap(16 * 36, ((l.size + 15) / 16) * 36, Bitmap.Config.ARGB_8888); bm.eraseColor(0xFFC0C0FF.toInt())
     l.forEachIndexed { k, st -> for (i in st.px.indices) if (st.px[i] >= 0) bm.setPixel(k % 16 * 36 + 2 + i % st.w, k / 16 * 36 + 2 + i / st.w, intArrayOf(-1, 0xFFAAAAAA.toInt(), 0xFF555555.toInt(), 0xFF000000.toInt())[st.px[i]]) }

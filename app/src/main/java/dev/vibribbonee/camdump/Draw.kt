@@ -151,41 +151,42 @@ object Draw {
     )
 }
 
+/** A camera's pictures are kept as blocks: [tw] × [th] tiles, row by row, from byte [at] of a ROM bank. */
+private object CartBlock {
+    fun ink(bank: ByteArray, at: Int, tw: Int, th: Int): Int = (0 until tw * th * 8).sumOf { Integer.bitCount((bank[at + it * 2].toInt() or bank[at + it * 2 + 1].toInt()) and 255) }
+    /** The block as a stamp, cut to what's drawn; null when there's less than [least] on it. */
+    fun stamp(bank: ByteArray, at: Int, tw: Int, th: Int, least: Int): Draw.Stamp? {
+        if (at + tw * th * 16 > bank.size || ink(bank, at, tw, th) < least) return null
+        val w = tw * 8; val all = IntArray(w * th * 8) { i -> val x = i % w; val y = i / w
+            val b = at + (y / 8 * tw + x / 8) * 16 + y % 8 * 2
+            ((bank[b].toInt() shr (7 - x % 8)) and 1) or (((bank[b + 1].toInt() shr (7 - x % 8)) and 1) shl 1) }
+        val on = all.indices.filter { all[it] != 0 }
+        val l = on.minOf { it % w }; val r = on.maxOf { it % w }; val t = on.first() / w; val e = on.last() / w
+        val sw = r - l + 1; val sh = e - t + 1
+        return Draw.Stamp(sw, sh, Draw.seeThrough(sw, sh, IntArray(sw * sh) { all[(t + it / sw) * w + l + it % sw] }))
+    }
+    /** [most] blocks after each other, up to the first empty one; none if one is nearly all ink (then it isn't pictures). */
+    fun run(bank: ByteArray, at: Int, tw: Int, th: Int, most: Int): List<Draw.Stamp> {
+        val out = ArrayList<Draw.Stamp>(); val size = tw * th * 16
+        for (k in 0 until most) { val s = stamp(bank, at + k * size, tw, th, 12) ?: break
+            if (ink(bank, at + k * size, tw, th) >= tw * th * 56) return emptyList(); out += s }
+        return out
+    }
+}
+
 /**
- * The Game Boy Camera's own stamps, out of the user's own cartridge or ROM file (never shipped): bank 0x2C holds
- * them as one picture 32 tiles wide, eight 32-pixel columns of face parts. Each column is cut where it has an
- * empty row. Kept in the app's files only.
+ * The Game Boy Camera's own stamps, out of the user's own cartridge or ROM file (never shipped). Bank 0x2C starts with
+ * its face parts (eyes, mouths, noses…), 64 blocks of 32 × 16. Kept in the app's files only.
  */
 object CartStamps {
     const val BANK = 0x2C
-    private const val ROWS = 128
-    private const val FILE = "stamps.bin"
+    private const val FILE = "faces.bin"
 
     fun find(bank: ByteArray): List<Draw.Stamp> {
         if (bank.size < 0x4000) return emptyList()
-        val w = 256
-        val px = IntArray(w * ROWS)
-        for (t in 0 until 32 * ROWS / 8) for (r in 0 until 8) {
-            val lo = bank[t * 16 + r * 2].toInt(); val hi = bank[t * 16 + r * 2 + 1].toInt()
-            for (c in 0 until 8) px[(t / 32 * 8 + r) * w + t % 32 * 8 + c] = ((lo shr (7 - c)) and 1) or (((hi shr (7 - c)) and 1) shl 1)
-        }
-        val out = ArrayList<Draw.Stamp>()
-        for (col in 0 until 8) {
-            val x0 = col * 32
-            fun empty(y: Int) = (x0 until x0 + 32).all { px[y * w + it] == 0 }
-            var y = 0
-            while (y < ROWS) {
-                if (empty(y)) { y++; continue }
-                val top = y; while (y < ROWS && !empty(y)) y++
-                val l = (x0 until x0 + 32).first { x -> (top until y).any { px[it * w + x] != 0 } }
-                val r = (x0 until x0 + 32).last { x -> (top until y).any { px[it * w + x] != 0 } }
-                val sw = r - l + 1; val sh = y - top
-                val shades = IntArray(sw * sh) { i -> px[(top + i / sw) * w + l + i % sw] }
-                if (sw >= 5 && sh >= 4 && shades.count { it != 0 } >= 20) out += Draw.Stamp(sw, sh, Draw.seeThrough(sw, sh, shades))
-            }
-        }
+        val out = (0 until 64).mapNotNull { CartBlock.stamp(bank, it * 128, 4, 2, 8) }
         // Not the sheet we know (another ROM's layout): nothing rather than garbage.
-        return if (out.size >= 16) out else emptyList()
+        return if (out.size >= 40 && (0 until 64).sumOf { CartBlock.ink(bank, it * 128, 4, 2) } < 64 * 512 * 6 / 10) out else emptyList()
     }
 
     fun encode(l: List<Draw.Stamp>): ByteArray {
@@ -199,7 +200,10 @@ object CartStamps {
             Draw.Stamp(w, h, IntArray(w * h) { (b[p + it].toInt() and 255) - 1 }).also { p += w * h } }
     }.getOrDefault(emptyList())
 
-    fun load(ctx: android.content.Context) = java.io.File(ctx.filesDir, FILE).takeIf { it.exists() }?.readBytes()?.let(::decode).orEmpty()
+    fun load(ctx: android.content.Context): List<Draw.Stamp> {
+        java.io.File(ctx.filesDir, "stamps.bin").delete() // before 0.4.50: cut in the wrong places
+        return java.io.File(ctx.filesDir, FILE).takeIf { it.exists() }?.readBytes()?.let(::decode).orEmpty()
+    }
     fun store(ctx: android.content.Context, l: List<Draw.Stamp>) = java.io.File(ctx.filesDir, FILE).writeBytes(encode(l))
 }
 
@@ -216,20 +220,9 @@ object CartSymbols {
 
     fun find(bank: ByteArray): List<Draw.Stamp> {
         if (bank.size < (FIRST + COUNT) * 64) return emptyList()
-        fun shade(g: Int, x: Int, y: Int): Int {
-            val b = (FIRST + g) * 64 + ((y / 8) * 2 + x / 8) * 16 + (y % 8) * 2
-            return ((bank[b].toInt() shr (7 - x % 8)) and 1) or (((bank[b + 1].toInt() shr (7 - x % 8)) and 1) shl 1)
-        }
         // The first is a filled square: nearly all of it inked. Not that: another ROM's layout, nothing rather than garbage.
-        if ((0 until 256).count { shade(0, it % 16, it / 16) != 0 } < 140) return emptyList()
-        val out = ArrayList<Draw.Stamp>()
-        for (g in 0 until COUNT) {
-            val ink = (0 until 256).filter { shade(g, it % 16, it / 16) != 0 }
-            if (ink.size < 3) continue
-            val l = ink.minOf { it % 16 }; val r = ink.maxOf { it % 16 }; val t = ink.minOf { it / 16 }; val b = ink.maxOf { it / 16 }
-            val w = r - l + 1; val h = b - t + 1
-            out += Draw.Stamp(w, h, Draw.seeThrough(w, h, IntArray(w * h) { shade(g, l + it % w, t + it / w) }))
-        }
+        if (CartBlock.ink(bank, FIRST * 64, 2, 2) < 140) return emptyList()
+        val out = (0 until COUNT).mapNotNull { CartBlock.stamp(bank, (FIRST + it) * 64, 2, 2, 3) }
         return if (out.size >= 40) out else emptyList()
     }
 
@@ -238,32 +231,19 @@ object CartSymbols {
 }
 
 /**
- * The Game Boy Camera's second sheet of picture stamps (a dog, a cake, a star, wings, a car, a fish…), out of the
- * user's own cartridge or ROM (never shipped): bank 0x2D, 32 × 32 pixels each, 16 tiles row by row. Kept in the app's
- * files only, offered with the camera's other stamps.
+ * The Game Boy Camera's picture stamps, out of the user's own cartridge or ROM (never shipped): a dog, a cake, wings, a
+ * car… in bank 0x2D (32 × 32 each), and an edition's own big ones (Gold and the Japanese camera) from the middle of
+ * bank 0x2C (40 × 40). Kept in the app's files only.
  */
 object CartPics {
-    const val BANK = 0x2D
     private const val MAX = 48
     private const val FILE = "pics.bin"
 
-    fun find(bank: ByteArray): List<Draw.Stamp> {
-        if (bank.size < MAX * 256) return emptyList()
-        fun shade(s: Int, x: Int, y: Int): Int {
-            val b = s * 256 + ((y / 8) * 4 + x / 8) * 16 + (y % 8) * 2
-            return ((bank[b].toInt() shr (7 - x % 8)) and 1) or (((bank[b + 1].toInt() shr (7 - x % 8)) and 1) shl 1)
-        }
-        val out = ArrayList<Draw.Stamp>()
-        for (s in 0 until MAX) {
-            val ink = (0 until 1024).filter { shade(s, it % 32, it / 32) != 0 }
-            // The sheet ends at the first empty one; one mostly ink is data that isn't a picture.
-            if (ink.size < 12) break
-            if (ink.size > 900) return emptyList()
-            val l = ink.minOf { it % 32 }; val r = ink.maxOf { it % 32 }; val t = ink.minOf { it / 32 }; val b = ink.maxOf { it / 32 }
-            val w = r - l + 1; val h = b - t + 1
-            out += Draw.Stamp(w, h, Draw.seeThrough(w, h, IntArray(w * h) { shade(s, l + it % w, t + it / w) }))
-        }
-        return if (out.size >= 12) out else emptyList()
+    /** From banks 0x2C and 0x2D, [two]. */
+    fun find(two: ByteArray): List<Draw.Stamp> {
+        if (two.size < 0x8000) return emptyList()
+        val out = CartBlock.run(two, 0x4000, 4, 4, MAX)
+        return if (out.size >= 12) CartBlock.run(two.copyOf(0x4000), 0x2000, 5, 5, 20) + out else emptyList()
     }
 
     fun load(ctx: android.content.Context) = java.io.File(ctx.filesDir, FILE).takeIf { it.exists() }?.readBytes()?.let(CartStamps::decode).orEmpty()

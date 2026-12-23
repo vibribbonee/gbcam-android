@@ -302,7 +302,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val around = found.borders.map { keepFrame(if (camera && CartFrames.knownTitle(name)) CartFrames.name(name) else name, Bitmap.createBitmap(it, SgbBorder.W, SgbBorder.H, Bitmap.Config.ARGB_8888), around = true, palettes = found.palettes) }
         val own = when {
             !camera -> emptyList()
-            CartFrames.knownTitle(name) -> { keepAlbum(CartFrames.name(name), once); keepStamps(once(CartStamps.BANK)); keepSymbols(once(CartSymbols.BANK)); keepPics(once(CartPics.BANK)); keepMoreFonts(once(CartFont.MORE_BANK)); keepCameraFont(once(CartFont.BANK)); keepCartFrames(once(CartFrames.FIRST_BANK) + once(CartFrames.FIRST_BANK + 1), CartFrames.name(name)) +
+            CartFrames.knownTitle(name) -> { keepAlbum(CartFrames.name(name), once); keepStamps(once(CartStamps.BANK) + once(CartStamps.BANK + 1), CartFrames.name(name)); keepSymbols(once(CartSymbols.BANK)); keepMoreFonts(once(CartFont.MORE_BANK)); keepCameraFont(once(CartFont.BANK)); keepCartFrames(once(CartFrames.FIRST_BANK) + once(CartFrames.FIRST_BANK + 1), CartFrames.name(name)) +
                 keepTallFrames((0 until CartFrames.TALL_BANKS).map { once(CartFrames.TALL_BANK + it) }.reduce(ByteArray::plus), CartFrames.name(name)) }
             else -> withContext(Dispatchers.Default) { PhotoFrames.find(h.banks, once) }.map { f -> keepShades(f.name, f.shades, f.height, f.top) }
                 .also { if (it.isNotEmpty()) keepPhotoFonts(h.banks, once) }
@@ -2310,13 +2310,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         pickAround(f.id); sfx(Sfx.SAVED); message = "Border kept."
     }
     var drawAt: androidx.compose.ui.geometry.Rect? = null
-    /** The camera's own stamps (once read off a cartridge or ROM file, [CartStamps]), then GBCam's own. */
+    /** The camera's own face parts, once read off a cartridge or ROM file ([CartStamps]). */
     private var cameraStamps by mutableStateOf<List<Draw.Stamp>>(emptyList())
     /** The camera's symbols (hearts, stars, faces, arrows…), from the same cartridge or ROM. */
     private var cameraSymbols by mutableStateOf<List<Draw.Stamp>>(emptyList())
-    /** Its second sheet of picture stamps ([CartPics]). */
+    /** Its picture stamps ([CartPics]). */
     private var cameraPics by mutableStateOf<List<Draw.Stamp>>(emptyList())
-    val stamps: List<Draw.Stamp> get() = cameraStamps + cameraPics + cameraSymbols + photoIcons + Draw.OWN
+    /** Draw's stamps, by kind. */
+    val stamps: List<Pair<String, List<Draw.Stamp>>> get() = listOf("Faces" to cameraStamps, "Pictures" to cameraPics, "Symbols" to cameraSymbols, "Photo!" to photoIcons, "GBCam" to Draw.OWN).filter { it.second.isNotEmpty() }
     /** Photo!'s little icons, from its main font ([VwfFont.icons]). */
     private val photoIcons: List<Draw.Stamp> by androidx.compose.runtime.derivedStateOf { photoFonts.firstOrNull()?.let(VwfFont::icons).orEmpty() }
     init { viewModelScope.launch { withContext(Dispatchers.IO) { cameraStamps = CartStamps.load(ctx); cameraPics = CartPics.load(ctx); cameraSymbols = CartSymbols.load(ctx) } } }
@@ -2394,20 +2395,18 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             library = withContext(Dispatchers.IO) { photos.forEachIndexed { k, p -> Library.add(ctx, p, now + k) }; Library.load(ctx) }
         }
     }
-    private suspend fun keepPics(bank: ByteArray) {
-        if (cameraPics.isNotEmpty()) return
-        val l = withContext(Dispatchers.Default) { CartPics.find(bank) }
-        if (l.isNotEmpty()) { withContext(Dispatchers.IO) { CartPics.store(ctx, l) }; cameraPics = l }
-    }
     private suspend fun keepSymbols(bank: ByteArray) {
         if (cameraSymbols.isNotEmpty()) return
         val l = withContext(Dispatchers.Default) { CartSymbols.find(bank) }
         if (l.isNotEmpty()) { withContext(Dispatchers.IO) { CartSymbols.store(ctx, l) }; cameraSymbols = l }
     }
-    private suspend fun keepStamps(bank: ByteArray) {
-        if (cameraStamps.isNotEmpty()) return
-        val l = withContext(Dispatchers.Default) { CartStamps.find(bank) }
-        if (l.isNotEmpty()) { withContext(Dispatchers.IO) { CartStamps.store(ctx, l) }; cameraStamps = l }
+    /** Its face parts and pictures (banks 0x2C and 0x2D, [two]), once per edition: another one's are added to them. */
+    private suspend fun keepStamps(two: ByteArray, name: String) {
+        val (faces, pics) = withContext(Dispatchers.Default) { CartStamps.find(two) to CartPics.find(two) }
+        fun List<Draw.Stamp>.and(more: List<Draw.Stamp>) = this + more.filter { m -> none { it.w == m.w && it.h == m.h && it.px.contentEquals(m.px) } }
+        val f = cameraStamps.and(faces); val p = cameraPics.and(pics)
+        withContext(Dispatchers.IO) { if (faces.isNotEmpty()) CartStamps.store(ctx, f); if (pics.isNotEmpty()) CartPics.store(ctx, p) }
+        cameraStamps = f; cameraPics = p; prefs.edit().putBoolean("cameraStamps:$name", true).apply()
     }
     /** A drawing kept as a new photo; it flies from the drawing onto its tile (or the menu). */
     private fun keepDrawing(src: CameraSave.Photo, px: ByteArray) = viewModelScope.launch {
@@ -3365,9 +3364,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun fetchCartFrames(cam: CartIo): Int {
         val title = cam.checkCamera()
         if (!CartFrames.knownTitle(title)) return 0
-        if (cameraStamps.isEmpty()) runCatching { keepStamps(cam.readRomBanks(CartStamps.BANK, 1)) }
+        if (!prefs.getBoolean("cameraStamps:${CartFrames.name(title)}", false)) runCatching { keepStamps(cam.readRomBanks(CartStamps.BANK, 2), CartFrames.name(title)) }
         if (cameraSymbols.isEmpty()) runCatching { keepSymbols(cam.readRomBanks(CartSymbols.BANK, 1)) }
-        if (cameraPics.isEmpty()) runCatching { keepPics(cam.readRomBanks(CartPics.BANK, 1)) }
         if (cameraMoreFonts.size < CartFont.MORE.size) runCatching { keepMoreFonts(cam.readRomBanks(CartFont.MORE_BANK, 1)) }
         if (cameraFontData == null) runCatching { keepCameraFont(cam.readRomBanks(CartFont.BANK, 1)) }
         // Its own pictures, once per edition (8 banks: about 3 s through the reader).

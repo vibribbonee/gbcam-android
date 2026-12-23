@@ -31,6 +31,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -63,7 +65,9 @@ fun DrawDialog(vm: CamViewModel, job: Draw.Job, onDismiss: () -> Unit) {
     var font by remember { mutableIntStateOf(0) }
     val letters = fonts.getOrNull(font)?.second
     val wordStamp = remember(words, shade, outline, letters) { Draw.textStamp(words, shade, outline, letters) }
-    val stamps = vm.stamps
+    val kinds = vm.stamps
+    var kind by remember { mutableIntStateOf(0) }
+    val stamps = kinds.getOrElse(kind) { kinds[0] }.second
     val pal = vm.palette
     // Read through [steps], so the buttons follow the lists.
     val canUndo = steps >= 0 && undo.isNotEmpty(); val canRedo = steps >= 0 && redo.isNotEmpty()
@@ -82,7 +86,7 @@ fun DrawDialog(vm: CamViewModel, job: Draw.Job, onDismiss: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Image(bmp, "Drawing", Modifier.fillMaxWidth().pictureSize(w / h.toFloat()).noGrid()
                     .onGloballyPositioned { vm.drawAt = it.boundsInRoot() }
-                    .pointerInput(tool, shade, pen, picked, stamps.size, wordStamp) {
+                    .pointerInput(tool, shade, pen, picked, stamps, wordStamp) {
                         awaitEachGesture {
                             val down = awaitFirstDown(); down.consume()
                             fun at(o: Offset) = (o.x / size.width * w).toInt().coerceIn(0, w - 1) to (o.y / size.height * h).toInt().coerceIn(0, h - 1)
@@ -131,16 +135,19 @@ fun DrawDialog(vm: CamViewModel, job: Draw.Job, onDismiss: () -> Unit) {
                 // Type, then tap or drag on the picture to place it.
                 if (tool == Draw.Tool.TEXT) AppTextField(words, { words = it.take(40) }, Modifier.fillMaxWidth(), singleLine = true,
                     placeholder = { Text("Text") })
-                if (tool == Draw.Tool.STAMP) ScrollRow(gap = 6.dp) {
+                if (tool == Draw.Tool.STAMP && kinds.size > 1) ChipRow {
+                    kinds.forEachIndexed { k, (n, _) -> PxChip(kind == k, { vm.sfx(Sfx.CLICK); kind = k; picked = 0 }, { Text(n) }) }
+                }
+                if (tool == Draw.Tool.STAMP) key(kind) { ScrollRow(gap = 6.dp) {
                     stamps.forEachIndexed { i, s ->
                         val thumb = remember(s, pal) {
                             evenPixels(android.graphics.Bitmap.createBitmap(IntArray(s.w * s.h) { k -> s.px[k].let { if (it < 0) 0 else pal.argb(it) } }, s.w, s.h, android.graphics.Bitmap.Config.ARGB_8888)).asImageBitmap()
                         }
-                        Box(Modifier.size(48.dp).border(if (picked == i) 3.dp else 1.dp, MaterialTheme.colorScheme.primary).clickable { vm.sfx(Sfx.CLICK); picked = i }) {
+                        Box(Modifier.size(48.dp).border(if (picked == i) 3.dp else 1.dp, MaterialTheme.colorScheme.primary).clickable { vm.sfx(Sfx.CLICK); picked = i }, contentAlignment = Alignment.Center) {
                             Image(thumb, "Stamp ${i + 1}", Modifier.fillMaxWidth().aspectRatio(s.w / s.h.toFloat()).noGrid(), filterQuality = FilterQuality.Low)
                         }
                     }
-                }
+                } }
                 ChipRow {
                     AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = canUndo, onClick = {
                         vm.sfx(Sfx.CLICK); redo += px; px = undo.removeAt(undo.size - 1); steps++ }) { GbIcon(Icons.AutoMirrored.Default.Undo); Text("Undo") }

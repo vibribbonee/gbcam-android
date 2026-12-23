@@ -39,15 +39,22 @@ class DrawTest {
         assertEquals(-1, out[0]); assertEquals(0, out[12]); assertEquals(3, out[6])
     }
 
-    @Test fun cameraSheetIsCutIntoStamps() {
-        // A made-up sheet: in each of the eight columns two blobs, an empty row between them.
-        val bank = ByteArray(0x4000)
-        fun set(x: Int, y: Int) { val t = y / 8 * 32 + x / 8; val r = y % 8; bank[t * 16 + r * 2] = (bank[t * 16 + r * 2].toInt() or (0x80 shr (x % 8))).toByte() }
-        for (c in 0 until 8) for (y in 0 until 4) for (x in 4 until 12) { set(c * 32 + x, y); set(c * 32 + x, y + 10) }
-        val l = CartStamps.find(bank)
-        assertEquals(16, l.size); assertEquals(8, l[0].w); assertEquals(4, l[0].h)
+    /** Made-up banks 0x2C and 0x2D: a dot of [w] × [h] in the block of tiles that starts at [at]. */
+    private fun ByteArray.dot(at: Int, tw: Int, x0: Int, y0: Int, w: Int, h: Int) { for (y in y0 until y0 + h) for (x in x0 until x0 + w) { val b = at + (y / 8 * tw + x / 8) * 16 + y % 8 * 2; this[b] = (this[b].toInt() or (0x80 shr (x % 8))).toByte() } }
+
+    @Test fun cameraStampsAreWholeBlocks() {
+        val two = ByteArray(0x8000)
+        // Face parts reach over both of a block's tile rows.
+        for (k in 0 until 63) two.dot(k * 128, 4, 5, 4, 20 + k % 3, 9)
+        for (k in 0 until 6) two.dot(0x2000 + k * 400, 5, 2, 3, 35, 30)
+        for (k in 0 until 14) two.dot(0x4000 + k * 256, 4, 1, 1, 29, 25)
+        val l = CartStamps.find(two)
+        assertEquals(63, l.size); assertEquals(20 to 9, l[0].w to l[0].h); assertEquals(21, l[1].w)
+        assertEquals(List(6) { 35 to 30 } + List(14) { 29 to 25 }, CartPics.find(two).map { it.w to it.h })
         val back = CartStamps.decode(CartStamps.encode(l))
         assertEquals(l.size, back.size); assertTrue(back[3].px.contentEquals(l[3].px))
+        // Something else in those banks: no stamps.
+        assertTrue(CartStamps.find(ByteArray(0x8000) { 0x7F }).isEmpty()); assertTrue(CartPics.find(ByteArray(0x8000) { 0x7F }).isEmpty())
     }
 
     @Test fun nothingIsDrawnWhereTheScreenGoes() {
