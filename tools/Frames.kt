@@ -131,6 +131,19 @@ abstract class AnimBase {
   fun merge() { libPage(3); vm.merging = cuts(); step(600)
     r.onAllNodes(hasText("Panorama", ignoreCase = true) and hasClickAction()).onFirst().performClick(); Thread.sleep(1500); step(600)
     r.onAllNodes(hasText("Add…", ignoreCase = true) and hasClickAction()).onFirst().performClick(); step(400); pop("merge") }
+  /** Dragging the photos of a panorama against each other, side by side and stacked, in a few looks. */
+  fun panoDrag() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    start("gbMode" to true); hit("Later"); r.runOnUiThread { vm.wantPage = Page.LIBRARY }; step(900)
+    for (t in listOf(IntroStyle.DMG, IntroStyle.GBP, IntroStyle.CTR)) { r.runOnUiThread { vm.merging = null; vm.pickTheme(t) }; step(900); r.runOnUiThread { vm.merging = cuts() }; step(600)
+      r.onAllNodes(hasText("Panorama", ignoreCase = true) and hasClickAction()).onFirst().performClick(); Thread.sleep(1200); step(600)
+      fun shot(n: String) { pop("tmp"); got += "${t.label} $n" to android.graphics.BitmapFactory.decodeFile(File(out, "tmp.png").path) }
+      shot("matched"); val img = r.onAllNodes(androidx.compose.ui.test.hasContentDescription("Panorama")).onFirst()
+      img.performTouchInput { down(androidx.compose.ui.geometry.Offset(width * 0.9f, height * 0.5f)); repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(-width * 0.02f, height * 0.02f)) }; up() }; step(400); shot("last left")
+      img.performTouchInput { down(androidx.compose.ui.geometry.Offset(width * 0.1f, height * 0.5f)); repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(-width * 0.02f, 0f)) }; up() }; step(400); shot("first left")
+      r.onAllNodes(hasText("1 + 2") and hasClickAction()).onFirst().performClick(); step(300); shot("first join")
+      r.onAllNodes(hasText("Stacked", ignoreCase = true) and hasClickAction()).onFirst().performClick(); Thread.sleep(1200); step(600)
+      r.onAllNodes(androidx.compose.ui.test.hasContentDescription("Panorama")).onFirst().performTouchInput { down(androidx.compose.ui.geometry.Offset(width * 0.5f, height * 0.9f)); repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(0f, -height * 0.02f)) }; up() }; step(400); shot("stacked up") }
+    File(out, "tmp.png").delete(); board("panoDrag", 2, 5) }
   fun mergePlain() { start("gbMode" to false); vm.merging = cuts(); step(600)
     r.onAllNodes(hasText("Panorama", ignoreCase = true) and hasClickAction()).onFirst().performClick(); Thread.sleep(1500); step(600); pop("mergePlain") }
   /** Merge… → Montage → Face on three library photos, then keeping it (the pieces fly into their parts). */

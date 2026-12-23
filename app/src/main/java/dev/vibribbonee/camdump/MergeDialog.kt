@@ -1,7 +1,9 @@
 package dev.vibribbonee.camdump
 
+import kotlin.math.roundToInt
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onPlaced
@@ -81,6 +83,8 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
         }
     }
     val joins = byHand ?: matched ?: emptyList()
+    /** Join [i] becomes [j], the others stay as they are in [all]. */
+    fun setJoin(i: Int, j: Merge.Join, all: List<Merge.Join>) { vm.sfx(Sfx.CLICK); joint = i; byHand = List(photos.size - 1) { k -> if (k == i) j else all.getOrNull(k) ?: Merge.Join() } }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val w = photos[0].width; val h = photos[0].height
@@ -151,7 +155,7 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
                 // Fits inside the box whatever its shape (a stacked panorama is tall), so the buttons stay in view.
                 val ratio = shown.width.toFloat() / shown.height
                 androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().heightIn(max = 280.dp), contentAlignment = androidx.compose.ui.Alignment.Center) {
-                    Image(bmp, mode.label, Modifier.aspectRatio(ratio, matchHeightConstraintsFirst = ratio < 1f).noGrid().then(if (mode == Merge.Mode.PANORAMA) Modifier else Modifier.dragsLineUp(vm, line, w))
+                    Image(bmp, mode.label, Modifier.aspectRatio(ratio, matchHeightConstraintsFirst = ratio < 1f).noGrid().then(if (mode == Merge.Mode.PANORAMA) Modifier.dragsJoins(photos.map { it.width to it.height }, vertical, joins, ::setJoin) else Modifier.dragsLineUp(vm, line, w))
                         .then(if (mode == Merge.Mode.MONTAGE && line.moving == null) Modifier.pointerInput(layout, photos.size) {
                             detectTapGestures { o ->
                                 val fx = o.x / size.width; val fy = o.y / size.height
@@ -190,10 +194,9 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
                         }
                         if (photos.size > 2) ChipRow { for (i in 0 until photos.size - 1) PxChip(joint == i, { vm.sfx(Sfx.CLICK); joint = i }, { Text("${i + 1} + ${i + 2}") }) }
                         val now = joins.getOrNull(joint) ?: Merge.Join()
-                        fun set(j: Merge.Join) { vm.sfx(Sfx.CLICK); byHand = List(photos.size - 1) { if (it == joint) j else joins.getOrNull(it) ?: Merge.Join() } }
-                        val most = photos.getOrNull(joint + 1)?.let { b -> val a = photos[joint]; Merge.maxOverlap(if (vertical) minOf(a.height, b.height) else minOf(a.width, b.width)) } ?: 0
-                        Nudge("Overlap", now.overlap, 0..most) { set(now.copy(overlap = it)) }
-                        Nudge(if (vertical) "Left / right" else "Up / down", now.slip, -24..24) { set(now.copy(slip = it)) }
+                        Text("Drag a photo to move it.", style = MaterialTheme.typography.bodySmall)
+                        Nudge("Overlap", now.overlap, 0..Merge.mostOver(photos.map { it.width to it.height }, vertical, joint)) { setJoin(joint, now.copy(overlap = it), joins) }
+                        Nudge(if (vertical) "Left / right" else "Up / down", now.slip, -Merge.MAX_SLIP..Merge.MAX_SLIP) { setJoin(joint, now.copy(slip = it), joins) }
                     }
                     Merge.Mode.ANIMATION -> ChipRow {
                         listOf("Slow", "Normal", "Fast").forEachIndexed { i, l -> PxChip(speed == i, { vm.sfx(Sfx.CLICK); speed = i }, { Text(l) }) }
@@ -233,6 +236,27 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
         },
         dismissButton = if (mode == Merge.Mode.ANIMATION) null else ({ AppTextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") } }),
     )
+}
+
+/** Dragging a photo of the panorama moves it against its neighbour, at the join nearest the finger ([Merge.grab]). */
+@Composable
+private fun Modifier.dragsJoins(sizes: List<Pair<Int, Int>>, vertical: Boolean, joins: List<Merge.Join>, set: (Int, Merge.Join, List<Merge.Join>) -> Unit): Modifier {
+    val now by androidx.compose.runtime.rememberUpdatedState(joins); val put by androidx.compose.runtime.rememberUpdatedState(set)
+    if (sizes.size < 2) return this
+    return pointerInput(sizes, vertical) {
+        var acc = androidx.compose.ui.geometry.Offset.Zero; var base = Merge.Join(); var last = base; var held = 0 to true; var cell = 1f
+        detectDragGestures(onDragStart = { o ->
+            // The picture changes size as the photos close up: the drag keeps the scale it began with.
+            val pl = Merge.places(sizes, vertical, now); cell = (size.width / pl.width.toFloat()).coerceAtLeast(0.01f)
+            held = Merge.grab(sizes, vertical, now, (if (vertical) o.y else o.x) / cell)
+            base = now.getOrNull(held.first) ?: Merge.Join(); last = base; acc = androidx.compose.ui.geometry.Offset.Zero
+        }) { change, d ->
+            change.consume(); acc += d
+            val x = (acc.x / cell).roundToInt(); val y = (acc.y / cell).roundToInt()
+            val next = Merge.moved(base, held.second, if (vertical) y else x, if (vertical) x else y, Merge.mostOver(sizes, vertical, held.first))
+            if (next != last) { last = next; put(held.first, next, now) }
+        }
+    }
 }
 
 /** A number with − and +; holding one keeps going. */

@@ -108,6 +108,27 @@ object Merge {
     }
     /** At most this much of a side that's [n] long can lie over the photo before. */
     fun maxOverlap(n: Int) = n * 3 / 4
+    /** How far a photo can slip sideways along its join, by hand. */
+    const val MAX_SLIP = 24
+    /** The most photo [i] + 1 can lie over photo [i]. */
+    fun mostOver(sizes: List<Pair<Int, Int>>, vertical: Boolean, i: Int): Int {
+        val a = sizes.getOrNull(i) ?: return 0; val b = sizes.getOrNull(i + 1) ?: return 0
+        return maxOverlap(if (vertical) minOf(a.second, b.second) else minOf(a.first, b.first))
+    }
+    /** A finger on the panorama, [along] result pixels in: the join nearest to it, and whether it's on the photo after that join (else the one before). */
+    fun grab(sizes: List<Pair<Int, Int>>, vertical: Boolean, joins: List<Join>, along: Float): Pair<Int, Boolean> {
+        val at = places(sizes, vertical, joins).at
+        // The middle of where the two overlap.
+        val seams = (1 until sizes.size).map { i ->
+            val start = if (vertical) at[i].second else at[i].first
+            val before = if (vertical) at[i - 1].second + sizes[i - 1].second else at[i - 1].first + sizes[i - 1].first
+            (start + before) / 2f }
+        val i = seams.indices.minByOrNull { kotlin.math.abs(seams[it] - along) } ?: 0
+        return i to (along >= (seams.getOrNull(i) ?: 0f))
+    }
+    /** [j] with the photo [after] its join (else the one before it) moved by ([along], [across]) pixels. */
+    fun moved(j: Join, after: Boolean, along: Int, across: Int, most: Int): Join { val s = if (after) 1 else -1
+        return Join((j.overlap - s * along).coerceIn(0, most), (j.slip + s * across).coerceIn(-MAX_SLIP, MAX_SLIP)) }
 
     /** Side by side ([vertical] = one under the other), joined as [joins] say; where two overlap one fades into the other. Returns the pixels and the new width and height. */
     fun panorama(pics: List<Triple<ByteArray, Int, Int>>, vertical: Boolean, joins: List<Join> = emptyList()): Triple<ByteArray, Int, Int> {

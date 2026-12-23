@@ -117,4 +117,23 @@ class MergeTest {
         assertArrayEquals(ByteArray((w - w / 2) * h) { 2 }, Merge.cut(Merge.montage(listOf(a, c), w, h, Merge.Layout.SIDES, listOf(0, 1)), w, box))
         assertEquals(Merge.Mode.MONTAGE to false, Merge.modeOf("Montage", 0, 128, 112, 128 to 112))
     }
+
+    @Test fun aFingerGrabsTheNearestJoinAndThePhotoUnderIt() {
+        val three = List(3) { 128 to 112 }; val joins = listOf(Merge.Join(28), Merge.Join(0))
+        // Photos start at 0, 100 and 228: the first overlap's middle is at 114, the second join at 228.
+        assertEquals(0 to false, Merge.grab(three, false, joins, 10f))
+        assertEquals(0 to true, Merge.grab(three, false, joins, 150f))
+        assertEquals(1 to false, Merge.grab(three, false, joins, 190f))
+        assertEquals(1 to true, Merge.grab(three, false, joins, 300f))
+        assertEquals(0 to true, Merge.grab(List(2) { 128 to 112 }, true, listOf(Merge.Join()), 113f))
+    }
+
+    @Test fun aDraggedPhotoStaysUnderTheFinger() {
+        val j = Merge.Join(20, 3); val most = Merge.mostOver(List(2) { 128 to 112 }, false, 0)
+        // The photo after the join, right and down: less overlap, further down. The one before it: the other way round.
+        assertEquals(Merge.Join(12, 8), Merge.moved(j, true, 8, 5, most))
+        assertEquals(Merge.Join(28, -2), Merge.moved(j, false, 8, 5, most))
+        assertEquals(Merge.Join(0, Merge.MAX_SLIP), Merge.moved(j, true, 500, 500, most))
+        assertEquals(Merge.Join(96, -Merge.MAX_SLIP), Merge.moved(j, true, -500, -500, most))
+    }
 }
