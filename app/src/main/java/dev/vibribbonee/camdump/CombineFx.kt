@@ -39,7 +39,13 @@ import kotlin.math.sin
  * Collide: the shots fly out of their tiles, hang close and smash together. Stack: they line up and slide onto
  * each other one by one. Spin in: they circle each other, closing in, and merge.
  */
-enum class CombineLook(val label: String) { COLLIDE("Collide"), STACK("Stack"), SPIN("Spin in"), OFF("Off") }
+/** Stored by ordinal: add at the end. */
+enum class CombineLook(val label: String) {
+    COLLIDE("Collide"), STACK("Stack"), SPIN("Spin in"), OFF("Off"),
+    /** Player only: the glass blocks creep together, keep shoving each other back out, jittering, then snap into one. */
+    JOSTLE("Jostle");
+    companion object { fun shownIn(glass: Boolean) = if (glass) listOf(COLLIDE, JOSTLE, STACK, SPIN, OFF) else listOf(COLLIDE, STACK, SPIN, OFF) }
+}
 
 /**
  * What the pictures look like where they overlap. LIGHT: colour channels, which add up like light (red over green is
@@ -77,12 +83,36 @@ private const val STACK_STEP = 300f
 private const val SPIN = 1100f
 private const val HANG = 0.58f
 private const val HOME = 420f
+private const val JOSTLE_MS = 1700f
+/** Jostle settles at this part of its time: from here the blocks sit as one until they meet. */
+private const val SETTLE = 0.9f
+/** When the blocks shove each other back out: further apart at first, quicker and quicker. */
+private val SHOVES: List<Float> = buildList { var a = 0f; var gap = 330f; while (a < JOSTLE_MS * SETTLE) { add(a); a += gap; gap = (gap * 0.8f).coerceAtLeast(85f) } }
+private fun hash(a: Int, b: Int): Float { var x = a * 73856093 xor b * 19349663; x = x xor (x ushr 13); x *= 1274126177; return ((x ushr 8) and 0xFFFF) / 65535f }
+
+/**
+ * Jostle at [e] ms in, block [i]: how far out from where it ends (1 = the ring it came to, 0 = home), a jolt (in block
+ * widths) and a jolted turn. Each shove throws them out, then they creep back in; the frame-to-frame jitter and the odd
+ * big glitch fade as they give in, and at [SETTLE] it all stops dead.
+ */
+private fun jostle(e: Float, i: Int): Triple<Float, Offset, Float> {
+    val f = (e / JOSTLE_MS).coerceIn(0f, 1f)
+    if (f >= SETTLE) return Triple(0f, Offset.Zero, 0f)
+    val k = SHOVES.indexOfLast { it <= e }.coerceAtLeast(0)
+    val next = SHOVES.getOrElse(k + 1) { JOSTLE_MS * SETTLE }; val p = ((e - SHOVES[k]) / (next - SHOVES[k])).coerceIn(0f, 1f)
+    val give = 1f - f / SETTLE
+    val out = (give * 0.75f + 0.12f) * (0.45f + 0.9f * (1f - p).let { it * it * it })
+    val frame = (e / 40f).toInt(); val big = if (hash(frame, i + 7) > 0.9f) 3f else 1f
+    val shake = Offset(hash(frame, i) - 0.5f, hash(frame, i + 3) - 0.5f) * (0.07f * give * big)
+    return Triple(out, shake, (hash(frame, i + 11) - 0.5f) * 0.6f * give * big)
+}
 private const val SQUASH = 110f
 
 /** When they've merged, per look. */
 private fun meetAt(look: CombineLook, n: Int) = when (look) {
     CombineLook.STACK -> GATHER + STACK_STEP * n
     CombineLook.SPIN -> GATHER + SPIN
+    CombineLook.JOSTLE -> GATHER + JOSTLE_MS
     else -> GATHER
 }
 
@@ -116,6 +146,7 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         c.shots.indices.forEach { i -> cue(i * 60f) { vm.sendTick(0.2f + 0.1f * i) } }
         when (c.look) {
             CombineLook.STACK -> c.shots.indices.forEach { i -> cue(GATHER + STACK_STEP * (i + 1) - 20f) { vm.sendHit() } }
+            CombineLook.JOSTLE -> SHOVES.forEachIndexed { k, a -> cue(GATHER + a) { vm.sendTick(0.25f + 0.6f * k / SHOVES.size) } }
             CombineLook.SPIN -> { var a = GATHER; var gap = 160f; while (a < meet) { val lv = (a - GATHER) / SPIN; cue(a) { vm.sendTick(0.3f + 0.7f * lv) }; a += gap; gap = (gap * 0.86f).coerceAtLeast(40f) } }
             else -> { cue(GATHER * HANG) { vm.sendSwell((GATHER * (1f - HANG)).toLong()) }; cue(GATHER * 0.8f) { vm.sfx(Sfx.SWISH) } }
         }
@@ -184,6 +215,14 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
                         val ring = lerp(mid, to, f * f) + Offset(r * cos(a), r * sin(a) * 0.8f)
                         (if (t < GATHER) lerp(from, ring, ease(g)) else ring) to sized(f * f)
                     }
+                    CombineLook.JOSTLE -> {
+                        // To a ring round where they end, then the shoving: in, thrown out, in again, until they give in.
+                        val a = 2 * PI.toFloat() * i / n - PI.toFloat() / 2f
+                        val dir = if (join) Offset((i - (n - 1) / 2f) * 0.5f, 0f) else Offset(cos(a), sin(a) * 0.8f)
+                        val ring = to + dir * (w * 0.8f)
+                        if (t < GATHER) lerp(from, ring, ease(g)) to sized(ease(g) * 0.85f)
+                        else { val (out, shake, _) = jostle(t - GATHER, i); (to + dir * (w * 0.8f * out) + shake * w) to sized(1f - 0.15f * out) }
+                    }
                     else -> {
                         // Up close first, overlapping at the corners; they pull back a little and smash together.
                         val a = 2 * PI.toFloat() * i / n - PI.toFloat() / 2f
@@ -199,7 +238,10 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
             }
             // Player: each shot is a glass block, turning a little as it flies (they meet in the flash).
             if (FxLook.glass) places.forEachIndexed { i, (at, sz) -> val q = (t / 1000f + i * 0.37f) * 2f * PI.toFloat()
-                drawGlassCube(pics[i], 0, 0, pics[i].width, pics[i].height, at, sz.width, sz.height, 0.25f * sin(q), 0.35f * cos(q * 0.8f), 1f,
+                // Jostle: jolted about as they shove, square to the screen once they've given in.
+                val jolt = if (c.look == CombineLook.JOSTLE && t >= GATHER) jostle(t - GATHER, i).third else 0f
+                val calm = if (c.look == CombineLook.JOSTLE) (1f - (t - GATHER) / (JOSTLE_MS * SETTLE)).coerceIn(0f, 1f) else 1f
+                drawGlassCube(pics[i], 0, 0, pics[i].width, pics[i].height, at, sz.width, sz.height, 0.25f * sin(q) * calm + jolt, 0.35f * cos(q * 0.8f) * calm - jolt * 0.7f, 1f,
                     // A colour photo's shots in glass of their own colour, so the mix reads at a glance.
                     tint = SHOT_GLASS.getOrNull(c.channels.getOrElse(i) { 3 })) }
             else drawMix(c.mix, c.channels, pics, places.map { (at, sz) ->

@@ -424,6 +424,15 @@ abstract class AnimBase {
     start(*gbp); hit("Later"); r.runOnUiThread { vm.previewCombine() }; step(16); sheet("tintCombine", 10, 140, 10, 3); scen.close(); step(200)
     start(*gbp, "gbGrid" to true); hit("Later"); step(600); snap("crt cartridge"); r.runOnUiThread { vm.wantPage = Page.SETTINGS }; step(900); snap("crt settings"); hit("Look"); step(900); snap("crt look")
     board("crtScreen", 3, 3); scen.close(); step(200) }
+  /** Player look: Jostle, the blocks that won't merge until they do. */
+  fun jostle() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    start("gbMode" to true, "intro" to "GBP", "theme" to "GBP", "combineLook" to CombineLook.JOSTLE.ordinal); hit("Later"); r.runOnUiThread { vm.previewCombine() }; step(16); sheet("jostle", 24, 110, 12, 3); scen.close(); step(200) }
+  /** The Player's CRT choices, the Look page, and an open photo (no overlay). */
+  fun tvScreens() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    for (k in TvScreen.entries) { start("gbMode" to true, "intro" to "GBP", "theme" to "GBP", "tvScreen" to k.ordinal); hit("Later"); step(600); snap(k.label)
+      if (k == TvScreen.PHOSPHOR) { hit(photos[0].title, last = false); step(1500); snap("photo open"); r.runOnUiThread { vm.wantPage = Page.SETTINGS }; step(900); hit("Look"); step(900); snap("look") }
+      scen.close(); step(200) }
+    board("tvScreens", 1, 6) }
   fun crtFull() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     start("gbMode" to true, "intro" to "GBP", "theme" to "GBP", "gbGrid" to true); hit("Later"); step(600); snap("crt"); board("crtFull", 1, 1) }
   /** Edge cases, checked in code (EDGE lines): effects cut short by a rotation or a page switch must still finish. */

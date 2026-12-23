@@ -1804,6 +1804,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** GB mode's screen grid over the whole app (on by default). */
     var gbGrid by mutableStateOf(prefs.getBoolean("gbGrid", true)); private set
+    /** The Player look's CRT (its own setting: the Game Boy looks' grid stays as it is). */
+    var tvScreen by mutableStateOf(TvScreen.entries.getOrNull(prefs.getInt("tvScreen", TvScreen.PHOSPHOR.ordinal)) ?: TvScreen.PHOSPHOR); private set
+    fun pickTvScreen(s: TvScreen) { tvScreen = s; prefs.edit().putInt("tvScreen", s.ordinal).apply(); sfx(Sfx.CLICK) }
     fun toggleGbGrid() { gbGrid = !gbGrid; prefs.edit().putBoolean("gbGrid", gbGrid).apply(); sfx(Sfx.CLICK) }
     private val fx = SoundFx().also { it.gbChannels = prefs.getBoolean("gbChannels", false) }
     /** One sound per Game Boy channel, a new one cutting off the last (see [SoundFx.gbChannels]). */
@@ -2123,6 +2126,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun pickSendLook(l: SendLook) { sendLook = l; prefs.edit().putInt("sendLook", l.ordinal).apply() }
     var combineLook by mutableStateOf(CombineLook.entries.getOrNull(prefs.getInt("combineLook", 0)) ?: CombineLook.COLLIDE); private set
     fun pickCombineLook(l: CombineLook) { combineLook = l; prefs.edit().putInt("combineLook", l.ordinal).apply() }
+    /** What plays: Jostle is the Player's; elsewhere it gives way to Collide (and comes back with the Player look). */
+    val combineLookNow: CombineLook get() = if (combineLook == CombineLook.JOSTLE && !playerLook) CombineLook.COLLIDE else combineLook
     var combining by mutableStateOf<Combining?>(null)
     /** The Library page is showing: new pictures land on their own spot there instead of on the menu. */
     var onLibraryPage = false; private set
@@ -2139,8 +2144,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      */
     private suspend fun playCombine(shots: List<CameraSave.Photo>, channels: List<Int>, result: CameraSave.Photo, mix: CombineMix, frameMs: Int = 0,
                                     at: List<Pair<Int, Int>>? = null): Combining? {
-        if (!gbMode || combineLook == CombineLook.OFF || shots.isEmpty()) return null
-        val c = Combining(shots.take(MANY), channels.take(MANY), result, combineLook, towardRight(), mix, frameMs, stays = onLibraryPage, at = at?.take(MANY))
+        if (!gbMode || combineLookNow == CombineLook.OFF || shots.isEmpty()) return null
+        val c = Combining(shots.take(MANY), channels.take(MANY), result, combineLookNow, towardRight(), mix, frameMs, stays = onLibraryPage, at = at?.take(MANY))
         if (!onLibraryPage) stillPage()
         return withContext(Dispatchers.Main) {
             combining?.done?.complete(Unit)
@@ -2404,7 +2409,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** Their tiles, on the Frames page or in an open photo's row, by frame. */
     val frameSpots = HashMap<Long, androidx.compose.ui.layout.LayoutCoordinates>()
     /** A photo's window is over the page: they come out there. */
-    var photoOpen = false
+    var photoOpen by mutableStateOf(false)
     /** What that window shows and where, for what flies off it. */
     var shown: (() -> Shown?)? = null
     var keeping by mutableStateOf<Keeping?>(null); private set
@@ -2644,7 +2649,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val each = all.distinctBy { it.first.id }; val new = each.take(MANY)
         val at = library.indexOfFirst { it.id == item.id }
         val from = tileAt(CameraSave.LIBRARY_BASE + at)
-        val s = if (gbMode && combineLook != CombineLook.OFF && onLibraryPage && from != null && new.isNotEmpty())
+        val s = if (gbMode && combineLookNow != CombineLook.OFF && onLibraryPage && from != null && new.isNotEmpty())
             Splitting(new.map { (it, _) -> it.photo(0) }, if (new.all { it.second >= 0 }) new.map { it.second } else emptyList(), new.map { it.first.id }, item.photo(0), from) else null
         splitting?.let { splitDone(it) }
         if (s != null) { arrivalPlaying += s.ids; splitting = s }

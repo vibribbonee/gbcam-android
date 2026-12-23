@@ -109,7 +109,8 @@ class MainActivity : ComponentActivity() {
                             typography = if (pixels) pixelTypography(unitPx / (dens.density * dens.fontScale), family) else if (player) PlayerLook.typography() else if (ctr) CtrLook.typography() else Typography(),
                             shapes = if (pixels) SquareShapes else if (player) PlayerLook.shapes else if (ctr) CtrLook.shapes else Shapes(),
                         ) {
-                            CompositionLocalProvider(LocalScreenGrid provides if (gb) GridSpec(cell.toInt(), dark || player, show = vm.gbGrid && (pixels || player), fine = fine) else null,
+                            CompositionLocalProvider(LocalScreenGrid provides if (gb) GridSpec(cell.toInt(), dark || player, show = (if (player) vm.tvScreen != TvScreen.OFF else vm.gbGrid && pixels) && !vm.photoOpen, fine = fine,
+                                pattern = if (player) vm.tvScreen.pattern else null) else null,
                                 LocalSuper provides if (gb) SuperColors.of(console, vm.gameInks, dark || player) else null) {
                                 // 3DS: its page drifts on its own canvas behind, so only that redraws as it moves.
                                 if (ctr) CtrControls.Backdrop(vm.shownPage, moving = vm.extrasOn)

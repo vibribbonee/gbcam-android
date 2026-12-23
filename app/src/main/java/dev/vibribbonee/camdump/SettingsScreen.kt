@@ -198,8 +198,12 @@ internal fun SettingsScreen(
                             }
                             if (vm.playerLook) SettingRow("Glass front", icon = Icons.Default.ViewInAr, subtitle = null) { PxSwitch(vm.glassFront, { vm.pickGlassFront(!vm.glassFront) }) }
                             // Only the pixel themes draw the grid; Player and 3DS have their own page.
-                            // One setting: the Game Boy screens' grid, the Player's TV (its phosphor stripes; consoleGrid).
-                            if (vm.gbMode && !vm.ctrLook) SettingRow(if (vm.playerLook) "CRT" else "Screen grid", icon = if (vm.playerLook) Icons.Default.Tv else Icons.Default.GridOn, subtitle = null) { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
+                            if (vm.gbMode && !vm.playerLook && !vm.ctrLook) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = null) { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
+                            // The Player's TV: one of the screen patterns the other looks already have (consoleGrid).
+                            if (vm.playerLook) Column {
+                                SettingRow("CRT", icon = Icons.Default.Tv, subtitle = null) {}
+                                ChipRow { TvScreen.entries.forEach { s -> PxChip(vm.tvScreen == s, { vm.pickTvScreen(s) }, label = { Text(s.label) }, modifier = Modifier.chosen(vm.tvScreen == s)) } }
+                            }
                             // The camera's own lettering, once read off a cartridge or ROM file.
                             if (vm.gbMode && vm.cameraFonts.isNotEmpty()) Column {
                                 SettingRow("Font", icon = Icons.Default.TextFields, subtitle = "Camera fonts: experimental") {}
@@ -363,7 +367,7 @@ internal fun SettingsScreen(
                             if (vm.gbMode) Text("Combining colors", style = MaterialTheme.typography.titleSmall)
                             var combineAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
                             if (vm.gbMode) ChipRow(Modifier.onGloballyPositioned { combineAt = it.boundsInRoot() }) {
-                                CombineLook.entries.forEach { l -> PxChip(vm.combineLook == l, {
+                                CombineLook.shownIn(vm.playerLook).forEach { l -> PxChip(vm.combineLookNow == l, {
                                     vm.pickCombineLook(l)
                                     // Three shots side by side above the row, as if picked in a grid.
                                     for (k in 0 until 3) centers[CameraSave.PREVIEW - k] = androidx.compose.ui.geometry.Offset(

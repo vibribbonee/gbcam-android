@@ -279,10 +279,20 @@ fun gridCellPx(density: Float, fontScale: Float): Int = kotlin.math.max(2, kotli
  * GB mode's pixel size: one cell is one font pixel, in whole screen pixels, and everything pixel-drawn (text, icons, the
  * menu's movement) uses it, so no two pixel sizes ever mix. [show]: whether the screen grid is drawn over it.
  */
-data class GridSpec(val cellPx: Int, val dark: Boolean, val show: Boolean = true, val fine: Boolean = false) {
+data class GridSpec(val cellPx: Int, val dark: Boolean, val show: Boolean = true, val fine: Boolean = false,
+                    /** Another console's screen pattern instead of the look's own (the Player's CRT choice, [TvScreen]). */
+                    val pattern: IntroStyle? = null) {
     /** One font pixel of the 5×7 drawings: two cells on Advance's finer screen ([fine]), where those are drawn Scale2x. */
     val unit get() = if (fine) cellPx * 2 else cellPx
 }
+/**
+ * The Player look's TV: which of the screen patterns [consoleGrid] draws goes over it. Nothing of its own: the Player's
+ * phosphor slots, the Super's scanlines, the Advance's colour stripes. Stored by ordinal: add at the end.
+ */
+enum class TvScreen(val label: String, val pattern: IntroStyle?) {
+    OFF("Off", null), PHOSPHOR("Phosphor", IntroStyle.GBP), SCANLINES("Scanlines", IntroStyle.SGB), STRIPES("Stripes", IntroStyle.GBA)
+}
+
 val LocalScreenGrid = androidx.compose.runtime.staticCompositionLocalOf<GridSpec?> { null }
 
 /** Photos on screen, by window: the grid leaves them alone so pictures always show exactly as they'll be saved. */
@@ -317,7 +327,7 @@ private object GridHoles {
  */
 @Composable fun Modifier.screenGrid(): Modifier {
     val spec = LocalScreenGrid.current?.takeIf { it.show } ?: return this
-    val kind = LocalSuper.current?.kind ?: IntroStyle.DMG
+    val kind = spec.pattern ?: LocalSuper.current?.kind ?: IntroStyle.DMG
     val origin = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     val root = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Any?>(null) }
     return this.onGloballyPositioned { origin.value = it.positionInWindow(); root.value = it.findRootCoordinates() }.drawWithContent {
