@@ -378,7 +378,9 @@ fun SplitOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
 
 /** The shots where they are now (top-left and size), mixed for real wherever they overlap. */
 private fun DrawScope.drawMix(mix: CombineMix, channels: List<Int>, pics: List<ImageBitmap>, places: List<Pair<Offset, Size>>, cell: Float, shades: List<Color>) {
-    places.forEach { (at, sz) -> drawRect(shades[3].copy(alpha = 0.25f), at + Offset(2 * cell, 2 * cell), sz) }
+    // 3DS: each shot on its print's white paper, as every 3DS photo is; the pictures still mix where they overlap.
+    if (FxLook.soft) places.forEach { (at, sz) -> val b = sz.width * 0.045f; softPaper(at - Offset(b, b), Size(sz.width + 2 * b, sz.height + 2 * b)) }
+    else places.forEach { (at, sz) -> drawRect(shades[3].copy(alpha = 0.25f), at + Offset(2 * cell, 2 * cell), sz) }
     drawIntoCanvas { it.saveLayer(androidx.compose.ui.geometry.Rect(Offset.Zero, size), Paint()) }
     when (mix) {
         CombineMix.LIGHT -> {

@@ -115,9 +115,16 @@ fun WipeOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
             val y = off[k] + slid + (age - age * age * 0.4f) * 10 * cell - 6 * cell * age * (1 - age)
             if (y < roof) continue
             val z = if (k % 3 == 0) 2 * cell else cell
+            // Player: little glass cubes tumbling off the beam.
+            if (FxLook.glass) { drawGlassCube(null, 0, 0, 0, 0, Offset(x, y), z * 2.4f, z * 2.4f, age * 4f + k, age * 3f - k, 1f - age, glass = 0.9f); continue }
             fxDot(shades[1 + k % 3].copy(alpha = 1f - age), Offset(snap(x), snap(y)), z)
         }
-        if (f < 1f && at >= roof) {
+        if (f < 1f && at >= roof && FxLook.glass) {
+            // Player: a beam of light sweeping down, glowing above and below its bright core.
+            val bw = right - left; val glow = 9 * cell
+            drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.Transparent, Color(0xFF4878FF).copy(alpha = 0.55f), Color.Transparent), at - glow, at + glow), Offset(left, at - glow), Size(bw, glow * 2))
+            drawRect(Color(0xFFD8E6FF), Offset(left, at - cell / 2f), Size(bw, cell * 1.5f))
+        } else if (f < 1f && at >= roof) {
             fxRect(shades[3], Offset(snap(left), at), Size(snap(right - left) + cell, 3 * cell), cell)
             fxRect(shades[0], Offset(snap(left) + cell, at + cell), Size(snap(right - left) - cell, cell), cell)
         }

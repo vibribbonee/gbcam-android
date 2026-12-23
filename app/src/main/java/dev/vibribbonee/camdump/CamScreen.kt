@@ -806,6 +806,9 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                 val u = size.width / 128f
                 val y = if (t < 0.25f) -6f * kotlin.math.sin(t / 0.25f * Math.PI.toFloat()) else ((t - 0.25f) / 0.75f).let { it * it } * 1200f
                 translationY += y.roundToInt() * u
+                // Player and 3DS aren't pixels: it tips over the edge and tumbles as it goes.
+                if (!gb && t > 0.25f) { val q = (t - 0.25f) / 0.75f; val side = if (p.index % 2 == 0) 1f else -1f
+                    rotationZ = side * 50f * q; rotationX = -80f * q; cameraDistance = 14f * density }
             } else if (out == DeleteLook.EXPLODE) {
                 translationX += if (t in 0.001f..0.3f) kotlin.math.sin(t * 90f) * 6f * (1f - t / 0.3f) else 0f
             }
@@ -835,11 +838,48 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                     }
                 }
             }
-            .graphicsLayer { if (out == DeleteLook.EXPLODE && t > 0.3f) { val q = ((t - 0.3f) / 0.2f).coerceIn(0f, 1f); alpha = 1f - q; scaleX = 1f + 0.15f * q; scaleY = scaleX } }
+            .drawWithContent {
+                drawContent()
+                if (out == DeleteLook.SHRED && t > 0f) {
+                    // Crumbles: its picture comes apart into little glass cubes that drop out from the bottom row up,
+                    // each shaking loose first, then tumbling away; the empty block fades after them.
+                    val cols = 8; val rows = 7
+                    val pw = size.width * PlayerLook.PHOTO_SHOWN; val ph = size.height * PlayerLook.PHOTO_SHOWN; val o = Offset((size.width - pw) / 2, (size.height - ph) / 2)
+                    val tw = bmp.width / cols; val th = bmp.height / rows; val cw = pw / cols; val ch = ph / rows
+                    for (k in 0 until cols * rows) { val tx = k % cols; val ty = k / cols
+                        val start = 0.08f + 0.5f * (rows - 1 - ty) / (rows - 1f) + 0.08f * ((tx * 37 + ty * 11) % 7) / 7f
+                        val q = ((t - start) / 0.32f).coerceIn(0f, 1f)
+                        val shake = if (q == 0f && t > start - 0.12f) (if ((t * 90).toInt() % 2 == 0) 1f else -1f) * cw * 0.06f else 0f
+                        val side = ((tx * 53 + ty * 29) % 9 - 4) / 4f
+                        val pos = o + Offset(tx * cw + shake + side * cw * 0.8f * q, ty * ch + q * q * size.height * 1.3f)
+                        drawGlassBit(bmp, tx * tw, ty * th, tw, th, pos, cw, ch, 1f - q * q, side * q * 3f, PlayerLook.PHOTO_K, (q * 4f).coerceAtMost(1f))
+                    }
+                }
+            }
+            .graphicsLayer {
+                if (out == DeleteLook.EXPLODE && t > 0.3f) { val q = ((t - 0.3f) / 0.2f).coerceIn(0f, 1f); alpha = 1f - q; scaleX = 1f + 0.15f * q; scaleY = scaleX }
+                if (out == DeleteLook.SHRED && t > 0.7f) alpha = 1f - ((t - 0.7f) / 0.3f).coerceIn(0f, 1f)
+            }
             .then(with(PlayerLook) { Modifier.cube(true, p.index, near) }))
         .drawWithContent {
             drawContent()
-            if (g > 0f && g < 1f && back == ReviveLook.DEVELOP) {
+            if (g > 0f && g < 1f && back == ReviveLook.DEVELOP && printed) {
+                // 3DS: an instant photo developing: pale at first, the picture coming up smoothly, warm on the way.
+                val e = g * g * (3f - 2f * g)
+                drawRect(androidx.compose.ui.graphics.lerp(Color(0xFFF6F2EA), Color(0xFFE8D8B8), e).copy(alpha = 1f - e))
+            } else if (g > 0f && g < 1f && back == ReviveLook.DEVELOP && cubed) {
+                // Player: the picture builds itself out of little glass cubes, each dropping into its place and settling.
+                val cols = 8; val rows = 7; val cw = size.width / cols; val ch = size.height / rows
+                val tw = bmp.width / cols; val th = bmp.height / rows
+                for (k in 0 until cols * rows) { val tx = k % cols; val ty = k / cols
+                    val born = 0.08f + 0.6f * ((k * 29 + 7) % (cols * rows)) / (cols * rows).toFloat()
+                    val q = ((g - born) / 0.2f).coerceIn(0f, 1f)
+                    val at = Offset(tx * cw, ty * ch)
+                    if (q < 1f) drawRect(Color(0xFF060A20), at, androidx.compose.ui.geometry.Size(cw + 0.5f, ch + 0.5f))
+                    if (q > 0f && q < 1f) { val k2 = 1f + 0.6f * (1f - q) * (1f - q)
+                        drawGlassBit(bmp, tx * tw, ty * th, tw, th, at + Offset(cw * (1f - k2) / 2f, ch * (1f - k2) / 2f - (1f - q) * (1f - q) * ch * 1.5f), cw * k2, ch * k2, q, (1f - q) * 2f, PlayerLook.PHOTO_K, 1f - q) }
+                }
+            } else if (g > 0f && g < 1f && back == ReviveLook.DEVELOP) {
                 // Blank paper first; the picture comes up in patches.
                 val u = size.width / 16f; val v = size.height / 14f
                 for (k in 0 until 224) { val born = PATCHES[k] / 224f * 0.75f + 0.1f
@@ -889,7 +929,9 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
             }
         }) {
     Box(Modifier
-        .shredded(if (out == DeleteLook.SHRED) t else 0f, dark, light)
+        // Player: it crumbles into cubes instead (drawn round the block), so the picture itself steps aside.
+        .shredded(if (out == DeleteLook.SHRED && !cubed) t else 0f, dark, light)
+        .graphicsLayer { if (cubed && out == DeleteLook.SHRED && t > 0f) alpha = 0f }
         .graphicsLayer { if (out == DeleteLook.EXPLODE) alpha = if (t < 0.3f) 1f else (1f - (t - 0.3f) / 0.2f).coerceIn(0f, 1f) }
         // Picked photos shrink a little, except in GB mode, where the ring and tick say it (shrinking mixes pixel sizes).
         // 3DS: its print frame says it.

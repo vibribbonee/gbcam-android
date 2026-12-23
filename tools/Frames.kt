@@ -451,6 +451,20 @@ abstract class AnimBase {
     list += "move all" to { vm.previewMove() }
     for ((n, f) in list) { r.runOnUiThread { f() }; step(150); got += "$n 150" to front(); step(300); got += "$n 450" to front(); step(400); got += "$n 850" to front(); step(500); got += "$n 1350" to front(); step(2600) }
     board("matrix${t.name}", 4, 12) }
+  /** The styles reworked in 0.4.35, in the Player and 3DS looks. */
+  fun reworked() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    for (t in listOf(IntroStyle.GBP, IntroStyle.CTR)) {
+      many(12); r.runOnUiThread { vm.pickTheme(t) }; step(1200); vm.message = null; step(200)
+      val ps = vm.save!!.photos.filter { !it.deleted && !it.empty }
+      val list = listOf<Pair<String, () -> Unit>>(
+        "shred" to { vm.pickDeleteLook(DeleteLook.SHRED); vm.previewDelete(ps[4].index) },
+        "fall" to { vm.pickDeleteLook(DeleteLook.FALL); vm.previewDelete(ps[4].index) },
+        "develop" to { vm.pickReviveLook(ReviveLook.DEVELOP); vm.previewRevive(ps[4].index) },
+        "wipe" to { vm.pickEraseLook(EraseLook.WIPE); vm.previewErase(ps[6].index, ps[7].index) },
+        "combine" to { vm.pickCombineLook(CombineLook.COLLIDE); vm.previewCombine() })
+      for ((n, f) in list) { r.runOnUiThread { f() }; for (ms in listOf(120, 220, 260, 300)) { step(ms.toLong()); got += "${t.name} $n" to front() }; step(2600) }
+      scen.close(); step(200) }
+    board("reworked", 3, 8) }
   fun matrixDMG() = matrix(IntroStyle.DMG)
   fun matrixGBP() = matrix(IntroStyle.GBP)
   fun matrixCTR() = matrix(IntroStyle.CTR)
