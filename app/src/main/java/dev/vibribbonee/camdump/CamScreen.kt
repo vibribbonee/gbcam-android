@@ -859,6 +859,8 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
                     val u = size.width / 128f
                     val s = u * kotlin.math.max(1, kotlin.math.round(128f / 28f * sz).toInt())
                     if (printed) { softStar(Offset(x, y), s * 1.8f, Color.White.copy(alpha = a.coerceIn(0f, 1f))); return@forEach }
+                    // Player: little glass cubes rising and turning.
+                    if (cubed) { drawGlassCube(null, 0, 0, 0, 0, Offset(x, y), s * 1.6f, s * 1.6f, g * 5f + ang, g * 4f - ang, a.coerceIn(0f, 1f), glass = 0.8f); return@forEach }
                     drawRect(Color.White.copy(alpha = a.coerceIn(0f, 1f)), Offset(kotlin.math.floor((x - s / 2) / u) * u, kotlin.math.floor((y - s / 2) / u) * u), androidx.compose.ui.geometry.Size(s, s))
                 }
             }

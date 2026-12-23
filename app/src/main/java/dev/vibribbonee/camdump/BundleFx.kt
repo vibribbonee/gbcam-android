@@ -246,6 +246,7 @@ internal fun DrawScope.drawFilling(kind: Bundle, shades: List<Color>, pics: List
 /** A photo with its middle at [c], on whole cells, with a hard shadow. */
 internal fun DrawScope.drawPhoto(pic: ImageBitmap, c: Offset, sz: Size, cell: Float, ink: Color) {
     if (FxLook.soft) { softPrint(pic, c - Offset(sz.width / 2f, sz.height / 2f), sz); return }
+    if (FxLook.glass) { glassPrint(pic, androidx.compose.ui.geometry.Rect(c - Offset(sz.width / 2f, sz.height / 2f), sz), fit = true); return }
     val x = kotlin.math.round((c.x - sz.width / 2f) / cell) * cell; val y = kotlin.math.round((c.y - sz.height / 2f) / cell) * cell
     drawRect(ink.copy(alpha = 0.25f), Offset(x + cell, y + cell), sz)
     drawImage(pic, IntOffset.Zero, IntSize(pic.width, pic.height), IntOffset(x.toInt(), y.toInt()), IntSize(sz.width.toInt(), sz.height.toInt()), filterQuality = FilterQuality.Low)

@@ -405,6 +405,19 @@ abstract class AnimBase {
   fun plugCubes() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     for (l in listOf(PlugLook.SPARKLES, PlugLook.RING)) { start("gbMode" to true, "intro" to "GBP", "theme" to "GBP"); hit("Later"); step(500)
       r.runOnUiThread { vm.pickPlugLook(l) }; step(60); sheet("plugCubes${l.name}", 12, 100, 12, 3); scen.close(); step(200) } }
+  /** The Player look's flying photos as glass blocks: Keep from an open photo, a picture taken, the envelope drop. */
+  fun glassFly() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    val gbp = arrayOf<Pair<String, Any>>("gbMode" to true, "intro" to "GBP", "theme" to "GBP")
+    start(*gbp); hit("Later"); hit(photos[0].title, last = false); step(1500); hit("Keep"); step(16); sheet("glassKeep", 12, 70, 12, 3); scen.close(); step(200)
+    start(*gbp, "phoneCamera" to true); hit("Later"); toPage("CAMERA"); step(900); vm.previewShot(vm.finder ?: androidx.compose.ui.geometry.Rect(200f, 400f, 880f, 1000f)); sheet("glassShot", 12, 60, 12, 3); scen.close(); step(200)
+    start(*gbp); hit("Later"); kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { vm.playExtra(Extra.Kind.POST, List(2) { photos[it] }) }; step(16); sheet("glassPost", 12, 120, 12, 3); scen.close(); step(200)
+    start(*gbp); hit("Later"); vm.framesCame(fakeRom()); step(60); sheet("glassFrames", 12, 160, 12, 3); scen.close(); step(200)
+    start(*gbp); hit("Later"); val ps = vm.save!!.photos.filter { !it.deleted && !it.empty }; r.runOnUiThread { vm.previewRevive(ps[4].index) }; step(16); sheet("glassRevive", 12, 90, 12, 3); scen.close(); step(200) }
+  /** Move all and frames read in, in the Player look (photos as glass blocks in their spots). */
+  fun glassSpots() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    val gbp = arrayOf<Pair<String, Any>>("gbMode" to true, "intro" to "GBP", "theme" to "GBP")
+    start(*gbp); hit("Later"); vm.framesCame(fakeRom()); step(60); sheet("spotFrames", 8, 260, 8, 3); scen.close(); step(200)
+    start(*gbp); hit("Later"); r.runOnUiThread { vm.previewMove() }; step(16); sheet("spotMove", 8, 260, 8, 3); scen.close(); step(200) }
   /** Edge cases, checked in code (EDGE lines): effects cut short by a rotation or a page switch must still finish. */
   fun edgeCases() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     for (look in listOf("DMG", "GBP", "CTR")) {

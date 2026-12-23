@@ -117,9 +117,7 @@ private fun DrawScope.post(pics: List<ImageBitmap>, count: Int, shades: List<Col
     val px = snap(size.width / 2f - pw / 2f)
     fun photo(pic: ImageBitmap, f: Float) {
         val py = snap(-ph - 3 * cell + (y + cell * 6 + ph) * f * f)
-        if (FxLook.soft) { softPrint(pic, Offset(px, py), Size(pw, ph)); return }
-        drawRect(shades[3], Offset(px - 2 * cell, py - 2 * cell), Size(pw + 4 * cell, ph + 4 * cell)); drawRect(shades[0], Offset(px - cell, py - cell), Size(pw + 2 * cell, ph + 2 * cell))
-        drawImage(pic, IntOffset.Zero, IntSize(pic.width, pic.height), IntOffset(px.toInt(), py.toInt()), IntSize(pw.toInt(), ph.toInt()), filterQuality = FilterQuality.Low)
+        drawPrint(pic, androidx.compose.ui.geometry.Rect(Offset(px, py), Size(pw, ph)), cell, shades, turn = (1f - f) * 0.8f)
     }
     drawBundle(kind, shades, Offset(x, y), w, h, cell, open = 1f - shut, down = false, full = Bundle.stuffed(count), built = up) {
         for (k in pics.indices.reversed()) if (drop(k) < 1f) photo(pics[k], drop(k))

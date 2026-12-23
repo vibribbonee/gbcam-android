@@ -87,13 +87,26 @@ fun KeepOverlay(vm: CamViewModel) {
         val to = Offset(if (dir > 0f) size.width + w else -w, ground - h / 2f - 2 * cell)
         val c = small.center; val ctrl = Offset((c.x + to.x) / 2f, minOf(c.y, to.y) - h * 0.4f); val v = 1f - f
         val at = Offset(v * v * c.x + 2 * v * f * ctrl.x + f * f * to.x, v * v * c.y + 2 * v * f * ctrl.y + f * f * to.y)
-        drawPrint(s.from.pic, Rect(Offset(snap(at.x - small.width / 2f), snap(at.y - small.height / 2f)), small.size), cell, shades)
+        drawPrint(s.from.pic, Rect(Offset(snap(at.x - small.width / 2f), snap(at.y - small.height / 2f)), small.size), cell, shades, turn = f * 1.4f)
     })
 }
 
-/** A picture as a print: a light edge, a dark line around it. */
-internal fun DrawScope.drawPrint(pic: ImageBitmap, r: Rect, cell: Float, shades: List<Color>) {
+/**
+ * The Player look's photo on the move, in its glass block, [turn] tipping the block: the photo as big as [r], or with
+ * [fit] the whole block inside [r] (where photos have their spots worked out, side by side or in a pile).
+ */
+internal fun DrawScope.glassPrint(pic: ImageBitmap, r: Rect, turn: Float = 0f, fit: Boolean = false) {
+    val k = if (fit) 1f else 1f / PlayerLook.PHOTO_SHOWN
+    drawGlassCube(pic, 0, 0, pic.width, pic.height, r.center, r.width * k, r.height * k, 0.1f + 0.4f * turn, -0.2f + turn, 1f)
+}
+
+/**
+ * A picture on its way somewhere, drawn the look's way: a print with a light edge and a dark line (Game Boy), a soft
+ * print (3DS), or the photo in its glass block (Player), [turn] tipping the block as it travels.
+ */
+internal fun DrawScope.drawPrint(pic: ImageBitmap, r: Rect, cell: Float, shades: List<Color>, turn: Float = 0f) {
     if (FxLook.soft) { softPrint(pic, r.topLeft, r.size); return }
+    if (FxLook.glass) { glassPrint(pic, r, turn); return }
     drawRect(shades[3], r.topLeft - Offset(2 * cell, 2 * cell), Size(r.width + 4 * cell, r.height + 4 * cell))
     drawRect(shades[0], r.topLeft - Offset(cell, cell), Size(r.width + 2 * cell, r.height + 2 * cell))
     drawImage(pic, IntOffset.Zero, IntSize(pic.width, pic.height), IntOffset(r.left.toInt(), r.top.toInt()), IntSize(r.width.toInt(), r.height.toInt()), filterQuality = FilterQuality.Low)
