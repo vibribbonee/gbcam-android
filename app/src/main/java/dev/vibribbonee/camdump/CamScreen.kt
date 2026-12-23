@@ -1119,7 +1119,8 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
                 androidx.compose.runtime.SideEffect { vm.shown = { bmp?.let { b -> onScreen[0]?.let { Shown(it, b) } } } }
                 val at = around.indexOfFirst { it.index == p.index }
                 fun go(d: Int) { around.getOrNull(at + d)?.let { vm.sfx(Sfx.SWISH); onGo(it) } }
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                // As tall as the ✕ pinned beside it, which would cover the photo's corner.
+                Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
                     // Library photos can be renamed: tap the name.
                     var renaming by remember(p.index) { mutableStateOf(false) }
                     var name by remember(p.index) { mutableStateOf(p.title) }

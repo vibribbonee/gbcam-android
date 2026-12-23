@@ -129,6 +129,9 @@ private fun Modifier.metal(gold: Boolean, enabled: Boolean, red: Boolean = false
 fun AppSlider(value: Float, onValueChange: (Float) -> Unit, modifier: Modifier = Modifier, valueRange: ClosedFloatingPointRange<Float> = 0f..1f, steps: Int = 0) {
     if (LocalPlayerLook.current) PlayerLook.CubeSlider(value, onValueChange, valueRange, steps, modifier)
     else if (LocalCtrLook.current) CtrControls.Slider(value, onValueChange, modifier, valueRange, steps)
+    else if (LocalGbLook.current) androidx.compose.material3.Slider(value, onValueChange, modifier, valueRange = valueRange, steps = steps,
+        // The rest of the bar, seen on any window's colour.
+        colors = androidx.compose.material3.SliderDefaults.colors(inactiveTrackColor = androidx.compose.material3.MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f)))
     else androidx.compose.material3.Slider(value, onValueChange, modifier, valueRange = valueRange, steps = steps)
 }
 

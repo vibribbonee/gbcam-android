@@ -210,11 +210,20 @@ object Stereo {
     }
 
     /**
+     * How to line the eyes up ([align]): on the point set in GBCam ([px], [py]), else at the depth the 3DS gave the
+     * photo ([own], [CtrPhoto.depth]), else on the middle. A point is looked for round that depth: close-ups are
+     * further apart than [align] looks from 0.
+     */
+    fun lineUp(l: IntArray, r: IntArray, w: Int, h: Int, px: Float?, py: Float?, own: Float?): Pair<Int, Int> =
+        (own?.let { CtrPhoto.toShift(it, h).coerceIn(-w / 4, w / 4) } ?: 0).let { near ->
+            align(l, r, w, h, px, py, near).let { if (px == null && own != null) near to it.second else it } }
+
+    /**
      * Where the right eye's picture has what the left one has at ([px], [py]) (0..1 across, the middle if null):
      * (dx, dy) so right(x + dx, y + dy) ≈ left(x, y). [l] and [r] are brightness (0..255), [w] × [h]. Looked for coarse
-     * at a quarter of the size, then to the pixel.
+     * at a quarter of the size, then to the pixel. [near]: about how far apart they are, when that's known.
      */
-    fun align(l: IntArray, r: IntArray, w: Int, h: Int, px: Float? = null, py: Float? = null): Pair<Int, Int> {
+    fun align(l: IntArray, r: IntArray, w: Int, h: Int, px: Float? = null, py: Float? = null, near: Int = 0): Pair<Int, Int> {
         val q = 4; val sw = w / q; val sh = h / q
         fun small(a: IntArray) = IntArray(sw * sh) { i -> val x = i % sw * q; val y = i / sw * q
             var s = 0; for (yy in 0 until q) for (xx in 0 until q) s += a[(y + yy) * w + x + xx]; s / (q * q) }
@@ -236,7 +245,7 @@ object Stereo {
         val x0 = ((cx - half) / q).coerceIn(0, sw - 1); val x1 = ((cx + half) / q).coerceIn(x0 + 1, sw)
         val y0 = ((cy - half) / q).coerceIn(0, sh - 1); val y1 = ((cy + half) / q).coerceIn(y0 + 1, sh)
         var best = 0 to 0; var top = Double.MAX_VALUE
-        for (dy in -3..3) for (dx in -sw / 8..sw / 8) {
+        for (dy in -3..3) for (dx in near / q - sw / 8..near / q + sw / 8) {
             val c = cost(ls, rs, sw, sh, x0, y0, x1, y1, dx, dy, 1) + (kotlin.math.abs(dy) * 0.5)
             if (c < top) { top = c; best = dx to dy }
         }

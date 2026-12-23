@@ -105,5 +105,9 @@ class CtrPhotoTest {
         assertEquals(-12.5f, depthAt(at[0])); assertEquals(0f, depthAt(at[1])); assertEquals(-12.5f, depthAt(at[2]))
         // Half the shift on a 480-tall photo, the other way.
         assertEquals(-5f, CtrPhoto.forShift(10, 480)); assertEquals(5f, CtrPhoto.forShift(-10, 480))
+        // Read back, and turned into the same shift; none where there's no note, or a value that can't be one.
+        assertEquals(-12.5f, CtrPhoto.depth(b)); assertEquals(null, CtrPhoto.depth(pic))
+        for (dx in listOf(-31, 0, 7, 40)) for (h in listOf(240, 480, 1920)) assertEquals(dx, CtrPhoto.toShift(CtrPhoto.forShift(dx, h), h))
+        CtrPhoto.setDepth(b, Float.NaN); assertEquals(null, CtrPhoto.depth(b)); CtrPhoto.setDepth(b, 5000f); assertEquals(null, CtrPhoto.depth(b))
     }
 }

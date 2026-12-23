@@ -70,6 +70,17 @@ class StereoTest {
         assertEquals(6 to 0, Stereo.align(l, r, w, h, 40f / w, 30f / h))
     }
 
+    /** A 3DS photo of something close: further apart than is looked from 0, found from the depth the photo has; with no point, that depth itself. */
+    @Test fun closeUpsLineUpRoundTheirOwnDepth() {
+        val w = 640; val h = 480; val rnd = java.util.Random(4); val cells = IntArray((w / 8 + 40) * (h / 8 + 1)) { rnd.nextInt(256) }
+        fun at(x: Int, y: Int) = cells[(y / 8) * (w / 8 + 40) + (x + 160) / 8]
+        val l = IntArray(w * h) { at(it % w, it / w) }; val r = IntArray(w * h) { at(it % w - 112, it / w) }
+        val own = CtrPhoto.forShift(100, h)
+        assertEquals(112 to 0, Stereo.lineUp(l, r, w, h, 0.4f, 0.5f, own))
+        assertEquals(100 to 0, Stereo.lineUp(l, r, w, h, null, null, own))
+        assertEquals(Stereo.align(l, r, w, h), Stereo.lineUp(l, r, w, h, null, null, null))
+    }
+
     @Test fun overlapKeepsWhatBothEyesSee() {
         assertArrayEquals(intArrayOf(0, 3, 630, 477), Stereo.overlap(640, 480, 10, -3))
         assertArrayEquals(intArrayOf(10, 0, 630, 480), Stereo.overlap(640, 480, -10, 0))

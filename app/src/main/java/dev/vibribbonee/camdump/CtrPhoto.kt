@@ -58,15 +58,21 @@ object CtrPhoto {
      * eyes on a 640 × 480 photo (measured on the owner's photos), so [forShift] makes it from one. Written into every
      * Exif block of [b] (an MPO has one per eye) in place; false if there's no such note.
      */
-    fun setDepth(b: ByteArray, depth: Float): Boolean {
-        var found = false; var i = 0
+    fun setDepth(b: ByteArray, depth: Float): Boolean = notes(b).onEach { k ->
+        java.nio.ByteBuffer.wrap(b, k + 0x28, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putFloat(depth) }.isNotEmpty()
+    /** The depth it has ([setDepth]), null when there's no note or it can't be one. */
+    fun depth(b: ByteArray): Float? = notes(b).firstOrNull()?.let { java.nio.ByteBuffer.wrap(b, it + 0x28, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).float }
+        ?.takeIf { it.isFinite() && kotlin.math.abs(it) <= 80f }
+    /** Where the console's notes start in [b]. */
+    private fun notes(b: ByteArray): List<Int> {
+        val found = ArrayList<Int>(); var i = 0
         while (true) {
             // Only inside the Exif segments: the same four letters could turn up in picture data.
             i = indexOf(b, EXIF_TAG, i); if (i < 4) break
             val end = minOf(b.size, i - 2 + ((b[i - 2].toInt() and 255) shl 8 or (b[i - 1].toInt() and 255)))
             var k = indexOf(b, CTR_NOTE, i, end)
             while (k >= 0 && k + 0x2C <= end) {
-                java.nio.ByteBuffer.wrap(b, k + 0x28, 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).putFloat(depth); found = true
+                found += k
                 k = indexOf(b, CTR_NOTE, k + 4, end)
             }
             i += EXIF_TAG.size
@@ -75,6 +81,8 @@ object CtrPhoto {
     }
     /** The 3DS's depth that puts what moved [dx] pixels between the eyes of a picture [h] tall on the screen. */
     fun forShift(dx: Int, h: Int) = -dx * (240f / h)
+    /** The other way: how far the eyes are apart at [depth] on a picture [h] tall. */
+    fun toShift(depth: Float, h: Int) = Math.round(-depth * h / 240f)
     private val EXIF_TAG = "Exif\u0000\u0000".toByteArray(Charsets.ISO_8859_1)
     private val CTR_NOTE = "3DS1".toByteArray(Charsets.ISO_8859_1)
     private fun indexOf(b: ByteArray, w: ByteArray, from: Int, to: Int = b.size): Int {

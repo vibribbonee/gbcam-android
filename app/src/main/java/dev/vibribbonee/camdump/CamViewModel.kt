@@ -1337,7 +1337,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 val photo = if (CtrPhoto.fromCtr(bytes)) CtrPhoto.flatOf(bytes)?.let { flat -> CtrPhoto.Out(bytes.copyOf(), flat.copyOf()).also { o ->
                     // A 3DS's own photo keeps its depth unless one was set in GBCam.
                     if (depth != null) Stereo.eyes(bytes)?.let { (l, r) -> val lb = android.graphics.BitmapFactory.decodeByteArray(l, 0, l.size); val rb = android.graphics.BitmapFactory.decodeByteArray(r, 0, r.size)
-                        val d = CtrPhoto.forShift(Stereo.align(luma(lb), luma(rb), lb.width, lb.height, depth.x, depth.y).first, lb.height); CtrPhoto.setDepth(o.mpo, d); CtrPhoto.setDepth(o.jpg, d) } } }
+                        val d = CtrPhoto.forShift(Stereo.lineUp(luma(lb), luma(rb), lb.width, lb.height, depth.x, depth.y, ownDepth(bytes, f, stereoSwapped(f))).first, lb.height); CtrPhoto.setDepth(o.mpo, d); CtrPhoto.setDepth(o.jpg, d) }
+                    // Turned round by Swap: its own depth goes the other way too.
+                    else if (stereoSwapped(f)) ownDepth(bytes, f, true)?.let { d -> CtrPhoto.setDepth(o.mpo, d); CtrPhoto.setDepth(o.jpg, d) } } }
                     else ctrPhoto(bytes, t * 1000, sample, full, depth)
                 if (photo == null) continue
                 val n = next++

@@ -1440,6 +1440,31 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     r.runOnUiThread { vm.pickTheme(IntroStyle.GBC) }; step(1000); r.runOnUiThread { vm.turnPage(true, false) { vm.wantPage = Page.LIBRARY } }; peeks("Curtain", 8, 70); board("newFx", 2, 8) }
   /** Color's page switch, both ways and out of the menu. */
   fun curtain() { inLook(IntroStyle.GBC, 9); r.runOnUiThread { vm.turnPage(true, false) { vm.wantPage = Page.LIBRARY } }; peeks("on", 6, 85); step(800); r.runOnUiThread { vm.turnPage(false, false) { vm.wantPage = Page.ALBUM } }; peeks("back", 6, 85); board("curtain", 2, 6) }
+  /** The 3D photo's window in every look: the wiggle, then the 3D glasses format. */
+  fun view3d() { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    fun eye(dx: Int) = Bitmap.createBitmap(320, 240, Bitmap.Config.ARGB_8888).also { b -> val c = android.graphics.Canvas(b); c.drawColor(0xFF88AACC.toInt()); val p = Paint()
+      for (i in 0 until 40) { p.color = 0xFF000000.toInt() or (i * 0x5A3C71 and 0xFFFFFF); c.drawRect((i * 53 % 300 + dx).toFloat(), (i * 37 % 220).toFloat(), (i * 53 % 300 + dx + 22).toFloat(), (i * 37 % 220 + 18).toFloat(), p) } }
+    val f = File(app.cacheDir, "HNI_0001.MPO").apply { writeBytes(Stereo.mpo(jpeg(eye(0)), jpeg(eye(6)))) }
+    start("gbMode" to false); hit("Later"); r.runOnUiThread { vm.openStereoFiles(listOf(android.net.Uri.fromFile(f))) }; repeat(12) { Thread.sleep(50); step(48) }
+    fun settle(n: Int = 8) = repeat(n) { Thread.sleep(40); step(60) }
+    for (t in IntroStyle.entries) { r.runOnUiThread { vm.stereoOpen = null; if (t != IntroStyle.OFF) { if (!vm.gbMode) vm.toggleGbMode(); vm.pickTheme(t) } }; step(900); vm.message = null
+      r.runOnUiThread { vm.pickStereoExport(null); vm.stereoOpen = vm.stereoFiles.first() }; settle(14); got += "${t.label} wiggle" to allWindows()
+      r.runOnUiThread { vm.pickStereoExport(Stereo.Layout.GLASSES) }; settle(); got += "${t.label} glasses" to allWindows() }
+    board("view3d", 2, 7) }
+  /** Real 3DS photos (FRAMES_DIR/3ds, never in the repo): the depth each one keeps against how far its parts really are apart; then opened with it. */
+  fun ownDepth3d() { val fs = File(out, "../3ds").listFiles { f -> f.name.endsWith(".MPO", true) }!!.sorted(); val log = StringBuilder()
+    for (f in fs) { val b = f.readBytes(); val (l, rr) = Stereo.eyes(b)!!; val lb = android.graphics.BitmapFactory.decodeByteArray(l, 0, l.size); val rb = android.graphics.BitmapFactory.decodeByteArray(rr, 0, rr.size)
+      val ll = luma(lb); val lr = luma(rb); val d = CtrPhoto.depth(b)
+      val parts = listOf(0.25f, 0.5f, 0.75f).map { y -> listOf(0.2f, 0.4f, 0.6f, 0.8f).map { x -> Stereo.lineUp(ll, lr, lb.width, lb.height, x, y, d).first } }
+      log.append("${f.name} ${lb.width}x${lb.height} depth=$d shift=${d?.let { CtrPhoto.toShift(it, lb.height) }} middle=${Stereo.align(ll, lr, lb.width, lb.height)} parts=$parts\n") }
+    File(out, "ownDepth3d.txt").writeText(log.toString())
+    RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    start("gbMode" to true, "intro" to "DMG", "theme" to "DMG"); hit("Later"); r.runOnUiThread { vm.openStereoFiles(fs.take(2).map { android.net.Uri.fromFile(it) }) }; repeat(20) { Thread.sleep(50); step(48) }
+    r.runOnUiThread { vm.pickStereoExport(Stereo.Layout.GLASSES); vm.message = null; vm.stereoOpen = vm.stereoFiles.first() }; repeat(25) { Thread.sleep(60); step(60) }; got += "own depth" to allWindows()
+    r.runOnUiThread { vm.pickStereoExport(null) }; repeat(8) { Thread.sleep(40); step(60) }; got += "wiggle" to allWindows()
+    if (!vm.stereoPoint) r.runOnUiThread { vm.turnStereoPoint(true) }; repeat(4) { step(60) }; got += "Point on, none set" to allWindows()
+    r.runOnUiThread { vm.setStereoDepth(vm.stereoFiles.first(), androidx.compose.ui.geometry.Offset(0.3f, 0.6f)) }; repeat(15) { Thread.sleep(60); step(60) }; got += "own point" to allWindows()
+    board("ownDepth3d", 1, 4) }
   /** Super: its own send is the vacuum. */
   fun superVacuum() { inLook(IntroStyle.SGB, 9); r.runOnUiThread { vm.pickSendLook(null); kotlinx.coroutines.MainScope().launch { vm.playSend(vm.save!!.photos.filter { !it.empty }.take(3), move = false) } }; peeks("${vm.sendLookNow}", 12, 260); board("superVacuum", 2, 6) }
   /** Skipping an intro stops its sound, in every look; watched to the end it rings out. Printed: which sounds play before and after the tap. */

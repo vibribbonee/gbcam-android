@@ -110,6 +110,9 @@ internal val NO_PICTURE = listOf(ImageBitmap(4, 3))
 /** A still point tapped but not saved yet (null = the middle) and, for a video, the picture it was tapped on. */
 internal data class Moved(val at: Offset?, val frame: Int)
 
+/** The depth a 3DS gave the photo in [data] ([CtrPhoto.depth]), the other way round when its eyes are [swap]ped; a video has none. */
+internal fun ownDepth(data: ByteArray, f: StereoFile, swap: Boolean): Float? = if (f.video || f.flat) null else CtrPhoto.depth(data)?.let { if (swap) -it else it }
+
 internal object StereoThumbs {
     private const val CACHE_KB = 24 * 1024
     const val VIDEO_MOMENTS = 6
@@ -135,7 +138,7 @@ internal object StereoThumbs {
         val ml = va?.let { a -> StereoVideo.frame(data, a, atFrame.coerceIn(0, a.frames - 1), 0, android.graphics.BitmapFactory.Options().apply { inSampleSize = scale(a.w) }) }?.takeIf { it.width == l.width && it.height == l.height }
         val mr = ml?.let { va?.let { a -> StereoVideo.frame(data, a, atFrame.coerceIn(0, a.frames - 1), 1, android.graphics.BitmapFactory.Options().apply { inSampleSize = scale(a.w) }) } }?.takeIf { it.width == l.width && it.height == l.height }
         val box = r?.let { val (dx, dy) = if (ml != null && mr != null) Stereo.align(luma(ml), luma(mr), l.width, l.height, at?.x, at?.y)
-                else Stereo.align(luma(l), luma(it), l.width, l.height, at?.x, at?.y)
+                else Stereo.lineUp(luma(l), luma(it), l.width, l.height, at?.x, at?.y, ownDepth(data, f, swap))
             Stereo.overlap(l.width, l.height, dx, dy).toList().takeIf { b -> b[2] >= 8 && b[3] >= 8 }?.let { b -> intArrayOf(b[0], b[1], b[2], b[3], dx, dy) } }
         fun cut(a: Bitmap, b: Bitmap?): List<Bitmap> = if (b == null || box == null) listOf(a) else
             listOf(Bitmap.createBitmap(a, box[0], box[1], box[2], box[3]), Bitmap.createBitmap(b, box[0] + box[4], box[1] + box[5], box[2], box[3]))
@@ -254,9 +257,12 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
     val lumas by produceState<Pair<IntArray, IntArray>?>(null, base) {
         value = base?.let { (l, r) -> withContext(Dispatchers.Default) { luma(l) to luma(r) } }
     }
+    // With no point of its own, a 3DS photo has the depth it was given on the 3DS.
+    var own by remember(f.uri, swap) { mutableStateOf<Float?>(null) }
     val shift by produceState<Pair<Int, Int>?>(null, lumas, point) {
         val pr = base; val lm = lumas
-        value = if (pr == null || lm == null) null else withContext(Dispatchers.Default) { Stereo.align(lm.first, lm.second, pr.first.width, pr.first.height, point?.x, point?.y) }
+        value = if (pr == null || lm == null) null else { val d = vm.stereoData(f)?.let { b -> withContext(Dispatchers.Default) { ownDepth(b, f, swap) } }; own = d
+            withContext(Dispatchers.Default) { Stereo.lineUp(lm.first, lm.second, pr.first.width, pr.first.height, point?.x, point?.y, d) } }
     }
     // A video plays: its pictures one after another with its sound, the eyes still taking turns (one shift for all,
     // measured where the depth was set).
@@ -364,7 +370,7 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
                 .drawWithContent {
                     drawContent()
                     // A small cross on the still point (the middle until one is tapped), while **Point** is on: it draws the eye, so it can go.
-                    if (!vm.stereoPoint && moved == null) return@drawWithContent
+                    if (!vm.stereoPoint && moved == null || point == null && own != null) return@drawWithContent
                     val (l, _) = pair ?: return@drawWithContent; val (dx, dy) = shift ?: return@drawWithContent
                     val (x0, y0, cw, ch) = Stereo.overlap(l.width, l.height, dx, dy).toList()
                     val q = point?.let { pt -> Offset((pt.x * l.width - x0) / cw, (pt.y * l.height - y0) / ch) } ?: Offset(0.5f, 0.5f)
@@ -392,7 +398,7 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
                 PxChip(true, { vm.sfx(Sfx.SAVED); vm.setStereoDepth(f, m.at, m.frame); moved = null }, { Text("Set point") }, icon = Icons.Default.Check)
                 PxChip(false, { vm.sfx(Sfx.CLICK); moved = null }, { Text("Cancel") })
             }
-            if (wiggling && point != null) PxChip(false, { vm.sfx(Sfx.CLICK); moved = Moved(null, 0) }, { Text("Middle") })
+            if (wiggling && point != null) PxChip(false, { vm.sfx(Sfx.CLICK); moved = Moved(null, 0) }, { Text(if (own != null) "3DS depth" else "Middle") })
             if (wiggling && moved == null && vm.canUndoDepth(f)) PxChip(false, { vm.undoDepth(f) }, { Text("Undo") }, icon = Icons.Default.Restore)
         }
         // How fast the eyes take turns: further right is quicker (each eye 400 ms down to 40). Only while they do: a
