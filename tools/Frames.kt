@@ -459,6 +459,20 @@ abstract class AnimBase {
   /** The empty page's moth in the 3DS look, light and dark. */
   fun ctrMoth() { for (dark in listOf("LIGHT", "DARK")) { start("gbMode" to true, "intro" to "CTR", "theme" to "CTR", "ctrDark" to dark); hit("Later")
     r.runOnUiThread { vm.wantPage = Page.STEREO }; step(700); sheet("ctrMoth$dark", 8, 330, 8, 2); scen.close(); step(200) } }
+  /** The Player look's empty page left alone: frames 40 ms apart for a clip (cubePlay/NNN.png). */
+  fun cubePlay() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    start("gbMode" to true, "intro" to "GBP", "theme" to "GBP"); hit("Later"); r.runOnUiThread { vm.wantPage = Page.STEREO }; step(100)
+    File(out, "cubePlay").mkdirs(); repeat(200) { k -> step(40); java.io.FileOutputStream(File(out, "cubePlay/%03d.png".format(k))).use { o -> frame().compress(Bitmap.CompressFormat.PNG, 100, o) } } }
+  /** Every Settings page, scrolled through, in a few looks: for reading the whole of it at once. */
+  fun settingsTour() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).putBoolean("songsUnlocked", true).putBoolean("stereoUnlocked", true).commit()
+    for (look in listOf("DMG", "GBP", "CTR")) { start("gbMode" to true, "intro" to look, "theme" to look); hit("Later")
+      r.runOnUiThread { vm.wantPage = Page.SETTINGS }; step(1200); snap("$look list")
+      for (pg in listOf("LOOK", "SOUND", "EFFECTS", "CARTRIDGE", "EXTRAS", "ABOUT")) {
+        r.runOnUiThread { vm.openSettings(pg) }; step(1000); snap("$look $pg")
+        repeat(3) { k -> r.onRoot().performTouchInput { swipeUp(startY = height * 0.85f, endY = height * 0.25f, durationMillis = 300) }; step(700); snap("$look $pg ${k + 2}") }
+        r.runOnUiThread { vm.openSettings(null) }; step(700) }
+      scen.close(); step(200) }
+    board("settingsTour", 3, 25) }
   /** The empty 3D page in each look: its title and the envelope's size. */
   fun emptyLooks() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     for (look in listOf("DMG", "GBA", "GBP", "CTR")) { start("gbMode" to true, "intro" to look, "theme" to look); hit("Later")

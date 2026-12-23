@@ -100,14 +100,28 @@ internal fun DrawScope.drawGlassBit(pic: androidx.compose.ui.graphics.ImageBitma
  * in the photo blocks' glass, and its picture ([pic]'s [sx], [sy], [sw] × [sh], or none) in its middle, as in the photo blocks.
  */
 internal fun DrawScope.drawGlassCube(pic: androidx.compose.ui.graphics.ImageBitmap?, sx: Int, sy: Int, sw: Int, sh: Int, c: Offset, w: Float, h: Float, rx: Float, ry: Float, alpha: Float,
-    inset: Float = PlayerLook.PHOTO_K, glass: Float = 1f) {
+    inset: Float = PlayerLook.PHOTO_K, glass: Float = 1f,
+    /**
+     * Part of something bigger ([BlockEmpty]): the cube's middle in that thing's own space (x, y, z), turned with it by
+     * [rx] / [ry] about [c] and seen from one eye [eyeAt] away, so every cube shows the side it really would; [ownRx] /
+     * [ownRy] tumble it about its own middle first.
+     */
+    at: FloatArray? = null, eyeAt: Float = 0f, ownRx: Float = 0f, ownRy: Float = 0f) {
     if (alpha <= 0.01f || w < 1f || h < 1f) return
     val hx = w / 2f; val hy = h / 2f; val hz = minOf(w, h) / 2f
     val cx = kotlin.math.cos(rx); val sx_ = kotlin.math.sin(rx); val cy = kotlin.math.cos(ry); val sy_ = kotlin.math.sin(ry)
     // Turned: about the upright first, then the level. z grows away from you.
-    fun turn(x: Float, y: Float, z: Float): FloatArray { val x1 = x * cy + z * sy_; val z1 = -x * sy_ + z * cy; return floatArrayOf(x1, y * cx - z1 * sx_, y * sx_ + z1 * cx) }
-    val eye = 7f * maxOf(w, h)
-    val v = Array(8) { i -> turn(if (i and 1 == 0) -hx else hx, if (i and 2 == 0) -hy else hy, if (i and 4 == 0) -hz else hz) }
+    fun turnBy(x: Float, y: Float, z: Float, cA: Float, sA: Float, cB: Float, sB: Float): FloatArray { val x1 = x * cB + z * sB; val z1 = -x * sB + z * cB; return floatArrayOf(x1, y * cA - z1 * sA, y * sA + z1 * cA) }
+    val oc = kotlin.math.cos(ownRx); val os = kotlin.math.sin(ownRx); val pc = kotlin.math.cos(ownRy); val ps = kotlin.math.sin(ownRy)
+    // Its own tumble, then (as part of something) moved to its place, then turned with the whole.
+    fun turn(x: Float, y: Float, z: Float): FloatArray {
+        val o = if (at == null) floatArrayOf(x, y, z) else turnBy(x, y, z, oc, os, pc, ps)
+        return turnBy(o[0], o[1], o[2], cx, sx_, cy, sy_)
+    }
+    fun corner(x: Float, y: Float, z: Float): FloatArray = if (at == null) turn(x, y, z) else {
+        val o = turnBy(x, y, z, oc, os, pc, ps); turnBy(o[0] + at[0], o[1] + at[1], o[2] + at[2], cx, sx_, cy, sy_) }
+    val eye = if (at != null && eyeAt > 0f) eyeAt else 7f * maxOf(w, h)
+    val v = Array(8) { i -> corner(if (i and 1 == 0) -hx else hx, if (i and 2 == 0) -hy else hy, if (i and 4 == 0) -hz else hz) }
     val p = Array(8) { i -> val k = eye / (eye + v[i][2]); Offset(c.x + v[i][0] * k, c.y + v[i][1] * k) }
     // Faces as corners top left, top right, bottom right, bottom left (seen from outside), and which way each faces.
     val faces = arrayOf(intArrayOf(0, 1, 3, 2) to floatArrayOf(0f, 0f, -1f), intArrayOf(5, 4, 6, 7) to floatArrayOf(0f, 0f, 1f),
@@ -275,7 +289,8 @@ private fun emptyPoints(rows: List<String>): List<Offset> {
 
 /**
  * Nothing in the library, the Player look: glass cubes fly in and build a flat envelope (as the GameCube's menus built
- * things out of cubes). Tap it and they fly round into a question mark, then back. It turns a little all the while.
+ * things out of cubes), then keep playing as its "Press Start" did: a wave runs through them and the whole wall rocks
+ * and tilts in depth. Tap it (or wait a while) and they fly round into a question mark, then back.
  */
 @androidx.compose.runtime.Composable
 internal fun BlockEmpty(vm: CamViewModel) {
@@ -285,35 +300,47 @@ internal fun BlockEmpty(vm: CamViewModel) {
     var to by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val m = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
     var taps by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    val clock by androidx.compose.animation.core.rememberInfiniteTransition(label = "turn").animateFloat(0f, 6.2832f,
-        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(9000, easing = androidx.compose.animation.core.LinearEasing)), label = "turn")
+    // One turn of the idle play; everything in it moves at whole multiples of it, so it loops without a seam.
+    val clock by androidx.compose.animation.core.rememberInfiniteTransition(label = "play").animateFloat(0f, 6.2832f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(12000, easing = androidx.compose.animation.core.LinearEasing)), label = "play")
     androidx.compose.runtime.LaunchedEffect(taps) {
         suspend fun go(next: Int) { from = to; to = next; m.snapTo(0f); m.animateTo(1f, androidx.compose.animation.core.tween(1100)) }
-        if (taps == 0) { kotlinx.coroutines.delay(300); m.animateTo(1f, androidx.compose.animation.core.tween(1300)); return@LaunchedEffect }
-        vm.sfx(Sfx.SWISH); go(1); kotlinx.coroutines.delay(1600); vm.sfx(Sfx.SWISH); go(0)
+        if (taps == 0) { kotlinx.coroutines.delay(300); m.animateTo(1f, androidx.compose.animation.core.tween(1300)) }
+        else { vm.sfx(Sfx.SWISH); go(1); kotlinx.coroutines.delay(1600); vm.sfx(Sfx.SWISH); go(0) }
+        // Left alone, it plays by itself now and then (quietly).
+        while (true) { kotlinx.coroutines.delay(14000); go(1); kotlinx.coroutines.delay(1600); go(0) }
     }
     androidx.compose.foundation.Canvas(androidx.compose.ui.Modifier.size(200.dp, 160.dp)
         .clickable(androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClickLabel = "Again") { if (m.value >= 1f) taps++ }) {
-        val b = minOf(size.width / 12f, size.height / 10f); val mid = Offset(size.width / 2f, size.height / 2f)
+        val b = minOf(size.width / 13f, size.height / 11f); val mid = Offset(size.width / 2f, size.height / 2f)
         val a = if (from < 0) null else shapes[from]; val z = shapes[to]
         val n = maxOf(a?.size ?: 0, z.size); val f = m.value
-        val sway = 0.18f * kotlin.math.sin(clock)
-        // Back to front by where they end up, so nearer glass draws over farther.
+        // The wall rocks about its upright and tilts about its level, as one solid thing seen from one eye.
+        val rx = 0.12f + 0.16f * kotlin.math.sin(2f * clock + 1f); val ry = 0.22f + 0.32f * kotlin.math.sin(clock)
+        val cx = kotlin.math.cos(rx); val sx = kotlin.math.sin(rx); val cy = kotlin.math.cos(ry); val sy = kotlin.math.sin(ry)
+        val eye = b * 16f
+        class Cube(val at: FloatArray, val depth: Float, val spin: Float, val alpha: Float)
+        val cubes = ArrayList<Cube>(n)
         for (i in 0 until n) {
             val r = java.util.Random(i * 104729L + 11)
-            val start = a?.getOrNull(i)?.let { mid + it * b } ?: a?.let { mid + it[i % it.size] * b }
-                ?: r.nextFloat().let { ang -> mid + Offset(kotlin.math.cos(ang * 6.2832f), kotlin.math.sin(ang * 6.2832f)) * (size.minDimension * (0.9f + 0.5f * r.nextFloat())) }
-            val end = z.getOrNull(i)?.let { mid + it * b } ?: (mid + z[i % z.size] * b)
+            val start = a?.getOrNull(i)?.let { it * b } ?: a?.let { it[i % it.size] * b }
+                ?: r.nextFloat().let { ang -> Offset(kotlin.math.cos(ang * 6.2832f), kotlin.math.sin(ang * 6.2832f)) * (size.minDimension * (0.9f + 0.5f * r.nextFloat())) }
+            val end = z.getOrNull(i)?.let { it * b } ?: (z[i % z.size] * b)
             // One after another, each with a little overshoot; up and over in an arc.
             val u = ((f - 0.35f * i / n) / 0.65f).coerceIn(0f, 1f)
             val e = if (u >= 1f) 1f else 1f - (1f - u) * (1f - u) * (1f - u) * (1f - 2.2f * u)
-            val c = start + (end - start) * e + Offset(0f, -kotlin.math.sin(u * 3.1416f) * b * 2.5f)
+            val p = start + (end - start) * e + Offset(0f, -kotlin.math.sin(u * 3.1416f) * b * 2.5f)
             // Cubes only one shape has fade in or out on the way.
             val alpha = when { i >= z.size -> 1f - u; a != null && i >= a.size -> u; a == null -> (u * 3f).coerceAtMost(1f); else -> 1f }
-            val spin = (1f - e) * (if (i % 2 == 0) 2.4f else -2.4f)
-            // The whole shape sways about its upright: each cube shifts as on a turning wall.
-            val dx = (c.x - mid.x) * (kotlin.math.cos(sway) - 1f)
-            drawGlassCube(null, 0, 0, 0, 0, c + Offset(dx, 0f), b * 0.94f, b * 0.94f, 0.12f + spin, 0.22f + sway + spin * 0.7f, alpha, glass = 0.8f)
+            // The wave: each cube pops out toward you as it passes, running across from corner to corner.
+            val phase = 3f * clock - (p.x * 0.55f + p.y * 0.4f) / b
+            val pop = kotlin.math.sin(phase).coerceAtLeast(0f).let { it * it } * b * 0.8f
+            val at = floatArrayOf(p.x, p.y, -pop)
+            val z1 = -at[0] * sy + at[2] * cy
+            cubes += Cube(at, at[1] * sx + z1 * cx, (1f - e) * (if (i % 2 == 0) 2.4f else -2.4f), alpha)
         }
+        // Far ones first, so nearer glass draws over them.
+        for (c in cubes.sortedByDescending { it.depth })
+            drawGlassCube(null, 0, 0, 0, 0, mid, b * 0.94f, b * 0.94f, rx, ry, c.alpha, glass = 0.8f, at = c.at, eyeAt = eye, ownRx = c.spin, ownRy = c.spin * 0.7f)
     }
 }
