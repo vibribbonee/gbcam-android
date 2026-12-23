@@ -128,7 +128,7 @@ object CtrControls {
         val r = CornerRadius(size.height / 2)
         drawRoundRect(CtrLook.groove, cornerRadius = r)
         drawRoundRect(Color.Black.copy(alpha = 0.10f), Offset.Zero, Size(size.width, size.height * 0.45f), r)
-        if (to > from) drawRoundRect(Brush.verticalGradient(listOf(androidx.compose.ui.graphics.lerp(CtrLook.accent, Color.White, 0.3f), CtrLook.accent)),
+        if (to > from) drawRoundRect(Brush.verticalGradient(if (CtrLook.dark) CtrLook.lit(CtrLook.accent).let { (top, _, edge) -> listOf(androidx.compose.ui.graphics.lerp(top, edge, 0.35f), top) } else listOf(androidx.compose.ui.graphics.lerp(CtrLook.accent, Color.White, 0.3f), CtrLook.accent)),
             Offset(minOf(size.width * from, size.width - size.height), 0f), Size(maxOf(size.height, size.width * (to - from)), size.height), r)
     }
 

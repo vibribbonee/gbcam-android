@@ -1383,6 +1383,14 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
       r.runOnUiThread { vm.pickTheme(t); vm.pickCtrDark(if (dark) CtrDark.DARK else CtrDark.LIGHT) }; step(1500); vm.message = null
       hit(vm.libraryPhotos[1].title, last = false, long = true); step(300); try { r.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("Share", ignoreCase = true))).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(900f, 0f) } } catch (e: Throwable) { missed += "delete ${t.label}" }; step(300); snap(t.label + if (dark) " dark" else ""); hit("Cancel") }
     board("pickedDelete", 3, 6) }
+  /** 3DS buttons in each page's colour, light then dark: chosen chips, main buttons, sliders, a warning. */
+  fun ctrButtons() { many(12, "gbMode" to true); vm.addToLibrary(photos.take(5)); step(3000); r.runOnUiThread { vm.pickTheme(IntroStyle.CTR) }
+    for (dark in listOf(false, true)) { r.runOnUiThread { vm.pickCtrDark(if (dark) CtrDark.DARK else CtrDark.LIGHT); vm.wantPage = Page.ALBUM }; step(1800); vm.message = null
+      hit(photos[1].title, last = false, long = true); snap("picked $dark"); hit("Cancel")
+      for (p in listOf(Page.LIBRARY, Page.CAMERA, Page.FRAMES, Page.SETTINGS)) { r.runOnUiThread { vm.wantPage = p }; step(1800); if (p == Page.SETTINGS) { r.runOnUiThread { vm.openSettings("CARTRIDGE") }; step(900) }
+        if (p == Page.LIBRARY) hit(vm.libraryPhotos[1].title, last = false, long = true); snap("$p $dark"); if (p == Page.LIBRARY) hit("Cancel") }
+      hit("Erase all save data…"); snap("erase $dark"); hit("Cancel"); r.runOnUiThread { vm.openSettings(null) }; step(500) }
+    board("ctrButtons", 2, 6) }
   /** Buttons that delete are red in every look: Settings, Cartridge and the confirm window over it. */
   fun redButtons() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).putBoolean("songsUnlocked", true).commit()
     start("gbMode" to true); hit("Later")

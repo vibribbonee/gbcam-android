@@ -168,7 +168,7 @@ object CtrLook {
 
     /**
      * A button's face, as on its settings screens: a rounded bar (not a full half-circle at the ends) whose face goes
-     * from white to a light grey (charcoal to black in the dark), standing on a darker lip along the bottom with a soft shadow under it, so it reads as
+     * from white to a light grey (charcoal to black in the dark, [lit] for a main one), standing on a darker lip along the bottom with a soft shadow under it, so it reads as
      * something to press. [main] = blue with white letters. Content should leave [LIP] free at the bottom. [down]: how
      * far it's pressed onto its lip (1 = all the way; a little under 0 as it pops back up). [fill]: a main one's colour ([danger] for deleting).
      */
@@ -177,20 +177,26 @@ object CtrLook {
         drawRoundRect(Color.Black.copy(alpha = if (enabled) 0.13f else 0.05f), Offset(0f, lip + 1.5.dp.toPx()), face, r)
         val (top, bottom, edge) = when {
             !enabled -> Triple(c(0xFFF6F6F6, 0xFF292A2C), c(0xFFE9E9E9, 0xFF222325), c(0xFFD0D0D0, 0xFF36383B))
-            main -> Triple(androidx.compose.ui.graphics.lerp(fill, Color.White, 0.42f), fill, androidx.compose.ui.graphics.lerp(fill, Color.Black, 0.38f))
+            main -> lit(fill)
             else -> Triple(c(0xFFFFFFFF, 0xFF3C3E41), c(0xFFECECEC, 0xFF26272A), c(0xFFB4B4B4, 0xFF6A6E73))
         }
         // In the dark the lip is black and only the outline is light.
-        drawRoundRect(if (dark && !(main && enabled)) Color(0xFF0B0C0D) else edge, Offset(0f, lip), face, r)
+        drawRoundRect(if (dark) Color(0xFF0B0C0D) else edge, Offset(0f, lip), face, r)
         translate(top = lip * down) {
         drawRoundRect(Brush.verticalGradient(listOf(top, bottom), endY = face.height), size = face, cornerRadius = r)
         // A shine over the upper half.
         val s = 1.5.dp.toPx()
-        drawRoundRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = if (main && enabled) 0.35f else if (dark) 0.07f else 0.8f), Color.Transparent), endY = face.height * 0.55f),
+        drawRoundRect(Brush.verticalGradient(listOf(Color.White.copy(alpha = if (dark) (if (main && enabled) 0.12f else 0.07f) else if (main && enabled) 0.35f else 0.8f), Color.Transparent), endY = face.height * 0.55f),
             Offset(s, s), Size(size.width - 2 * s, face.height * 0.5f), CornerRadius(maxOf(0f, radius - s)))
         drawRoundRect(edge.copy(alpha = 0.55f), size = face, cornerRadius = r, style = Stroke(1.dp.toPx()))
         }
     }
+    /**
+     * A coloured face, top to bottom, and its edge: glossy by day; in the dark deep like the dock's tiles, with the
+     * colour itself in the thin outline (the owner: the bright one was jarring on charcoal).
+     */
+    fun lit(fill: Color): Triple<Color, Color, Color> = if (dark) Triple(androidx.compose.ui.graphics.lerp(fill, Color(0xFF1E1F21), 0.28f), androidx.compose.ui.graphics.lerp(fill, Color(0xFF141516), 0.52f), androidx.compose.ui.graphics.lerp(fill, Color.White, 0.12f))
+        else Triple(androidx.compose.ui.graphics.lerp(fill, Color.White, 0.42f), fill, androidx.compose.ui.graphics.lerp(fill, Color.Black, 0.38f))
     /** The main button of something that deletes. */
     val danger = Color(0xFFDA3A34)
     /** How far a button's lip shows under its face. */
