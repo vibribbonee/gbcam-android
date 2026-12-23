@@ -4476,7 +4476,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         return PrintJobs.layout(px, b.width, b.height, media, printDarkness, printGrid && !printSmooth, printFill && !printSmooth, scale)
     }
 
-    fun print(photos: List<CameraSave.Photo>, printer: SavedPrinter) = viewModelScope.launch {
+    /** [copies] of each photo, one after the other. */
+    fun print(photos: List<CameraSave.Photo>, printer: SavedPrinter, copies: Int = 1) = viewModelScope.launch {
         if (photos.isEmpty()) return@launch
         busy = "Printing…"; progress = null
         var show: kotlinx.coroutines.Job? = null
@@ -4484,16 +4485,19 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             val (host, port) = if (printer.isUsb) printer.host to printer.port else PrinterNet.locate(ctx, printer)
             if (host != printer.host || port != printer.port) savePrinter(printer.copy(host = host, port = port))
             // The paper comes out while the photos go to the printer, not after.
-            show = launch { playPrint(photos) }
+            show = launch { playPrint(photos.flatMap { p -> List(copies) { p } }) }
             val media = printer.media
             photos.forEachIndexed { i, p ->
                 val job = withContext(Dispatchers.Default) { PrintJobs.job(printPreview(p, media, printScale(printer)), media, printSpeed(printer)) }
-                if (printer.isUsb) UsbPrinter.send(ctx, printer.serviceName!!, job) else PrinterNet.send(host, port, job)
-                if (photos.size > 1) progress = (i + 1f) / photos.size
+                repeat(copies) { n ->
+                    if (printer.isUsb) UsbPrinter.send(ctx, printer.serviceName!!, job) else PrinterNet.send(host, port, job)
+                    if (photos.size * copies > 1) progress = (i * copies + n + 1f) / (photos.size * copies)
+                }
             }
             busy = null; progress = null
             show.join()
-            message = if (photos.size == 1) "Sent ${photos[0].title} to the ${printer.model.label}." else "Sent ${photos.size} photos to the ${printer.model.label}."
+            val times = if (copies > 1) " ×$copies" else ""
+            message = if (photos.size == 1) "Sent ${photos[0].title}$times to the ${printer.model.label}." else "Sent ${photos.size} photos$times to the ${printer.model.label}."
         } catch (e: java.net.SocketTimeoutException) {
             show?.cancel()
             sfx(Sfx.ERROR); message = "The ${printer.model.label} didn't answer."

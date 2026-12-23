@@ -102,6 +102,13 @@ GBCam checks that the camera still holds the photos on screen before it changes 
 - **A Brother QL shows up as a drive**: turn off its Editor Lite button.
 - **Photos from before version 0.2.24** are in the `CamDump` folders, newer ones in `GBCam`.
 
+## Help wanted
+
+I don't have these, so I can't add or test them myself. Got one? Open an issue.
+
+- **GB Operator**: a recording of its USB traffic, or one to borrow or donate.
+- **Bluetooth photo and label printers**: someone to test with.
+
 ## Build
 
 ```

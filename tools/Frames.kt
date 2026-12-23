@@ -1513,6 +1513,15 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     for (n in listOf("Faces", "Pictures", "Symbols", "GBCam")) { hit(n); step(400); got += n to allWindows() }
     for (t in listOf(IntroStyle.SGB, IntroStyle.GBP, IntroStyle.CTR)) { r.runOnUiThread { vm.pickTheme(t) }; repeat(8) { Thread.sleep(30); step(120) }; hit("Pictures"); step(400); got += t.name to allWindows() }
     board("stampKinds", 1, 7) }
+  /** Print with copies, in every look; then to a pretend printer on this computer that counts what it gets. */
+  fun printCopies() { val got9 = java.util.concurrent.atomic.AtomicInteger(); val sizes = java.util.concurrent.CopyOnWriteArrayList<Int>(); val srv = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+    Thread { runCatching { while (true) srv.accept().use { s -> sizes += s.getInputStream().readBytes().size; got9.incrementAndGet() } } }.apply { isDaemon = true }.start()
+    for (t in listOf(IntroStyle.DMG, IntroStyle.SGB, IntroStyle.GBP, IntroStyle.CTR)) { inLook(t, 9)
+      if (vm.printers.isEmpty()) r.runOnUiThread { vm.addPrinter(SavedPrinter(PrinterModel.EPSON, null, "127.0.0.1", srv.localPort, "80")) }; step(300)
+      hit("01"); repeat(8) { Thread.sleep(40); step(100) }; hit("Print"); repeat(8) { Thread.sleep(40); step(100) }; hit("+"); step(300); hit("+"); step(300); got += t.name to allWindows()
+      if (t == IntroStyle.DMG) { r.onNode(hasText("PRINT 3", ignoreCase = true) and hasClickAction()).performClick(); repeat(6) { Thread.sleep(30); step(420); got += "out $it" to allWindows(); println("COPIES out $it ${vm.printing?.photos?.size} ${vm.busy}") }; repeat(60) { Thread.sleep(50); step(150) }; got += "sent" to allWindows(); println("COPIES ${got9.get()} ${sizes.toSet().size} said ${vm.message}") }
+      back(); step(600); back(); step(600) }
+    srv.close(); board("printCopies", 1, 11) }
   /** Super: its own send is the vacuum. */
   fun superVacuum() { inLook(IntroStyle.SGB, 9); r.runOnUiThread { vm.pickSendLook(null); kotlinx.coroutines.MainScope().launch { vm.playSend(vm.save!!.photos.filter { !it.empty }.take(3), move = false) } }; peeks("${vm.sendLookNow}", 12, 260); board("superVacuum", 2, 6) }
   /** Skipping an intro stops its sound, in every look; watched to the end it rings out. Printed: which sounds play before and after the tap. */

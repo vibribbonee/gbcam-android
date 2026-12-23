@@ -1879,6 +1879,8 @@ private fun PixelTitle(text: String, palette: Palette) {
 @Composable
 private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onManage: () -> Unit, onPrinted: () -> Unit = {}, onDismiss: () -> Unit) {
     var chosen by remember { mutableStateOf(vm.printers.firstOrNull()?.id) }
+    // One again every time: an old number would waste paper.
+    var copies by remember { mutableIntStateOf(1) }
     var pickSize by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { vm.sfx(Sfx.OPEN) }
     ShowingPicture(vm, print = true)
@@ -1948,6 +1950,7 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                         if (b == null) Box(Modifier.fillMaxWidth(0.6f).height(40.dp), contentAlignment = Alignment.Center) { PxProgress(null) }
                         else ZoomImage(b, "Print preview. Pinch or double-tap to zoom.", Modifier.fillMaxWidth().aspectRatio(b.width.toFloat() / b.height))
                     }
+                    Nudge("Copies", copies, 1..20) { vm.sfx(Sfx.CLICK); copies = it }
                     Text("Darkness", style = MaterialTheme.typography.titleSmall)
                     PxSteps(vm.printDarkness, PrintJobs.DARKNESS_STEPS) { vm.updatePrintDarkness(it) }
                     // Smooth = the screen look in fine dots; Fill width = bigger pixels (Smooth: white sides cut); Grid = lines between pixels.
@@ -1970,7 +1973,7 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
             }
         },
         confirmButton = {
-            AppButton(shape = btnShape(), enabled = printer != null && vm.busy == null, onClick = { printer?.let { vm.print(photos, it) }; onPrinted(); onDismiss() }) { Text("Print") }
+            AppButton(shape = btnShape(), enabled = printer != null && vm.busy == null, onClick = { printer?.let { vm.print(photos, it, copies) }; onPrinted(); onDismiss() }) { Text((photos.size * copies).let { if (it > 1) "Print $it" else "Print" }) }
         },
         dismissButton = { AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); onDismiss() }) { Text("Cancel") } },
     )
