@@ -422,6 +422,12 @@ abstract class AnimBase {
         r.runOnUiThread { vm.wantPage = pg }; step(1400); vm.message = null; step(200); snap("$name ${pg.label}") }
       scen.close(); step(200) }
     board("tour", 4, 7) }
+  /** The Player look's empty page: cubes fly in to an envelope; a tap turns them into a question mark and back. */
+  fun blockEmpty() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    start("gbMode" to true, "intro" to "GBP", "theme" to "GBP"); hit("Later"); r.runOnUiThread { vm.wantPage = Page.STEREO }; step(150)
+    sheet("blockEmptyIn", 8, 220, 8, 3); step(1500)
+    r.onAllNodes(androidx.compose.ui.test.SemanticsMatcher("again") { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick)?.label == "Again" }).onFirst().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick)
+    sheet("blockEmptyTap", 16, 250, 8, 3) }
   /** The empty 3D page in each look: its title and the envelope's size. */
   fun emptyLooks() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     for (look in listOf("DMG", "GBA", "GBP", "CTR")) { start("gbMode" to true, "intro" to look, "theme" to look); hit("Later")

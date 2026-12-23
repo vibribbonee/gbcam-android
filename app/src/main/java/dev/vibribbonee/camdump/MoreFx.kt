@@ -238,6 +238,7 @@ val LocalExtras = androidx.compose.runtime.compositionLocalOf { false }
 /** Nothing in the library: an open, empty envelope, and a moth flies out. Tap it for another. */
 @Composable
 internal fun EmptyEnvelope(vm: CamViewModel) {
+    if (FxLook.glass) { BlockEmpty(vm); return }
     val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat(); val shades = vm.fxShades
     var n by remember { mutableStateOf(0) }; val t = remember { Animatable(0f) }
     LaunchedEffect(n) { t.snapTo(0f); kotlinx.coroutines.delay(500); if (n > 0) vm.sfx(Sfx.SWISH); t.animateTo(1f, tween(3200, easing = LinearEasing)) }

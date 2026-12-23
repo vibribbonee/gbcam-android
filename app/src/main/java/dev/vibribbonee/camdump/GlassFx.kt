@@ -15,6 +15,12 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import kotlin.math.PI
 import kotlin.math.abs
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
+import androidx.compose.animation.core.animateFloat
 
 /*
  * The Player look's effects are glass, like its photo blocks: what the pixel looks draw as paper, cardboard or a
@@ -255,3 +261,59 @@ internal fun DrawScope.drawBlockBundle(kind: Bundle, pos: Offset, w0: Float, h0:
     drawBlocks(list, built, apart, alpha, seed = kind.ordinal + 1)
 }
 private fun Float.roundToIntSafe() = if (isNaN()) 3 else kotlin.math.round(this).toInt()
+
+/** Shapes the empty page's cubes make ([BlockEmpty]): a flat envelope with its flap, and a question mark. */
+private val EMPTY_SHAPES = listOf(
+    listOf("###########", "##.......##", "#.#.....#.#", "#..#...#..#", "#...#.#...#", "#....#....#", "#.........#", "###########"),
+    listOf("..#####..", ".##...##.", ".....###.", "....##...", "...##....", "...##....", ".........", "...##....", "...##...."))
+private fun emptyPoints(rows: List<String>): List<Offset> {
+    val w = rows.maxOf { it.length }; val h = rows.size
+    return rows.flatMapIndexed { y, r -> r.mapIndexedNotNull { x, ch -> if (ch == '#') Offset(x - (w - 1) / 2f, y - (h - 1) / 2f) else null } }
+        // Around the middle in order, so cubes in one shape go to the nearest part of the next.
+        .sortedBy { kotlin.math.atan2(it.y.toDouble(), it.x.toDouble()) }
+}
+
+/**
+ * Nothing in the library, the Player look: glass cubes fly in and build a flat envelope (as the GameCube's menus built
+ * things out of cubes). Tap it and they fly round into a question mark, then back. It turns a little all the while.
+ */
+@androidx.compose.runtime.Composable
+internal fun BlockEmpty(vm: CamViewModel) {
+    val shapes = androidx.compose.runtime.remember { EMPTY_SHAPES.map(::emptyPoints) }
+    // [from] → [to] as [m] goes 0..1; -1 is scattered (they fly in from all round at first).
+    var from by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(-1) }
+    var to by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val m = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+    var taps by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val clock by androidx.compose.animation.core.rememberInfiniteTransition(label = "turn").animateFloat(0f, 6.2832f,
+        androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(9000, easing = androidx.compose.animation.core.LinearEasing)), label = "turn")
+    androidx.compose.runtime.LaunchedEffect(taps) {
+        suspend fun go(next: Int) { from = to; to = next; m.snapTo(0f); m.animateTo(1f, androidx.compose.animation.core.tween(1100)) }
+        if (taps == 0) { kotlinx.coroutines.delay(300); m.animateTo(1f, androidx.compose.animation.core.tween(1300)); return@LaunchedEffect }
+        vm.sfx(Sfx.SWISH); go(1); kotlinx.coroutines.delay(1600); vm.sfx(Sfx.SWISH); go(0)
+    }
+    androidx.compose.foundation.Canvas(androidx.compose.ui.Modifier.size(200.dp, 160.dp)
+        .clickable(androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, onClickLabel = "Again") { if (m.value >= 1f) taps++ }) {
+        val b = minOf(size.width / 12f, size.height / 10f); val mid = Offset(size.width / 2f, size.height / 2f)
+        val a = if (from < 0) null else shapes[from]; val z = shapes[to]
+        val n = maxOf(a?.size ?: 0, z.size); val f = m.value
+        val sway = 0.18f * kotlin.math.sin(clock)
+        // Back to front by where they end up, so nearer glass draws over farther.
+        for (i in 0 until n) {
+            val r = java.util.Random(i * 104729L + 11)
+            val start = a?.getOrNull(i)?.let { mid + it * b } ?: a?.let { mid + it[i % it.size] * b }
+                ?: r.nextFloat().let { ang -> mid + Offset(kotlin.math.cos(ang * 6.2832f), kotlin.math.sin(ang * 6.2832f)) * (size.minDimension * (0.9f + 0.5f * r.nextFloat())) }
+            val end = z.getOrNull(i)?.let { mid + it * b } ?: (mid + z[i % z.size] * b)
+            // One after another, each with a little overshoot; up and over in an arc.
+            val u = ((f - 0.35f * i / n) / 0.65f).coerceIn(0f, 1f)
+            val e = if (u >= 1f) 1f else 1f - (1f - u) * (1f - u) * (1f - u) * (1f - 2.2f * u)
+            val c = start + (end - start) * e + Offset(0f, -kotlin.math.sin(u * 3.1416f) * b * 2.5f)
+            // Cubes only one shape has fade in or out on the way.
+            val alpha = when { i >= z.size -> 1f - u; a != null && i >= a.size -> u; a == null -> (u * 3f).coerceAtMost(1f); else -> 1f }
+            val spin = (1f - e) * (if (i % 2 == 0) 2.4f else -2.4f)
+            // The whole shape sways about its upright: each cube shifts as on a turning wall.
+            val dx = (c.x - mid.x) * (kotlin.math.cos(sway) - 1f)
+            drawGlassCube(null, 0, 0, 0, 0, c + Offset(dx, 0f), b * 0.94f, b * 0.94f, 0.12f + spin, 0.22f + sway + spin * 0.7f, alpha, glass = 0.8f)
+        }
+    }
+}
