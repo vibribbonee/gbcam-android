@@ -405,6 +405,27 @@ abstract class AnimBase {
   fun plugCubes() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     for (l in listOf(PlugLook.SPARKLES, PlugLook.RING)) { start("gbMode" to true, "intro" to "GBP", "theme" to "GBP"); hit("Later"); step(500)
       r.runOnUiThread { vm.pickPlugLook(l) }; step(60); sheet("plugCubes${l.name}", 12, 100, 12, 3); scen.close(); step(200) } }
+  /** Edge cases, checked in code (EDGE lines): effects cut short by a rotation or a page switch must still finish. */
+  fun edgeCases() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    for (look in listOf("DMG", "GBP", "CTR")) {
+      start("gbMode" to true, "intro" to look, "theme" to look); hit("Later"); step(800)
+      // 1. Rotated (the screen made again) halfway through sending.
+      r.runOnUiThread { vm.previewSend() }; step(300); scen.recreate(); scen.onActivity { act = it }; repeat(60) { step(200) }
+      println("EDGE $look rotate-mid-send: fxPlaying=${vm.fxPlaying}")
+      // 2. Another page picked halfway through moving all.
+      r.runOnUiThread { vm.previewMove() }; step(300); r.runOnUiThread { vm.wantPage = Page.SETTINGS }; repeat(60) { step(200) }
+      println("EDGE $look page-mid-move: fxPlaying=${vm.fxPlaying}")
+      r.runOnUiThread { vm.wantPage = Page.ALBUM }; step(800)
+      // 3. Delete preview twice in a row, then rotate.
+      r.runOnUiThread { vm.previewDelete(CameraSave.ERASE_PREVIEW); vm.previewDelete(CameraSave.ERASE_PREVIEW) }; step(200); scen.recreate(); scen.onActivity { act = it }; repeat(40) { step(200) }
+      println("EDGE $look double-delete-rotate: fxPlaying=${vm.fxPlaying} exploding=${vm.exploding}")
+      // 4. A full cartridge read in, scrolled while it arrives.
+      val f = File(RuntimeEnvironment.getApplication().cacheDir, "full.sav"); f.writeBytes(save(30)); vm.openSaveFile(Uri.fromFile(f)); step(300)
+      repeat(4) { r.onRoot().performTouchInput { swipeUp(startY = height * 0.8f, endY = height * 0.3f, durationMillis = 200) }; step(250) }
+      repeat(60) { step(200) }; snap("$look full")
+      println("EDGE $look full-scrolled: photos=${vm.save?.activeCount} fxPlaying=${vm.fxPlaying} busy=${vm.busy}")
+      scen.close(); step(200) }
+    board("edgeCases", 3, 3) }
   /** Blink's unplug: the screen switching off, in the Game Boy and 3DS looks. */
   fun unplugBlink() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     for (look in listOf("DMG", "CTR")) { start("gbMode" to true, "intro" to look, "theme" to look); hit("Later"); step(500)
