@@ -313,11 +313,14 @@ private object GridHoles {
 }
 
 /** Marks a photo (or anything else that must stay clean) so [screenGrid] leaves it out. */
-@Composable fun Modifier.noGrid(): Modifier {
+@Composable fun Modifier.noGrid(there: Boolean = true): Modifier {
     if (LocalScreenGrid.current?.show != true) return this
     val key = androidx.compose.runtime.remember { Any() }
-    androidx.compose.runtime.DisposableEffect(key) { onDispose { GridHoles.rects.remove(key) } }
-    return this.then(Modifier.onGloballyPositioned { GridHoles.rects[key] = it.findRootCoordinates() to it.boundsInWindow() })
+    // Where it is, also while it's not [there] (a photo being built, broken or sent): the lines run on through its empty place.
+    val at = androidx.compose.runtime.remember { arrayOfNulls<Pair<Any, androidx.compose.ui.geometry.Rect>>(1) }
+    val now = androidx.compose.runtime.rememberUpdatedState(there)
+    androidx.compose.runtime.DisposableEffect(key, there) { if (there) at[0]?.let { GridHoles.rects[key] = it }; onDispose { GridHoles.rects.remove(key) } }
+    return this.then(Modifier.onGloballyPositioned { val r = it.findRootCoordinates() to it.boundsInWindow(); at[0] = r; if (now.value) GridHoles.rects[key] = r })
 }
 
 /**

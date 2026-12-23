@@ -350,6 +350,37 @@ object PlayerLook {
         return androidx.compose.ui.geometry.Rect(c + s - Offset(tile.width * k / 2f, tile.height * k / 2f), androidx.compose.ui.geometry.Size(tile.width * k, tile.height * k))
     }
 
+    /**
+     * What there is of a block that's being built or broken: glass and all, so no whole one stands behind the pieces.
+     * [cells]: which of its 8 × 7 pieces ([FlyIn.COLS] × [FlyIn.ROWS], in reading order) are in place; or the band [from]..[to]
+     * down it; or all of it, [alpha] there. [photo]: the picture goes with it (false: it draws its own pieces).
+     * [slot]: how plain the thin outline of its place is.
+     */
+    internal class BlockPart(val cells: ((Int) -> Boolean)? = null, val from: Float = 0f, val to: Float = 1f, val alpha: Float = 1f, val photo: Boolean = true, val slot: Float = 0f) {
+        /** Its shape round the photo at [spot]; the outer pieces take the rim, sides and glow with them. null: all of it. */
+        fun shape(spot: androidx.compose.ui.geometry.Rect, more: Float): androidx.compose.ui.graphics.Path? {
+            if (cells == null && from <= 0f && to >= 1f) return null
+            val path = androidx.compose.ui.graphics.Path(); val cw = spot.width / FlyIn.COLS; val ch = spot.height / FlyIn.ROWS
+            if (cells == null) { if (to > from) path.addRect(androidx.compose.ui.geometry.Rect(spot.left - more, if (from <= 0f) spot.top - more else spot.top + from * spot.height,
+                spot.right + more, if (to >= 1f) spot.bottom + more else spot.top + to * spot.height)); return path }
+            for (k in 0 until FlyIn.N) if (cells.invoke(k)) { val x = k % FlyIn.COLS; val y = k / FlyIn.COLS
+                path.addRect(androidx.compose.ui.geometry.Rect(if (x == 0) spot.left - more else spot.left + x * cw, if (y == 0) spot.top - more else spot.top + y * ch,
+                    if (x == FlyIn.COLS - 1) spot.right + more else spot.left + (x + 1) * cw, if (y == FlyIn.ROWS - 1) spot.bottom + more else spot.top + (y + 1) * ch)) }
+            return path
+        }
+    }
+
+    /** [draw], only inside [shape] (null: everywhere) and [alpha] there. */
+    private inline fun androidx.compose.ui.graphics.drawscope.DrawScope.only(shape: androidx.compose.ui.graphics.Path?, alpha: Float, draw: () -> Unit) {
+        if (alpha <= 0.01f) return
+        val c = drawContext.canvas; c.save()
+        if (shape != null) c.clipPath(shape)
+        if (alpha < 1f) c.saveLayer(androidx.compose.ui.geometry.Rect(-size.width, -size.height, size.width * 2f, size.height * 2f), androidx.compose.ui.graphics.Paint().also { it.alpha = alpha })
+        draw()
+        if (alpha < 1f) c.restore()
+        c.restore()
+    }
+
     /** Settings → Glass front: the photo blocks shut by one even pane, no bright rim (more like the console, less bold). */
     internal var closedFront by androidx.compose.runtime.mutableStateOf(false)
     /**
@@ -357,7 +388,7 @@ object PlayerLook {
      * further and quicker, lit up light blue.
      */
     @androidx.compose.runtime.Composable
-    fun Modifier.cube(on: Boolean, seed: Int, near: () -> Float = { 0f }): Modifier {
+    internal fun Modifier.cube(on: Boolean, seed: Int, part: () -> BlockPart? = { null }, near: () -> Float = { 0f }): Modifier {
         if (!on) return this
         // A clock to redraw picked blocks by, every frame they move; still ones don't read it.
         val t by androidx.compose.animation.core.rememberInfiniteTransition(label = "tilt").animateFloat(0f, 1f,
@@ -397,12 +428,18 @@ object PlayerLook {
             val tl = Offset(0f, 0f); val tr = Offset(w, 0f); val br = Offset(w, h); val bl = Offset(0f, h)
             fun quad(a: Offset, b: Offset, c: Offset, d: Offset) = androidx.compose.ui.graphics.Path().apply { moveTo(a.x, a.y); lineTo(b.x, b.y); lineTo(c.x, c.y); lineTo(d.x, d.y); close() }
             val line = 1.dp.toPx()
+            val pk = PHOTO_K * (1f - 0.1f * PHOTO_DEPTH)
+            val some = part(); val there = some?.alpha ?: 1f
+            val shape = some?.shape(androidx.compose.ui.geometry.Rect(c0 + shift * PHOTO_DEPTH - Offset(w, h) * (pk / 2f), Size(w * pk, h * pk)), w * 0.5f)
+            if (some != null && some.slot > 0f) drawRoundRect(Color(0xFFA8C4FF).copy(alpha = 0.45f * some.slot), cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(line))
+            only(shape, there) {
             // A soft blue glow round the block, as the console's glass gives off.
             for (g in 3 downTo 1) drawRoundRect(androidx.compose.ui.graphics.lerp(Color(0xFF2458FF), Color(0xFF5CD0FF), n0).copy(alpha = 0.07f * (4 - g)), Offset(-g * line * 2.5f, -g * line * 2.5f),
                 Size(w + g * line * 5f, h + g * line * 5f), CornerRadius(3.dp.toPx() + g * line * 2.5f))
             // The back of the block, then its four walls: saturated blue glass.
             drawPath(quad(back(tl), back(tr), back(br), back(bl)), Brush.linearGradient(
                 listOf(androidx.compose.ui.graphics.lerp(Color(0xFF1C40F0), Color(0xFF7CD8FF), n0).copy(alpha = 0.42f - 0.22f * n0), androidx.compose.ui.graphics.lerp(Color(0xFF0A18A0), Color(0xFF3CA8E8), n0).copy(alpha = 0.55f - 0.3f * n0)), back(tl), back(br)))
+            }
             // Each wall glass: light where it meets the front, deep blue at the back; lit from the top left.
             // Picked, the glass (not the photo) turns light cyan.
             fun wall(a: Offset, b: Offset, light: Color) = Triple(quad(a, b, back(b, 0.5f), back(a, 0.5f)), quad(back(a, 0.5f), back(b, 0.5f), back(b), back(a)), Brush.linearGradient(
@@ -416,12 +453,12 @@ object PlayerLook {
                 wall(tr, br, Color(0xFF3860FF)),   // right
             )
             // The walls' back halves, behind the photo.
-            for ((_, rear, brush) in walls) drawPath(rear, brush)
+            only(shape, there) { for ((_, rear, brush) in walls) drawPath(rear, brush) }
             // The photo, in the middle of the block (shrunk and shifted halfway to the back), filling most of it; picked, a little more.
-            val pk = PHOTO_K * (1f - 0.1f * PHOTO_DEPTH)
-            withTransform({ translate(shift.x * PHOTO_DEPTH, shift.y * PHOTO_DEPTH); scale(pk, pk, c0) }) {
+            only(if (some?.photo != false) shape else null, if (some?.photo != false) there else 1f) { withTransform({ translate(shift.x * PHOTO_DEPTH, shift.y * PHOTO_DEPTH); scale(pk, pk, c0) }) {
                 this@drawWithContent.drawContent()
-            }
+            } }
+            only(shape, there) {
             // The walls' front halves, over the photo's edges and see-through: it sits inside the glass, not on it.
             for ((front, _, brush) in walls) drawPath(front, brush, alpha = 0.4f)
             // The edges where the walls meet, catching the light.
@@ -457,6 +494,7 @@ object PlayerLook {
                 drawRect(Color(0xFF8CE0FF).copy(alpha = (if (closedFront) 0.14f else 0.06f) * n0))
                 if (!closedFront) drawRoundRect(Brush.linearGradient(listOf(Color(0xFFE8FCFF), Color(0xFF8CE0FF), Color(0xFF48A8E8)), Offset.Zero, Offset(w, h)), alpha = n0,
                     cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(line * 2.5f))
+            }
             }
         }
     }

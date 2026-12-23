@@ -47,7 +47,7 @@ class LookFxTest {
     @Test fun nothingPickedFollowsTheLook() {
         var look = IntroStyle.SGB
         val fx = FxPick(Mem(), "combineLook", CombineLook.entries, { it in CombineLook.shownIn(look == IntroStyle.GBP) }) { LookFx.of(look).combine }
-        assertNull(fx.pick); assertEquals(CombineLook.STACK, fx.now)
+        assertNull(fx.pick); assertEquals(CombineLook.COLLIDE, fx.now)
         look = IntroStyle.GBP; assertEquals(CombineLook.JOSTLE, fx.now)
     }
 
@@ -55,7 +55,7 @@ class LookFxTest {
         var look = IntroStyle.GBP; val mem = Mem()
         val fx = FxPick(mem, "combineLook", CombineLook.entries, { it in CombineLook.shownIn(look == IntroStyle.GBP) }) { LookFx.of(look).combine }
         fx.set(CombineLook.JOSTLE)
-        look = IntroStyle.CTR; assertNull(fx.pick); assertEquals(CombineLook.COLLIDE, fx.now)
+        look = IntroStyle.CTR; assertNull(fx.pick); assertEquals(CombineLook.SPIN, fx.now)
         look = IntroStyle.GBP; assertEquals(CombineLook.JOSTLE, fx.pick)
         fx.set(null); assertTrue("combineLook" !in mem.m && !fx.custom)
     }

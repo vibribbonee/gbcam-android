@@ -38,7 +38,7 @@ enum class ReviveLook(val label: String, val ms: Long) { GLOW("Glow", REVIVE_MS)
 
 /** A wipe playing over the tiles [indices]: [swept] once the bar has passed the last one. */
 class Wiping(val indices: Set<Int>) {
-    /** How much of each photo is rubbed out, from the top; its tile draws that part blank ([rubbedOut]). It goes with the photo when the page scrolls. */
+    /** How much of each photo is rubbed out, from the top; its tile leaves that part out ([rubbedOut]). It goes with the photo when the page scrolls. */
     val rubbed = androidx.compose.runtime.mutableStateMapOf<Int, Float>()
     /** The last photo rubbed out completely: ones before it that scroll into view are blank already. */
     var upTo by androidx.compose.runtime.mutableIntStateOf(-1)
@@ -51,10 +51,10 @@ private const val BITS = 48
 private fun born(k: Int) = (k * 37 % BITS) / BITS.toFloat()
 
 /** The part of photo [index] the wipe's bar has passed is blank. */
-internal fun Modifier.rubbedOut(vm: CamViewModel, index: Int, paper: Color): Modifier = drawWithContent {
-    drawContent()
+internal fun Modifier.rubbedOut(vm: CamViewModel, index: Int): Modifier = drawWithContent {
     val k = vm.wiping?.let { it.rubbed[index] ?: if (index < it.upTo && index in it.indices) 1f else 0f } ?: 0f
-    if (k > 0f) drawRect(paper, Offset(-1f, -1f), Size(size.width + 2f, (size.height + 2f) * k))
+    // Cut off, not painted over: a glass block, its glow and a print's frame go too, and the page shows behind.
+    if (k <= 0f) drawContent() else if (k < 1f) clipRect(-size.width, size.height * k, size.width * 2f, size.height * 2f) { this@drawWithContent.drawContent() }
 }
 
 /**

@@ -1406,6 +1406,33 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
         chip.onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); step(900); got += "$n ${m.trim()}" to allWindows(); back(); step(300); back(); step(500) }
       scen.close() }
     board("photoMenus", 3, 8) }
+  private fun inLook(t: IntroStyle, n: Int) { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    many(n); r.runOnUiThread { vm.pickTheme(t) }; step(1000); vm.message = null }
+  private fun peeks(name: String, n: Int, ms: Long) { for (k in 1..n) { step(ms); got += "$name $k" to front() } }
+  /** Player: a block breaks down whole, glass and all (Shredder, Explode), and is built back up (Develop). */
+  fun blockBreaks() { inLook(IntroStyle.GBP, 9); r.runOnUiThread { if (!vm.showDeleted) vm.toggleShowDeleted() }; step(500)
+    for ((k, l) in listOf(DeleteLook.SHRED, DeleteLook.EXPLODE).withIndex()) { r.runOnUiThread { vm.pickDeleteLook(l); vm.deletePhotos(vm.save!!.photos.filter { !it.empty && !it.deleted }.let { listOf(it[k], it[k + 3]) }) }; peeks(l.label, 6, 170); step(1500); vm.message = null }
+    r.runOnUiThread { vm.pickReviveLook(ReviveLook.DEVELOP); vm.recoverPhotos(vm.save!!.photos.filter { it.deleted && !it.empty }) }; peeks("Develop", 6, 150); board("blockBreaks", 2, 6) }
+  /** Player: Wipe takes the blocks with it; and every load-in builds its blocks from nothing. */
+  fun blockBuilds() { inLook(IntroStyle.GBP, 9)
+    r.runOnUiThread { vm.pickEraseLook(EraseLook.WIPE); vm.previewErase(*vm.save!!.photos.filter { !it.empty }.map { it.index }.toIntArray()) }; peeks("Wipe", 6, 200); step(2500); vm.message = null
+    // One photo at a time, held until it's in, as a read does.
+    for (e in listOf(LoadEffect.FLY, LoadEffect.TETRIS, LoadEffect.SCANLINE, LoadEffect.SHUFFLE)) { r.runOnUiThread { vm.pickLoadEffect(e); vm.live = null }; step(200)
+      val l = CamViewModel.LiveRead(6); r.runOnUiThread { vm.live = l; l.photos[0] = photos[0]; l.photos[4] = photos[4] }; peeks(e.label, 6, if (e == LoadEffect.FLY) 200 else 110) }
+    r.runOnUiThread { vm.live = null }; step(300)
+    board("blockBuilds", 2, 6) }
+  /** A look's own effects, nothing picked: sending four, deleting, merging, and a read coming in. */
+  private fun ownFx(t: IntroStyle) { inLook(t, 9); fun ph() = vm.save!!.photos.filter { !it.empty && !it.deleted }
+    r.runOnUiThread { kotlinx.coroutines.MainScope().launch { vm.playSend(ph().take(4), move = false) } }; peeks("send ${vm.sendLookNow}", 7, 330); step(4000)
+    r.runOnUiThread { vm.previewDelete(ph()[4].index) }; peeks("delete ${vm.deleteLook}", 7, 140); step(1500)
+    r.runOnUiThread { vm.previewCombine() }; peeks("merge ${vm.combineLookNow}", 7, 260); step(3000)
+    val l = CamViewModel.LiveRead(6); r.runOnUiThread { vm.live = l; l.photos[0] = photos[0]; l.photos[4] = photos[4] }; peeks("load ${vm.loadEffect}", 7, 130); board("own$t", 2, 7) }
+  fun ownDMG() = ownFx(IntroStyle.DMG)
+  fun ownGBC() = ownFx(IntroStyle.GBC)
+  fun ownSGB() = ownFx(IntroStyle.SGB)
+  fun ownCTR() = ownFx(IntroStyle.CTR)
+  /** Super: its own send is the vacuum. */
+  fun superVacuum() { inLook(IntroStyle.SGB, 9); r.runOnUiThread { vm.pickSendLook(null); kotlinx.coroutines.MainScope().launch { vm.playSend(vm.save!!.photos.filter { !it.empty }.take(3), move = false) } }; peeks("${vm.sendLookNow}", 12, 260); board("superVacuum", 2, 6) }
   /** Skipping an intro stops its sound, in every look; watched to the end it rings out. Printed: which sounds play before and after the tap. */
   fun introSkip() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     start("gbMode" to true); hit("Later"); if (!vm.gbSounds) r.runOnUiThread { vm.toggleGbSounds() }; if (!vm.soundsInSilent) r.runOnUiThread { vm.toggleSoundsInSilent() }; step(500)
