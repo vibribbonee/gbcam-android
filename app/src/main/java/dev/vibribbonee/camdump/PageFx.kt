@@ -41,8 +41,6 @@ enum class PageLook(val label: String, val ms: Float) { SLIDE("Slide", 260f), WI
     companion object {
         /** The Settings order: Off last. */
         val shown get() = listOf(SLIDE, WIPE, IRIS, MOSAIC, FADE, OFF)
-        /** What each console's games did between scenes; null keeps the pick. */
-        fun forTheme(t: IntroStyle): PageLook? = when (t) { IntroStyle.SGB -> MOSAIC; IntroStyle.GBC, IntroStyle.GBA -> FADE; IntroStyle.DMG -> SLIDE; else -> null }
     }
 }
 

@@ -258,21 +258,21 @@ internal fun SettingsScreen(
                         }
                     }
                     SettingsPage.EFFECTS -> {
+                        if (vm.gbMode && vm.fxPicked) PxChip(false, { vm.clearFxPicks() }, { Text("Use ${vm.theme.label} for all") })
                         Group("Cartridge", Icons.Default.SdCard) {
                             var plugs by remember { mutableIntStateOf(0) }
                             Text("Plugging in", style = MaterialTheme.typography.titleSmall)
-                            ChipRow {
-                                PlugLook.shown.filter { vm.gbMode || !it.overlay }.forEach { l ->
-                                    PxChip(vm.plugLook == l || (!vm.gbMode && l == PlugLook.BUMP && vm.plugLook.overlay), { vm.pickPlugLook(l); plugs++ }, { Text(l.label) })
+                            if (vm.gbMode) FxRow(vm, vm.plugFx, PlugLook.shown, { it.label }) { vm.pickPlugLook(it); plugs++ }
+                            else ChipRow {
+                                PlugLook.shown.filter { !it.overlay }.forEach { l ->
+                                    PxChip(vm.plugLook == l || (l == PlugLook.BUMP && vm.plugLook.overlay), { vm.pickPlugLook(l); plugs++ }, { Text(l.label) })
                                 }
                             }
                             if (plugs > 0 && vm.plugLook != PlugLook.OFF) androidx.compose.runtime.key(plugs) { PlugPreview(vm) }
                             if (vm.gbMode) Text("Photos appear while reading", style = MaterialTheme.typography.titleSmall)
                             var replay by remember { mutableIntStateOf(0) }
                             var trying by remember { androidx.compose.runtime.mutableStateOf<LoadEffect?>(null) }
-                            if (vm.gbMode) ChipRow {
-                                LoadEffect.choicesFor(vm.playerLook, vm.ctrLook).forEach { e -> PxChip(vm.loadEffect == e, { vm.pickLoadEffect(e); trying = e; replay++ }, { Text(e.label) }) }
-                            }
+                            if (vm.gbMode) FxRow(vm, vm.loadFx, LoadEffect.choicesFor(vm.playerLook, vm.ctrLook), { it.label }) { vm.pickLoadEffect(it); trying = vm.loadEffect; replay++ }
                             if (vm.gbMode) Text("Opening a backup", style = MaterialTheme.typography.titleSmall)
                             if (vm.gbMode) ChipRow {
                                 (listOf(-1 to "Same", -2 to "Off") + LoadEffect.choicesFor(vm.playerLook, vm.ctrLook).map { it.ordinal to it.label }).forEach { (n, l) ->
@@ -298,11 +298,11 @@ internal fun SettingsScreen(
                             fun play(off: Boolean, show: () -> Unit) { vm.sfx(Sfx.CLICK); last = if (off) null else show; plays++ }
                             val at = CameraSave.ERASE_PREVIEW
                             Text("Deleting photos", style = MaterialTheme.typography.titleSmall)
-                            ChipRow { DeleteLook.entries.forEach { l -> PxChip(vm.deleteLook == l, { vm.pickDeleteLook(l); play(l == DeleteLook.OFF) { vm.previewDelete(at) } }, { Text(l.label) }) } }
+                            FxRow(vm, vm.deleteFx, DeleteLook.entries, { it.label }) { vm.pickDeleteLook(it); play(vm.deleteLook == DeleteLook.OFF) { vm.previewDelete(at) } }
                             Text("Deleting forever", style = MaterialTheme.typography.titleSmall)
-                            ChipRow { EraseLook.shown.forEach { l -> PxChip(vm.eraseLook == l, { vm.pickEraseLook(l); play(l == EraseLook.OFF) { vm.previewErase(at) } }, { Text(l.label) }) } }
+                            FxRow(vm, vm.eraseFx, EraseLook.shown, { it.label }) { vm.pickEraseLook(it); play(vm.eraseLook == EraseLook.OFF) { vm.previewErase(at) } }
                             Text("Recovering", style = MaterialTheme.typography.titleSmall)
-                            ChipRow { ReviveLook.entries.forEach { l -> PxChip(vm.reviveLook == l, { vm.pickReviveLook(l); play(l == ReviveLook.OFF) { vm.previewRevive(at) } }, { Text(l.label) }) } }
+                            FxRow(vm, vm.reviveFx, ReviveLook.entries, { it.label }) { vm.pickReviveLook(it); play(vm.reviveLook == ReviveLook.OFF) { vm.previewRevive(at) } }
                             if (last != null) {
                                 val sample = remember { vm.effectPhoto.let { CameraSave.Photo(at, -1, it.width, it.height, it.pixels, deleted = false, empty = false, color = it.color) } }
                                 androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.33f)) {
@@ -316,17 +316,13 @@ internal fun SettingsScreen(
                         if (vm.gbMode) Group("Library", Icons.Default.PhotoLibrary) {
                             if (vm.gbMode) Text("Sending photos", style = MaterialTheme.typography.titleSmall)
                             // Picking an effect plays it on your photo, starting from the row you tapped.
-                            if (vm.gbMode) ChipRow(Modifier.onGloballyPositioned { sendAt = it.boundsInRoot().center }) {
-                                SendLook.shownIn(vm.playerLook).forEach { l -> PxChip(vm.sendLookNow == l, {
-                                    vm.pickSendLook(l); centers[CameraSave.PREVIEW] = sendAt - androidx.compose.ui.geometry.Offset(vm.pageShift, 0f); vm.previewSend()
-                                }, { Text(l.labelIn(vm.playerLook)) }) }
+                            if (vm.gbMode) FxRow(vm, vm.sendFx, SendLook.shownIn(vm.playerLook), { it.labelIn(vm.playerLook) }, Modifier.onGloballyPositioned { sendAt = it.boundsInRoot().center }) {
+                                vm.pickSendLook(it); centers[CameraSave.PREVIEW] = sendAt - androidx.compose.ui.geometry.Offset(vm.pageShift, 0f); vm.previewSend()
                             }
                             if (vm.sendLookNow == SendLook.FULL || vm.sendLookNow == SendLook.SHORT) {
                                 Text("Several at once", style = MaterialTheme.typography.titleSmall)
-                                ChipRow {
-                                    BundleLook.entries.forEach { l -> PxChip(vm.bundleLook == l, {
-                                        vm.pickBundleLook(l); centers[CameraSave.PREVIEW] = sendAt - androidx.compose.ui.geometry.Offset(vm.pageShift, 0f); vm.previewBundle()
-                                    }, { Text(l.label) }) }
+                                FxRow(vm, vm.bundleFx, BundleLook.entries, { it.label }) {
+                                    vm.pickBundleLook(it); centers[CameraSave.PREVIEW] = sendAt - androidx.compose.ui.geometry.Offset(vm.pageShift, 0f); vm.previewBundle()
                                 }
                             }
                             if (vm.gbMode && (vm.sendLookNow == SendLook.FULL || vm.sendLookNow == SendLook.SHORT)) SettingRow("Hops into the cartridge", icon = Icons.Default.Mail, subtitle = null) {
@@ -356,31 +352,27 @@ internal fun SettingsScreen(
                             }
                             // How they land, right under the switch it belongs to.
                             if (vm.gbMode && vm.peekMenu && !vm.docked) Text("How they land", style = MaterialTheme.typography.titleSmall)
-                            if (vm.gbMode && vm.peekMenu && !vm.docked) ChipRow {
-                                LibraryHit.entries.forEach { l -> PxChip(vm.hitLook == l, {
-                                    vm.pickHitLook(l); centers[CameraSave.PREVIEW] = sendAt - androidx.compose.ui.geometry.Offset(vm.pageShift, 0f); vm.previewLanding()
-                                }, { Text(l.label) }) }
+                            if (vm.gbMode && vm.peekMenu && !vm.docked) FxRow(vm, vm.hitFx, LibraryHit.entries, { it.label }) {
+                                vm.pickHitLook(it); centers[CameraSave.PREVIEW] = sendAt - androidx.compose.ui.geometry.Offset(vm.pageShift, 0f); vm.previewLanding()
                             }
                             if (vm.gbMode && vm.sendLookNow != SendLook.OFF) SettingRow("Stay wrapped", icon = Icons.Default.Mail, subtitle = "Until you open the Library") {
                                 PxSwitch(vm.stayWrapped, { vm.toggleStayWrapped() })
                             }
                             if (vm.gbMode) Text("Combining colors", style = MaterialTheme.typography.titleSmall)
                             var combineAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-                            if (vm.gbMode) ChipRow(Modifier.onGloballyPositioned { combineAt = it.boundsInRoot() }) {
-                                CombineLook.shownIn(vm.playerLook).forEach { l -> PxChip(vm.combineLookNow == l, {
-                                    vm.pickCombineLook(l)
-                                    // Three shots side by side above the row, as if picked in a grid.
-                                    for (k in 0 until 3) centers[CameraSave.PREVIEW - k] = androidx.compose.ui.geometry.Offset(
-                                        combineAt.left + combineAt.width * (k * 2 + 1) / 6f, combineAt.top - combineAt.width / 6f)
-                                    vm.previewCombine()
-                                }, { Text(l.label) }) }
+                            if (vm.gbMode) FxRow(vm, vm.combineFx, CombineLook.shownIn(vm.playerLook), { it.label }, Modifier.onGloballyPositioned { combineAt = it.boundsInRoot() }) {
+                                vm.pickCombineLook(it)
+                                // Three shots side by side above the row, as if picked in a grid.
+                                for (k in 0 until 3) centers[CameraSave.PREVIEW - k] = androidx.compose.ui.geometry.Offset(
+                                    combineAt.left + combineAt.width * (k * 2 + 1) / 6f, combineAt.top - combineAt.width / 6f)
+                                vm.previewCombine()
                             }
                         }
                         if (vm.gbMode) Group("Pages and photos", Icons.Default.PhotoLibrary) {
                             // Player moves between pages with its dock only, as on the console; the 3DS has its own bounce
                             // (CamViewModel.turnPage): neither offers a choice that wouldn't do anything.
                             if (!vm.playerLook && !vm.ctrLook) Text("Switching pages", style = MaterialTheme.typography.titleSmall)
-                            if (!vm.playerLook && !vm.ctrLook) ChipRow { PageLook.shown.forEach { l -> PxChip(vm.pageLook == l, { if (l == PageLook.OFF) vm.sfx(Sfx.CLICK); vm.pickPageLook(l) }, { Text(l.label) }) } }
+                            if (!vm.playerLook && !vm.ctrLook) FxRow(vm, vm.pageFx, PageLook.shown, { it.label }) { vm.pickPageLook(it); if (vm.pageLook == PageLook.OFF) vm.sfx(Sfx.CLICK) }
                             Text("Taking a picture", style = MaterialTheme.typography.titleSmall)
                             var shotAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
                             ChipRow(Modifier.onGloballyPositioned { shotAt = it.boundsInRoot().let { r -> androidx.compose.ui.geometry.Rect(r.center, r.width / 6f) } }) {
@@ -394,9 +386,7 @@ internal fun SettingsScreen(
                                 PxChip(!vm.growPhotos, { vm.sfx(Sfx.CLICK); vm.pickGrowPhotos(false) }, { Text("Off") })
                             }
                             if (vm.gbMode) Text("Saving", style = MaterialTheme.typography.titleSmall)
-                            if (vm.gbMode) ChipRow {
-                                SaveStyle.shownIn(vm.playerLook).forEach { l -> PxChip(vm.saveStyleNow == l, { vm.pickSaveStyle(l); if (vm.saveLook) vm.previewSave() }, { Text(l.labelIn(vm.playerLook)) }) }
-                            }
+                            if (vm.gbMode) FxRow(vm, vm.saveFx, SaveStyle.shownIn(vm.playerLook), { it.labelIn(vm.playerLook) }) { vm.pickSaveStyle(it); if (vm.saveLook) vm.previewSave() }
                             Text("Printing", style = MaterialTheme.typography.titleSmall)
                             ChipRow {
                                 PxChip(vm.printLook, { vm.pickPrintLook(true); vm.previewPrint() }, { Text("Paper") })
@@ -623,4 +613,14 @@ private fun PlugPreview(vm: CamViewModel) {
         // Only to look at.
         androidx.compose.foundation.layout.Box(Modifier.matchParentSize().clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { })
     }
+}
+
+/** An effect's choices: first the look's own, by its name (it follows the look), then each one. */
+@Composable
+private fun <T : Enum<T>> FxRow(vm: CamViewModel, fx: FxPick<T>, choices: List<T>, label: (T) -> String, modifier: Modifier = Modifier, pick: (T?) -> Unit) {
+    val at = fx.pick
+    androidx.compose.runtime.key(vm.fxCleared) { ChipRow(modifier) {
+        PxChip(at == null, { pick(null) }, { Text(vm.theme.label) }, modifier = Modifier.chosen(at == null))
+        choices.forEach { l -> PxChip(at == l, { pick(l) }, { Text(label(l)) }, modifier = Modifier.chosen(at == l)) }
+    } }
 }

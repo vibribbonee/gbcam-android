@@ -452,13 +452,15 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var plugCount by mutableIntStateOf(0); private set
     /** Counts it being pulled out: the plug-in effect plays backwards (sparkles drawn back in, the ring closing); Blink switches the screen off (a line, then a dot). */
     var unplugCount by mutableIntStateOf(0); private set
-    var plugLook by mutableStateOf(PlugLook.entries.getOrNull(prefs.getInt("plugLook", 0)) ?: PlugLook.SPARKLES); private set
-    fun pickPlugLook(l: PlugLook) {
-        plugLook = l; prefs.edit().putInt("plugLook", l.ordinal).apply()
+    internal val plugFx = FxPick(prefs, "plugLook", PlugLook.entries) { lookFx.plug }
+    val plugLook: PlugLook get() = plugFx.now
+    fun pickPlugLook(l: PlugLook?) {
+        plugFx.set(l)
         // Picking one plays it, as a preview: plugging in, then pulling out.
-        if (l.overlay && gbMode) {
+        val now = plugLook
+        if (now.overlay && gbMode) {
             plugCount++
-            viewModelScope.launch { kotlinx.coroutines.delay(1800); if (plugLook == l) unplugCount++ }
+            viewModelScope.launch { kotlinx.coroutines.delay(1800); if (plugLook == now) unplugCount++ }
         }
     }
 
@@ -2017,12 +2019,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun updateIntroText(t: String) { introText = t.take(16); prefs.edit().putString("introText", introText).apply() }
     var haptics by mutableStateOf(prefs.getBoolean("haptics", false)); private set
     private val buzz by lazy { Haptics(ctx) }
-    /** The effect picked in Settings, or null: then Package in GB mode. */
-    private var pickedLoadEffect by mutableStateOf(if (prefs.contains("loadEffect")) LoadEffect.entries.getOrNull(prefs.getInt("loadEffect", 0)) else null)
+    /** The effects of the look on screen ([LookFx]): what plays where nothing else is picked. */
+    internal val lookFx: LookFx get() = LookFx.of(introOnce ?: theme)
+    internal val loadFx = FxPick(prefs, "loadEffect", LoadEffect.entries, { it.fits(playerLook, ctrLook) }) { lookFx.load }
     /** The playful effects are part of GB mode; outside it photos simply fade in. */
-    val loadEffect: LoadEffect get() = if (!gbMode) LoadEffect.SMOOTH
-        // One that doesn't fit this look gives way to Package, and comes back with its look (it stays picked).
-        else (pickedLoadEffect ?: LoadEffect.PARCEL).takeIf { it.fits(playerLook, ctrLook) } ?: LoadEffect.PARCEL
+    val loadEffect: LoadEffect get() = if (!gbMode) LoadEffect.SMOOTH else loadFx.now
     /** Changes with every read, so "Random per read" picks a new effect each time and "per photo" a new mix. */
     var readSeed by mutableStateOf(System.nanoTime()); private set
     /** The effect photo [index] plays in with. */
@@ -2057,7 +2058,13 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** [backupEffect] in this look: one that doesn't fit it is "Same". */
     val backupEffectNow: Int get() = backupEffect.takeIf { n -> n < 0 || LoadEffect.entries.getOrNull(n)?.fits(playerLook, ctrLook) == true } ?: -1
     fun pickBackupEffect(n: Int) { backupEffect = n; prefs.edit().putInt("backupEffect", n).apply(); sfx(Sfx.POP) }
-    fun pickLoadEffect(e: LoadEffect) { pickedLoadEffect = e; prefs.edit().putInt("loadEffect", e.ordinal).apply(); sfx(Sfx.POP) }
+    fun pickLoadEffect(e: LoadEffect?) { loadFx.set(e); sfx(Sfx.POP) }
+    /** Every effect with a pick of its own, and all of them back to the look's ([LookFx]). */
+    private val fxPicks get() = listOf(loadFx, plugFx, sendFx, bundleFx, combineFx, saveFx, deleteFx, eraseFx, reviveFx, pageFx, hitFx)
+    val fxPicked: Boolean get() = fxPicks.any { it.custom }
+    /** Counts them being put back, so the lists in Settings open at their start again. */
+    var fxCleared by mutableIntStateOf(0); private set
+    fun clearFxPicks() { fxPicks.forEach { it.set(null) }; fxCleared++; sfx(Sfx.POP) }
 
     /** While reading: the album filling up as photos come off the cart (by album index). */
     class LiveRead(val count: Int) { val photos = androidx.compose.runtime.mutableStateMapOf<Int, CameraSave.Photo>() }
@@ -2103,9 +2110,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     @androidx.annotation.VisibleForTesting var heard: ((Sfx) -> Unit)? = null
     // ----- sending photos between the cartridge and the library -----
 
-    var sendLook by mutableStateOf(SendLook.entries.getOrNull(prefs.getInt("sendLook", 0)) ?: SendLook.FULL); private set
-    var bundleLook by mutableStateOf(BundleLook.entries.getOrNull(prefs.getInt("bundleLook", 0)) ?: BundleLook.SCOOP); private set
-    fun pickBundleLook(l: BundleLook) { bundleLook = l; prefs.edit().putInt("bundleLook", l.ordinal).apply() }
+    internal val bundleFx = FxPick(prefs, "bundleLook", BundleLook.entries) { lookFx.bundle }
+    val bundleLook: BundleLook get() = bundleFx.now
+    fun pickBundleLook(l: BundleLook?) = bundleFx.set(l)
     /** A photo grows out of its tile when it's opened, and goes back into it (GB mode). */
     var growPhotos by mutableStateOf(prefs.getBoolean("growPhotos", true)); private set
     fun pickGrowPhotos(on: Boolean) { growPhotos = on; prefs.edit().putBoolean("growPhotos", on).apply() }
@@ -2121,13 +2128,12 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val p = effectPhoto
         playSend(List(4) { CameraSave.Photo(CameraSave.PREVIEW - it, -1, p.width, p.height, p.pixels, deleted = false, empty = false) }, move = false, truck = truckOn)
     }
-    /** The look that plays in this look: one it doesn't show plays as Full ([SendLook.shownIn]). */
-    val sendLookNow: SendLook get() = sendLook.takeIf { it in SendLook.shownIn(playerLook) } ?: SendLook.FULL
-    fun pickSendLook(l: SendLook) { sendLook = l; prefs.edit().putInt("sendLook", l.ordinal).apply() }
-    var combineLook by mutableStateOf(CombineLook.entries.getOrNull(prefs.getInt("combineLook", 0)) ?: CombineLook.COLLIDE); private set
-    fun pickCombineLook(l: CombineLook) { combineLook = l; prefs.edit().putInt("combineLook", l.ordinal).apply() }
-    /** What plays: Jostle is the Player's; elsewhere it gives way to Collide (and comes back with the Player look). */
-    val combineLookNow: CombineLook get() = if (combineLook == CombineLook.JOSTLE && !playerLook) CombineLook.COLLIDE else combineLook
+    internal val sendFx = FxPick(prefs, "sendLook", SendLook.entries, { it in SendLook.shownIn(playerLook) }) { lookFx.send }
+    val sendLookNow: SendLook get() = sendFx.now
+    fun pickSendLook(l: SendLook?) = sendFx.set(l)
+    internal val combineFx = FxPick(prefs, "combineLook", CombineLook.entries, { it in CombineLook.shownIn(playerLook) }) { lookFx.combine }
+    val combineLookNow: CombineLook get() = combineFx.now
+    fun pickCombineLook(l: CombineLook?) = combineFx.set(l)
     var combining by mutableStateOf<Combining?>(null)
     /** The Library page is showing: new pictures land on their own spot there instead of on the menu. */
     var onLibraryPage = false; private set
@@ -2171,12 +2177,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         finally { if (c != null && combining === c) combining = null }
     }
     /** Saving to the phone plays a folder taking it in (GB mode, Look & sound → Saving). */
-    var saveStyle by mutableStateOf(SaveStyle.entries.getOrNull(prefs.getInt("saveStyle", -1))
-        ?: if (prefs.getBoolean("saveLook", true)) SaveStyle.FOLDER else SaveStyle.OFF); private set
-    fun pickSaveStyle(s: SaveStyle) { saveStyle = s; prefs.edit().putInt("saveStyle", s.ordinal).apply() }
-    val saveLook: Boolean get() = saveStyle != SaveStyle.OFF
-    /** The style that plays in this look: one it doesn't show plays as its first ([SaveStyle.shownIn]). */
-    val saveStyleNow: SaveStyle get() = saveStyle.takeIf { it in SaveStyle.shownIn(playerLook) } ?: SaveStyle.FOLDER
+    internal val saveFx = run {
+        // It was an on/off switch once ("saveLook"): off stays off.
+        if (!prefs.getBoolean("saveLook", true)) prefs.edit().apply { if (!prefs.contains("saveStyle")) putInt("saveStyle", SaveStyle.OFF.ordinal) }.remove("saveLook").apply()
+        FxPick(prefs, "saveStyle", SaveStyle.entries, { it in SaveStyle.shownIn(playerLook) }) { lookFx.save }
+    }
+    val saveStyleNow: SaveStyle get() = saveFx.now
+    fun pickSaveStyle(s: SaveStyle?) = saveFx.set(s)
+    val saveLook: Boolean get() = saveStyleNow != SaveStyle.OFF
     var saving by mutableStateOf<Saving?>(null)
     /** Settings → Effects → Printing ([PrintOverlay]). */
     var printLook by mutableStateOf(prefs.getBoolean("printLook", true)); private set
@@ -2190,10 +2198,16 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         try { kotlinx.coroutines.withTimeoutOrNull(5000) { p.done.await() } } finally { if (printing === p) printing = null }
     }
     /** Settings → Effects → Switching pages ([PageTurnOverlay]). */
-    var pageLook by mutableStateOf(PageLook.entries.getOrNull(prefs.getInt("pageLook", 0)) ?: PageLook.SLIDE); private set
-    fun pickPageLook(l: PageLook) {
-        pageLook = l; prefs.edit().putInt("pageLook", l.ordinal).apply()
-        if (l != PageLook.OFF) pageTurn = PageTurn(l, forward = true, steps = if (theme == IntroStyle.GBA) 16 else 4, preview = true, change = null)
+    internal val pageFx = run {
+        // Until 0.4.36 every theme change stored its own page turn here; that was never a pick.
+        if (!prefs.getBoolean("pagePicks", false)) prefs.edit().putBoolean("pagePicks", true).apply {
+            if (theme == IntroStyle.GBP || theme == IntroStyle.CTR || prefs.getInt("pageLook", -1) == LookFx.of(theme).page.ordinal) remove("pageLook") }.apply()
+        FxPick(prefs, "pageLook", PageLook.entries) { lookFx.page }
+    }
+    val pageLook: PageLook get() = pageFx.now
+    fun pickPageLook(l: PageLook?) {
+        pageFx.set(l)
+        if (pageLook != PageLook.OFF) pageTurn = PageTurn(pageLook, forward = true, steps = if (theme == IntroStyle.GBA) 16 else 4, preview = true, change = null)
     }
     var pageTurn by mutableStateOf<PageTurn?>(null)
     /** Picked in the menu: the menu itself slides the pages (GbNav). */
@@ -2340,8 +2354,6 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val d = withContext(Dispatchers.Default) { CartFont.find(bank) } ?: return
         withContext(Dispatchers.IO) { CartFont.store(ctx, d) }; cameraFontData = d
     }
-    // ... and its own way of changing pages (PageLook.forTheme), also changeable after.
-    init { viewModelScope.launch { androidx.compose.runtime.snapshotFlow { theme }.drop(1).collect { t -> PageLook.forTheme(t)?.let { pageLook = it; prefs.edit().putInt("pageLook", it.ordinal).apply() } } } }
     // A console theme brings its own screen look for photos (ConsoleScreens.forTheme); it can be changed after.
     init { viewModelScope.launch { androidx.compose.runtime.snapshotFlow { theme }.drop(1).collect { t -> ConsoleScreens.forTheme(t, lcd)?.let { lcd = it; prefs.edit().putString("lcd", it.encode()).apply() } } } }
     /** Each camera edition's own pictures ([CartAlbum]), by edition; Library → Camera pictures… keeps them. */
@@ -2734,8 +2746,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun togglePeekMenu() { peekMenu = !peekMenu; prefs.edit().putBoolean("peekMenu", peekMenu).apply() }
     /** Counts landings on the menu's Library item: each one knocks it (away from the page) and puffs blocks. */
     var libraryHit by androidx.compose.runtime.mutableIntStateOf(0)
-    var hitLook by mutableStateOf(LibraryHit.entries.getOrNull(prefs.getInt("hitLook", 0)) ?: LibraryHit.WIGGLE); private set
-    fun pickHitLook(l: LibraryHit) { hitLook = l; prefs.edit().putInt("hitLook", l.ordinal).apply() }
+    internal val hitFx = FxPick(prefs, "hitLook", LibraryHit.entries) { lookFx.hit }
+    val hitLook: LibraryHit get() = hitFx.now
+    fun pickHitLook(l: LibraryHit?) = hitFx.set(l)
     /** A piece landing where it was sent (Bits): the dock button, or the menu's Library row while it peeks, knocks once. */
     fun knockLanding(toCart: Boolean) {
         if (docked) knockDock(if (toCart) Page.ALBUM else landPage)
@@ -3811,10 +3824,12 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         animateOut(indices, soft) { save = after }
 
     /** How photos go when they're deleted, and how they come back. */
-    var deleteLook by mutableStateOf(DeleteLook.entries.getOrNull(prefs.getInt("deleteLook", 0)) ?: DeleteLook.STAMP); private set
-    fun pickDeleteLook(l: DeleteLook) { deleteLook = l; prefs.edit().putInt("deleteLook", l.ordinal).apply() }
-    var reviveLook by mutableStateOf(ReviveLook.entries.getOrNull(prefs.getInt("reviveLook", 0)) ?: ReviveLook.GLOW); private set
-    fun pickReviveLook(l: ReviveLook) { reviveLook = l; prefs.edit().putInt("reviveLook", l.ordinal).apply() }
+    internal val deleteFx = FxPick(prefs, "deleteLook", DeleteLook.entries) { lookFx.delete }
+    val deleteLook: DeleteLook get() = deleteFx.now
+    fun pickDeleteLook(l: DeleteLook?) = deleteFx.set(l)
+    internal val reviveFx = FxPick(prefs, "reviveLook", ReviveLook.entries) { lookFx.revive }
+    val reviveLook: ReviveLook get() = reviveFx.now
+    fun pickReviveLook(l: ReviveLook?) = reviveFx.set(l)
     /** What [exploding] looks like right now. */
     var outLook by mutableStateOf(DeleteLook.STAMP); private set
 
@@ -3923,8 +3938,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Settings → Effects → Erasing everything. */
-    var eraseLook by mutableStateOf(EraseLook.entries.getOrNull(prefs.getInt("eraseLook", 0)) ?: EraseLook.EXPLODE); private set
-    fun pickEraseLook(l: EraseLook) { eraseLook = l; prefs.edit().putInt("eraseLook", l.ordinal).apply() }
+    internal val eraseFx = FxPick(prefs, "eraseLook", EraseLook.entries) { lookFx.erase }
+    val eraseLook: EraseLook get() = eraseFx.now
+    fun pickEraseLook(l: EraseLook?) = eraseFx.set(l)
     var wiping by mutableStateOf<Wiping?>(null); private set
     /** Everything goes at once, the way it's set; plain mode just fades. */
     private suspend fun eraseOut(indices: Set<Int>, then: suspend () -> Unit) = when {

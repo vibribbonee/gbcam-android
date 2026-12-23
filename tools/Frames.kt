@@ -479,6 +479,23 @@ abstract class AnimBase {
       r.runOnUiThread { vm.previewSend() }; step(150)
       for (k in 0 until 12) { step(60); got += "${t.name} send" to front() }; step(3000); scen.close(); step(200) }
     board("rattle", 3, 12) }
+  /** Settings → Effects in every look: each list with the look's own first; then with two picks of its own. */
+  fun fxRows() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    start("gbMode" to true); hit("Later"); r.runOnUiThread { vm.wantPage = Page.SETTINGS }; step(1200)
+    for (t in IntroStyle.entries.drop(1)) { r.runOnUiThread { vm.pickTheme(t); vm.clearFxPicks(); vm.openSettings(null) }; step(700); r.runOnUiThread { vm.openSettings("EFFECTS") }; step(1000); vm.message = null
+      got += "${t.label}" to front()
+      r.onRoot().performTouchInput { swipeUp(startY = height * 0.85f, endY = height * 0.25f, durationMillis = 300) }; step(600); got += "${t.label} 2" to front()
+      r.runOnUiThread { vm.pickDeleteLook(DeleteLook.FALL); vm.pickCombineLook(CombineLook.SPIN) }; step(500); got += "${t.label} picked" to front()
+      println("FX ${t.label}: custom=${vm.fxPicked} load=${vm.loadEffect} send=${vm.sendLookNow} combine=${vm.combineLookNow} page=${vm.pageLook} save=${vm.saveStyleNow}") }
+    board("fxRows", 3, 6) }
+  /** The button that puts every effect back to the look's own: there with a pick, gone after it's pressed. */
+  fun fxReset() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    start("gbMode" to true, "deleteLook" to 2, "pageLook" to 2); hit("Later"); println("FX kept: ${vm.deleteLook} ${vm.pageLook}")
+    r.runOnUiThread { vm.wantPage = Page.SETTINGS }; step(1200)
+    for (t in listOf(IntroStyle.DMG, IntroStyle.GBP, IntroStyle.CTR)) { r.runOnUiThread { vm.pickTheme(t); vm.pickDeleteLook(DeleteLook.FALL); vm.openSettings(null) }; step(700)
+      r.runOnUiThread { vm.openSettings("EFFECTS") }; step(1000); got += "${t.label}" to front()
+      hit("Use ${t.label} for all"); step(500); got += "${t.label} pressed" to front(); println("FX ${t.label} after: ${vm.fxPicked} ${vm.deleteLook}") }
+    board("fxReset", 3, 6) }
   fun matrixDMG() = matrix(IntroStyle.DMG)
   fun matrixGBP() = matrix(IntroStyle.GBP)
   fun matrixCTR() = matrix(IntroStyle.CTR)
