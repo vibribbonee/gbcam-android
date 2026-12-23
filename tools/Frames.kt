@@ -1487,6 +1487,23 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     r.runOnUiThread { kotlinx.coroutines.MainScope().launch { vm.playSave(SaveFx.Kind.PHOTO, ph().take(6)) } }; step(500); got += "glass front save" to front(); repeat(20) { step(200) }; r.runOnUiThread { PlayerLook.closedFront = false }
     hit("01", long = true); step(500); hit("05"); step(700); got += "picked" to front()
     board("oneCube", 2, 7) }
+  /** The camera's tall frames off a ROM next to the output folder (never in the repo): on the Frames page, on a photo, in the strip. */
+  fun tallFrames() { val rom = File(out, "../camera.gb"); if (!rom.exists()) { println("TALL no rom"); return }
+    inLook(IntroStyle.DMG, 9); r.runOnUiThread { vm.openGames(listOf(android.net.Uri.fromFile(rom))) }
+    var w = 0; while (vm.kept.none { "tall" in it.name } && w++ < 300) { Thread.sleep(50); step(50) }; repeat(60) { Thread.sleep(10); step(100) }; vm.message = null
+    println("TALL ${vm.kept.map { it.name to it.top }}")
+    val tall = vm.kept.filter { "tall" in it.name }; got += "page" to front()
+    r.runOnUiThread { vm.pickAround(0L); vm.pickMyFrame(tall.first().id) }; step(600); got += "picked" to front()
+    r.runOnUiThread { vm.wantPage = Page.ALBUM }; step(1200); hit("01"); repeat(12) { Thread.sleep(40); step(100) }; got += "photo" to allWindows()
+    r.runOnUiThread { vm.pickMyFrame(tall.last().id) }; repeat(8) { Thread.sleep(40); step(100) }; got += "last" to allWindows()
+    r.runOnUiThread { vm.pickTheme(IntroStyle.CTR) }; repeat(10) { Thread.sleep(40); step(120) }; got += "3DS" to allWindows()
+    // One or the other: a border lets go of a tall frame, a tall frame of the border.
+    r.runOnUiThread { vm.pickTheme(IntroStyle.GBP); vm.pickAround(vm.borders.first().id) }; repeat(10) { Thread.sleep(40); step(120) }; println("TALL border ${vm.frame} ${vm.around != 0L}"); got += "a border" to allWindows()
+    r.runOnUiThread { vm.pickMyFrame(tall[2].id) }; repeat(10) { Thread.sleep(40); step(120) }; println("TALL frame ${vm.frame} ${vm.around != 0L}"); got += "Player" to allWindows()
+    // Printing one: a roll, a cut label (too small for the grid) and a receipt.
+    r.runOnUiThread { vm.pickTheme(IntroStyle.DMG); for ((m, id) in listOf(PrinterModel.QL to "62", PrinterModel.QL to "62x29", PrinterModel.EPSON to PrinterModel.EPSON.media.first().id)) vm.addPrinter(SavedPrinter(m, "Printer $id", "192.0.2.1${id.length}", 9100, id)) }; step(600)
+    hit("Print"); repeat(10) { Thread.sleep(40); step(120) }; got += "print" to allWindows()
+    board("tallFrames", 1, 8) }
   /** Super: its own send is the vacuum. */
   fun superVacuum() { inLook(IntroStyle.SGB, 9); r.runOnUiThread { vm.pickSendLook(null); kotlinx.coroutines.MainScope().launch { vm.playSend(vm.save!!.photos.filter { !it.empty }.take(3), move = false) } }; peeks("${vm.sendLookNow}", 12, 260); board("superVacuum", 2, 6) }
   /** Skipping an intro stops its sound, in every look; watched to the end it rings out. Printed: which sounds play before and after the tap. */

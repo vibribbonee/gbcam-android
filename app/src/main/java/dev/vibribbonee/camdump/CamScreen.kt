@@ -1094,7 +1094,7 @@ private fun PhotoDialog(vm: CamViewModel, photo: CameraSave.Photo?, around: List
             }.then(if (vm.playerLook) with(PlayerLook) { Modifier.panel(6.dp) } else Modifier)
             .pointerInput(Unit) { detectTapGestures { } }.textBox().screenGrid()) { Box(Modifier.onGloballyPositioned { inner = it }) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                val framedShape = if (vm.borders.any { it.id == vm.around }) SgbBorder.W / SgbBorder.H.toFloat() else if (vm.frame == FrameMode.NONE) 128f / 112f else 160f / 144f
+                val framedShape = vm.framedSize.let { (w, h) -> w / h.toFloat() }
                 if (photo == null) {
                     // Opened before it was read: an empty screen until it comes off the cart.
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1954,7 +1954,7 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                     ChipRow {
                         PxChip(vm.printSmooth, { vm.updatePrintSmooth(!vm.printSmooth) }, { Text("Smooth") })
                         PxChip(vm.printFill, { vm.updatePrintFill(!vm.printFill) }, { Text("Fill width") })
-                        if (!vm.printSmooth && PrintJobs.gridFits(printer.media)) PxChip(vm.printGrid, { vm.updatePrintGrid(!vm.printGrid) }, { Text("Grid") })
+                        if (!vm.printSmooth && vm.framedSize.let { (w, h) -> PrintJobs.gridFits(printer.media, w, h) }) PxChip(vm.printGrid, { vm.updatePrintGrid(!vm.printGrid) }, { Text("Grid") })
                     }
                     // The same effect switches as the photo viewer; the print preview above follows them.
                     if (vm.printSmooth && (!vm.lcd.enabled || !vm.lcd.crt && vm.lcd.screen in listOf(ScreenKind.DMG, ScreenKind.POCKET))) {

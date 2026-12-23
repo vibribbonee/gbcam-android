@@ -148,9 +148,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     private val myPick get() = myFrames.firstOrNull { it.id == myFrame }
+    /** A frame taller than the Game Boy's screen: no border goes around it, so picking one of the two lets go of the other. */
+    private fun tall(f: KeptFrame?) = f?.shades == true && (keptPicture(f)?.height ?: 0) > 144
     fun pickMyFrame(id: Long) { myFrame = id; prefs.edit().putLong("myFrame", id).apply(); updateFrame(FrameMode.CUSTOM) }
     fun pickAround(id: Long) {
-        if (id != 0L) aroundBefore = id
+        if (id != 0L) { aroundBefore = id; if (frame == FrameMode.CUSTOM && tall(myPick)) updateFrame(FrameMode.NONE) }
         around = id; prefs.edit().putLong("around", id).apply()
     }
     /** The border picked last, for switching it back on. */
@@ -184,6 +186,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** [photo] with everything around it, for saving, printing, the preview and the tiles to pick from. */
     fun framed(photo: CameraSave.Photo, pal: Palette = palette, scale: Int = 1, lcd: LcdSpec = LcdSpec(), mode: FrameMode = frame, spec: FrameSpec = frameSpec,
                mine: KeptFrame? = myPick, border: KeptFrame? = pickedBorder): Bitmap {
+        if (border != null && mode == FrameMode.CUSTOM && tall(mine)) return framed(photo, pal, scale, lcd, FrameMode.NONE, spec, null, border)
         // A colour picture isn't in the palette: "as photo" is then its own colours.
         val own = photo.color?.takeIf { pal !== PRINT_GRAYS && it.complete }?.let(PhotoInk::of)
         val ink = ink(frameInk, own ?: pal)
@@ -191,6 +194,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             (ink ?: own.takeIf { mode == FrameMode.MADE }).takeUnless { mode == FrameMode.CUSTOM && mine?.shades == true }, border?.let { keptPicture(it) },
             if (pal === PRINT_GRAYS) pal else ink(aroundInk, own ?: pal), mine?.takeIf { it.shades }?.top, stretch = border?.player == true && playerStretch)
     }
+    /** How big a photo is with what's picked around it ([framed]), in Game Boy pixels. */
+    val framedSize: Pair<Int, Int> get() = (pickedBorder ?: myPick.takeIf { frame == FrameMode.CUSTOM })?.let { keptPicture(it) }?.let { it.width to it.height }
+        ?: if (pickedBorder == null && frame == FrameMode.NONE) GbPicture.W to GbPicture.H else 160 to 144
     /** Game Boy Player borders: the picture stretched over the whole screen (off: unstretched, black around it). */
     var playerStretch by mutableStateOf(prefs.getBoolean("playerStretch", false)); private set
     fun togglePlayerStretch() { playerStretch = !playerStretch; prefs.edit().putBoolean("playerStretch", playerStretch).apply(); sfx(Sfx.CLICK) }
@@ -296,7 +302,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val around = found.borders.map { keepFrame(if (camera && CartFrames.knownTitle(name)) CartFrames.name(name) else name, Bitmap.createBitmap(it, SgbBorder.W, SgbBorder.H, Bitmap.Config.ARGB_8888), around = true, palettes = found.palettes) }
         val own = when {
             !camera -> emptyList()
-            CartFrames.knownTitle(name) -> { keepAlbum(CartFrames.name(name), once); keepStamps(once(CartStamps.BANK)); keepSymbols(once(CartSymbols.BANK)); keepPics(once(CartPics.BANK)); keepMoreFonts(once(CartFont.MORE_BANK)); keepCameraFont(once(CartFont.BANK)); keepCartFrames(once(CartFrames.FIRST_BANK) + once(CartFrames.FIRST_BANK + 1), CartFrames.name(name)) }
+            CartFrames.knownTitle(name) -> { keepAlbum(CartFrames.name(name), once); keepStamps(once(CartStamps.BANK)); keepSymbols(once(CartSymbols.BANK)); keepPics(once(CartPics.BANK)); keepMoreFonts(once(CartFont.MORE_BANK)); keepCameraFont(once(CartFont.BANK)); keepCartFrames(once(CartFrames.FIRST_BANK) + once(CartFrames.FIRST_BANK + 1), CartFrames.name(name)) +
+                keepTallFrames((0 until CartFrames.TALL_BANKS).map { once(CartFrames.TALL_BANK + it) }.reduce(ByteArray::plus), CartFrames.name(name)) }
             else -> withContext(Dispatchers.Default) { PhotoFrames.find(h.banks, once) }.map { f -> keepShades(f.name, f.shades, f.height, f.top) }
                 .also { if (it.isNotEmpty()) keepPhotoFonts(h.banks, once) }
         }
@@ -310,6 +317,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         // Once per edition (Camera, Gold, Pocket Camera…): each has its own frames; ones already kept aren't kept twice.
         prefs.edit().putBoolean("cameraFrames:$name", true).apply()
         (0 until CartFrames.COUNT).mapNotNull { n -> CartFrames.decode(two, n)?.let { keepShades("$name ${n + 1}", it, 144, 16) } }
+    }
+    /** Its tall ones ([CartFrames.tall]), for prints: also once per edition. */
+    private suspend fun keepTallFrames(three: ByteArray, name: String): List<KeptFrame> = withContext(Dispatchers.Default) {
+        prefs.edit().putBoolean("cameraTall:$name", true).apply()
+        CartFrames.tall(three).mapIndexed { n, f -> keepShades("$name tall ${n + 1}", f, CartFrames.TALL_H, CartFrames.TALL_TOP) }
     }
     /** What came is picked, said and shown; [bare] files had nothing. */
     private suspend fun framesKept(got: Kept, name: String?, bare: Int = 0) = withContext(Dispatchers.Main) {
@@ -335,7 +347,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             unlocks.forEach { unlock(it) }
         }
     }
-    private suspend fun keepFromGame(h: SgbBorder.Header, bank: (Int) -> ByteArray) = framesKept(framesOf(h, bank = bank), h.title.ifEmpty { "Game" })
+    private suspend fun keepFromGame(h: SgbBorder.Header, bank: (Int) -> ByteArray) = framesKept(framesOf(h, bank = bank), gameName(h))
+    private fun gameName(h: SgbBorder.Header) = if (h.type == 0xFC && CartFrames.knownTitle(h.title)) CartFrames.name(h.title) else h.title.ifEmpty { "Game" }
 
     /** Everything that decides how a saved picture looks, for screens that redraw it when any of it changes. */
     val lookKey: List<Any?> get() = listOf(playerStretch, palette, scale, frame, myFrames.firstOrNull { it.id == myFrame }, frameSpec, lcd, frameInk, aroundInk, pickedBorder, palettes)
@@ -1777,7 +1790,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         selectPalette(palettes.size - 1)
     }
     fun updateScale(s: Int) { scale = s.coerceIn(1, 10); prefs.edit().putInt("scale", scale).apply() }
-    fun updateFrame(f: FrameMode) { frame = f; prefs.edit().putString("frame", f.name).apply() }
+    fun updateFrame(f: FrameMode) { if (f == FrameMode.CUSTOM && around != 0L && tall(myPick)) pickAround(0L); frame = f; prefs.edit().putString("frame", f.name).apply() }
     /**
      * GB mode: the Game Boy colours, the chiptune sounds and the start-up intro, all in one switch. Off, GBCam
      * looks like a plain app and opens with just the system splash. (It used to be two switches: either one on
@@ -3362,9 +3375,9 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             val b = cam.readRomBanks(CartAlbum.FIRST_BANK, CartAlbum.BANKS)
             keepAlbum(CartFrames.name(title)) { n -> b.copyOfRange((n - CartAlbum.FIRST_BANK) * 0x4000, (n - CartAlbum.FIRST_BANK + 1) * 0x4000) }
         }
-        if (prefs.getBoolean("cameraFrames:${CartFrames.name(title)}", false)) return 0
-        val had = kept.size
-        val l = keepCartFrames(cam.readRomBanks(CartFrames.FIRST_BANK, CartFrames.BANKS), CartFrames.name(title))
+        val had = kept.size; val name = CartFrames.name(title); val l = ArrayList<KeptFrame>()
+        if (!prefs.getBoolean("cameraFrames:$name", false)) l += keepCartFrames(cam.readRomBanks(CartFrames.FIRST_BANK, CartFrames.BANKS), name)
+        if (!prefs.getBoolean("cameraTall:$name", false)) l += keepTallFrames(cam.readRomBanks(CartFrames.TALL_BANK, CartFrames.TALL_BANKS), name)
         val new = kept.size - had
         if (new > 0) viewModelScope.launch { playFrames(l) }
         return new
@@ -4248,7 +4261,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
                 busy = "Getting the border…"
                 val got = try { framesIn(data) } finally { busy = null }
                 Consoles.of(data)?.let { unlock(it) }
-                if (got != null) framesKept(got, if (SuperBorders.model(data) != 0) "Super Game Boy" else SgbBorder.Header(data).title.ifEmpty { "Game" })
+                if (got != null) framesKept(got, if (SuperBorders.model(data) != 0) "Super Game Boy" else gameName(SgbBorder.Header(data)))
                 else message = "No borders or frames in that game."
                 return@launch
             }

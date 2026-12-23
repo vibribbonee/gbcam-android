@@ -39,17 +39,43 @@ object CartFrames {
         val map = IntArray(MAP) { rom[at + TILES * 16 + it].toInt() and 0xFF }
         if (map.any { it >= TILES }) return null
         val out = IntArray(160 * 144) { -1 }
-        cells.forEachIndexed { k, (c, r) ->
-            val t = at + map[k] * 16
-            for (y in 0 until 8) {
-                val lo = rom[t + y * 2].toInt(); val hi = rom[t + y * 2 + 1].toInt()
-                for (x in 0 until 8) {
-                    val bit = 0x80 shr x
-                    out[(r * 8 + y) * 160 + c * 8 + x] = (if (lo and bit != 0) 1 else 0) + (if (hi and bit != 0) 2 else 0)
-                }
+        cells.forEachIndexed { k, (c, r) -> tile(rom, at + map[k] * 16, out, c, r) }
+        return out
+    }
+
+    // ----- The eight tall ("wild") frames, 160 × 224, the photo from row 40: one after another from ROM bank 0x31 -----
+    const val TALL = 8
+    const val TALL_BANK = 0x31
+    const val TALL_BANKS = 3
+    const val TALL_H = 224
+    const val TALL_TOP = 40
+    private const val TALL_STRIDE = 0x1800
+    /** Every cell has a tile of its own (no map): the 5 rows above the photo, the 9 below it, then its sides. */
+    private val tallCells: List<Pair<Int, Int>> = buildList {
+        for (r in 0 until 5) for (c in 0 until 20) add(c to r)
+        for (r in 19 until 28) for (c in 0 until 20) add(c to r)
+        for (r in 5 until 19) for (c in intArrayOf(0, 1, 18, 19)) add(c to r)
+    }
+    /** Tall frame [n] (0-based) from its three ROM banks [rom]; null when it can't be one: what's after each is empty, and a frame isn't. */
+    fun decodeTall(rom: ByteArray, n: Int): IntArray? {
+        if (rom.size < TALL_BANKS * 0x4000 || n !in 0 until TALL) return null
+        val at = n * TALL_STRIDE; val end = at + tallCells.size * 16
+        if ((end until at + TALL_STRIDE).any { rom[it].toInt() != 0 } || (at until end).all { rom[it] == rom[at] }) return null
+        val out = IntArray(160 * TALL_H) { -1 }
+        tallCells.forEachIndexed { k, (c, r) -> tile(rom, at + k * 16, out, c, r) }
+        return out
+    }
+    /** All of them, each once: the English camera has one twice, a few pixels apart. */
+    fun tall(rom: ByteArray): List<IntArray> = (0 until TALL).mapNotNull { decodeTall(rom, it) }.fold(emptyList()) { had, f ->
+        if (had.any { h -> h.indices.count { h[it] != f[it] } < h.size / 100 }) had else had + f }
+    private fun tile(rom: ByteArray, t: Int, out: IntArray, c: Int, r: Int) {
+        for (y in 0 until 8) {
+            val lo = rom[t + y * 2].toInt(); val hi = rom[t + y * 2 + 1].toInt()
+            for (x in 0 until 8) {
+                val bit = 0x80 shr x
+                out[(r * 8 + y) * 160 + c * 8 + x] = (if (lo and bit != 0) 1 else 0) + (if (hi and bit != 0) 2 else 0)
             }
         }
-        return out
     }
 
     /** How many of the frames in [rom] decode. */
