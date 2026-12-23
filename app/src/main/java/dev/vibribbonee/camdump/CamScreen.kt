@@ -1439,7 +1439,9 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                             if (three) vm.saveStereoFiles(list.filter { !it.deleted }) else vm.askSaveAll(list.filter { !it.deleted }) }) {
                             GbIcon(Icons.Default.Download); Text("Save")
                         }
-                        AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); picked = picked + list.map { pickKey(it) } }) { Text("Select") }
+                        // The day's own All: once all of it is picked it takes them out again, like the bar's All / None.
+                        val keys = list.map { pickKey(it) }; val dayAll = picked.containsAll(keys)
+                        AppTextButton(shape = btnShape(), onClick = { vm.sfx(if (dayAll) Sfx.CLOSE else Sfx.CLICK); picked = if (dayAll) picked - keys.toSet() else picked + keys }) { Text(if (dayAll) "Deselect" else "Select") }
                     }
                 }
                 items(list, key = { pickKey(it) }) { p ->

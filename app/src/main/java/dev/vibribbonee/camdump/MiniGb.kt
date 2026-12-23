@@ -71,6 +71,7 @@ class MiniGb(private val bankCount: Int, private val type: Int, private val supe
     }
     /** The sound chip, when wanted (LSDj songs to audio); without it sound registers just hold what's written. */
     var apu: GbApu? = null
+        set(a) { hear(); field = a; a?.divCounter = div; a?.pc = { pc } }
     /** The cartridge's save RAM (128 KB), to put a save in before starting. */
     internal val saveRam get() = sram
 
@@ -104,7 +105,7 @@ class MiniGb(private val bankCount: Int, private val type: Int, private val supe
         when (r) {
             0x00 -> lines(v)
             0x02 -> { io[2] = v; if (v and 0x81 == 0x81) serial = 4096 }
-            0x04 -> div = 0
+            0x04 -> { hear(); div = 0; apu?.divReset() }
             0x0F -> iff = v and 0x1F
             0x40 -> { val was = io[0x40]; io[0x40] = v; if (was and 0x80 != 0 && v and 0x80 == 0) { line = 0; dot = 0 } }
             0x44 -> {}
@@ -129,6 +130,7 @@ class MiniGb(private val bankCount: Int, private val type: Int, private val supe
         0x69 -> bgColors[io[0x68] and 63].toInt() and 0xFF
         0x6B -> objColors[io[0x6A] and 63].toInt() and 0xFF
         0x70 -> 0xF8 or wbank
+        0x76, 0x77 -> { hear(); apu?.pcm(r) ?: 0 }
         else -> 0xFF
     }
     private fun writeColor(r: Int, v: Int) {
@@ -208,7 +210,8 @@ class MiniGb(private val bankCount: Int, private val type: Int, private val supe
     var clock = 0L; private set
     private fun lcdMode() = if (io[0x40] and 0x80 == 0) 0 else if (line >= 144) 1 else if (dot < 80) 2 else if (dot < 252) 3 else 0
     private var unheard = 0
-    private fun hear() { if (unheard > 0) { val n = unheard; unheard = 0; apu?.tick(n) } }
+    /** The sound chip steps once per processor M-cycle (4 of [div]'s ticks), with the divider, as SameBoy's timers drive it. */
+    private fun hear() { val a = apu ?: return; while (unheard >= 4) { unheard -= 4; a.mCycle(fast) } }
     /** How long nothing can happen while the processor sleeps: to the next change of the screen, timer or serial line. */
     private fun quiet(): Int {
         var n = if (io[0x40] and 0x80 == 0) 64 else ((if (dot < 80) 80 else if (dot < 252) 252 else 456) - dot) * (if (fast) 2 else 1)
@@ -221,7 +224,7 @@ class MiniGb(private val bankCount: Int, private val type: Int, private val supe
         val cycles = if (fast) cpu shr 1 else cpu
         clock += cycles
         // The sound chip catches up a line at a time, or as soon as it's touched.
-        if (apu != null) { unheard += cycles; if (unheard >= 456) hear() }
+        if (apu != null) { unheard += cpu; if (unheard >= 456) hear() }
         val was = div; div = (div + cpu) and 0xFFFF
         if (io[7] and 4 != 0) {
             val shift = when (io[7] and 3) { 0 -> 10; 1 -> 4; 2 -> 6; else -> 8 }
@@ -414,7 +417,7 @@ class MiniGb(private val bankCount: Int, private val type: Int, private val supe
                 0 -> 4
                 1 -> { val a = next16(); write(a, sp and 0xFF); write((a + 1) and 0xFFFF, sp shr 8); 20 }
                 // STOP: on a Color it changes speed when that was asked for.
-                2 -> { next(); if (color && io[0x4D] and 1 != 0) { fast = !fast; io[0x4D] = 0; div = 0 }; 4 }
+                2 -> { next(); if (color && io[0x4D] and 1 != 0) { hear(); fast = !fast; io[0x4D] = 0; div = 0; apu?.divReset() }; 4 }
                 3 -> { val d = next().toByte(); pc = (pc + d) and 0xFFFF; 12 }
                 else -> { val d = next().toByte(); if (cond(y - 4)) { pc = (pc + d) and 0xFFFF; 12 } else 8 }
             }
