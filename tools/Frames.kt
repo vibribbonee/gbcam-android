@@ -391,6 +391,11 @@ abstract class AnimBase {
       hit("Printers…"); Thread.sleep(400); step(600); snap("printers $look")
       r.runOnUiThread { vm.stopDiscovery() }; step(300); hit("Add by address…"); step(500); snap("search over $look"); scen.close(); step(200) }
     board("printLooks", 3, 7) }
+  /** Saving a photo, its original and a GIF: each says where it went (printed). */
+  fun saveCheck() { start(); hit("Later")
+    for ((what, go) in listOf<Pair<String, () -> Any>>("photo" to { vm.savePhoto(photos[0]) }, "original" to { vm.saveOriginal(photos[0]) }, "gif" to { vm.saveGif(photos.take(3), 200) })) {
+      vm.message = null; r.runOnUiThread { go() }; var seen: String? = null; repeat(30) { step(200); if (seen == null) seen = vm.message }; println("SAVECHECK $what: $seen") }
+    snap("after"); board("saveCheck", 3, 1) }
   /** Printers: Remove, then Undo puts it back, in two looks. */
   fun printerUndo() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     for (look in listOf("DMG", "CTR")) {

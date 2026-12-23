@@ -214,13 +214,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
      * The one way a file is saved to the phone: [write] it, the save effect ([kind]; a file for frames, songs and
      * backups), then where it went. Any failure, running out of memory too, is said, not a crash.
      */
-    private fun saveFile(said: String, kind: SaveFx.Kind = SaveFx.Kind.BACKUP, write: () -> Unit) = viewModelScope.launch {
+    private fun saveFile(said: String, kind: SaveFx.Kind = SaveFx.Kind.BACKUP, photos: List<CameraSave.Photo> = emptyList(), plain: Boolean = false,
+                         tooBig: String = "Not enough memory to save that.", write: () -> Unit) = viewModelScope.launch {
         try {
             withContext(Dispatchers.IO) { write() }
-            playSave(kind)
+            playSave(kind, photos, plain)
             sfx(Sfx.SAVED); message = said
         } catch (e: kotlinx.coroutines.CancellationException) { throw e
-        } catch (e: OutOfMemoryError) { sfx(Sfx.ERROR); message = "Not enough memory to save that."
+        } catch (e: OutOfMemoryError) { sfx(Sfx.ERROR); message = tooBig
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message ?: "Couldn't save it." }
     }
 
@@ -1461,13 +1462,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
     private suspend fun settleCard() { kotlinx.coroutines.delay(loadFxWait + 400); cardLanding.clear() }
     /** A made 3D file to Pictures/GBCam/3D, with the save effect. */
-    fun saveStereo(data: ByteArray, fileName: String, mime: String, what: String) = viewModelScope.launch {
-        try {
-            withContext(Dispatchers.IO) { Storage.saveImage(ctx, data, fileName, mime, "3D") }
-            playSave(SaveFx.Kind.PHOTO, emptyList())
-            sfx(Sfx.SAVED); message = "Saved $what to Pictures/GBCam/3D."
-        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
-    }
+    fun saveStereo(data: ByteArray, fileName: String, mime: String, what: String) =
+        saveFile("Saved $what to Pictures/GBCam/3D.", SaveFx.Kind.PHOTO) { Storage.saveImage(ctx, data, fileName, mime, "3D") }
     suspend fun stereoShareUri(data: ByteArray, fileName: String): Uri? = try {
         withContext(Dispatchers.IO) { Storage.uriOf(ctx, Storage.shareBytes(ctx, fileName, data)) }
     } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; null }
@@ -2664,14 +2660,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val w = sizes.minOf { it.first }; val h = sizes.minOf { it.second }
         return Merge.gif(photos.size, w, h, delayMs) { i -> IntArray(w * h).also { exportBitmap(photos[i]).getPixels(it, 0, w, 0, 0, w, h) } }
     }
-    fun saveGif(photos: List<CameraSave.Photo>, delayMs: Int) = viewModelScope.launch {
-        try {
-            withContext(Dispatchers.IO) { Storage.saveGif(ctx, gifOf(photos, delayMs), "GBCam-animation-${Storage.stamp()}") }
-            playSave(SaveFx.Kind.PHOTO, photos)
-            sfx(Sfx.SAVED); message = "Saved the animation to Pictures/GBCam."
-        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message
-        } catch (_: OutOfMemoryError) { sfx(Sfx.ERROR); message = "Too big for this phone. Pick a smaller size." }
-    }
+    fun saveGif(photos: List<CameraSave.Photo>, delayMs: Int) = saveFile("Saved the animation to Pictures/GBCam.", SaveFx.Kind.PHOTO, photos,
+        tooBig = "Too big for this phone. Pick a smaller size.") { Storage.saveGif(ctx, gifOf(photos, delayMs), "GBCam-animation-${Storage.stamp()}") }
     suspend fun gifUri(photos: List<CameraSave.Photo>, delayMs: Int): Uri? = try {
         withContext(Dispatchers.IO) {
             val f = Storage.shareBytes(ctx, "GBCam-animation.gif", gifOf(photos, delayMs))
@@ -4264,26 +4254,15 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         else android.graphics.RectF(l.toFloat() / a.width, t.toFloat() / a.height, (r + 1f) / a.width, (bt + 1f) / a.height)
     }.getOrElse { android.graphics.RectF(0f, 0f, 1f, 1f) }
 
-    fun savePhoto(photo: CameraSave.Photo) = viewModelScope.launch {
-        photo.frames?.let { saveGif(photo.stills, photo.frameMs); return@launch }
-        try {
-            withContext(Dispatchers.IO) { Storage.savePng(ctx, exportBitmap(photo), "${photo.fileStem}-${Storage.stamp()}", "") }
-            playSave(SaveFx.Kind.PHOTO, listOf(photo))
-            sfx(Sfx.SAVED); message = "Saved ${photo.title} to Pictures/GBCam."
-        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
-    }
+    fun savePhoto(photo: CameraSave.Photo) = if (photo.frames != null) saveGif(photo.stills, photo.frameMs)
+        else saveFile("Saved ${photo.title} to Pictures/GBCam.", SaveFx.Kind.PHOTO, listOf(photo)) { Storage.savePng(ctx, exportBitmap(photo), "${photo.fileStem}-${Storage.stamp()}", "") }
 
     /**
      * The photo exactly as the camera stores it: 128 × 112 (Last Seen 128 × 123) at ×1, in the camera's own four
      * greys, with no palette, frame, scaling or screen look. For archiving or other tools.
      */
-    fun saveOriginal(photo: CameraSave.Photo) = viewModelScope.launch {
-        try {
-            withContext(Dispatchers.IO) { Storage.savePng(ctx, PhotoRenderer.render(photo, PRINT_GRAYS), "${photo.fileStem}-original-${Storage.stamp()}", "Originals") }
-            playSave(SaveFx.Kind.PHOTO, listOf(photo), plain = true)
-            sfx(Sfx.SAVED); message = "Saved to Pictures/GBCam/Originals."
-        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message }
-    }
+    fun saveOriginal(photo: CameraSave.Photo) = saveFile("Saved to Pictures/GBCam/Originals.", SaveFx.Kind.PHOTO, listOf(photo), plain = true) {
+        Storage.savePng(ctx, PhotoRenderer.render(photo, PRINT_GRAYS), "${photo.fileStem}-original-${Storage.stamp()}", "Originals") }
 
     /** Photos waiting for Save in the preview (each shown as it will be saved), before [saveAll]. */
     var saveAsk by mutableStateOf<List<CameraSave.Photo>?>(null)
