@@ -80,6 +80,14 @@ fun PlugLight(vm: CamViewModel) {
                 val radius = (1f - (1f - f) * (1f - f)) * size.width * 0.75f
                 val c = (if (r == 1) shades[1] else shades[2]).copy(alpha = 1f - f)
                 if (FxLook.soft) { drawCircle(c, radius, Offset(cx, bottom), style = androidx.compose.ui.graphics.drawscope.Stroke(cell * 2)); continue }
+                // The Player look: an arc of glass cubes bursting out of the port, turning as they go.
+                if (FxLook.glass) {
+                    val cube = size.width * 0.045f; val n = (radius * Math.PI / (cube * 1.6f)).toInt().coerceIn(6, 28)
+                    for (k in 0..n) { val a = Math.PI * k / n
+                        drawGlassCube(null, 0, 0, 0, 0, Offset(cx + (radius * kotlin.math.cos(a)).toFloat(), bottom - (radius * kotlin.math.sin(a)).toFloat()),
+                            cube, cube, 0.3f + f * 2f, (a.toFloat() - 1.57f) * 0.8f + f * 1.5f, 1f - f, glass = 0.8f) }
+                    continue
+                }
                 val steps = (radius * Math.PI / (cell * 2.5f)).toInt().coerceAtLeast(6)
                 for (k in 0..steps) {
                     val a = Math.PI * k / steps
@@ -122,6 +130,9 @@ fun PlugLight(vm: CamViewModel) {
                     val x = snap(cx + sx * (8 * cell + size.width * 0.35f * up))
                     // The 3DS look: they swell and shrink instead of blinking.
                     if (FxLook.soft) { softStar(Offset(x, y), cell * (1.5f + 3f * kind) * (0.75f + 0.25f * kotlin.math.sin(lt / 70f + kind * 6f)), (if (kind > 0.5f) shades[2] else androidx.compose.ui.graphics.lerp(shades[2], shades[0], 0.5f)).copy(alpha = 1f - up * up)); return@forEach }
+                    // The Player look: little glass cubes tumbling up out of the port.
+                    if (FxLook.glass) { val sz = size.width * (0.025f + 0.03f * kind)
+                        drawGlassCube(null, 0, 0, 0, 0, Offset(x, y), sz, sz, lt / 260f + kind * 6f, lt / 340f - kind * 4f, 1f - up * up, glass = 0.8f); return@forEach }
                     if (((lt / 110f).toInt() + (kind * 3).toInt()) % 3 == 0) return@forEach
                     val c = (if (kind > 0.5f) shades[2] else shades[1]).copy(alpha = 1f - up * up)
                     drawRect(c, Offset(x, y), Size(cell, cell))

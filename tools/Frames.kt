@@ -401,6 +401,10 @@ abstract class AnimBase {
     val all = kotlinx.coroutines.runBlocking { vm.shareAllUris(photos.take(2)) }; println("SHARECHECK photos: ${all?.size} ${vm.message}")
     val gif = kotlinx.coroutines.runBlocking { vm.gifUri(photos.take(3), 200) }; println("SHARECHECK gif: ${gif != null} ${vm.message}")
     snap("after"); board("shareCheck", 3, 1) }
+  /** The Player look's plug-in effects: Sparkles and Ring as glass cubes. */
+  fun plugCubes() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    for (l in listOf(PlugLook.SPARKLES, PlugLook.RING)) { start("gbMode" to true, "intro" to "GBP", "theme" to "GBP"); hit("Later"); step(500)
+      r.runOnUiThread { vm.pickPlugLook(l) }; step(60); sheet("plugCubes${l.name}", 12, 100, 12, 3); scen.close(); step(200) } }
   /** Blink's unplug: the screen switching off, in the Game Boy and 3DS looks. */
   fun unplugBlink() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     for (look in listOf("DMG", "CTR")) { start("gbMode" to true, "intro" to look, "theme" to look); hit("Later"); step(500)
