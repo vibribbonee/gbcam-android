@@ -2736,6 +2736,11 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var libraryHit by androidx.compose.runtime.mutableIntStateOf(0)
     var hitLook by mutableStateOf(LibraryHit.entries.getOrNull(prefs.getInt("hitLook", 0)) ?: LibraryHit.WIGGLE); private set
     fun pickHitLook(l: LibraryHit) { hitLook = l; prefs.edit().putInt("hitLook", l.ordinal).apply() }
+    /** A piece landing where it was sent (Bits): the dock button, or the menu's Library row while it peeks, knocks once. */
+    fun knockLanding(toCart: Boolean) {
+        if (docked) knockDock(if (toCart) Page.ALBUM else landPage)
+        else if (!toCart && menuPeek && hitLook != LibraryHit.OFF) libraryHit++
+    }
     private suspend fun landOnLibrary() {
         // Super and Player: it lands on the dock's button, which always bumps.
         if (docked) { dockHitPage = landPage; dockHit++; if (haptics) buzz.hit(); return }

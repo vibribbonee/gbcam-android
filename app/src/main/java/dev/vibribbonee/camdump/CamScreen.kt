@@ -2318,7 +2318,22 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
                 }
                 sound(Sfx.POP, 0f)
             }
-            Canvas(Modifier.matchParentSize()) {
+            // Fly in and Bits: each piece landing knocks the slot, harder as it fills; it sits still once the last one is in.
+            // Game Boy jolts a whole photo pixel, the Player's glass block wobbles, the 3DS print gives a soft bounce.
+            val glassLook = LocalPlayerLook.current; val softLook = LocalCtrLook.current
+            Canvas(Modifier.matchParentSize().graphicsLayer {
+                if (!effect.flies) return@graphicsLayer
+                val v = a.value; val first = FlyIn.land(0)
+                if (v < first || v >= 1f) return@graphicsLayer
+                val landed = (0 until FlyIn.N).count { v >= FlyIn.land(it) }
+                val hit = (landed / FlyIn.N.toFloat()).coerceIn(0.3f, 1f)
+                val side = if (landed % 2 == 0) 1f else -1f
+                when {
+                    glassLook -> { rotationZ = side * 1.6f * hit; rotationY = -side * 4f * hit; cameraDistance = 12f * density }
+                    softLook -> { val k = 1f + 0.035f * hit * (if (landed % 3 == 0) 1f else 0.4f); scaleX = k; scaleY = 2f - k }
+                    else -> { val px = size.width / 128f; translationX = side * px * (if (hit > 0.6f) 2f else 1f); translationY = (if (landed % 4 == 0) px else 0f) }
+                }
+            }) {
                 val v = a.value
                 if (v >= 1f) {
                     drawImage(even, dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()), filterQuality = FilterQuality.Low)

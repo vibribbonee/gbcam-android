@@ -591,7 +591,7 @@ private fun BitsOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset>)
         if (shown.isEmpty()) { s.done.complete(Unit); return@LaunchedEffect }
         val start = withFrameNanos { it }
         if (!s.toCart) vm.askPeek()
-        var nextTick = 0f; var k = 0
+        var nextTick = 0f; var k = 0; var knocked = 0
         var end = flyEnd + 60f
         while (t < end) {
             val now = withFrameNanos { it }
@@ -600,6 +600,9 @@ private fun BitsOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Offset>)
             if (t >= flyEnd - BIT_FLY) s.packed = true
             // A tick every other bit, rising as they go.
             while (t >= nextTick && nextTick < flyEnd - BIT_FLY) { vm.sendTick(0.2f + 0.8f * nextTick / (flyEnd - BIT_FLY)); k++; nextTick += BIT_GAP * 2 }
+            // Each couple of bits arriving knocks what they land on, so it rattles while they pour in.
+            val arrived = shown.indices.sumOf { i -> (((t - i * gap - BIT_FLY) / BIT_GAP).toInt() + 1).coerceIn(0, n) }
+            if (arrived >= knocked + 2) { knocked = arrived; vm.knockLanding(s.toCart) }
             if (t >= flyEnd && end <= flyEnd + 60f) {
                 val res = s.result
                 if (res == null) { vm.sfx(Sfx.LAND); end = t }

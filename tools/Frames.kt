@@ -465,6 +465,20 @@ abstract class AnimBase {
       for ((n, f) in list) { r.runOnUiThread { f() }; for (ms in listOf(120, 220, 260, 300)) { step(ms.toLong()); got += "${t.name} $n" to front() }; step(2600) }
       scen.close(); step(200) }
     board("reworked", 3, 8) }
+  /** Bits knocking what they land in: a read into the tile (each look), and a send onto the dock / Library row. */
+  fun rattle() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    start(); hit("Later")
+    for (t in listOf(IntroStyle.DMG, IntroStyle.SGB)) {
+      r.runOnUiThread { vm.pickTheme(t) }; step(1200); vm.message = null; step(200)
+      r.runOnUiThread { vm.pickLoadEffect(LoadEffect.BITS); val p = photos.take(3); val l = CamViewModel.LiveRead(3); vm.live = l
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch { for ((i, q) in p.withIndex()) { kotlinx.coroutines.delay(120); l.photos[i] = q }; kotlinx.coroutines.delay(20000); if (vm.live === l) vm.live = null } }
+      step(300)
+      for (k in 0 until 12) { step(50); got += "${t.name} read" to front() }; step(2500); r.runOnUiThread { vm.live = null }; step(300) }
+    for (t in listOf(IntroStyle.SGB, IntroStyle.DMG)) {
+      many(12); r.runOnUiThread { vm.pickTheme(t); vm.pickSendLook(SendLook.BITS) }; step(1200); vm.message = null; step(200)
+      r.runOnUiThread { vm.previewSend() }; step(150)
+      for (k in 0 until 12) { step(60); got += "${t.name} send" to front() }; step(3000); scen.close(); step(200) }
+    board("rattle", 3, 12) }
   fun matrixDMG() = matrix(IntroStyle.DMG)
   fun matrixGBP() = matrix(IntroStyle.GBP)
   fun matrixCTR() = matrix(IntroStyle.CTR)
