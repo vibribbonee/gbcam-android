@@ -95,9 +95,98 @@ internal fun DrawScope.drawGlassBit(pic: androidx.compose.ui.graphics.ImageBitma
     drawGlassCube(pic, sx, sy, sw, sh, at + Offset(w / 2f, h / 2f), w, h, turn * 0.7f, turn, alpha, inset, glass)
 
 /**
+ * The Player's glass, the one drawing every cube goes through: a block in the grid ([PlayerLook.cube]) and one that flies,
+ * turns or breaks up ([drawGlassCube]). It's given the 8 corners [p] as they are on the screen (bit 0 = right, bit 1 =
+ * bottom, bit 2 = back) and draws in two goes, with the picture between them: [behind], then [over]. [a] = how much glass
+ * there is, [lit] 0..1 = picked (light cyan), [tint] = glass of another colour, [fine] = big enough for its glow and bands.
+ */
+internal class GlassShell(private val p: Array<Offset>, private val a: Float, private val lit: Float = 0f, private val tint: Color? = null, private val fine: Boolean = true, unit: Float,
+    /** How much it lies as in the grid, 1 to 0 as it turns: its back edges show over the picture only there. */
+    private val rest: Float = 1f) {
+    // [unit]: the shorter side of its front, which every line is a part of, so they grow and shrink with it.
+    private val line = maxOf(1f, unit * 0.0095f); private val slab = 0.06f
+    private val round = androidx.compose.ui.graphics.PathEffect.cornerPathEffect(unit * 0.028f)
+    // The blue's lightness carried over to the tint: deep blues give a deep tint, the pale edges go toward white.
+    private fun g(c: Color): Color { if (tint == null) return c
+        val l = (c.red + c.green + c.blue) / 1.35f; val k = l.coerceAtMost(1f); val pale = ((l - 1f) * 0.6f).coerceIn(0f, 1f)
+        return Color(tint.red * k + (1f - tint.red * k) * pale, tint.green * k + (1f - tint.green * k) * pale, tint.blue * k + (1f - tint.blue * k) * pale, c.alpha) }
+    /** [c], or [picked] as far as it's [lit]. */
+    private fun mix(c: Long, picked: Long) = androidx.compose.ui.graphics.lerp(g(Color(c)), Color(picked), lit)
+    private fun quad(a: Offset, b: Offset, c: Offset, d: Offset) = Path().apply { moveTo(a.x, a.y); lineTo(b.x, b.y); lineTo(c.x, c.y); lineTo(d.x, d.y); close() }
+    /** Whether a face (its corners clockwise from outside) is turned to you. */
+    private fun faces(a: Int, b: Int, c: Int, d: Int): Boolean { val f = intArrayOf(a, b, c, d); var s = 0f
+        for (j in 0..3) { val m = p[f[j]]; val n = p[f[(j + 1) % 4]]; s += m.x * n.y - n.x * m.y }; return s > 0f }
+    private val frontOn = faces(0, 1, 3, 2); private val backOn = faces(5, 4, 6, 7)
+    /** A side: its front edge ([i], [j]), whether you see its outside, and how the light falls on it. */
+    private class Wall(val i: Int, val j: Int, val on: Boolean, val light: Long)
+    private val walls = listOf(Wall(0, 1, faces(4, 5, 1, 0), 0xFF8CB0FF), Wall(2, 3, faces(2, 3, 7, 6), 0xFF2448F8), Wall(0, 2, faces(4, 0, 2, 6), 0xFF5C84FF), Wall(1, 3, faces(1, 5, 7, 3), 0xFF3860FF))
+    /** Light where it meets the front, deep blue at the back. */
+    private fun glass(w: Wall, solid: Boolean): Brush { val k = if (solid) 1.9f else 1f
+        fun c(c: Long, picked: Long, al: Float, less: Float) = mix(c, picked).copy(alpha = ((al - less * lit) * k).coerceAtMost(0.85f) * a)
+        return Brush.linearGradient(listOf(c(w.light, 0xFFC8F4FF, 0.5f, 0.15f), c(0xFF2048FF, 0xFF6CD0F8, 0.32f, 0.12f), c(0xFF0C1CB0, 0xFF3CA8E8, 0.45f, 0.2f)), (p[w.i] + p[w.j]) / 2f, (p[w.i + 4] + p[w.j + 4]) / 2f) }
+    private fun half(i: Int) = (p[i] + p[i + 4]) / 2f
+    private val front = quad(p[0], p[1], p[3], p[2]); private val rear = quad(p[4], p[5], p[7], p[6])
+
+    /** The glow round it, its back and the far halves of the sides you look into. */
+    fun behind(d: DrawScope) = with(d) {
+        if (a <= 0.01f) return@with
+        val glow = mix(0xFF2458FF, 0xFF5CD0FF)
+        if (fine) for (k in 3 downTo 1) { val c = glow.copy(alpha = 0.07f * (4 - k) * a); drawPath(front, c)
+            drawPath(front, c, style = Stroke(k * line * 5f, join = androidx.compose.ui.graphics.StrokeJoin.Round)) }
+        if (!backOn) drawPath(rear, Brush.linearGradient(listOf(mix(0xFF1C40F0, 0xFF7CD8FF).copy(alpha = (0.42f - 0.22f * lit) * a), mix(0xFF0A18A0, 0xFF3CA8E8).copy(alpha = (0.55f - 0.3f * lit) * a)), p[4], p[7]))
+        for (w in walls) if (!w.on) drawPath(quad(half(w.i), half(w.j), p[w.j + 4], p[w.i + 4]), glass(w, false))
+        backEdges(this, 1f)
+        if (!frontOn) pane(this, 0.5f)
+    }
+    private fun backEdges(d: DrawScope, much: Float) = with(d) { if (much <= 0.01f) return@with
+        val edge = g(Color(0xFFA8C4FF)).copy(alpha = 0.5f * a * much)
+        for (i in 0..3) drawLine(edge, half(i), p[i + 4], line)
+        // Closed, the back's outline goes: seen through a side it read as a line down its middle.
+        if (!PlayerLook.closedFront) drawPath(rear, edge, style = Stroke(line)) }
+    /** The near halves of those sides, over the picture's edges; the edges; the sides turned to you; then the front. */
+    fun over(d: DrawScope) = with(d) {
+        if (a <= 0.01f) return@with
+        for (w in walls) if (!w.on) drawPath(quad(p[w.i], p[w.j], half(w.j), half(w.i)), glass(w, false), alpha = 0.4f)
+        // Only the real edges: each corner from front to back, and round the back. (Each side is drawn in two halves,
+        // round the picture; outlining the halves drew a ring halfway back that isn't an edge.)
+        val edge = g(Color(0xFFA8C4FF))
+        for (i in 0..3) drawLine(edge.copy(alpha = 0.7f * a), p[i], half(i), line)
+        backEdges(this, rest)
+        for (w in walls) if (w.on) { val f = quad(p[w.i], p[w.j], p[w.j + 4], p[w.i + 4]); drawPath(f, glass(w, true)); drawPath(f, edge.copy(alpha = 0.7f * a), style = Stroke(line)) }
+        if (backOn) drawPath(rear, Brush.linearGradient(listOf(mix(0xFF1C40F0, 0xFF7CD8FF).copy(alpha = 0.8f * a), mix(0xFF0A18A0, 0xFF3CA8E8).copy(alpha = 0.9f * a)), p[5], p[6]))
+        if (frontOn) pane(this, 1f)
+    }
+    /** The front: a faint pane with its thickness as a lighter band round its edge and a bright rim; or, with **Glass front**, one even pane catching the light. */
+    private fun pane(d: DrawScope, much: Float) = with(d) {
+        val a = a * much; val shut = PlayerLook.closedFront
+        /** A spot on the front, 0..1 across and down. */
+        fun on(x: Float, y: Float): Offset { val t = p[0] + (p[1] - p[0]) * x; val b = p[2] + (p[3] - p[2]) * x; return t + (b - t) * y }
+        drawPath(front, g(Color(0xFF2848FF)).copy(alpha = (if (shut) 0.13f else 0.06f) * a))
+        if (shut) {
+            // A soft sheen from the top left corner, and one thin streak across it.
+            drawPath(quad(on(0f, 0f), on(0.62f, 0f), on(0.2f, 1f), on(0f, 1f)), Brush.linearGradient(listOf(Color.White.copy(alpha = 0.2f * a), Color.White.copy(alpha = 0.05f * a), Color.Transparent), on(0f, 0f), on(0.5f, 0.6f)))
+            drawLine(Brush.linearGradient(listOf(Color.White.copy(alpha = 0f), Color.White.copy(alpha = 0.35f * a), Color.White.copy(alpha = 0f)), on(0.72f, 0f), on(0.3f, 1f)), on(0.72f, 0f), on(0.3f, 1f), line * 1.5f)
+            if (lit > 0.01f) drawPath(front, Color(0xFF8CE0FF).copy(alpha = 0.14f * lit * a))
+            return@with
+        }
+        if (fine) {
+            val sy = slab; val sx = slab * ((p[2] - p[0]).getDistance() / (p[1] - p[0]).getDistance().coerceAtLeast(1f)).coerceIn(0.2f, 5f)
+            val inner = quad(on(sx, sy), on(1f - sx, sy), on(1f - sx, 1f - sy), on(sx, 1f - sy))
+            drawPath(Path().apply { fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd; addPath(front); addPath(inner) }, mix(0xFF8CB4FF, 0xFFC8F4FF).copy(alpha = 0.28f * a))
+            drawPath(inner, mix(0xFFB8D0FF, 0xFFE8FCFF).copy(alpha = 0.55f * a), style = Stroke(line))
+        }
+        drawPath(front, g(Color(0xFF4878FF)).copy(alpha = 0.45f * a), style = Stroke(line * 5f, pathEffect = round))
+        fun rim(c: List<Color>, w: Float, al: Float) = drawPath(front, Brush.linearGradient(c.map { it.copy(alpha = al) }, p[0], p[3]), style = Stroke(line * w, pathEffect = round))
+        rim(listOf(g(Color(0xFFD8E6FF)), g(Color(0xFF6C90FF)), g(Color(0xFF3058FF))), w = 2f, al = a)
+        // Picked: a light cyan rim and a faint cyan front, the picture still clear through it.
+        if (lit > 0.01f) { drawPath(front, Color(0xFF8CE0FF).copy(alpha = 0.06f * lit * a)); rim(listOf(Color(0xFFE8FCFF), Color(0xFF8CE0FF), Color(0xFF48A8E8)), w = 2.5f, al = lit * a) }
+    }
+}
+
+/**
  * A real glass cube in perspective, its middle at [c], [w] × [h] across (as deep as the smaller), turned [rx] about the
- * level and [ry] about the upright (radians): its 8 corners turned and projected, the faces that face you drawn as
- * in the photo blocks' glass, and its picture ([pic]'s [sx], [sy], [sw] × [sh], or none) in its middle, as in the photo blocks.
+ * level and [ry] about the upright (radians): its 8 corners turned and projected, the glass of the grid's blocks
+ * ([GlassShell]), and its picture ([pic]'s [sx], [sy], [sw] × [sh], or none) in its middle, as in the photo blocks.
  */
 internal fun DrawScope.drawGlassCube(pic: androidx.compose.ui.graphics.ImageBitmap?, sx: Int, sy: Int, sw: Int, sh: Int, c: Offset, w: Float, h: Float, rx: Float, ry: Float, alpha: Float,
     inset: Float = PlayerLook.PHOTO_K, glass: Float = 1f,
@@ -110,10 +199,6 @@ internal fun DrawScope.drawGlassCube(pic: androidx.compose.ui.graphics.ImageBitm
     /** Glass of this colour instead of blue (a colour photo's red, green and blue shots), as light and deep as the blue. */
     tint: Color? = null) {
     if (alpha <= 0.01f || w < 1f || h < 1f) return
-    // The blue's lightness carried over to the tint: deep blues give a deep tint, the pale edges go toward white.
-    fun g(c: Color): Color { if (tint == null) return c
-        val l = (c.red + c.green + c.blue) / 1.35f; val k = l.coerceAtMost(1f); val pale = ((l - 1f) * 0.6f).coerceIn(0f, 1f)
-        return Color(tint.red * k + (1f - tint.red * k) * pale, tint.green * k + (1f - tint.green * k) * pale, tint.blue * k + (1f - tint.blue * k) * pale, c.alpha) }
     val hx = w / 2f; val hy = h / 2f; val hz = minOf(w, h) / 2f
     val cx = kotlin.math.cos(rx); val sx_ = kotlin.math.sin(rx); val cy = kotlin.math.cos(ry); val sy_ = kotlin.math.sin(ry)
     // Turned: about the upright first, then the level. z grows away from you.
@@ -126,58 +211,27 @@ internal fun DrawScope.drawGlassCube(pic: androidx.compose.ui.graphics.ImageBitm
     }
     fun corner(x: Float, y: Float, z: Float): FloatArray = if (at == null) turn(x, y, z) else {
         val o = turnBy(x, y, z, oc, os, pc, ps); turnBy(o[0] + at[0], o[1] + at[1], o[2] + at[2], cx, sx_, cy, sy_) }
-    val eye = if (at != null && eyeAt > 0f) eyeAt else 7f * maxOf(w, h)
-    val v = Array(8) { i -> corner(if (i and 1 == 0) -hx else hx, if (i and 2 == 0) -hy else hy, if (i and 4 == 0) -hz else hz) }
-    val p = Array(8) { i -> val k = eye / (eye + v[i][2]); Offset(c.x + v[i][0] * k, c.y + v[i][1] * k) }
-    // Faces as corners top left, top right, bottom right, bottom left (seen from outside), and which way each faces.
-    val faces = arrayOf(intArrayOf(0, 1, 3, 2) to floatArrayOf(0f, 0f, -1f), intArrayOf(5, 4, 6, 7) to floatArrayOf(0f, 0f, 1f),
-        intArrayOf(1, 5, 7, 3) to floatArrayOf(1f, 0f, 0f), intArrayOf(4, 0, 2, 6) to floatArrayOf(-1f, 0f, 0f),
-        intArrayOf(4, 5, 1, 0) to floatArrayOf(0f, -1f, 0f), intArrayOf(2, 3, 7, 6) to floatArrayOf(0f, 1f, 0f))
-    fun path(f: IntArray) = Path().apply { moveTo(p[f[0]].x, p[f[0]].y); for (j in 1..3) lineTo(p[f[j]].x, p[f[j]].y); close() }
-    fun facing(f: IntArray, n: FloatArray): Pair<Boolean, Float> {
-        val m = turn(n[0], n[1], n[2]); val mid = FloatArray(3) { a -> f.sumOf { v[it][a].toDouble() }.toFloat() / 4f }
-        // Toward the eye (at 0, 0, -eye), and how much light from the top left falls on it.
-        return ((m[0] * mid[0] + m[1] * mid[1] + m[2] * (mid[2] + eye)) < 0f) to (0.5f + 0.5f * (-0.5f * m[0] - 0.7f * m[1] - 0.5f * m[2])).coerceIn(0f, 1f)
-    }
-    val seen = faces.map { (f, n) -> Triple(f, n, facing(f, n)) }
-    // The same glass as the photo blocks (PlayerLook.cube): a deep blue back, walls light where they meet the front and
-    // deep at the back, thin bright edges, a faint front and a bright rim.
-    val line = maxOf(1f, minOf(w, h) * 0.012f)
-    fun mid(f: IntArray, front: Boolean) = f.filter { (it < 4) == front }.let { e -> Offset(e.sumOf { p[it].x.toDouble() }.toFloat() / e.size, e.sumOf { p[it].y.toDouble() }.toFloat() / e.size) }
-    fun face(f: IntArray, n: FloatArray, near: Boolean) {
-        val a = alpha * glass * if (near) 1f else 0.7f
-        if (a <= 0.01f) return
-        when {
-            n[2] > 0f -> drawPath(path(f), Brush.linearGradient(listOf(g(Color(0xFF1C40F0)).copy(alpha = 0.8f * a), g(Color(0xFF0A18A0)).copy(alpha = 0.9f * a)), p[f[0]], p[f[2]]))
-            n[2] < 0f -> if (near) {
-                drawPath(path(f), g(Color(0xFF2848FF)).copy(alpha = 0.1f * a))
-                val o = p[f[0]]; val r = p[f[1]] - o; val d = p[f[3]] - o
-                drawPath(path(f), g(Color(0xFF4878FF)).copy(alpha = 0.45f * a), style = Stroke(line * 5f))
-                drawPath(path(f), Brush.linearGradient(listOf(g(Color(0xFFD8E6FF)).copy(alpha = a), g(Color(0xFF6C90FF)).copy(alpha = a), g(Color(0xFF3058FF)).copy(alpha = a)), o, p[f[2]]), style = Stroke(line * 2f))
-            }
-            else -> {
-                val light = when { n[1] < 0f -> g(Color(0xFF8CB0FF)); n[1] > 0f -> g(Color(0xFF2448F8)); n[0] < 0f -> g(Color(0xFF5C84FF)); else -> g(Color(0xFF3860FF)) }
-                drawPath(path(f), Brush.linearGradient(listOf(light.copy(alpha = 0.85f * a), g(Color(0xFF2048FF)).copy(alpha = 0.75f * a), g(Color(0xFF0C1CB0)).copy(alpha = 0.85f * a)), mid(f, true), mid(f, false)))
-                drawPath(path(f), g(Color(0xFFA8C4FF)).copy(alpha = 0.7f * a), style = Stroke(line))
-            }
-        }
-    }
-    // The far faces, then the picture in the middle of the block, then the near faces over it.
-    for ((f, n, fc) in seen) if (!fc.first && n[2] >= 0f) face(f, n, false)
-    for ((f, n, fc) in seen) if (!fc.first && n[2] < 0f) face(f, n, false)
+    // On its own it's as big as it's asked to be at the front, and its back a tenth smaller, as the grid's blocks.
+    val part = at != null && eyeAt > 0f
+    val eye = if (part) eyeAt else 9.5f * minOf(w, h); val near = if (part) eye else eye - hz
+    // A photo's block leans toward the screen's middle, as the grid's do: it looks the same as it leaves its tile.
+    val rest = if (at != null) 0f else (cx * cy).coerceAtLeast(0f).let { val k = it * it; k * k * k }
+    val lean = if (at == null && pic != null && size.width > w * 1.8f) PlayerLook.depthShift(Offset((size.width / 2f - c.x) / (size.width / 2f), (size.height / 2f - c.y) / (size.height / 2f)), w) * rest else Offset.Zero
+    fun flat(v: FloatArray): Offset { val k = near / (eye + v[2]); return c + Offset(v[0] * k, v[1] * k) + lean * ((v[2] + hz) / (2f * hz)) }
+    val p = Array(8) { i -> flat(corner(if (i and 1 == 0) -hx else hx, if (i and 2 == 0) -hy else hy, if (i and 4 == 0) -hz else hz)) }
+    val shell = GlassShell(p, alpha * glass, tint = tint, fine = pic != null && minOf(w, h) > 40.dp.toPx(), unit = minOf(w, h), rest = rest)
+    shell.behind(this)
     if (pic != null) {
         val k = inset; val z = -hz * (1f - 2f * PlayerLook.PHOTO_DEPTH)
-        val q = Array(4) { j -> val t = turn(if (j == 0 || j == 3) -hx * k else hx * k, if (j < 2) -hy * k else hy * k, z); val e = eye / (eye + t[2]); floatArrayOf(c.x + t[0] * e, c.y + t[1] * e) }
+        val q = Array(4) { j -> flat(turn(if (j == 0 || j == 3) -hx * k else hx * k, if (j < 2) -hy * k else hy * k, z)) }
         val m = android.graphics.Matrix()
         m.setPolyToPoly(floatArrayOf(sx.toFloat(), sy.toFloat(), (sx + sw).toFloat(), sy.toFloat(), (sx + sw).toFloat(), (sy + sh).toFloat(), sx.toFloat(), (sy + sh).toFloat()), 0,
-            floatArrayOf(q[0][0], q[0][1], q[1][0], q[1][1], q[2][0], q[2][1], q[3][0], q[3][1]), 0, 4)
+            floatArrayOf(q[0].x, q[0].y, q[1].x, q[1].y, q[2].x, q[2].y, q[3].x, q[3].y), 0, 4)
         drawContext.canvas.nativeCanvas.let { nc -> nc.save(); nc.concat(m)
             nc.clipRect(sx.toFloat(), sy.toFloat(), (sx + sw).toFloat(), (sy + sh).toFloat())
             nc.drawBitmap(pic.asAndroidBitmap(), 0f, 0f, android.graphics.Paint().apply { this.alpha = (255 * alpha).toInt(); isFilterBitmap = false }); nc.restore() }
     }
-    // Walls and back before the front, so the front's rim lies on top.
-    for ((f, n, fc) in seen) if (fc.first && n[2] >= 0f) face(f, n, true)
-    for ((f, n, fc) in seen) if (fc.first && n[2] < 0f) face(f, n, true)
+    shell.over(this)
 }
 
 /**

@@ -336,7 +336,7 @@ object PlayerLook {
     /** How big the photo looks in its tile: block, glass band and depth together. */
     internal const val PHOTO_SHOWN = CUBE_K * PHOTO_K * (1f - 0.1f * PHOTO_DEPTH)
     /** The depth of a block at [at] (-1..1 across and down from the screen's middle), for a block [w] wide. */
-    private fun depthShift(at: Offset, w: Float) = Offset(at.x.coerceIn(-1f, 1f), at.y.coerceIn(-1f, 1f)) * (w * 0.17f)
+    internal fun depthShift(at: Offset, w: Float) = Offset(at.x.coerceIn(-1f, 1f), at.y.coerceIn(-1f, 1f)) * (w * 0.17f)
 
     /**
      * Where the photo shows inside the glass block that a tile at [tile] (root coordinates) becomes, on a screen [root]
@@ -424,78 +424,20 @@ object PlayerLook {
             // Picked, the grid's perspective lets go of it: its walls show only as it turns itself.
             val n0 = near(); val turn = if (n0 > 0.01f) { t; rock(seed) } else 0f
             val shift = depthShift(at, w) * (1f - n0) + Offset(-w * 0.16f * kotlin.math.sin(turn + 1.2f), h * 0.06f * kotlin.math.sin(turn * 2f)) * n0
-            fun back(p: Offset, d: Float = 1f) = p + ((c0 + (p - c0) * 0.9f + shift) - p) * d
-            val tl = Offset(0f, 0f); val tr = Offset(w, 0f); val br = Offset(w, h); val bl = Offset(0f, h)
-            fun quad(a: Offset, b: Offset, c: Offset, d: Offset) = androidx.compose.ui.graphics.Path().apply { moveTo(a.x, a.y); lineTo(b.x, b.y); lineTo(c.x, c.y); lineTo(d.x, d.y); close() }
-            val line = 1.dp.toPx()
+            fun back(p: Offset) = c0 + (p - c0) * 0.9f + shift
+            val f = arrayOf(Offset.Zero, Offset(w, 0f), Offset(0f, h), Offset(w, h))
+            val shell = GlassShell(Array(8) { if (it < 4) f[it] else back(f[it - 4]) }, 1f, lit = n0, unit = minOf(w, h)); val line = 1.dp.toPx()
             val pk = PHOTO_K * (1f - 0.1f * PHOTO_DEPTH)
             val some = part(); val there = some?.alpha ?: 1f
             val shape = some?.shape(androidx.compose.ui.geometry.Rect(c0 + shift * PHOTO_DEPTH - Offset(w, h) * (pk / 2f), Size(w * pk, h * pk)), w * 0.5f)
             if (some != null && some.slot > 0f) drawRoundRect(Color(0xFFA8C4FF).copy(alpha = 0.45f * some.slot), cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(line))
-            only(shape, there) {
-            // A soft blue glow round the block, as the console's glass gives off.
-            for (g in 3 downTo 1) drawRoundRect(androidx.compose.ui.graphics.lerp(Color(0xFF2458FF), Color(0xFF5CD0FF), n0).copy(alpha = 0.07f * (4 - g)), Offset(-g * line * 2.5f, -g * line * 2.5f),
-                Size(w + g * line * 5f, h + g * line * 5f), CornerRadius(3.dp.toPx() + g * line * 2.5f))
-            // The back of the block, then its four walls: saturated blue glass.
-            drawPath(quad(back(tl), back(tr), back(br), back(bl)), Brush.linearGradient(
-                listOf(androidx.compose.ui.graphics.lerp(Color(0xFF1C40F0), Color(0xFF7CD8FF), n0).copy(alpha = 0.42f - 0.22f * n0), androidx.compose.ui.graphics.lerp(Color(0xFF0A18A0), Color(0xFF3CA8E8), n0).copy(alpha = 0.55f - 0.3f * n0)), back(tl), back(br)))
-            }
-            // Each wall glass: light where it meets the front, deep blue at the back; lit from the top left.
-            // Picked, the glass (not the photo) turns light cyan.
-            fun wall(a: Offset, b: Offset, light: Color) = Triple(quad(a, b, back(b, 0.5f), back(a, 0.5f)), quad(back(a, 0.5f), back(b, 0.5f), back(b), back(a)), Brush.linearGradient(
-                listOf(androidx.compose.ui.graphics.lerp(light, Color(0xFFC8F4FF), n0).copy(alpha = 0.5f - 0.15f * n0),
-                    androidx.compose.ui.graphics.lerp(Color(0xFF2048FF), Color(0xFF6CD0F8), n0).copy(alpha = 0.32f - 0.12f * n0), androidx.compose.ui.graphics.lerp(Color(0xFF0C1CB0), Color(0xFF3CA8E8), n0).copy(alpha = 0.45f - 0.2f * n0)),
-                (a + b) / 2f, (back(a) + back(b)) / 2f))
-            val walls = listOf(
-                wall(tl, tr, Color(0xFF8CB0FF)),   // top
-                wall(bl, br, Color(0xFF2448F8)),   // bottom
-                wall(tl, bl, Color(0xFF5C84FF)),   // left
-                wall(tr, br, Color(0xFF3860FF)),   // right
-            )
-            // The walls' back halves, behind the photo.
-            only(shape, there) { for ((_, rear, brush) in walls) drawPath(rear, brush) }
+            // The same glass as every cube that flies ([GlassShell]).
+            only(shape, there) { shell.behind(this) }
             // The photo, in the middle of the block (shrunk and shifted halfway to the back), filling most of it; picked, a little more.
             only(if (some?.photo != false) shape else null, if (some?.photo != false) there else 1f) { withTransform({ translate(shift.x * PHOTO_DEPTH, shift.y * PHOTO_DEPTH); scale(pk, pk, c0) }) {
                 this@drawWithContent.drawContent()
             } }
-            only(shape, there) {
-            // The walls' front halves, over the photo's edges and see-through: it sits inside the glass, not on it.
-            for ((front, _, brush) in walls) drawPath(front, brush, alpha = 0.4f)
-            // The edges where the walls meet, catching the light.
-            // Only the real edges: each corner from front to back, and round the back. (Each wall is drawn in two halves,
-            // round the photo; outlining the halves drew a ring halfway back that isn't an edge.)
-            for (c in listOf(tl, tr, br, bl)) {
-                drawLine(Color(0xFFA8C4FF).copy(alpha = 0.7f), c, back(c, 0.5f), line)
-                drawLine(Color(0xFFA8C4FF).copy(alpha = 0.5f), back(c, 0.5f), back(c), line)
-            }
-            // Closed, the back's outline goes too: seen through a side wall it read as a line down its middle.
-            if (!closedFront) drawPath(quad(back(tl), back(tr), back(br), back(bl)), Color(0xFFA8C4FF).copy(alpha = 0.5f), style = Stroke(line))
-            // The front glass: a faint blue pane with its thickness showing as a lighter band round its edge, so the block
-            // has a front you can see, then a bright rim.
-            drawRect(Color(0xFF2848FF).copy(alpha = if (closedFront) 0.13f else 0.06f))
-            if (closedFront) {
-                // The pane catching the light: a soft sheen from the top left corner, and one thin streak across it.
-                drawPath(quad(tl, Offset(w * 0.62f, 0f), Offset(w * 0.2f, h), Offset(0f, h)), Brush.linearGradient(
-                    listOf(Color.White.copy(alpha = 0.2f), Color.White.copy(alpha = 0.05f), Color.Transparent), tl, Offset(w * 0.5f, h * 0.6f)))
-                drawLine(Brush.linearGradient(listOf(Color.White.copy(alpha = 0f), Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0f)), Offset(w * 0.72f, 0f), Offset(w * 0.3f, h)),
-                    Offset(w * 0.72f, 0f), Offset(w * 0.3f, h), line * 1.5f)
-            }
-            val slab = minOf(w, h) * 0.06f
-            if (!closedFront) drawPath(androidx.compose.ui.graphics.Path().apply { fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
-                addRect(androidx.compose.ui.geometry.Rect(0f, 0f, w, h)); addRect(androidx.compose.ui.geometry.Rect(slab, slab, w - slab, h - slab)) },
-                androidx.compose.ui.graphics.lerp(Color(0xFF8CB4FF), Color(0xFFC8F4FF), n0).copy(alpha = 0.28f))
-            if (!closedFront) drawRect(androidx.compose.ui.graphics.lerp(Color(0xFFB8D0FF), Color(0xFFE8FCFF), n0).copy(alpha = 0.55f), Offset(slab, slab), Size(w - 2 * slab, h - 2 * slab), style = Stroke(line))
-            // The rim: a soft wide blue glow inside a bright edge.
-            if (!closedFront) drawRoundRect(Color(0xFF4878FF).copy(alpha = 0.45f), cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(line * 5f))
-            if (!closedFront) drawRoundRect(Brush.linearGradient(listOf(Color(0xFFD8E6FF), Color(0xFF6C90FF), Color(0xFF3058FF)), Offset.Zero, Offset(w, h)),
-                cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(line * 2f))
-            // Picked: a light cyan rim and a faint cyan front, the photo still clear through it.
-            if (n0 > 0.01f) {
-                drawRect(Color(0xFF8CE0FF).copy(alpha = (if (closedFront) 0.14f else 0.06f) * n0))
-                if (!closedFront) drawRoundRect(Brush.linearGradient(listOf(Color(0xFFE8FCFF), Color(0xFF8CE0FF), Color(0xFF48A8E8)), Offset.Zero, Offset(w, h)), alpha = n0,
-                    cornerRadius = CornerRadius(3.dp.toPx()), style = Stroke(line * 2.5f))
-            }
-            }
+            only(shape, there) { shell.over(this) }
         }
     }
 

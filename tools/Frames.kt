@@ -1477,6 +1477,16 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     board("scrollFx", 3, 10) }
   /** Presents close up: an empty place, the box, the print coming out with its frame. */
   fun presents() { inLook(IntroStyle.CTR, 9); val l = CamViewModel.LiveRead(6); r.runOnUiThread { vm.live = l; l.photos[0] = photos[0]; l.photos[4] = photos[4] }; peeks("Presents", 12, 95); board("presents", 2, 6) }
+  /** Player: the grid's blocks at rest, picked and with a glass front, then the same blocks as they lift off for Save, Send and Combine: one cube ([GlassShell]). */
+  fun oneCube() { inLook(IntroStyle.GBP, 9); fun ph() = vm.save!!.photos.filter { !it.empty && !it.deleted }
+    got += "grid" to front()
+    r.runOnUiThread { kotlinx.coroutines.MainScope().launch { vm.playSave(SaveFx.Kind.PHOTO, ph().take(6)) } }; for (k in 0..4) { step(if (k == 0) 32 else 140); got += "save $k" to front() }; repeat(20) { step(200) }
+    r.runOnUiThread { kotlinx.coroutines.MainScope().launch { vm.playSend(ph().take(4), move = true) } }; for (k in 0..2) { step(if (k == 0) 48 else 260); got += "send $k" to front() }; repeat(30) { step(200) }
+    r.runOnUiThread { vm.previewCombine() }; step(500); for (k in 0..1) { step(300); got += "combine $k" to front() }; repeat(20) { step(200) }
+    r.runOnUiThread { PlayerLook.closedFront = true }; step(300); got += "glass front" to front()
+    r.runOnUiThread { kotlinx.coroutines.MainScope().launch { vm.playSave(SaveFx.Kind.PHOTO, ph().take(6)) } }; step(500); got += "glass front save" to front(); repeat(20) { step(200) }; r.runOnUiThread { PlayerLook.closedFront = false }
+    hit("01", long = true); step(500); hit("05"); step(700); got += "picked" to front()
+    board("oneCube", 2, 7) }
   /** Super: its own send is the vacuum. */
   fun superVacuum() { inLook(IntroStyle.SGB, 9); r.runOnUiThread { vm.pickSendLook(null); kotlinx.coroutines.MainScope().launch { vm.playSend(vm.save!!.photos.filter { !it.empty }.take(3), move = false) } }; peeks("${vm.sendLookNow}", 12, 260); board("superVacuum", 2, 6) }
   /** Skipping an intro stops its sound, in every look; watched to the end it rings out. Printed: which sounds play before and after the tap. */
