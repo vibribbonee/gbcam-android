@@ -458,7 +458,7 @@ abstract class AnimBase {
     for (l in ReviveLook.entries - ReviveLook.OFF) list += "revive ${l.label}" to { vm.pickReviveLook(l); vm.previewRevive(ps[4].index) }
     for (l in PlugLook.entries.filter { it.overlay }) list += "plug ${l.label}" to { vm.pickPlugLook(l) }
     if (!glass) for (l in BundleLook.entries) list += "bundle ${l.label}" to { vm.pickBundleLook(l); vm.previewBundle() }
-    for (l in CombineLook.shownIn(glass) - CombineLook.OFF) list += "combine ${l.label}" to { vm.pickCombineLook(l); vm.previewCombine() }
+    for (l in CombineLook.shownIn(vm.playerLook, vm.ctrLook) - CombineLook.OFF) list += "combine ${l.label}" to { vm.pickCombineLook(l); vm.previewCombine() }
     for (l in SaveStyle.shownIn(glass) - SaveStyle.OFF) list += "save ${l.label}" to { vm.pickSaveStyle(l); vm.previewSave() }
     list += "print" to { vm.previewPrint() }
     list += "move all" to { vm.previewMove() }
@@ -1431,6 +1431,15 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
   fun ownGBC() = ownFx(IntroStyle.GBC)
   fun ownSGB() = ownFx(IntroStyle.SGB)
   fun ownCTR() = ownFx(IntroStyle.CTR)
+  /** The effects only one console has: presents and Layers (3DS), Poof and Pile up (Super), Curtain (Color). */
+  fun newFx() { fun ph() = vm.save!!.photos.filter { !it.empty && !it.deleted }
+    inLook(IntroStyle.CTR, 9); val l = CamViewModel.LiveRead(6); r.runOnUiThread { vm.live = l; l.photos[0] = photos[0]; l.photos[4] = photos[4]; l.photos[5] = photos[5] }; peeks("Presents", 8, 120); r.runOnUiThread { vm.live = null }; step(600)
+    r.runOnUiThread { vm.previewCombine() }; step(500); peeks("Layers", 8, 240); step(3000)
+    r.runOnUiThread { vm.pickTheme(IntroStyle.SGB) }; step(1000); r.runOnUiThread { vm.previewDelete(ph()[4].index) }; peeks("Poof", 8, 95); step(1500)
+    r.runOnUiThread { vm.previewCombine() }; step(600); peeks("Pile up", 8, 180); step(3000)
+    r.runOnUiThread { vm.pickTheme(IntroStyle.GBC) }; step(1000); r.runOnUiThread { vm.turnPage(true, false) { vm.wantPage = Page.LIBRARY } }; peeks("Curtain", 8, 70); board("newFx", 2, 8) }
+  /** Color's page switch, both ways and out of the menu. */
+  fun curtain() { inLook(IntroStyle.GBC, 9); r.runOnUiThread { vm.turnPage(true, false) { vm.wantPage = Page.LIBRARY } }; peeks("on", 6, 85); step(800); r.runOnUiThread { vm.turnPage(false, false) { vm.wantPage = Page.ALBUM } }; peeks("back", 6, 85); board("curtain", 2, 6) }
   /** Super: its own send is the vacuum. */
   fun superVacuum() { inLook(IntroStyle.SGB, 9); r.runOnUiThread { vm.pickSendLook(null); kotlinx.coroutines.MainScope().launch { vm.playSend(vm.save!!.photos.filter { !it.empty }.take(3), move = false) } }; peeks("${vm.sendLookNow}", 12, 260); board("superVacuum", 2, 6) }
   /** Skipping an intro stops its sound, in every look; watched to the end it rings out. Printed: which sounds play before and after the tap. */

@@ -298,7 +298,7 @@ internal fun SettingsScreen(
                             fun play(off: Boolean, show: () -> Unit) { vm.sfx(Sfx.CLICK); last = if (off) null else show; plays++ }
                             val at = CameraSave.ERASE_PREVIEW
                             Text("Deleting photos", style = MaterialTheme.typography.titleSmall)
-                            FxRow(vm, vm.deleteFx, DeleteLook.entries, { it.label }) { vm.pickDeleteLook(it); play(vm.deleteLook == DeleteLook.OFF) { vm.previewDelete(at) } }
+                            FxRow(vm, vm.deleteFx, DeleteLook.shownIn(!vm.playerLook && !vm.ctrLook), { it.label }) { vm.pickDeleteLook(it); play(vm.deleteLook == DeleteLook.OFF) { vm.previewDelete(at) } }
                             Text("Deleting forever", style = MaterialTheme.typography.titleSmall)
                             FxRow(vm, vm.eraseFx, EraseLook.shown, { it.label }) { vm.pickEraseLook(it); play(vm.eraseLook == EraseLook.OFF) { vm.previewErase(at) } }
                             Text("Recovering", style = MaterialTheme.typography.titleSmall)
@@ -360,7 +360,7 @@ internal fun SettingsScreen(
                             }
                             if (vm.gbMode) Text("Combining colors", style = MaterialTheme.typography.titleSmall)
                             var combineAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
-                            if (vm.gbMode) FxRow(vm, vm.combineFx, CombineLook.shownIn(vm.playerLook), { it.label }, Modifier.onGloballyPositioned { combineAt = it.boundsInRoot() }) {
+                            if (vm.gbMode) FxRow(vm, vm.combineFx, CombineLook.shownIn(vm.playerLook, vm.ctrLook), { it.label }, Modifier.onGloballyPositioned { combineAt = it.boundsInRoot() }) {
                                 vm.pickCombineLook(it)
                                 // Three shots side by side above the row, as if picked in a grid.
                                 for (k in 0 until 3) centers[CameraSave.PREVIEW - k] = androidx.compose.ui.geometry.Offset(

@@ -43,8 +43,12 @@ import kotlin.math.sin
 enum class CombineLook(val label: String) {
     COLLIDE("Collide"), STACK("Stack"), SPIN("Spin in"), OFF("Off"),
     /** Player only: the glass blocks creep together, keep shoving each other back out, jittering, then snap into one. */
-    JOSTLE("Jostle");
-    companion object { fun shownIn(glass: Boolean) = if (glass) listOf(COLLIDE, JOSTLE, STACK, SPIN, OFF) else listOf(COLLIDE, STACK, SPIN, OFF) }
+    JOSTLE("Jostle"),
+    /** 3DS only: prints at different depths, seen from side to side as they line up into one. */
+    LAYERS("Layers"),
+    /** Pixel looks only: they drop from above and bounce onto a pile, stars flying off at each hit. */
+    PILE("Pile up");
+    companion object { fun shownIn(glass: Boolean, ctr: Boolean) = listOf(COLLIDE, if (glass) JOSTLE else if (ctr) LAYERS else PILE, STACK, SPIN, OFF) }
 }
 
 /**
@@ -108,6 +112,10 @@ private fun jostle(e: Float, i: Int): Triple<Float, Offset, Float> {
     val shake = Offset(hash(frame, i) - 0.5f, hash(frame, i + 3) - 0.5f) * (0.07f * give * big)
     return Triple(out, shake, (hash(frame, i + 11) - 0.5f) * 0.6f * give * big)
 }
+private const val LAYERS_MS = 1500f
+private const val PILE_STEP = 420f
+/** Pile up: a photo hits at this part of its fall, the rest is its bounce. */
+private const val PILE_HIT = 0.5f
 private const val SQUASH = 110f
 
 /** When they've merged, per look. */
@@ -115,6 +123,8 @@ private fun meetAt(look: CombineLook, n: Int) = when (look) {
     CombineLook.STACK -> GATHER + STACK_STEP * n
     CombineLook.SPIN -> GATHER + SPIN
     CombineLook.JOSTLE -> GATHER + JOSTLE_MS
+    CombineLook.LAYERS -> GATHER + LAYERS_MS
+    CombineLook.PILE -> GATHER + PILE_STEP * n + 120f
     else -> GATHER
 }
 
@@ -148,6 +158,8 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         c.shots.indices.forEach { i -> cue(i * 60f) { vm.sendTick(0.2f + 0.1f * i) } }
         when (c.look) {
             CombineLook.STACK -> c.shots.indices.forEach { i -> cue(GATHER + STACK_STEP * (i + 1) - 20f) { vm.sendHit() } }
+            CombineLook.PILE -> c.shots.indices.forEach { i -> cue(GATHER + PILE_STEP * (i + PILE_HIT)) { vm.sendHit(); vm.sfx(Sfx.POP) } }
+            CombineLook.LAYERS -> for (k in 0 until 6) cue(GATHER + LAYERS_MS * k / 6f) { vm.sendTick(0.2f + 0.1f * k) }
             CombineLook.JOSTLE -> SHOVES.forEachIndexed { k, a -> cue(GATHER + a) { vm.sendTick(0.25f + 0.6f * k / SHOVES.size) } }
             CombineLook.SPIN -> { var a = GATHER; var gap = 160f; while (a < meet) { val lv = (a - GATHER) / SPIN; cue(a) { vm.sendTick(0.3f + 0.7f * lv) }; a += gap; gap = (gap * 0.86f).coerceAtLeast(40f) } }
             else -> { cue(GATHER * HANG) { vm.sendSwell((GATHER * (1f - HANG)).toLong()) }; cue(GATHER * 0.8f) { vm.sfx(Sfx.SWISH) } }
@@ -217,6 +229,25 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
                         val ring = lerp(mid, to, f * f) + Offset(r * cos(a), r * sin(a) * 0.8f)
                         (if (t < GATHER) lerp(from, ring, ease(g)) else ring) to sized(f * f)
                     }
+                    CombineLook.LAYERS -> {
+                        // One behind the other, the front ones bigger; looked at from side to side, the near ones move the
+                        // most. The depth goes out of them until they're one.
+                        val f = ((t - GATHER) / LAYERS_MS).coerceIn(0f, 1f); val left = (1f - f) * (1f - f) * (1f + 2f * f)
+                        val deep = if (n < 2) 0f else (i - (n - 1) / 2f) * 2f / (n - 1)
+                        val sway = cos(f * 2.5f * PI.toFloat()) * left
+                        val seat = to + Offset(deep * w * 0.55f * sway, -deep * h * 0.42f * left)
+                        val s = 1f + 0.24f * deep * left
+                        (if (t < GATHER) lerp(from, seat, ease(g)) else seat) to sized(if (t < GATHER) ease(g) else 1f).let { Size(it.width * (if (t < GATHER) 1f + (s - 1f) * ease(g) else s), it.height * (if (t < GATHER) 1f + (s - 1f) * ease(g) else s)) }
+                    }
+                    CombineLook.PILE -> {
+                        // Tossed up off the screen, then down one by one: a hit, a squash, a bounce.
+                        val s = ((t - GATHER) / PILE_STEP - i)
+                        val slot = to + if (join) Offset.Zero else Offset(((i * 5) % 3 - 1) * 3 * cell, -i * 2 * cell) * (1f - ((t - meet + 120f) / 120f).coerceIn(0f, 1f))
+                        if (s <= 0f) lerp(from, Offset(mid.x + (i - (n - 1) / 2f) * w * 0.4f, -h), g * g) to small
+                        else if (s < PILE_HIT) { val q = s / PILE_HIT; Offset(slot.x, -h + (slot.y + h) * q * q) to sized(1f) }
+                        else { val q = ((s - PILE_HIT) / (1f - PILE_HIT)).coerceIn(0f, 1f); val hit = (1f - q / 0.25f).coerceIn(0f, 1f); val z = sized(1f)
+                            slot - Offset(0f, h * 0.22f * sin(PI.toFloat() * ((q - 0.2f) / 0.8f).coerceIn(0f, 1f)) - z.height * 0.09f * hit) to Size(z.width * (1f + 0.12f * hit), z.height * (1f - 0.18f * hit)) }
+                    }
                     CombineLook.JOSTLE -> {
                         // To a ring round where they end, then the shoving: in, thrown out, in again, until they give in.
                         val a = 2 * PI.toFloat() * i / n - PI.toFloat() / 2f
@@ -252,6 +283,9 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
                 val sw = snap(sz.width).coerceAtLeast(cell); val sh = snap(sz.height).coerceAtLeast(cell)
                 Offset(snap(at.x - sw / 2f), snap(at.y - sh / 2f)) to Size(sw, sh)
             }, cell, shades)
+            if (c.look == CombineLook.PILE) for (i in 0 until n) { val q = (t - GATHER - PILE_STEP * (i + PILE_HIT)) / 520f; if (q !in 0f..1f) continue
+                for (k in 0 until 6) { val a = PI.toFloat() * (1.05f + 0.9f * k / 5f); val d = w * 0.95f * q * (2f - q)
+                    if (q < 0.75f || (q * 40).toInt() % 2 == 0) pixelStar(target(i) + Offset(cos(a) * d, sin(a) * d * 0.8f + h * 0.9f * q * q), cell) } }
         }
         val e = t - meet
         if (e < 0f) return@drawBehind

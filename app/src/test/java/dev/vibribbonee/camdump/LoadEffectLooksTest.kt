@@ -13,8 +13,12 @@ class LoadEffectLooksTest {
 
     @Test fun gameBoyLooksKeepEveryTileEffect() {
         val all = LoadEffect.choicesFor(false, false)
-        assertTrue(LoadEffect.choices.all { it in all })
+        assertTrue(LoadEffect.choices.all { it in all || it == LoadEffect.PRESENT })
         assertFalse(LoadEffect.SMOOTH in all)
+    }
+
+    @Test fun presentsAreOnlyFor3ds() = looks.forEach { (p, c) ->
+        org.junit.Assert.assertEquals("$p $c", c, LoadEffect.PRESENT in LoadEffect.choicesFor(p, c))
     }
 
     @Test fun threeDsHasNoPixelTricks() {

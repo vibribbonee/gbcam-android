@@ -28,7 +28,7 @@ const val ARRIVAL_WAIT_MS = 8000L
 /** How long one photo's load-in effect takes. */
 const val LOAD_FX_MS = 650L
 /** How long a load-in effect plays: Fly in takes longer than the rest. */
-fun loadFxMs(e: LoadEffect) = if (e.flies) FlyIn.MS else LOAD_FX_MS
+fun loadFxMs(e: LoadEffect) = when { e.flies -> FlyIn.MS; e == LoadEffect.PRESENT -> 1000L; else -> LOAD_FX_MS }
 /** The app's full name (top bar, docs). On the home screen it's just "GBCam". */
 const val APP_NAME = "GBCam Manager"
 
@@ -47,7 +47,9 @@ enum class LoadEffect(val label: String) {
     /** They come through the cable in a package that's shaken out over their spots ([ParcelOverlay]). */
     PARCEL("Package"),
     /** Ones and zeros run up out of the port like along a circuit board and turn into the picture ([FlyIn]). */
-    BITS("Data bits");
+    BITS("Data bits"),
+    /** 3DS only: each photo comes wrapped up as a present that pops open ([drawPresent]). */
+    PRESENT("Presents");
     /** In pieces out of the port, drawn by [FlyInOverlay] until they land. */
     val flies get() = this == FLY || this == BITS
     val random get() = this == RANDOM_PHOTO || this == RANDOM_READ
@@ -56,9 +58,9 @@ enum class LoadEffect(val label: String) {
      * Player, a GameCube on a TV: blocks, scanlines and plain moves, no pixel tricks. The 3DS draws smooth: plain moves
      * and a real fade only.
      */
-    fun fits(player: Boolean, ctr: Boolean) = when { ctr -> this in CTR_FIT; player -> this in PLAYER_FIT; else -> this != SMOOTH }
+    fun fits(player: Boolean, ctr: Boolean) = when { ctr -> this in CTR_FIT; player -> this in PLAYER_FIT; else -> this != SMOOTH && this != PRESENT }
     companion object {
-        private val CTR_FIT = setOf(PARCEL, FLY, SMOOTH, OFF, BLINDS, SHUFFLE, RANDOM_PHOTO, RANDOM_READ)
+        private val CTR_FIT = setOf(PRESENT, PARCEL, FLY, SMOOTH, OFF, BLINDS, SHUFFLE, RANDOM_PHOTO, RANDOM_READ)
         private val PLAYER_FIT = setOf(PARCEL, FLY, TETRIS, SHUFFLE, SCANLINE, FADE, OFF, BLINDS, RANDOM_PHOTO, RANDOM_READ)
         /** What Settings offers in a look: [choices] that fit it (the 3DS gets the smooth fade in place of the stepped one). */
         fun choicesFor(player: Boolean, ctr: Boolean) = (choices + SMOOTH).filter { it.fits(player, ctr) }
@@ -2051,7 +2053,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         if (parcelRead) kotlinx.coroutines.withTimeoutOrNull(9000) { while (Parcel.busy) kotlinx.coroutines.delay(50) }
     }
     /** How long the album waits for the photos' entrances before it takes over (the longest effect that can play). */
-    private val loadFxWait get() = if (gbMode && (playing.flies || playing.random)) FlyIn.MS else LOAD_FX_MS
+    private val loadFxWait get() = if (!gbMode) LOAD_FX_MS else if (playing.random) FlyIn.MS else loadFxMs(playing)
 
     /** Opening a backup (GB mode): -1 the same effect as reads, -2 none (all at once), else a [LoadEffect] ordinal. */
     var backupEffect by mutableIntStateOf(prefs.getInt("backupEffect", -1)); private set
@@ -2131,7 +2133,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     internal val sendFx = FxPick(prefs, "sendLook", SendLook.entries, { it in SendLook.shownIn(playerLook) }) { lookFx.send }
     val sendLookNow: SendLook get() = sendFx.now
     fun pickSendLook(l: SendLook?) = sendFx.set(l)
-    internal val combineFx = FxPick(prefs, "combineLook", CombineLook.entries, { it in CombineLook.shownIn(playerLook) }) { lookFx.combine }
+    internal val combineFx = FxPick(prefs, "combineLook", CombineLook.entries, { it in CombineLook.shownIn(playerLook, ctrLook) }) { lookFx.combine }
     val combineLookNow: CombineLook get() = combineFx.now
     fun pickCombineLook(l: CombineLook?) = combineFx.set(l)
     var combining by mutableStateOf<Combining?>(null)
@@ -3826,7 +3828,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         animateOut(indices, soft) { save = after }
 
     /** How photos go when they're deleted, and how they come back. */
-    internal val deleteFx = FxPick(prefs, "deleteLook", DeleteLook.entries) { lookFx.delete }
+    internal val deleteFx = FxPick(prefs, "deleteLook", DeleteLook.entries, { it in DeleteLook.shownIn(!playerLook && !ctrLook) }) { lookFx.delete }
     val deleteLook: DeleteLook get() = deleteFx.now
     fun pickDeleteLook(l: DeleteLook?) = deleteFx.set(l)
     internal val reviveFx = FxPick(prefs, "reviveLook", ReviveLook.entries) { lookFx.revive }
@@ -3846,6 +3848,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             sfx(when (l) { DeleteLook.STAMP -> Sfx.STAMP; DeleteLook.EXPLODE -> Sfx.EXPLODE; else -> Sfx.SWISH })
             val ms = l.ms + 60L * (indices.size - 1).coerceAtMost(10)
             if (l == DeleteLook.SHRED) { repeat((ms / 90).toInt()) { sendTick(0.5f + 0.2f * (it % 2)); kotlinx.coroutines.delay(90) }; kotlinx.coroutines.delay(ms % 90) }
+            else if (l == DeleteLook.POOF) { val at = (l.ms * POOF_AT).toLong(); kotlinx.coroutines.delay(at); sfx(Sfx.POP); sendTick(0.8f); kotlinx.coroutines.delay(ms - at) }
             else kotlinx.coroutines.delay(ms)
             if (l == DeleteLook.FALL) sfx(Sfx.LAND)
             then()

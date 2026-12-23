@@ -928,6 +928,15 @@ private fun Thumb(p: CameraSave.Photo, palette: Palette, exploding: Boolean = fa
     Box(Modifier
         // Player: the whole block crumbles instead.
         .shredded(if (out == DeleteLook.SHRED && !cubed) t else 0f, dark, light)
+        .drawWithContent { drawContent(); if (out == DeleteLook.POOF) drawPoof(t, androidx.compose.ui.geometry.Rect(Offset.Zero, size)) }
+        .graphicsLayer {
+            if (out == DeleteLook.POOF && t > 0f) {
+                // Stretches up a little, is squashed flat, and is gone.
+                val k = (t / POOF_AT).coerceIn(0f, 1f); transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
+                val squash = if (k < 0.35f) -0.5f * kotlin.math.sin(k / 0.35f * Math.PI.toFloat()) else ((k - 0.35f) / 0.65f).let { it * it }
+                scaleX = 1f + 0.22f * squash; scaleY = 1f - 0.5f * squash; if (t >= POOF_AT + 0.04f) alpha = 0f
+            }
+        }
         .graphicsLayer { if (out == DeleteLook.EXPLODE) alpha = if (t < 0.3f) 1f else (1f - (t - 0.3f) / 0.2f).coerceIn(0f, 1f) }
         // Picked photos shrink a little, except in GB mode, where the ring and tick say it (shrinking mixes pixel sizes).
         // 3DS: its print frame says it.
@@ -2255,7 +2264,7 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
             else -> PlayerLook.BlockPart(alpha = v * v, photo = false, slot = 1f - v) } }) })
         // The same outline as the finished album's photos, so nothing changes when the album takes over: in 3DS the
         // same print frame, square (the owner saw rounded, frameless tiles until a read was done).
-        .then(when { bare || cubed -> Modifier; ctr -> with(CtrControls) { Modifier.print(picked, film = false) }.clipToBounds()
+        .then(when { bare || cubed -> Modifier; ctr -> with(CtrControls) { Modifier.print(picked, film = false) }.then(if (effect == LoadEffect.PRESENT) Modifier else Modifier.clipToBounds())
             else -> Modifier.clip(pxShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant).border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp)) })
         .then(if (onClick != null) Modifier.combinedClickable(onLongClickLabel = onLongClick?.let { "Select" }, onLongClick = onLongClick, onClick = onClick) else Modifier)
     ) {
@@ -2302,13 +2311,16 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
                     drop.down = true; a.snapTo(1f); return@LaunchedEffect
                 }
                 var step = -1
-                a.animateTo(1f, androidx.compose.animation.core.tween((if (effect.flies) FlyIn.MS else LOAD_FX_MS).toInt(), easing = androidx.compose.animation.core.LinearEasing)) {
+                a.animateTo(1f, androidx.compose.animation.core.tween(loadFxMs(effect).toInt(), easing = androidx.compose.animation.core.LinearEasing)) {
                     when (effect) {
                         // A tick per tile row, climbing as the photo fills in.
                         LoadEffect.PIXELS -> { val row = (value * 14).toInt(); if (row != step && row < 14) { step = row; sound(null, row / 13f) } }
                         // A thunk each time a row lands.
                         LoadEffect.TETRIS -> { val landed = (0 until 14).count { k -> tetrisFall(value, k) >= 1f }; if (landed != step && landed > 0) { step = landed; sound(Sfx.LAND, 0f) } }
                         LoadEffect.SHUFFLE -> if (step < 0) { step = 0; sound(Sfx.SWISH, 0f) }
+                        // Two shakes, and the pop when it opens.
+                        LoadEffect.PRESENT -> { val k = if (value >= PRESENT_OPENS) 3 else if (value >= 0.36f) 2 else if (value >= 0.2f) 1 else 0
+                            if (k != step) { step = k; when (k) { 1, 2 -> sound(null, 0.3f * k); 3 -> sound(Sfx.POP, 1f) } } }
                         LoadEffect.SMOOTH, LoadEffect.RANDOM_PHOTO, LoadEffect.RANDOM_READ, LoadEffect.PARCEL -> {}
                         LoadEffect.OFF -> { val k = popStep(value); if (k != step && k == 1) { step = k; sound(null, 1f) } }
                         LoadEffect.SPIRAL -> { val k = (value * 14).toInt(); if (k != step && k < 14) { step = k; sound(null, k / 13f) } }
@@ -2323,7 +2335,7 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
                         LoadEffect.SCANLINE -> { val row = (value * 14).toInt(); if (row != step && row < 14) { step = row; sound(null, row / 13f) } }
                     }
                 }
-                sound(Sfx.POP, 0f)
+                if (effect != LoadEffect.PRESENT) sound(Sfx.POP, 0f)
             }
             // Fly in and Bits: each piece landing knocks the slot, harder as it fills; it sits still once the last one is in.
             // Game Boy jolts a whole photo pixel, the Player's glass block wobbles, the 3DS print gives a soft bounce.
@@ -2449,6 +2461,7 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
                     }
                     // Still in the package, or falling: the tile stays empty.
                     LoadEffect.PARCEL -> {}
+                    LoadEffect.PRESENT -> drawPresent(v, index, even)
                     LoadEffect.FLY, LoadEffect.BITS -> {
                         // Only the pieces that have landed; the ones on their way are drawn by [FlyInOverlay].
                         val ord = FlyIn.order(index, effect == LoadEffect.BITS)

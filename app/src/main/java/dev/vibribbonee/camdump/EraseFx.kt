@@ -31,7 +31,11 @@ enum class EraseLook(val label: String) { EXPLODE("Explode"), WIPE("Wipe"), OFF(
     companion object { val shown = listOf(EXPLODE, WIPE, SHRED, OFF) } }
 
 /** Settings → Effects → Deleting photos (they can still be recovered). [ms]: how long one takes. Stored by ordinal. */
-enum class DeleteLook(val label: String, val ms: Long) { STAMP("Stamp", EXPLODE_MS), SHRED("Shredder", 1150), FALL("Falls off", 750), EXPLODE("Explode", EXPLODE_MS), OFF("Off", 0) }
+enum class DeleteLook(val label: String, val ms: Long) { STAMP("Stamp", EXPLODE_MS), SHRED("Shredder", 1150), FALL("Falls off", 750), EXPLODE("Explode", EXPLODE_MS), OFF("Off", 0),
+    /** Squashed flat, then a cartoon puff of smoke and stars ([drawPoof]). Pixel looks only. */
+    POOF("Poof", 850);
+    companion object { fun shownIn(pixels: Boolean) = listOf(STAMP, SHRED, FALL, EXPLODE) + (if (pixels) listOf(POOF) else emptyList()) + OFF }
+}
 
 /** Settings → Effects → Recovering. Stored by ordinal. */
 enum class ReviveLook(val label: String, val ms: Long) { GLOW("Glow", REVIVE_MS), DEVELOP("Develop", 900), OFF("Off", 0) }

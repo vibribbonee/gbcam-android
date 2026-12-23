@@ -37,7 +37,8 @@ class LookFxTest {
         val f = LookFx.of(t); val player = t == IntroStyle.GBP; val ctr = t == IntroStyle.CTR
         assertTrue("$t load", f.load in LoadEffect.choicesFor(player, ctr))
         assertTrue("$t send", f.send in SendLook.shownIn(player))
-        assertTrue("$t combine", f.combine in CombineLook.shownIn(player))
+        assertTrue("$t combine", f.combine in CombineLook.shownIn(player, ctr))
+        assertTrue("$t delete", f.delete in DeleteLook.shownIn(!player && !ctr))
         assertTrue("$t save", f.save in SaveStyle.shownIn(player))
         assertTrue("$t erase", f.erase in EraseLook.shown)
         assertTrue("$t plug", f.plug in PlugLook.shown)
@@ -46,16 +47,16 @@ class LookFxTest {
 
     @Test fun nothingPickedFollowsTheLook() {
         var look = IntroStyle.SGB
-        val fx = FxPick(Mem(), "combineLook", CombineLook.entries, { it in CombineLook.shownIn(look == IntroStyle.GBP) }) { LookFx.of(look).combine }
-        assertNull(fx.pick); assertEquals(CombineLook.COLLIDE, fx.now)
+        val fx = FxPick(Mem(), "combineLook", CombineLook.entries, { it in CombineLook.shownIn(look == IntroStyle.GBP, look == IntroStyle.CTR) }) { LookFx.of(look).combine }
+        assertNull(fx.pick); assertEquals(CombineLook.PILE, fx.now)
         look = IntroStyle.GBP; assertEquals(CombineLook.JOSTLE, fx.now)
     }
 
     @Test fun aPickThatDoesntFitWaitsForItsLook() {
         var look = IntroStyle.GBP; val mem = Mem()
-        val fx = FxPick(mem, "combineLook", CombineLook.entries, { it in CombineLook.shownIn(look == IntroStyle.GBP) }) { LookFx.of(look).combine }
+        val fx = FxPick(mem, "combineLook", CombineLook.entries, { it in CombineLook.shownIn(look == IntroStyle.GBP, look == IntroStyle.CTR) }) { LookFx.of(look).combine }
         fx.set(CombineLook.JOSTLE)
-        look = IntroStyle.CTR; assertNull(fx.pick); assertEquals(CombineLook.SPIN, fx.now)
+        look = IntroStyle.CTR; assertNull(fx.pick); assertEquals(CombineLook.LAYERS, fx.now)
         look = IntroStyle.GBP; assertEquals(CombineLook.JOSTLE, fx.pick)
         fx.set(null); assertTrue("combineLook" !in mem.m && !fx.custom)
     }

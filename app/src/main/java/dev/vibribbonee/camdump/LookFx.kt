@@ -17,20 +17,20 @@ internal class LookFx(
         /** Original: hardly moves. Tiles are put down one by one, things stamp, stack and step; nothing turns or grows. */
         private val DMG = LookFx(LoadEffect.PIXELS, PlugLook.BLINK, SendLook.SHORT, BundleLook.HOP, CombineLook.STACK,
             SaveStyle.FOLDER, DeleteLook.STAMP, EraseLook.WIPE, ReviveLook.DEVELOP, PageLook.SLIDE, LibraryHit.POOF)
-        /** Color: the same tiles with more life: palette fades and sparkle. Still no turning or scaling: it couldn't. */
+        /** Color: the same tiles with more life: lines of colour and sparkle. Still no turning or scaling: it couldn't. */
         private val GBC = LookFx(LoadEffect.DISSOLVE, PlugLook.SPARKLES, SendLook.FULL, BundleLook.HOP, CombineLook.COLLIDE,
-            SaveStyle.BOOK, DeleteLook.SHRED, EraseLook.WIPE, ReviveLook.GLOW, PageLook.FADE, LibraryHit.BOUNCE)
+            SaveStyle.BOOK, DeleteLook.SHRED, EraseLook.WIPE, ReviveLook.GLOW, PageLook.CURTAIN, LibraryHit.BOUNCE)
         /** Advance: sprites that turn and scale. */
         private val GBA = LookFx(LoadEffect.SHUFFLE, PlugLook.RING, SendLook.FULL, BundleLook.GULP, CombineLook.SPIN,
             SaveStyle.BOOK, DeleteLook.EXPLODE, EraseLook.SHRED, ReviveLook.GLOW, PageLook.FADE, LibraryHit.BOUNCE)
-        /** Super: always moving. A TV, the mosaic, a vacuum and a scoop for the photos; a deleted one hops and drops off the screen. */
-        private val SGB = LookFx(LoadEffect.MOSAIC, PlugLook.RING, SendLook.VACUUM, BundleLook.SCOOP, CombineLook.COLLIDE,
-            SaveStyle.FOLDER, DeleteLook.FALL, EraseLook.EXPLODE, ReviveLook.GLOW, PageLook.MOSAIC, LibraryHit.WIGGLE)
+        /** Super: always moving. A TV, the mosaic, a vacuum and a scoop for the photos; they bounce onto a pile and go in a puff of smoke. */
+        private val SGB = LookFx(LoadEffect.MOSAIC, PlugLook.RING, SendLook.VACUUM, BundleLook.SCOOP, CombineLook.PILE,
+            SaveStyle.FOLDER, DeleteLook.POOF, EraseLook.EXPLODE, ReviveLook.GLOW, PageLook.MOSAIC, LibraryHit.WIGGLE)
         /** Player: shows off its cubes: they fly in and build the photo, jostle, and it breaks back into them. */
         private val GBP = LookFx(LoadEffect.FLY, PlugLook.RING, SendLook.BITS, BundleLook.SCOOP, CombineLook.JOSTLE,
             SaveStyle.FOLDER, DeleteLook.SHRED, EraseLook.EXPLODE, ReviveLook.DEVELOP, PageLook.SLIDE, LibraryHit.WIGGLE)
-        /** 3DS: playful but smooth: paper prints that hop, circle and tip over. */
-        private val CTR = LookFx(LoadEffect.PARCEL, PlugLook.RING, SendLook.FULL, BundleLook.HOP, CombineLook.SPIN,
+        /** 3DS: playful but smooth: presents, prints lining up in depth, and tipping over. */
+        private val CTR = LookFx(LoadEffect.PRESENT, PlugLook.RING, SendLook.FULL, BundleLook.HOP, CombineLook.LAYERS,
             SaveStyle.BOOK, DeleteLook.FALL, EraseLook.WIPE, ReviveLook.DEVELOP, PageLook.SLIDE, LibraryHit.BOUNCE)
 
         fun of(t: IntroStyle) = when (t) {

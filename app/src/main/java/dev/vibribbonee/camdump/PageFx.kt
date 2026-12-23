@@ -33,14 +33,16 @@ enum class PageLook(val label: String, val ms: Float) { SLIDE("Slide", 260f), WI
     /** The Super Nintendo's: the screen breaks into growing blocks (its mosaic register) as it dims to black in 16 steps, then the new one sharpens out of them. */
     MOSAIC("Mosaic", 620f),
     /** A palette fade to white and back: 4 steps on Game Boy and Color (one shade at a time), 16 on Advance (its brightness blend). */
-    FADE("Fade", 440f);
+    FADE("Fade", 440f),
+    /** Color: the page's lines are pulled apart like a curtain, each with a coloured edge (a scroll and a palette per line, as its games did). */
+    CURTAIN("Curtain", 520f);
 
     /** Needs a picture of the new page too. */
     val both get() = this == MOSAIC
 
     companion object {
         /** The Settings order: Off last. */
-        val shown get() = listOf(SLIDE, WIPE, IRIS, MOSAIC, FADE, OFF)
+        val shown get() = listOf(SLIDE, WIPE, CURTAIN, IRIS, MOSAIC, FADE, OFF)
     }
 }
 
@@ -146,6 +148,19 @@ internal fun DrawScope.drawTurn(turn: PageTurn, pic: ImageBitmap?, fill: Color, 
                 y += b; row++
             }
         }
+        PageLook.CURTAIN -> {
+            // Every other band the other way, in waves down the screen.
+            val b = 6 * cell; val hem = 14 * cell; var y = 0f; var row = 0
+            while (y < h) {
+                val late = 0.22f * (0.5f + 0.5f * kotlin.math.sin(row * 0.4f)); val u = ((t - late) / 0.78f).coerceIn(0f, 1f)
+                val d = snap((w + hem) * u * u); val right = (row % 2 == 0) == turn.forward
+                if (d < w) old(0f, y, w, b, if (right) d else -d)
+                // The hem fades out in three steps of its colour.
+                if (u > 0f) for (k in 0 until 3) { val z = snap(hem * (0.5f - 0.17f * k)); val off = snap(hem * listOf(0f, 0.5f, 0.83f)[k])
+                    drawRect(CURTAIN_INKS[row % CURTAIN_INKS.size].copy(alpha = 1f - 0.33f * k), Offset(if (right) d - off - z else w - d + off, y), Size(z, b)) }
+                y += b; row++
+            }
+        }
         PageLook.SLIDE -> {
             // Lifted off like the top photo of a pile.
             val d = snap(w * t * t * (3f - 2f * t)) * if (turn.forward) -1f else 1f
@@ -186,6 +201,7 @@ private fun DrawScope.mosaic(pic: ImageBitmap, b: Float) {
     drawImage(small, IntOffset.Zero, IntSize(cw, ch), IntOffset.Zero, IntSize((cw * b).toInt(), (ch * b).toInt()), filterQuality = FilterQuality.None)
 }
 
+private val CURTAIN_INKS = listOf(Color(0xFFE83048), Color(0xFFF8A020), Color(0xFFF8E040), Color(0xFF40C048), Color(0xFF3890F0), Color(0xFF9048D8))
 private const val CUBE_MS = 560f
 
 /**
