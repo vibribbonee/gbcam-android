@@ -106,8 +106,14 @@ internal fun DrawScope.drawGlassCube(pic: androidx.compose.ui.graphics.ImageBitm
      * [rx] / [ry] about [c] and seen from one eye [eyeAt] away, so every cube shows the side it really would; [ownRx] /
      * [ownRy] tumble it about its own middle first.
      */
-    at: FloatArray? = null, eyeAt: Float = 0f, ownRx: Float = 0f, ownRy: Float = 0f) {
+    at: FloatArray? = null, eyeAt: Float = 0f, ownRx: Float = 0f, ownRy: Float = 0f,
+    /** Glass of this colour instead of blue (a colour photo's red, green and blue shots), as light and deep as the blue. */
+    tint: Color? = null) {
     if (alpha <= 0.01f || w < 1f || h < 1f) return
+    // The blue's lightness carried over to the tint: deep blues give a deep tint, the pale edges go toward white.
+    fun g(c: Color): Color { if (tint == null) return c
+        val l = (c.red + c.green + c.blue) / 1.35f; val k = l.coerceAtMost(1f); val pale = ((l - 1f) * 0.6f).coerceIn(0f, 1f)
+        return Color(tint.red * k + (1f - tint.red * k) * pale, tint.green * k + (1f - tint.green * k) * pale, tint.blue * k + (1f - tint.blue * k) * pale, c.alpha) }
     val hx = w / 2f; val hy = h / 2f; val hz = minOf(w, h) / 2f
     val cx = kotlin.math.cos(rx); val sx_ = kotlin.math.sin(rx); val cy = kotlin.math.cos(ry); val sy_ = kotlin.math.sin(ry)
     // Turned: about the upright first, then the level. z grows away from you.
@@ -142,17 +148,17 @@ internal fun DrawScope.drawGlassCube(pic: androidx.compose.ui.graphics.ImageBitm
         val a = alpha * glass * if (near) 1f else 0.7f
         if (a <= 0.01f) return
         when {
-            n[2] > 0f -> drawPath(path(f), Brush.linearGradient(listOf(Color(0xFF1C40F0).copy(alpha = 0.8f * a), Color(0xFF0A18A0).copy(alpha = 0.9f * a)), p[f[0]], p[f[2]]))
+            n[2] > 0f -> drawPath(path(f), Brush.linearGradient(listOf(g(Color(0xFF1C40F0)).copy(alpha = 0.8f * a), g(Color(0xFF0A18A0)).copy(alpha = 0.9f * a)), p[f[0]], p[f[2]]))
             n[2] < 0f -> if (near) {
-                drawPath(path(f), Color(0xFF2848FF).copy(alpha = 0.1f * a))
+                drawPath(path(f), g(Color(0xFF2848FF)).copy(alpha = 0.1f * a))
                 val o = p[f[0]]; val r = p[f[1]] - o; val d = p[f[3]] - o
-                drawPath(path(f), Color(0xFF4878FF).copy(alpha = 0.45f * a), style = Stroke(line * 5f))
-                drawPath(path(f), Brush.linearGradient(listOf(Color(0xFFD8E6FF).copy(alpha = a), Color(0xFF6C90FF).copy(alpha = a), Color(0xFF3058FF).copy(alpha = a)), o, p[f[2]]), style = Stroke(line * 2f))
+                drawPath(path(f), g(Color(0xFF4878FF)).copy(alpha = 0.45f * a), style = Stroke(line * 5f))
+                drawPath(path(f), Brush.linearGradient(listOf(g(Color(0xFFD8E6FF)).copy(alpha = a), g(Color(0xFF6C90FF)).copy(alpha = a), g(Color(0xFF3058FF)).copy(alpha = a)), o, p[f[2]]), style = Stroke(line * 2f))
             }
             else -> {
-                val light = when { n[1] < 0f -> Color(0xFF8CB0FF); n[1] > 0f -> Color(0xFF2448F8); n[0] < 0f -> Color(0xFF5C84FF); else -> Color(0xFF3860FF) }
-                drawPath(path(f), Brush.linearGradient(listOf(light.copy(alpha = 0.85f * a), Color(0xFF2048FF).copy(alpha = 0.75f * a), Color(0xFF0C1CB0).copy(alpha = 0.85f * a)), mid(f, true), mid(f, false)))
-                drawPath(path(f), Color(0xFFA8C4FF).copy(alpha = 0.7f * a), style = Stroke(line))
+                val light = when { n[1] < 0f -> g(Color(0xFF8CB0FF)); n[1] > 0f -> g(Color(0xFF2448F8)); n[0] < 0f -> g(Color(0xFF5C84FF)); else -> g(Color(0xFF3860FF)) }
+                drawPath(path(f), Brush.linearGradient(listOf(light.copy(alpha = 0.85f * a), g(Color(0xFF2048FF)).copy(alpha = 0.75f * a), g(Color(0xFF0C1CB0)).copy(alpha = 0.85f * a)), mid(f, true), mid(f, false)))
+                drawPath(path(f), g(Color(0xFFA8C4FF)).copy(alpha = 0.7f * a), style = Stroke(line))
             }
         }
     }

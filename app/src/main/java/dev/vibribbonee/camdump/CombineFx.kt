@@ -53,6 +53,9 @@ enum class CombineMix { LIGHT, DARKEN, LIGHTEN, AVERAGE, BESIDE, STACKED, FLIP }
  * channel for [CombineMix.LIGHT] (0 red, 1 green, 2 blue, 3 brightness). [frameMs]: an animation's time per frame.
  * [stays]: on the Library page, where the result waits in the middle until it's kept and then lands on its own spot.
  */
+/** The Player look's glass for a red, green and blue shot (channels 0, 1, 2; the grey one stays blue). */
+private val SHOT_GLASS = listOf(Color(0xFFFF2030), Color(0xFF20E040), Color(0xFF2848FF))
+
 class Combining(val shots: List<CameraSave.Photo>, val channels: List<Int>, val result: CameraSave.Photo, val look: CombineLook,
                 val right: Boolean, val mix: CombineMix, val frameMs: Int = 0, stays: Boolean = false,
                 /** A panorama: where each photo goes in the result, in its pixels. */
@@ -196,7 +199,9 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
             }
             // Player: each shot is a glass block, turning a little as it flies (they meet in the flash).
             if (FxLook.glass) places.forEachIndexed { i, (at, sz) -> val q = (t / 1000f + i * 0.37f) * 2f * PI.toFloat()
-                drawGlassCube(pics[i], 0, 0, pics[i].width, pics[i].height, at, sz.width, sz.height, 0.25f * sin(q), 0.35f * cos(q * 0.8f), 1f) }
+                drawGlassCube(pics[i], 0, 0, pics[i].width, pics[i].height, at, sz.width, sz.height, 0.25f * sin(q), 0.35f * cos(q * 0.8f), 1f,
+                    // A colour photo's shots in glass of their own colour, so the mix reads at a glance.
+                    tint = SHOT_GLASS.getOrNull(c.channels.getOrElse(i) { 3 })) }
             else drawMix(c.mix, c.channels, pics, places.map { (at, sz) ->
                 val sw = snap(sz.width).coerceAtLeast(cell); val sh = snap(sz.height).coerceAtLeast(cell)
                 Offset(snap(at.x - sw / 2f), snap(at.y - sh / 2f)) to Size(sw, sh)
@@ -308,7 +313,11 @@ fun SplitOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
             Offset(snap(p.x - z.width / 2f), snap(p.y - z.height / 2f)) to z
         }
         // Colour shots still show the colours they make where they lie over each other.
-        drawMix(if (light) CombineMix.LIGHT else CombineMix.FLIP, left.map { s.channels.getOrElse(it) { 0 } }, left.map { pics[it] }, at, cell, shades)
+        // Player: each shot leaves in its own coloured glass block.
+        if (FxLook.glass) left.forEachIndexed { j, i -> val (o, z) = at[j]
+            drawGlassCube(pics[i], 0, 0, pics[i].width, pics[i].height, o + Offset(z.width / 2f, z.height / 2f), z.width, z.height, 0.2f * sin(t / 300f + i), 0.3f * cos(t / 380f + i), 1f,
+                tint = SHOT_GLASS.getOrNull(s.channels.getOrElse(i) { 3 })) }
+        else drawMix(if (light) CombineMix.LIGHT else CombineMix.FLIP, left.map { s.channels.getOrElse(it) { 0 } }, left.map { pics[it] }, at, cell, shades)
         if (t < SPLIT_SHAKE + 90f) drawRect(shades[0].copy(alpha = 1f - (t - SPLIT_SHAKE) / 90f), Offset(snap(from.x - w / 2f) - 2 * cell, snap(from.y - h / 2f) - 2 * cell), Size(snap(w) + 4 * cell, snap(h) + 4 * cell))
     })
 }

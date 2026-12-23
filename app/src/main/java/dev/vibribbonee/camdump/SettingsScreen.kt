@@ -198,7 +198,8 @@ internal fun SettingsScreen(
                             }
                             if (vm.playerLook) SettingRow("Glass front", icon = Icons.Default.ViewInAr, subtitle = null) { PxSwitch(vm.glassFront, { vm.pickGlassFront(!vm.glassFront) }) }
                             // Only the pixel themes draw the grid; Player and 3DS have their own page.
-                            if (vm.gbMode && !vm.playerLook && !vm.ctrLook) SettingRow("Screen grid", icon = Icons.Default.GridOn, subtitle = null) { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
+                            // One setting: the Game Boy screens' grid, the Player's TV (its phosphor stripes; consoleGrid).
+                            if (vm.gbMode && !vm.ctrLook) SettingRow(if (vm.playerLook) "CRT" else "Screen grid", icon = if (vm.playerLook) Icons.Default.Tv else Icons.Default.GridOn, subtitle = null) { PxSwitch(vm.gbGrid, { vm.toggleGbGrid() }) }
                             // The camera's own lettering, once read off a cartridge or ROM file.
                             if (vm.gbMode && vm.cameraFonts.isNotEmpty()) Column {
                                 SettingRow("Font", icon = Icons.Default.TextFields, subtitle = "Camera fonts: experimental") {}
