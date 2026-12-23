@@ -81,8 +81,8 @@ private enum class SettingsPage(val title: String, val summary: String, val icon
     /** Not a page: opens printer setup straight away. */
     PRINTERS("Printers", "Set up printers", Icons.Default.Print),
     CARTRIDGE("Cartridge", "Reading and backups", Icons.Default.Usb),
-    /** Pages that show up once found: only listed when there is one. */
-    EXTRAS("Extras", "Songs and 3D", Icons.Default.ViewInAr),
+    /** The phone camera, and what was found (songs, 3D) once it is. */
+    EXTRAS("Extras", "Phone camera, songs, 3D", Icons.Default.ViewInAr),
     ABOUT("Updates & about", "Version and credits", Icons.Default.Info);
     /** Its colour in the 3DS theme: the list's icons and the page's rows, as its settings screens colour each part. */
     val ctrTint get() = when (this) {
@@ -138,7 +138,7 @@ internal fun SettingsScreen(
                     // 3DS: each a big pill on the grey page, as its System Settings lists them.
                     val ctr = LocalCtrLook.current
                     if (ctr) androidx.compose.foundation.layout.Spacer(Modifier.height(8.dp))
-                    SettingsPage.entries.filter { it != SettingsPage.EXTRAS || vm.songsUnlocked || vm.stereoUnlocked }.forEach { pg ->
+                    SettingsPage.entries.forEach { pg ->
                         fun go() { vm.sfx(Sfx.CLICK); if (pg == SettingsPage.PRINTERS) onPrinters() else vm.openSettings(pg.name) }
                         Row(
                             Modifier.fillMaxWidth().then(if (ctr) with(CtrControls) { Modifier.padding(horizontal = 14.dp, vertical = 5.dp).buildBounce().pressPill(false) { go() } } else Modifier.clickable { go() }).padding(horizontal = 16.dp, vertical = 18.dp),
@@ -266,12 +266,12 @@ internal fun SettingsScreen(
                             var replay by remember { mutableIntStateOf(0) }
                             var trying by remember { androidx.compose.runtime.mutableStateOf<LoadEffect?>(null) }
                             if (vm.gbMode) ChipRow {
-                                LoadEffect.choices.forEach { e -> PxChip(vm.loadEffect == e, { vm.pickLoadEffect(e); trying = e; replay++ }, { Text(e.label) }) }
+                                LoadEffect.choicesFor(vm.playerLook, vm.ctrLook).forEach { e -> PxChip(vm.loadEffect == e, { vm.pickLoadEffect(e); trying = e; replay++ }, { Text(e.label) }) }
                             }
                             if (vm.gbMode) Text("Opening a backup", style = MaterialTheme.typography.titleSmall)
                             if (vm.gbMode) ChipRow {
-                                (listOf(-1 to "Same", -2 to "Off") + LoadEffect.choices.map { it.ordinal to it.label }).forEach { (n, l) ->
-                                    PxChip(vm.backupEffect == n, { vm.pickBackupEffect(n); trying = when (n) { -1 -> vm.loadEffect; -2 -> null; else -> LoadEffect.entries.getOrNull(n) }; replay++ }, { Text(l) })
+                                (listOf(-1 to "Same", -2 to "Off") + LoadEffect.choicesFor(vm.playerLook, vm.ctrLook).map { it.ordinal to it.label }).forEach { (n, l) ->
+                                    PxChip(vm.backupEffectNow == n, { vm.pickBackupEffect(n); trying = when (n) { -1 -> vm.loadEffect; -2 -> null; else -> LoadEffect.entries.getOrNull(n) }; replay++ }, { Text(l) })
                                 }
                             }
                             // A preview of what was picked last, on your photo (see [CamViewModel.effectPhoto]).
@@ -279,7 +279,7 @@ internal fun SettingsScreen(
                             val picked = trying
                             if (vm.gbMode && picked != null) {
                                 // Random modes show a different effect each time, and say which one it was.
-                                val shown = remember(replay) { if (picked.random) LoadEffect.playable.random() else picked }
+                                val shown = remember(replay) { if (picked.random) LoadEffect.playableFor(vm.playerLook, vm.ctrLook).random() else picked }
                                 androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth(0.33f).clickable { replay++ }) {
                                     androidx.compose.runtime.key(replay) { LiveThumb(sample.index, sample, vm.palette, shown, vm::loadSound) }
                                 }
@@ -339,7 +339,7 @@ internal fun SettingsScreen(
                                 }, { Text(l) }) }
                             }
                             if (vm.moveTruck) {
-                                Text("Library sign", style = MaterialTheme.typography.titleSmall)
+                                Text("Truck sign", style = MaterialTheme.typography.titleSmall)
                                 ChipRow(Modifier.onGloballyPositioned { moveAt = it.boundsInRoot() }) {
                                     TruckSign.entries.forEach { l -> PxChip(vm.truckSign == l, { vm.sfx(Sfx.CLICK); vm.pickTruckSign(l); playMove() }, { Text(l.label) }) }
                                 }
@@ -349,14 +349,15 @@ internal fun SettingsScreen(
                             if (vm.gbMode && !vm.docked) SettingRow("Land on Library", icon = Icons.Default.Menu, subtitle = null) {
                                 PxSwitch(vm.peekMenu, { vm.togglePeekMenu(); if (vm.peekMenu) { centers[CameraSave.PREVIEW] = sendAt - androidx.compose.ui.geometry.Offset(vm.pageShift, 0f); vm.previewLanding() } })
                             }
-                            if (vm.gbMode && vm.sendLookNow != SendLook.OFF) SettingRow("Stay wrapped", icon = Icons.Default.Mail, subtitle = "Until you open the Library") {
-                                PxSwitch(vm.stayWrapped, { vm.toggleStayWrapped() })
-                            }
-                            if (vm.gbMode && vm.peekMenu && !vm.docked) Text("Landing", style = MaterialTheme.typography.titleSmall)
+                            // How they land, right under the switch it belongs to.
+                            if (vm.gbMode && vm.peekMenu && !vm.docked) Text("How they land", style = MaterialTheme.typography.titleSmall)
                             if (vm.gbMode && vm.peekMenu && !vm.docked) ChipRow {
                                 LibraryHit.entries.forEach { l -> PxChip(vm.hitLook == l, {
                                     vm.pickHitLook(l); centers[CameraSave.PREVIEW] = sendAt - androidx.compose.ui.geometry.Offset(vm.pageShift, 0f); vm.previewLanding()
                                 }, { Text(l.label) }) }
+                            }
+                            if (vm.gbMode && vm.sendLookNow != SendLook.OFF) SettingRow("Stay wrapped", icon = Icons.Default.Mail, subtitle = "Until you open the Library") {
+                                PxSwitch(vm.stayWrapped, { vm.toggleStayWrapped() })
                             }
                             if (vm.gbMode) Text("Combining colors", style = MaterialTheme.typography.titleSmall)
                             var combineAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
@@ -370,10 +371,11 @@ internal fun SettingsScreen(
                                 }, { Text(l.label) }) }
                             }
                         }
-                        if (vm.gbMode) Group("Phone", Icons.Default.PhoneAndroid) {
-                            // Player moves between pages with its dock only, as on the console.
-                            if (!vm.playerLook) Text("Switching pages", style = MaterialTheme.typography.titleSmall)
-                            if (!vm.playerLook) ChipRow { PageLook.shown.forEach { l -> PxChip(vm.pageLook == l, { if (l == PageLook.OFF) vm.sfx(Sfx.CLICK); vm.pickPageLook(l) }, { Text(l.label) }) } }
+                        if (vm.gbMode) Group("Pages and photos", Icons.Default.PhotoLibrary) {
+                            // Player moves between pages with its dock only, as on the console; the 3DS has its own bounce
+                            // (CamViewModel.turnPage): neither offers a choice that wouldn't do anything.
+                            if (!vm.playerLook && !vm.ctrLook) Text("Switching pages", style = MaterialTheme.typography.titleSmall)
+                            if (!vm.playerLook && !vm.ctrLook) ChipRow { PageLook.shown.forEach { l -> PxChip(vm.pageLook == l, { if (l == PageLook.OFF) vm.sfx(Sfx.CLICK); vm.pickPageLook(l) }, { Text(l.label) }) } }
                             Text("Taking a picture", style = MaterialTheme.typography.titleSmall)
                             var shotAt by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
                             ChipRow(Modifier.onGloballyPositioned { shotAt = it.boundsInRoot().let { r -> androidx.compose.ui.geometry.Rect(r.center, r.width / 6f) } }) {
@@ -396,7 +398,7 @@ internal fun SettingsScreen(
                                 PxChip(!vm.printLook, { vm.sfx(Sfx.CLICK); vm.pickPrintLook(false) }, { Text("Off") })
                             }
                         }
-                        if (vm.gbMode) Group("The rest", Icons.Default.AutoAwesome) {
+                        if (vm.gbMode) Group("Small touches", Icons.Default.AutoAwesome) {
                             Text("Sharing, film rolls, windows, switches, palettes", style = MaterialTheme.typography.titleSmall)
                             ChipRow {
                                 PxChip(vm.extraFx, { vm.pickExtraFx(true) }, { Text("On") })
@@ -434,11 +436,7 @@ internal fun SettingsScreen(
                                 PxSwitch(vm.autoDump, { askNotify { vm.toggleAutoDump() } })
                             }
                         }
-                        Group("Camera", Icons.Default.PhotoCamera) {
-                            SettingRow("Phone features", icon = androidx.compose.material.icons.Icons.Default.PhotoCamera,
-                                subtitle = "Phone camera and pictures") {
-                                PxSwitch(vm.phoneCamera, { vm.togglePhoneCamera() })
-                            }
+                        Group("Color sets", Icons.Default.Palette) {
                             SettingRow("Find color sets", icon = Icons.Default.Palette, subtitle = "Filter shots that go together") {
                                 PxSwitch(vm.findSets, { vm.toggleFindSets() })
                             }
@@ -500,7 +498,11 @@ private fun ExtrasSettings(vm: CamViewModel) {
     androidx.compose.runtime.LaunchedEffect(vm.stereoFiles, wipe) { counts = vm.stereoCounts(); songs = vm.keptCount() }
     val err = MaterialTheme.colorScheme.error
     @Composable fun wipeButton(what: String) = AppOutlinedButton(shape = btnShape(), border = BorderStroke(2.dp, err), colors = ButtonDefaults.outlinedButtonColors(contentColor = err),
-        onClick = { vm.sfx(Sfx.WARNING); wipe = what }) { GbIcon(Icons.Default.Delete); Text("Delete data…") }
+        onClick = { vm.sfx(Sfx.WARNING); wipe = what }) { GbIcon(Icons.Default.Delete); Text(if (what == "songs") "Delete Songs' data…" else "Delete 3D photos' data…") }
+    // The phone's own camera and pictures: an extra like the others, not part of the cartridge.
+    Group("Phone camera", Icons.Default.PhotoCamera) {
+        SettingRow("Phone features", icon = Icons.Default.PhotoCamera, subtitle = "Phone camera and pictures") { PxSwitch(vm.phoneCamera, { vm.togglePhoneCamera() }) }
+    }
     if (vm.songsUnlocked) Group("Songs", Icons.Default.MusicNote) {
         SettingRow("Show Songs", icon = Icons.Default.MusicNote, subtitle = null) { PxSwitch(vm.songsOn, { vm.turnSongs(!vm.songsOn) }) }
         val pick = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { u -> if (u != null) vm.useLsdjRom(u) }

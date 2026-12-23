@@ -51,7 +51,19 @@ enum class LoadEffect(val label: String) {
     /** In pieces out of the port, drawn by [FlyInOverlay] until they land. */
     val flies get() = this == FLY || this == BITS
     val random get() = this == RANDOM_PHOTO || this == RANDOM_READ
+    /**
+     * Right for the look's era. The Game Boy looks: every one (they're all its 8 × 8 tiles and four-step fades). The
+     * Player, a GameCube on a TV: blocks, scanlines and plain moves, no pixel tricks. The 3DS draws smooth: plain moves
+     * and a real fade only.
+     */
+    fun fits(player: Boolean, ctr: Boolean) = when { ctr -> this in CTR_FIT; player -> this in PLAYER_FIT; else -> this != SMOOTH }
     companion object {
+        private val CTR_FIT = setOf(PARCEL, FLY, SMOOTH, OFF, BLINDS, SHUFFLE, RANDOM_PHOTO, RANDOM_READ)
+        private val PLAYER_FIT = setOf(PARCEL, FLY, TETRIS, SHUFFLE, SCANLINE, FADE, OFF, BLINDS, RANDOM_PHOTO, RANDOM_READ)
+        /** What Settings offers in a look: [choices] that fit it (the 3DS gets the smooth fade in place of the stepped one). */
+        fun choicesFor(player: Boolean, ctr: Boolean) = (choices + SMOOTH).filter { it.fits(player, ctr) }
+        /** The effects random modes pick from in a look. */
+        fun playableFor(player: Boolean, ctr: Boolean) = entries.filter { !it.random && it.fits(player, ctr) }
 
         /** What Settings offers. */
         val choices get() = listOf(PARCEL, BITS) + entries.filter { it != SMOOTH && it != PARCEL && it != BITS }
@@ -2005,12 +2017,14 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** The effect picked in Settings, or null: then Package in GB mode. */
     private var pickedLoadEffect by mutableStateOf(if (prefs.contains("loadEffect")) LoadEffect.entries.getOrNull(prefs.getInt("loadEffect", 0)) else null)
     /** The playful effects are part of GB mode; outside it photos simply fade in. */
-    val loadEffect: LoadEffect get() = if (!gbMode) LoadEffect.SMOOTH else pickedLoadEffect ?: LoadEffect.PARCEL
+    val loadEffect: LoadEffect get() = if (!gbMode) LoadEffect.SMOOTH
+        // One that doesn't fit this look gives way to Package, and comes back with its look (it stays picked).
+        else (pickedLoadEffect ?: LoadEffect.PARCEL).takeIf { it.fits(playerLook, ctrLook) } ?: LoadEffect.PARCEL
     /** Changes with every read, so "Random per read" picks a new effect each time and "per photo" a new mix. */
     var readSeed by mutableStateOf(System.nanoTime()); private set
     /** The effect photo [index] plays in with. */
     fun effectFor(index: Int): LoadEffect {
-        val all = LoadEffect.playable
+        val all = LoadEffect.playableFor(playerLook, ctrLook)
         val e = playing
         return when (e) {
             LoadEffect.RANDOM_READ -> all[java.util.Random(readSeed).nextInt(all.size)]
@@ -2037,6 +2051,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Opening a backup (GB mode): -1 the same effect as reads, -2 none (all at once), else a [LoadEffect] ordinal. */
     var backupEffect by mutableIntStateOf(prefs.getInt("backupEffect", -1)); private set
+    /** [backupEffect] in this look: one that doesn't fit it is "Same". */
+    val backupEffectNow: Int get() = backupEffect.takeIf { n -> n < 0 || LoadEffect.entries.getOrNull(n)?.fits(playerLook, ctrLook) == true } ?: -1
     fun pickBackupEffect(n: Int) { backupEffect = n; prefs.edit().putInt("backupEffect", n).apply(); sfx(Sfx.POP) }
     fun pickLoadEffect(e: LoadEffect) { pickedLoadEffect = e; prefs.edit().putInt("loadEffect", e.ordinal).apply(); sfx(Sfx.POP) }
 
@@ -4210,7 +4226,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             wantPage = Page.ALBUM
             for (n in 0 until 20) { kotlinx.coroutines.delay(50); if (wantPage == null && pageTurn == null && pageSwap == null) break }
             // Plays in like a read: the album's photos one after another with the backup's load-in effect.
-            val effect = when (val n = backupEffect) { -1 -> loadEffect; -2 -> null; else -> LoadEffect.entries.getOrNull(n) ?: loadEffect }
+            val effect = when (val n = backupEffectNow) { -1 -> loadEffect; -2 -> null; else -> LoadEffect.entries.getOrNull(n) ?: loadEffect }
             val inOrder = s.photos.filter { !it.deleted }.sortedBy { it.index }
             if (gbMode && effect != null && inOrder.isNotEmpty()) {
                 readSeed = System.nanoTime(); quietLoad = false; loadingBackup = effect
