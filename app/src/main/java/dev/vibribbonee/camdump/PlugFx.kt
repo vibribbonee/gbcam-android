@@ -88,7 +88,18 @@ fun PlugLight(vm: CamViewModel) {
                     drawRect(c, Offset(x, y), Size(cell * 2, cell * 2))
                 }
             }
-            PlugLook.BLINK -> {
+            PlugLook.BLINK -> if (out) {
+                // Pulled out: the screen switches off as a screen does, not a fade backwards: a flash, the picture
+                // squeezed to a bright line across the middle, the line drawn in to a dot, the dot gone.
+                val e = BLINK_MS - t; val mid = Offset(cx, size.height / 2f)
+                val squeeze = (e / 180f).coerceIn(0f, 1f); val shrink = ((e - 180f) / 200f).coerceIn(0f, 1f); val gone = ((e - 380f) / 140f).coerceIn(0f, 1f)
+                val h = maxOf(cell, size.height * (1f - squeeze) * (1f - squeeze))
+                val w = maxOf(cell * 2, size.width * (1f - shrink * shrink))
+                val a = (if (squeeze < 1f) 0.55f + 0.4f * squeeze else 0.95f) * (1f - gone)
+                if (FxLook.soft) { drawRoundRect(shades[0].copy(alpha = a), Offset(mid.x - w / 2f, mid.y - h / 2f), Size(w, h), androidx.compose.ui.geometry.CornerRadius(h / 2f)); return@drawBehind }
+                drawRect(shades[0].copy(alpha = a), Offset(snap(mid.x - w / 2f), snap(mid.y - h / 2f)), Size(snap(w).coerceAtLeast(cell), snap(h).coerceAtLeast(cell)))
+                if (squeeze >= 1f && gone < 1f) drawRect(shades[1].copy(alpha = 1f - gone), Offset(snap(mid.x - w / 2f), snap(mid.y) - cell), Size(snap(w).coerceAtLeast(cell), cell * 2))
+            } else {
                 // Power-on: a line across the middle opens to the whole screen, then fades.
                 val open = (t / 140f).coerceIn(0f, 1f)
                 val fade = if (t < 140f) 0.85f else (0.85f * (1f - (t - 140f) / (BLINK_MS - 140f))).coerceAtLeast(0f)

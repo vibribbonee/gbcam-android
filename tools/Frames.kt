@@ -401,6 +401,10 @@ abstract class AnimBase {
     val all = kotlinx.coroutines.runBlocking { vm.shareAllUris(photos.take(2)) }; println("SHARECHECK photos: ${all?.size} ${vm.message}")
     val gif = kotlinx.coroutines.runBlocking { vm.gifUri(photos.take(3), 200) }; println("SHARECHECK gif: ${gif != null} ${vm.message}")
     snap("after"); board("shareCheck", 3, 1) }
+  /** Blink's unplug: the screen switching off, in the Game Boy and 3DS looks. */
+  fun unplugBlink() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    for (look in listOf("DMG", "CTR")) { start("gbMode" to true, "intro" to look, "theme" to look); hit("Later"); step(500)
+      r.runOnUiThread { vm.pickPlugLook(PlugLook.BLINK) }; step(1150); sheet("unplugBlink$look", 24, 40, 12, 3); println("UNPLUG ${vm.unplugCount}"); scen.close(); step(200) } }
   /** Printers: Remove, then Undo puts it back, in two looks. */
   fun printerUndo() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     for (look in listOf("DMG", "CTR")) {

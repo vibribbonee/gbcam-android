@@ -438,7 +438,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var cartIn by mutableStateOf<Boolean?>(null); private set
     /** Counts the reader being plugged in, for the plug-in effect. */
     var plugCount by mutableIntStateOf(0); private set
-    /** Counts it being pulled out: the plug-in effect plays backwards (sparkles drawn back in, the ring closing, the screen blinking off). */
+    /** Counts it being pulled out: the plug-in effect plays backwards (sparkles drawn back in, the ring closing); Blink switches the screen off (a line, then a dot). */
     var unplugCount by mutableIntStateOf(0); private set
     var plugLook by mutableStateOf(PlugLook.entries.getOrNull(prefs.getInt("plugLook", 0)) ?: PlugLook.SPARKLES); private set
     fun pickPlugLook(l: PlugLook) {
