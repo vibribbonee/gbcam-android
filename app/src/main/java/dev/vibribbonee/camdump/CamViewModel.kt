@@ -2151,7 +2151,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
             combining?.done?.complete(Unit)
             landPage = Page.LIBRARY
             combining = c
-            kotlinx.coroutines.withTimeoutOrNull(5000) { c.done.await() }
+            // Its own length and a little over, so no style is cut short.
+            kotlinx.coroutines.withTimeoutOrNull(c.ms.toLong() + 1500) { c.done.await() }
             if (c.stays && combining === c) return@withContext c
             // Another one started meanwhile: that one lands.
             if (combining === c) { combining = null; landOnLibrary() }

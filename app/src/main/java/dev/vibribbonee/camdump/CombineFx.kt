@@ -73,6 +73,8 @@ class Combining(val shots: List<CameraSave.Photo>, val channels: List<Int>, val 
     /** The kept result's library id, once it has one. */
     var landOn by mutableStateOf<Long?>(null)
     val landed = CompletableDeferred<Unit>()
+    /** How long it plays until it's done (each style has its own length). */
+    val ms: Float get() = meetAt(look, shots.size) + MERGE + SHOW + AWAY
 }
 
 private const val GATHER = 760f
@@ -253,14 +255,22 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
         if (e < 0f) return@drawBehind
         // The flash, and blocks bursting out of the meeting point.
         val fw = snap(whole.width) + 8 * cell; val fh = snap(whole.height) + 8 * cell
-        if (e < MERGE) fxRect(shades[0].copy(alpha = 0.9f * (1f - e / MERGE)), Offset(snap(mid.x - fw / 2f), snap(mid.y - fh / 2f)), Size(fw, fh), cell)
+        // Player, colour shots: red, green and blue light adding up, a white bloom that swells and fades.
+        val bloom = FxLook.glass && c.mix == CombineMix.LIGHT
+        if (bloom && e < MERGE * 1.8f) { val q = e / (MERGE * 1.8f); val r = maxOf(fw, fh) * (0.55f + 0.6f * q)
+            drawCircle(androidx.compose.ui.graphics.Brush.radialGradient(0f to Color.White.copy(alpha = (1f - q) * (1f - q)), 0.45f to Color.White.copy(alpha = 0.7f * (1f - q) * (1f - q)), 1f to Color.Transparent, center = mid, radius = r), r, mid)
+            if (e < MERGE * 0.5f) drawRect(Color.White.copy(alpha = 1f - e / (MERGE * 0.5f)), Offset(mid.x - fw / 2f, mid.y - fh / 2f), Size(fw, fh)) }
+        else if (e < MERGE) fxRect(shades[0].copy(alpha = 0.9f * (1f - e / MERGE)), Offset(snap(mid.x - fw / 2f), snap(mid.y - fh / 2f)), Size(fw, fh), cell)
         val f = (e / 520f).coerceIn(0f, 1f)
         if (f < 1f) for (k in 0 until 16) {
             val a = 2 * PI * k / 16
             val d = (1f - (1f - f) * (1f - f)) * (w * 0.75f + 18 * cell)
             val z = if (k % 2 == 0) 2 * cell else cell
             val tint = if (c.mix != CombineMix.LIGHT) shades[1 + k % 3] else when (k % 3) { 0 -> Color(0xFFE04040); 1 -> Color(0xFF40C040); else -> Color(0xFF4060E0) }
-            fxDot(tint.copy(alpha = 1f - f), Offset(snap(mid.x + (d * cos(a)).toFloat()), snap(mid.y + (d * sin(a) * 0.85).toFloat())), z)
+            val at = Offset(snap(mid.x + (d * cos(a)).toFloat()), snap(mid.y + (d * sin(a) * 0.85).toFloat()))
+            // Player: little glass blocks of the colours, tumbling out.
+            if (FxLook.glass) drawGlassCube(null, 0, 0, 0, 0, at, z * 2.2f, z * 2.2f, f * 4f + k, f * 3f - k, 1f - f, glass = 0.9f, tint = if (c.mix == CombineMix.LIGHT) SHOT_GLASS[k % 3] else null)
+            else fxDot(tint.copy(alpha = 1f - f), at, z)
         }
         // The finished picture: pops in (a squash in whole cells), shows, then goes to the library.
         val show = e - MERGE * 0.4f

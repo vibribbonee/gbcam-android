@@ -426,7 +426,8 @@ abstract class AnimBase {
     board("crtScreen", 3, 3); scen.close(); step(200) }
   /** Player look: Jostle, the blocks that won't merge until they do. */
   fun jostle() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
-    start("gbMode" to true, "intro" to "GBP", "theme" to "GBP", "combineLook" to CombineLook.JOSTLE.ordinal); hit("Later"); r.runOnUiThread { vm.previewCombine() }; step(16); sheet("jostle", 24, 110, 12, 3); scen.close(); step(200) }
+    start("gbMode" to true, "intro" to "GBP", "theme" to "GBP", "combineLook" to CombineLook.JOSTLE.ordinal); hit("Later"); r.runOnUiThread { vm.previewCombine() }; step(16); sheet("jostle", 24, 110, 12, 3); scen.close(); step(200)
+    start("gbMode" to true, "intro" to "GBP", "theme" to "GBP", "combineLook" to CombineLook.JOSTLE.ordinal); hit("Later"); r.runOnUiThread { vm.previewCombine() }; step(16); sheet("bloom", 40, 110, 10, 3); scen.close(); step(200) }
   /** The Player's CRT choices, the Look page, and an open photo (no overlay). */
   fun tvScreens() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     for (k in TvScreen.entries) { start("gbMode" to true, "intro" to "GBP", "theme" to "GBP", "tvScreen" to k.ordinal); hit("Later"); step(600); snap(k.label)
