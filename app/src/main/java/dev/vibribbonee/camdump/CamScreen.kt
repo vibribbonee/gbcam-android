@@ -1943,6 +1943,8 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
     var manualHost by remember { mutableStateOf("") }
     var manualModel by remember { mutableStateOf(PrinterModel.QL) }
     var byAddress by remember { mutableStateOf(false) }
+    // Removed while this is open, with where each was: Undo puts it back, calibration and all.
+    var removed by remember { mutableStateOf(listOf<Pair<SavedPrinter, Int>>()) }
     val focus = LocalFocusManager.current
     AppDialog(
         onDismissRequest = { vm.sfx(Sfx.CLOSE); onDismiss() },
@@ -1961,11 +1963,17 @@ private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
                                     else -> "${p.host}:${p.port}"
                                 }, style = MaterialTheme.typography.bodySmall)
                             }
-                            AppTextButton(shape = btnShape(), onClick = { vm.removePrinter(p) }) { Text("Remove") }
+                            AppTextButton(shape = btnShape(), onClick = { removed = removed + (p to vm.removePrinter(p)) }) { Text("Remove") }
                         }
                         PrinterCalibrate(vm, p)
                     }
                     HorizontalDivider()
+                }
+                removed.filter { (p, _) -> vm.printers.none { it.id == p.id || it.samePlace(p) } }.forEach { gone ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${gone.first.model.label} removed.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
+                        AppTextButton(shape = btnShape(), onClick = { vm.putBackPrinter(gone.first, gone.second); removed = removed - gone }) { Text("Undo") }
+                    }
                 }
                 val context = LocalContext.current
                 var usbList by remember { mutableStateOf(UsbPrinter.connected(context)) }

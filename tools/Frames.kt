@@ -391,6 +391,15 @@ abstract class AnimBase {
       hit("Printers…"); Thread.sleep(400); step(600); snap("printers $look")
       r.runOnUiThread { vm.stopDiscovery() }; step(300); hit("Add by address…"); step(500); snap("search over $look"); scen.close(); step(200) }
     board("printLooks", 3, 7) }
+  /** Printers: Remove, then Undo puts it back, in two looks. */
+  fun printerUndo() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    for (look in listOf("DMG", "CTR")) {
+      start("gbMode" to true, "intro" to look, "theme" to look); hit("Later"); epson()
+      vm.addPrinter(SavedPrinter(PrinterModel.QL, "Label printer", "192.0.2.11", 9100, PrinterModel.QL.media.first().id)); step(200)
+      hit(photos[0].title, last = false); step(300); hit("Print"); Thread.sleep(500); step(600)
+      hit("Printers…"); Thread.sleep(400); step(600); r.runOnUiThread { vm.stopDiscovery() }; step(300); snap("before $look")
+      hit("Remove"); step(500); snap("removed $look"); hit("Undo"); step(500); snap("undone $look"); scen.close(); step(200) }
+    board("printerUndo", 3, 6) }
   /** The Player look's photo cubes: with the old ring halfway back, and without. */
   fun cubeRing() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     fun save(b: Bitmap, name: String) = java.io.FileOutputStream(File(out, name)).use { o -> b.compress(Bitmap.CompressFormat.PNG, 100, o) }

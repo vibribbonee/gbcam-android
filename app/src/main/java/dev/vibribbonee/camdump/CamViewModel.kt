@@ -4334,7 +4334,13 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun savePrinter(p: SavedPrinter) = storePrinters(printers.filter { it.id != p.id } + p)
-    fun removePrinter(p: SavedPrinter) { sfx(Sfx.DELETED); storePrinters(printers.filter { it.id != p.id }) }
+    /** Takes [p] off the list; returns where it was, for [putBackPrinter]. */
+    fun removePrinter(p: SavedPrinter): Int { val at = printers.indexOfFirst { it.id == p.id }; sfx(Sfx.DELETED); storePrinters(printers.filter { it.id != p.id }); return at }
+    /** Undoing a Remove: the same printer (its calibration with it) back where it was, unless it's been added again. */
+    fun putBackPrinter(p: SavedPrinter, at: Int) {
+        if (printers.any { it.id == p.id || it.samePlace(p) }) return
+        sfx(Sfx.OPEN); storePrinters(printers.toMutableList().apply { add(at.coerceIn(0, size), p) })
+    }
     /** Adding a printer by hand (not the quiet updates when it moves or its roll is detected). */
     fun addPrinter(p: SavedPrinter) { sfx(Sfx.SAVED); storePrinters(printers.filter { it.id != p.id && !it.samePlace(p) } + p) }
 
