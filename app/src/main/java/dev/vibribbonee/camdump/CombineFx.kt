@@ -243,7 +243,9 @@ fun CombineOverlay(vm: CamViewModel, centers: Map<Int, Offset>) {
                 // Jostle: jolted about as they shove, square to the screen once they've given in.
                 val jolt = if (c.look == CombineLook.JOSTLE && t >= GATHER) jostle(t - GATHER, i).third else 0f
                 val calm = if (c.look == CombineLook.JOSTLE) (1f - (t - GATHER) / (JOSTLE_MS * SETTLE)).coerceIn(0f, 1f) else 1f
-                drawGlassCube(pics[i], 0, 0, pics[i].width, pics[i].height, at, sz.width, sz.height, 0.25f * sin(q) * calm + jolt, 0.35f * cos(q * 0.8f) * calm - jolt * 0.7f, 1f,
+                // Copies of the shots: each leaves its tile as the bare picture and grows its glass on the way.
+                val grow = (t / (GATHER * 0.4f)).coerceIn(0f, 1f)
+                drawGlassCube(pics[i], 0, 0, pics[i].width, pics[i].height, at, sz.width, sz.height, (0.25f * sin(q) * calm + jolt) * grow, (0.35f * cos(q * 0.8f) * calm - jolt * 0.7f) * grow, 1f, glass = grow,
                     // A colour photo's shots in glass of their own colour, so the mix reads at a glance.
                     tint = SHOT_GLASS.getOrNull(c.channels.getOrElse(i) { 3 })) }
             else drawMix(c.mix, c.channels, pics, places.map { (at, sz) ->

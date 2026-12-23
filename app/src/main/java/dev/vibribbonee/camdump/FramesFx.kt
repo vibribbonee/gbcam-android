@@ -98,7 +98,8 @@ fun FramesOutOverlay(vm: CamViewModel, inside: Boolean) {
             }
             // Out like a shot, past its spot, and down onto it.
             val f = lt / FramesOut.FLY; val g = f * (2f - f); val over = Offset((port.x + home.x) / 2f, floor(minOf(home.y, port.y) - size.height * 0.22f))
-            drawPhoto(s.pics[k], port * ((1f - g) * (1f - g)) + over * (2f * g * (1f - g)) + home * (g * g), sz, cell, shades[3])
+            // Player: out of the port as a bare frame, its glass forming as it flies.
+            drawPhoto(s.pics[k], port * ((1f - g) * (1f - g)) + over * (2f * g * (1f - g)) + home * (g * g), sz, cell, shades[3], grow = f * 2.5f)
         }
     })
 }

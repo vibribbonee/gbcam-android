@@ -147,8 +147,8 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
             if (at != null && up != null) { if (e < begin) { val f = ((t + off) / off).coerceIn(0f, 1f).let { it * it * (3f - 2f * it) }
                 lifted(at.translate((up - at.center) * f), w, h, f, cell).let { item(it.left, it.top, it.width, it.height, pics.getOrNull(k)) } } }
             else if (at != null && e >= -off && e < begin) lifted(at, w, h, (e + off) / (begin + off), cell).let { item(it.left, it.top, it.width, it.height, pics.getOrNull(k)) } }
-        // The Player look: a copy of each photo's block comes out of it toward you, turns, and drops away down the screen;
-        // the photo stays where it was.
+        // The Player look: a copy of each photo comes out of its block toward you, its own glass forming round it, turns,
+        // and drops away down the screen; the photo stays where it was.
         if (FxLook.glass && s.style != SaveStyle.OFF) {
             for (k in items - 1 downTo 0) {
                 val e = own(k) + off; if (e <= 0f) continue
@@ -160,7 +160,7 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
                 // A backup has no picture: an empty glass block goes instead.
                 val pk = pics.getOrNull(k)
                 drawGlassCube(pk, 0, 0, pk?.width ?: 1, pk?.height ?: 1, c, home.width * PlayerLook.PHOTO_K * k2, home.height * PlayerLook.PHOTO_K * k2,
-                    0.35f * out + fall * 2.2f, 0.5f * out + fall * 3f, 1f - fall * fall * 0.3f)
+                    0.35f * out + fall * 2.2f, 0.5f * out + fall * 3f, 1f - fall * fall * 0.3f, glass = if (pk == null) 1f else out)
             }
             return@drawBehind
         }

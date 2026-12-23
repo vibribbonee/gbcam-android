@@ -434,6 +434,26 @@ abstract class AnimBase {
       if (k == TvScreen.PHOSPHOR) { hit(photos[0].title, last = false); step(1500); snap("photo open"); r.runOnUiThread { vm.wantPage = Page.SETTINGS }; step(900); hit("Look"); step(900); snap("look") }
       scen.close(); step(200) }
     board("tvScreens", 1, 6) }
+  /** Every effect style in one look, a few moments of each: the animation sweep's overview. */
+  fun matrix(t: IntroStyle) { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    many(12); r.runOnUiThread { vm.pickTheme(t) }; step(1200); vm.message = null; step(200)
+    val ps = vm.save!!.photos.filter { !it.deleted && !it.empty }
+    val glass = t == IntroStyle.GBP
+    val list = mutableListOf<Pair<String, () -> Unit>>()
+    for (l in DeleteLook.entries - DeleteLook.OFF) list += "delete ${l.label}" to { vm.pickDeleteLook(l); vm.previewDelete(ps[4].index) }
+    for (l in EraseLook.entries - EraseLook.OFF) list += "erase ${l.label}" to { vm.pickEraseLook(l); vm.previewErase(ps[6].index, ps[7].index) }
+    for (l in ReviveLook.entries - ReviveLook.OFF) list += "revive ${l.label}" to { vm.pickReviveLook(l); vm.previewRevive(ps[4].index) }
+    for (l in PlugLook.entries.filter { it.overlay }) list += "plug ${l.label}" to { vm.pickPlugLook(l) }
+    if (!glass) for (l in BundleLook.entries) list += "bundle ${l.label}" to { vm.pickBundleLook(l); vm.previewBundle() }
+    for (l in CombineLook.shownIn(glass) - CombineLook.OFF) list += "combine ${l.label}" to { vm.pickCombineLook(l); vm.previewCombine() }
+    for (l in SaveStyle.shownIn(glass) - SaveStyle.OFF) list += "save ${l.label}" to { vm.pickSaveStyle(l); vm.previewSave() }
+    list += "print" to { vm.previewPrint() }
+    list += "move all" to { vm.previewMove() }
+    for ((n, f) in list) { r.runOnUiThread { f() }; step(150); got += "$n 150" to front(); step(300); got += "$n 450" to front(); step(400); got += "$n 850" to front(); step(500); got += "$n 1350" to front(); step(2600) }
+    board("matrix${t.name}", 4, 12) }
+  fun matrixDMG() = matrix(IntroStyle.DMG)
+  fun matrixGBP() = matrix(IntroStyle.GBP)
+  fun matrixCTR() = matrix(IntroStyle.CTR)
   fun crtFull() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     start("gbMode" to true, "intro" to "GBP", "theme" to "GBP", "gbGrid" to true); hit("Later"); step(600); snap("crt"); board("crtFull", 1, 1) }
   /** Edge cases, checked in code (EDGE lines): effects cut short by a rotation or a page switch must still finish. */
