@@ -115,13 +115,13 @@ fun Modifier.onHold(action: () -> Unit): Modifier = pointerInput(action) {
 }
 
 @Composable fun PxChip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, icon: ImageVector? = null,
-                       modifier: Modifier = Modifier) {
-    if (LocalCtrLook.current) { CtrControls.Chip(selected, onClick, label, icon, modifier.chosen(selected)); return }
+                       modifier: Modifier = Modifier, enabled: Boolean = true) {
+    if (LocalCtrLook.current) { CtrControls.Chip(selected, onClick, label, icon, modifier.chosen(selected), enabled); return }
     val lead: (@Composable () -> Unit)? = icon?.let { { SmallIcon(it) } }
-    if (!LocalGbLook.current) { androidx.compose.material3.FilterChip(selected, onClick, label, modifier.chosen(selected), leadingIcon = lead); return }
+    if (!LocalGbLook.current) { androidx.compose.material3.FilterChip(selected, onClick, label, modifier.chosen(selected), enabled, leadingIcon = lead); return }
     val c = MaterialTheme.colorScheme
     androidx.compose.material3.FilterChip(
-        selected, onClick, label, modifier.chosen(selected), leadingIcon = lead,
+        selected, onClick, label, modifier.chosen(selected), enabled, leadingIcon = lead,
         colors = androidx.compose.material3.FilterChipDefaults.filterChipColors(
             selectedContainerColor = c.primary, selectedLabelColor = c.onPrimary, labelColor = c.primary,
             iconColor = c.primary, selectedLeadingIconColor = c.onPrimary,

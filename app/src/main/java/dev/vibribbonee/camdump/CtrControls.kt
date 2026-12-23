@@ -105,8 +105,8 @@ object CtrControls {
 
     /** A chip: the picked one is the blue pill, the rest white. */
     @Composable
-    fun Chip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, icon: ImageVector?, modifier: Modifier) {
-        Button(onClick, modifier, true, selected, PaddingValues(horizontal = 14.dp, vertical = 6.dp)) {
+    fun Chip(selected: Boolean, onClick: () -> Unit, label: @Composable () -> Unit, icon: ImageVector?, modifier: Modifier, enabled: Boolean = true) {
+        Button(onClick, modifier, enabled, selected, PaddingValues(horizontal = 14.dp, vertical = 6.dp)) {
             if (icon != null) { androidx.compose.material3.Icon(icon, null, Modifier.size(18.dp)); androidx.compose.foundation.layout.Spacer(Modifier.size(6.dp)) }
             label()
         }

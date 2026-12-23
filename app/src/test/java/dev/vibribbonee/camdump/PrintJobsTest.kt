@@ -102,11 +102,15 @@ class PrintJobsTest {
 
     @org.junit.Test fun calibrationStacksEveryStep() {
         val ql = QlMedia.all.first { it.id == "62" }
-        val one = PrintJobs.layout(PrintJobs.calibrationRow(1), 160, 24, ql, 1)
         val d = PrintJobs.calibration(ql)
-        org.junit.Assert.assertEquals(one.w, d.w)
-        val guide = PrintJobs.layout(PrintJobs.calibrationGuide(), 160, PrintJobs.GUIDE_H, ql, 3)
-        org.junit.Assert.assertEquals(guide.h + one.h * PrintJobs.DARKNESS_STEPS, d.h)
+        // What to look for, then the strip, four dots a pixel with 2 mm around them.
+        org.junit.Assert.assertEquals(696, d.w); org.junit.Assert.assertEquals((PrintJobs.GUIDE_H + PrintJobs.STRIP_H) * 4 + 48, d.h)
+        // Each row its own darkness: the light grey box has more ink from row to row.
+        fun ink(row: Int) = (0 until 80).sumOf { y -> (0 until 112).count { x -> d.ink[(24 + (PrintJobs.GUIDE_H + PrintJobs.STRIP_BAND + row * 24 + 2) * 4 + y) * d.w + 28 + 54 * 4 + x] } }
+        val inks = List(5) { ink(it) }; org.junit.Assert.assertEquals(inks.sorted(), inks); org.junit.Assert.assertTrue(inks[0] < inks[4])
+        // A cut label gets one label, not one a row.
+        val cut = QlMedia.all.first { it.id == "62x29" }
+        PrintJobs.calibration(cut).let { org.junit.Assert.assertEquals(cut.printableW to cut.printableH, it.w to it.h) }
         // Every guide line fits the strip.
         PrintJobs.CALIBRATE_GUIDE.forEach { org.junit.Assert.assertTrue(it, 2 + PixelFont.width(it, 1) <= 160) }
         val tape = PtTape.all.first { it.id == "24" }

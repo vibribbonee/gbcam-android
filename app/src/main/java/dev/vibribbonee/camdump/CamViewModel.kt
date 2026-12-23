@@ -10,6 +10,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -4370,7 +4371,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString("printers", list.joinToString("\n") { it.encode() }).apply()
     }
 
-    fun savePrinter(p: SavedPrinter) = storePrinters(printers.filter { it.id != p.id } + p)
+    /** [p] as it is now, where it was on the list. */
+    fun savePrinter(p: SavedPrinter) = storePrinters(if (printers.any { it.id == p.id }) printers.map { if (it.id == p.id) p else it } else printers + p)
     /** Takes [p] off the list; returns where it was, for [putBackPrinter]. */
     fun removePrinter(p: SavedPrinter): Int { val at = printers.indexOfFirst { it.id == p.id }; sfx(Sfx.DELETED); storePrinters(printers.filter { it.id != p.id }); return at }
     /** Undoing a Remove: the same printer (its calibration with it) back where it was, unless it's been added again. */
@@ -4511,17 +4513,47 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         } finally { busy = null; progress = null }
     }
 
-    /** Prints every darkness step as a row, to pick the one that shows all four shades best. */
+    /** Prints a strip with a row per scale in [scales], to pick the one that shows all four shades best. */
     fun printCalibration(printer: SavedPrinter, scales: List<Double> = PrintJobs.CALIBRATE_FIRST) = viewModelScope.launch {
         busy = "Printing…"; progress = null
         try {
             val (host, port) = if (printer.isUsb) printer.host to printer.port else PrinterNet.locate(ctx, printer)
             val job = withContext(Dispatchers.Default) { PrintJobs.job(PrintJobs.calibration(printer.media, scales), printer.media, printSpeed(printer)) }
             if (printer.isUsb) UsbPrinter.send(ctx, printer.serviceName!!, job) else PrinterNet.send(host, port, job)
-            sfx(Sfx.PRINT)
+            sfx(Sfx.PRINT); stripSeen = null
+            prefs.edit().putString(stripKey(printer), scales.joinToString(" ")).apply(); printScaleTick++
         } catch (e: Exception) {
             sfx(Sfx.ERROR); message = "Couldn't reach the ${printer.model.label}: ${e.message ?: e.toString()}"
         } finally { busy = null }
+    }
+    private fun stripKey(p: SavedPrinter) = scaleKey(p).replaceFirst("printScale", "printStrip")
+    /** The rows of the strip printed last for [p] with this paper and speed; kept, so it can be looked at later. */
+    fun lastStrip(p: SavedPrinter): List<Double>? = prefs.getString(stripKey(p), null)?.split(" ")?.mapNotNull { it.toDoubleOrNull() }?.takeIf { it.size == PrintJobs.DARKNESS_STEPS }
+    /** What [readStrip] found on a photo of printer [of]'s strip: the strip put straight, and the best between its rows. */
+    class StripSeen(val of: String, val scales: List<Double>, val picture: ImageBitmap, val best: StripPhoto.Best)
+    var stripSeen by mutableStateOf<StripSeen?>(null); private set
+    var readingStrip by mutableStateOf(false); private set
+    fun readStrip(p: SavedPrinter, uri: Uri) = viewModelScope.launch {
+        val scales = lastStrip(p) ?: return@launch
+        readingStrip = true; stripSeen = null
+        try {
+            val got = withContext(Dispatchers.Default) {
+                val b = BitmapFactory.Options().run { inJustDecodeBounds = true; ctx.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, this) }
+                    // As big as fits in memory: the printer's dots are averaged as light, not by the decoder.
+                    inSampleSize = 1; while (outWidth.toLong() / inSampleSize * (outHeight / inSampleSize) > 13_000_000) inSampleSize *= 2
+                    inJustDecodeBounds = false; ctx.contentResolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, this) } } ?: throw java.io.IOException("That file isn't a picture.")
+                StripPhoto.read(StripPhoto.shrink(b.width, b.height) { y, row -> b.getPixels(row, 0, b.width, 0, y, b.width, 1) }).also { b.recycle() }
+            }
+            when (got) {
+                is StripPhoto.Result.Found -> { val f = StripPhoto.FLAT
+                    stripSeen = StripSeen(p.id, scales, Bitmap.createBitmap(got.read.flat, StripPhoto.W * f, StripPhoto.H * f, Bitmap.Config.ARGB_8888).asImageBitmap(), StripPhoto.best(got.read, scales)); sfx(Sfx.DETECTED) }
+                StripPhoto.Result.TooFar -> { sfx(Sfx.ERROR); message = "Too far away. Fill the photo with the strip." }
+                StripPhoto.Result.None -> { sfx(Sfx.ERROR); message = "Couldn't find the strip. Get all four corners in the photo." }
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+        } catch (e: OutOfMemoryError) { sfx(Sfx.ERROR); message = "That photo is too big."
+        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message ?: "Couldn't open that photo."
+        } finally { readingStrip = false; java.io.File(ctx.cacheDir, "share/strip.jpg").delete() }
     }
 
     fun printAll(printer: SavedPrinter) {

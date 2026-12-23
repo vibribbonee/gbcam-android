@@ -1522,6 +1522,30 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
       if (t == IntroStyle.DMG) { r.onNode(hasText("PRINT 3", ignoreCase = true) and hasClickAction()).performClick(); repeat(6) { Thread.sleep(30); step(420); got += "out $it" to allWindows(); println("COPIES out $it ${vm.printing?.photos?.size} ${vm.busy}") }; repeat(60) { Thread.sleep(50); step(150) }; got += "sent" to allWindows(); println("COPIES ${got9.get()} ${sizes.toSet().size} said ${vm.message}") }
       back(); step(600); back(); step(600) }
     srv.close(); board("printCopies", 1, 11) }
+  /** Calibrating a printer in every look: by hand, a strip to a pretend printer, a made-up photo of it, the suggestion used, a row picked. */
+  fun calDMG() = calibrate(IntroStyle.DMG); fun calGBA() = calibrate(IntroStyle.GBA); fun calGBP() = calibrate(IntroStyle.GBP); fun calCTR() = calibrate(IntroStyle.CTR)
+  private fun calibrate(t: IntroStyle) { val jobs = java.util.concurrent.atomic.AtomicInteger(); val srv = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+    Thread { runCatching { while (true) srv.accept().use { s -> s.getInputStream().readBytes(); jobs.incrementAndGet() } } }.apply { isDaemon = true }.start()
+    fun wait(n: Int) = repeat(n) { Thread.sleep(40); step(100) }
+    fun p() = vm.printers.first()
+    fun down(y: Float) { r.onAllNodes(androidx.compose.ui.test.SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange)).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(0f, y) }; wait(8) }
+    inLook(t, 9); println("CAL start")
+      if (vm.printers.isEmpty()) r.runOnUiThread { vm.addPrinter(SavedPrinter(PrinterModel.QL, null, "127.0.0.1", srv.localPort, "62")); vm.addPrinter(SavedPrinter(PrinterModel.EPSON, null, "192.0.2.10", 9100, "80")) }; step(300)
+      r.runOnUiThread { vm.setPrintScale(p(), 1.0); vm.wantPage = Page.SETTINGS }; wait(20); hit("Printers"); wait(8); got += t.name to allWindows()
+      hit("Calibrate", last = false); wait(12); hit("+"); wait(4); hit("+"); wait(12); got += "by hand" to allWindows(); println("CAL ${t.name} by hand ${vm.printScale(p())} jobs ${jobs.get()} order ${vm.printers.map { it.model.name }}")
+      if (vm.lastStrip(p()) == null) hit("Print test strip"); wait(40); println("CAL strip ${vm.lastStrip(p())} jobs ${jobs.get()} said ${vm.message}")
+      // The photo: the print as it comes out, on a table, turned a little.
+      val d = PrintJobs.calibration(p().media, vm.lastStrip(p())!!); val look = Bitmap.createBitmap(PrintJobs.thermalLook(d, ThermalProfile.QL), d.w, d.h, Bitmap.Config.ARGB_8888)
+      val b = Bitmap.createBitmap(d.w * 5 / 2, d.h * 5 / 2, Bitmap.Config.ARGB_8888); val c = android.graphics.Canvas(b); c.drawColor(0xFF6A5040.toInt()); val k = 2f
+      c.translate(d.w * 1.25f, d.h * 1.25f); c.rotate(7f); c.scale(k, k); c.drawBitmap(look, -d.w / 2f, -d.h / 2f, null)
+      val f = File(RuntimeEnvironment.getApplication().cacheDir, "strip-photo.png"); f.outputStream().use { b.compress(Bitmap.CompressFormat.PNG, 100, it) }
+      r.runOnUiThread { vm.readStrip(p(), Uri.fromFile(f)) }; repeat(200) { if (vm.stripSeen == null) { Thread.sleep(50); step(50) } }; wait(4)
+      println("CAL photo ${vm.stripSeen?.best?.let { "${it.scale} ${it.light} ${it.dark} ${it.off}" }} said ${vm.message}")
+      down(1100f); got += "photo" to allWindows()
+      r.onAllNodes(hasText("Use ", substring = true, ignoreCase = true) and hasClickAction()).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); wait(8); got += "used" to allWindows(); println("CAL used ${vm.printScale(p())}")
+      down(1100f); got += "rows" to allWindows()
+      now("4"); wait(4); println("CAL row 4 ${vm.printScale(p())} jobs ${jobs.get()}")
+    srv.close(); board("cal${t.name}", 1, 5) }
   /** Super: its own send is the vacuum. */
   fun superVacuum() { inLook(IntroStyle.SGB, 9); r.runOnUiThread { vm.pickSendLook(null); kotlinx.coroutines.MainScope().launch { vm.playSend(vm.save!!.photos.filter { !it.empty }.take(3), move = false) } }; peeks("${vm.sendLookNow}", 12, 260); board("superVacuum", 2, 6) }
   /** Skipping an intro stops its sound, in every look; watched to the end it rings out. Printed: which sounds play before and after the tap. */

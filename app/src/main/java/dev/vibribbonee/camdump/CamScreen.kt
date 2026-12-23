@@ -1986,173 +1986,10 @@ private fun printerName(vm: CamViewModel, p: SavedPrinter): String = p.model.sho
     else -> "$n (${p.serviceName ?: p.host})"
 } }
 
-private fun dotsBitmap(d: Dots, profile: ThermalProfile): androidx.compose.ui.graphics.ImageBitmap {
+internal fun dotsBitmap(d: Dots, profile: ThermalProfile): androidx.compose.ui.graphics.ImageBitmap {
     // As it comes out on thermal paper (dot gain, blotchy dark areas, deep grey ink), not plain black and white.
     val px = PrintJobs.thermalLook(d, profile)
     return android.graphics.Bitmap.createBitmap(px, d.w, d.h, android.graphics.Bitmap.Config.ARGB_8888).asImageBitmap()
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun PrintersDialog(vm: CamViewModel, onDismiss: () -> Unit) {
-    LaunchedEffect(Unit) { vm.sfx(Sfx.OPEN) }
-    DisposableEffect(Unit) { vm.startDiscovery(); onDispose { vm.stopDiscovery() } }
-    var manualHost by remember { mutableStateOf("") }
-    var manualModel by remember { mutableStateOf(PrinterModel.QL) }
-    var byAddress by remember { mutableStateOf(false) }
-    // Removed while this is open, with where each was: Undo puts it back, calibration and all.
-    var removed by remember { mutableStateOf(listOf<Pair<SavedPrinter, Int>>()) }
-    val focus = LocalFocusManager.current
-    AppDialog(
-        onDismissRequest = { vm.sfx(Sfx.CLOSE); onDismiss() },
-        title = { Text("Printers") },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (vm.printers.isNotEmpty()) {
-                    vm.printers.forEachIndexed { i, p ->
-                        if (i > 0) HorizontalDivider()
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(p.model.label, style = MaterialTheme.typography.titleSmall)
-                                Text(when {
-                                    p.isUsb -> "USB"
-                                    p.serviceName != null -> "Wi-Fi"
-                                    else -> "${p.host}:${p.port}"
-                                }, style = MaterialTheme.typography.bodySmall)
-                            }
-                            AppTextButton(shape = btnShape(), onClick = { removed = removed + (p to vm.removePrinter(p)) }) { Text("Remove") }
-                        }
-                        PrinterCalibrate(vm, p)
-                    }
-                    HorizontalDivider()
-                }
-                removed.filter { (p, _) -> vm.printers.none { it.id == p.id || it.samePlace(p) } }.forEach { gone ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${gone.first.model.label} removed.", Modifier.weight(1f), style = MaterialTheme.typography.bodySmall)
-                        AppTextButton(shape = btnShape(), onClick = { vm.putBackPrinter(gone.first, gone.second); removed = removed - gone }) { Text("Undo") }
-                    }
-                }
-                val context = LocalContext.current
-                var usbList by remember { mutableStateOf(UsbPrinter.connected(context)) }
-                LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1500); usbList = UsbPrinter.connected(context) } }
-                val freshUsb = usbList.filter { (d, _) -> vm.printers.none { it.serviceName == UsbPrinter.key(d) } }
-                if (freshUsb.isNotEmpty()) {
-                    Text("Plugged in by USB", style = MaterialTheme.typography.titleSmall)
-                    freshUsb.forEach { (d, m) ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(m?.label ?: UsbPrinter.name(d))
-                                Text(if (m == null) "Unknown printer" else "USB", style = MaterialTheme.typography.bodySmall)
-                            }
-                            m?.let { model ->
-                                AppButton(shape = btnShape(), onClick = { vm.addPrinter(SavedPrinter(model, UsbPrinter.key(d), "usb", 0, model.media.first().id)) }) { Text("Add") }
-                            }
-                        }
-                    }
-                    HorizontalDivider()
-                }
-                Text("On this Wi-Fi", style = MaterialTheme.typography.titleSmall)
-                val fresh = vm.found.filter { f -> vm.printers.none { it.serviceName == f.serviceName || !it.isUsb && it.host == f.host && it.port == f.port } }
-                // Looking (20 s), then what it found, or none and a way to look again.
-                if (vm.discovering) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.width(80.dp)) { PxProgress(null) }
-                    Text("Looking for printers…", style = MaterialTheme.typography.bodySmall)
-                } else if (fresh.isEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (vm.found.isEmpty()) "None found." else "No other printers.", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-                    AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); vm.startDiscovery() }) { Text("Look again") }
-                }
-                fresh.forEach { f ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(f.model?.label ?: f.serviceName)
-                            Text(if (f.model == null) "Unknown printer" else f.host, style = MaterialTheme.typography.bodySmall)
-                        }
-                        f.model?.let { m ->
-                            AppButton(shape = btnShape(), onClick = { vm.addPrinter(SavedPrinter(m, f.serviceName, f.host, f.port, m.media.first().id)) }) { Text("Add") }
-                        }
-                    }
-                }
-                HorizontalDivider()
-                // Rarely needed (a printer the Wi-Fi search can't see): one button until asked for.
-                if (!byAddress) AppTextButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLICK); byAddress = true }) { Text("Add by address…") }
-                else {
-                Text("Add by address", style = MaterialTheme.typography.titleSmall)
-                ChipRow {
-                    PrinterModel.entries.forEach { m -> PxChip(manualModel == m, { manualModel = m }, { Text(m.short) }) }
-                }
-                AppTextField(
-                    manualHost, { manualHost = it.trim() }, label = { Text("IP address") }, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri, imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = manualHost.isNotBlank(), onClick = {
-                    val (h, port) = manualHost.split(":").let { it[0] to (it.getOrNull(1)?.toIntOrNull() ?: 9100) }
-                    vm.addPrinter(SavedPrinter(manualModel, null, h, port, manualModel.media.first().id)); manualHost = ""; byAddress = false
-                }) { Text("Add printer") }
-                }
-            }
-        },
-        confirmButton = { AppButton(shape = btnShape(), onClick = { vm.sfx(Sfx.CLOSE); onDismiss() }) { Text("Done") } },
-    )
-}
-
-
-/**
- * Calibrate one saved printer: prints a strip with five numbered rows; the row picked is kept for this printer
- * and its paper (`printScale`). None right: one more strip further that way.
- */
-@Composable
-private fun PrinterCalibrate(vm: CamViewModel, p: SavedPrinter) {
-    // The strip printed last (its rows' scales), while waiting for a pick.
-    var strip by remember(p.id) { mutableStateOf<List<Double>?>(null) }
-    val tuned = remember(vm.printScaleTick, p.id, p.mediaId) { vm.printScale(p) != 1.0 }
-    val speed = remember(vm.printScaleTick, p.id) { vm.printSpeed(p) }
-    // Slow is cleaner; each speed has its own calibration.
-    if (p.model.speeds.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Speed", style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(end = 12.dp))
-        ChipRow { p.model.speeds.forEach { s -> PxChip(speed == s, { vm.pickPrintSpeed(p, s); strip = null }, { Text(s.label) }) } }
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(if (tuned) "Calibrated" else "Not calibrated", style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), enabled = vm.busy == null, onClick = {
-            vm.sfx(Sfx.CLICK); PrintJobs.CALIBRATE_FIRST.let { vm.printCalibration(p, it); strip = it }
-        }) { GbIcon(Icons.Default.Print); Text("Calibrate") }
-    }
-    strip?.let { st ->
-        Text("Which row looks right?", style = MaterialTheme.typography.bodyMedium)
-        // The four boxes as they should come out, and the two ways it goes wrong.
-        ShadeBoxes("Good", listOf(0xFFF4F2EC, 0xFFB4B2AE, 0xFF6C6A6A, 0xFF201E20), good = true)
-        ShadeBoxes("Too light", listOf(0xFFF4F2EC, 0xFFEAE8E2, 0xFFB0AEAA, 0xFF504E50), good = false)
-        ShadeBoxes("Too dark", listOf(0xFFF4F2EC, 0xFF7A7878, 0xFF2C2A2C, 0xFF201E20), good = false)
-        ChipRow {
-            st.forEachIndexed { i, sc -> PxChip(false, { vm.setPrintScale(p, sc); vm.sfx(Sfx.SAVED); strip = null }, { Text("${i + 1}") }) }
-        }
-        ChipRow {
-            PxChip(false, { PrintJobs.calibrateNext(st, darker = true).let { vm.printCalibration(p, it); strip = it } }, { Text("All too light") })
-            PxChip(false, { PrintJobs.calibrateNext(st, darker = false).let { vm.printCalibration(p, it); strip = it } }, { Text("All too dark") })
-            PxChip(false, { vm.sfx(Sfx.CLOSE); strip = null }, { Text("Cancel") })
-        }
-    }
-}
-
-/** A calibration row drawn as it comes out of the printer: four boxes on thermal paper, with what it means. */
-@Composable
-private fun ShadeBoxes(label: String, shades: List<Long>, good: Boolean) {
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        androidx.compose.foundation.Canvas(Modifier.width(112.dp).height(28.dp).noGrid()
-            .border(if (good) 2.dp else 1.dp, if (good) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline)) {
-            drawRect(Color(shades[0]))
-            val gap = size.height * 0.16f; val bw = (size.width - gap * 5) / 4; val bh = size.height - gap * 2
-            shades.forEachIndexed { i, c ->
-                val at = Offset(gap + i * (bw + gap), gap)
-                drawRect(Color(c), at, androidx.compose.ui.geometry.Size(bw, bh))
-                // The white box is a line around paper, as on the strip.
-                if (i == 0) drawRect(Color(shades[3]), at, androidx.compose.ui.geometry.Size(bw, bh), style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
-            }
-        }
-        Text(label, style = MaterialTheme.typography.bodySmall)
-    }
 }
 
 @Composable
@@ -2177,7 +2014,7 @@ internal fun UpdateCard(vm: CamViewModel, r: Release, progress: Float?, onUpdate
  * scrolling dialog around it still scrolls. Pixel-sharp once zoomed past 1 bitmap pixel per screen pixel.
  */
 @Composable
-private fun ZoomImage(b: androidx.compose.ui.graphics.ImageBitmap, description: String, modifier: Modifier, key: Any? = null, onSwipe: ((Int) -> Unit)? = null, over: @Composable () -> Unit = {}) {
+internal fun ZoomImage(b: androidx.compose.ui.graphics.ImageBitmap, description: String, modifier: Modifier, key: Any? = null, onSwipe: ((Int) -> Unit)? = null, over: @Composable () -> Unit = {}) {
     var zoom by remember(key, b.width, b.height) { mutableStateOf(1f) }
     var pan by remember(key, b.width, b.height) { mutableStateOf(Offset.Zero) }
     BoxWithConstraints(modifier.clipToBounds().noGrid()) {

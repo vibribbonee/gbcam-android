@@ -52,7 +52,7 @@ GBFlash and Joey Jr readers should work too, but nobody has tried them yet.
 
 **Print**
 - Brother QL-710W, Brother PT-E550W and Epson TM-T70II, over Wi-Fi or USB
-- **Calibrate** gets the greys right for your paper
+- **Calibrate** gets the greys right for your paper, by eye or from a photo of a test strip
 - Only the QL-710W has been tried so far
 
 **LSDj songs**

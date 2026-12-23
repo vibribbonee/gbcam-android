@@ -184,6 +184,8 @@ object PrintJobs {
         }
     }
 
+    const val DARKNESS_STEPS = 5
+
     /** One calibration row (160 × 24, grey shades): the step's number, the four shades, a fine checker. */
     fun calibrationRow(step: Int): IntArray {
         val w = 160; val h = 24
@@ -214,26 +216,51 @@ object PrintJobs {
     /** The first calibration strip: the five darkness steps as calibration scales (row 3 = as built). */
     val CALIBRATE_FIRST: List<Double> get() = DARKNESS_GAMMA.map { it / DARKNESS_GAMMA[DARKNESS_DEFAULT - 1] }
 
+    /** Calibration by hand, in steps either side of as built (0): plus is darker. */
+    const val NUDGES = 12
+    private const val NUDGE = 1.06
+    fun nudged(n: Int): Double = if (n == 0) 1.0 else Math.pow(NUDGE, -n.toDouble())
+    fun nudgeOf(scale: Double): Int = Math.round(-Math.log(scale) / Math.log(NUDGE)).toInt()
+
     /** The next strip when every row of [last] was too light ([darker]) or too dark: five steps further that way. */
     fun calibrateNext(last: List<Double>, darker: Boolean): List<Double> =
         if (darker) List(DARKNESS_STEPS) { last.min() * Math.pow(0.88, it + 1.0) }
         else List(DARKNESS_STEPS) { last.max() * Math.pow(1.14, it + 1.0) }.reversed()
 
+    /** The strip on a page of [STRIP_W] × [STRIP_H]: a target in each corner ([StripPhoto] looks for them), the rows between them. */
+    const val STRIP_W = 160
+    const val STRIP_BAND = 12
+    const val STRIP_H = STRIP_BAND * 2 + DARKNESS_STEPS * 24
+    fun stripPage(): IntArray {
+        val white = 0xFFFFFFFF.toInt(); val px = IntArray(STRIP_W * STRIP_H) { white }
+        for (r in 0 until DARKNESS_STEPS) calibrationRow(r + 1).copyInto(px, (STRIP_BAND + r * 24) * STRIP_W)
+        // Target: a ring of two around a square of four, with two of white between.
+        for (x0 in intArrayOf(2, STRIP_W - 14)) for (y0 in intArrayOf(0, STRIP_H - 12)) for (y in 0 until 12) for (x in 0 until 12) {
+            val edge = minOf(x, y, 11 - x, 11 - y); if (edge < 2 || edge >= 4) px[(y0 + y) * STRIP_W + x0 + x] = 0xFF000000.toInt()
+        }
+        return px
+    }
+
     /** One row per scale in [scales], numbered 1.., one under the other (along the tape on a PT), each at the middle darkness. */
     fun calibration(media: PrintMedia, scales: List<Double> = CALIBRATE_FIRST): Dots {
-        val rows = listOf(layout(calibrationGuide(), 160, GUIDE_H, media, DARKNESS_DEFAULT)) +
-            scales.mapIndexed { i, sc -> layout(calibrationRow(i + 1), 160, 24, media, DARKNESS_DEFAULT, scale = sc) }
-        return if (media is PtTape) {
+        if (media is PtTape) {
+            val rows = listOf(layout(calibrationGuide(), 160, GUIDE_H, media, DARKNESS_DEFAULT)) +
+                scales.mapIndexed { i, sc -> layout(calibrationRow(i + 1), 160, 24, media, DARKNESS_DEFAULT, scale = sc) }
             val h = rows.maxOf { it.h }; val w = rows.sumOf { it.w }
             val ink = BooleanArray(w * h); var x0 = 0
             for (r in rows) { for (y in 0 until r.h) for (x in 0 until r.w) ink[y * w + x0 + x] = r.ink[y * r.w + x]; x0 += r.w }
-            Dots(w, h, ink)
-        } else {
-            val w = rows.maxOf { it.w }; val h = rows.sumOf { it.h }
-            val ink = BooleanArray(w * h); var y0 = 0
-            for (r in rows) { for (y in 0 until r.h) for (x in 0 until r.w) ink[(y0 + y) * w + x] = r.ink[y * r.w + x]; y0 += r.h }
-            Dots(w, h, ink)
+            return Dots(w, h, ink)
         }
+        // A cut label has just enough room for the strip; on a roll what to look for goes above it.
+        val label = (media as? QlMedia)?.takeIf { !it.endless }
+        val top = if (label == null) GUIDE_H else 0; val h = top + STRIP_H
+        val page = (if (label == null) calibrationGuide() else IntArray(0)) + stripPage()
+        val across = when (media) { is QlMedia -> media.printableW; is ReceiptPaper -> media.dots; is PtTape -> 0 }
+        // The same page once per scale, and from each its own row: every row on the same dots as a photo would be.
+        val all = scales.map { dither(page, STRIP_W, h, across, label?.printableH ?: 0, DARKNESS_GAMMA[DARKNESS_DEFAULT - 1] * it) }
+        val w = all[0].w; val oh = all[0].h
+        val d = Dots(w, oh, BooleanArray(w * oh) { i -> all[(((i / w) * h / oh - top - STRIP_BAND) / 24).coerceIn(0, all.lastIndex)].ink[i] })
+        return when { label != null -> center(d, label.printableW, label.printableH); media is QlMedia -> center(d, across, oh + 48); else -> center(d, across, oh) }
     }
 
     /** The printer's job for [d] on [media]. */
@@ -331,7 +358,6 @@ object PrintJobs {
         is ReceiptPaper -> media.dots.toDouble() / w >= GRID_MIN_DOTS
     }
 
-    const val DARKNESS_STEPS = 5
     const val DARKNESS_DEFAULT = 3
     // Test prints on a QL (2026-12): 1.9 lost the light grey in the paper and 0.8 ran the dark grey into black,
     // so the ends are pulled in; 3 kept all four shades apart and stays the default.
