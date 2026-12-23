@@ -1465,6 +1465,18 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     if (!vm.stereoPoint) r.runOnUiThread { vm.turnStereoPoint(true) }; repeat(4) { step(60) }; got += "Point on, none set" to allWindows()
     r.runOnUiThread { vm.setStereoDepth(vm.stereoFiles.first(), androidx.compose.ui.geometry.Offset(0.3f, 0.6f)) }; repeat(15) { Thread.sleep(60); step(60) }; got += "own point" to allWindows()
     board("ownDepth3d", 1, 4) }
+  /** The page scrolled while photos leave their tiles: Save, then the send, in a pixel look, the Player and the 3DS. */
+  fun scrollFx() { inLook(IntroStyle.DMG, 30)
+    fun ph() = vm.save!!.photos.filter { !it.empty && !it.deleted }.take(9)
+    fun up(n: String) { for (k in 1..5) { if (k in 2..4) r.onRoot().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.55f, durationMillis = 60) }; step(110); got += "$n $k" to front() } }
+    for (t in listOf(IntroStyle.DMG, IntroStyle.GBP, IntroStyle.CTR)) { r.runOnUiThread { vm.pickTheme(t) }; step(900)
+      r.runOnUiThread { kotlinx.coroutines.MainScope().launch { vm.playSave(SaveFx.Kind.PHOTO, ph()) } }; step(60); up("${t.label} save"); repeat(20) { step(200) }
+      r.onRoot().performTouchInput { swipeDown(startY = height * 0.3f, endY = height * 0.9f, durationMillis = 100) }; step(900)
+      r.runOnUiThread { kotlinx.coroutines.MainScope().launch { vm.playSend(ph().take(6), move = false) } }; step(500); up("${t.label} send"); repeat(30) { step(200) }
+      r.onRoot().performTouchInput { swipeDown(startY = height * 0.3f, endY = height * 0.9f, durationMillis = 100) }; step(900) }
+    board("scrollFx", 3, 10) }
+  /** Presents close up: an empty place, the box, the print coming out with its frame. */
+  fun presents() { inLook(IntroStyle.CTR, 9); val l = CamViewModel.LiveRead(6); r.runOnUiThread { vm.live = l; l.photos[0] = photos[0]; l.photos[4] = photos[4] }; peeks("Presents", 12, 95); board("presents", 2, 6) }
   /** Super: its own send is the vacuum. */
   fun superVacuum() { inLook(IntroStyle.SGB, 9); r.runOnUiThread { vm.pickSendLook(null); kotlinx.coroutines.MainScope().launch { vm.playSend(vm.save!!.photos.filter { !it.empty }.take(3), move = false) } }; peeks("${vm.sendLookNow}", 12, 260); board("superVacuum", 2, 6) }
   /** Skipping an intro stops its sound, in every look; watched to the end it rings out. Printed: which sounds play before and after the tap. */

@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.floor
@@ -31,7 +32,7 @@ internal const val PRESENT_OPENS = 0.48f
 
 /**
  * 3DS, a photo coming in: a wrapped present hops onto its place, shakes, and pops open: lid and paper fly off and
- * the picture springs out. [v] 0..1; [index] picks its paper.
+ * the framed print springs out. [v] 0..1; [index] picks its paper.
  */
 internal fun DrawScope.drawPresent(v: Float, index: Int, pic: ImageBitmap) {
     val w = size.width; val h = size.height; val mid = Offset(w / 2f, h / 2f)
@@ -40,7 +41,12 @@ internal fun DrawScope.drawPresent(v: Float, index: Int, pic: ImageBitmap) {
     if (open > 0f) {
         // Springs a little past its size, then settles.
         val k = 1f - (1f - (open * 1.6f).coerceAtMost(1f)).let { it * it * it } + 0.07f * sin((open * 1.6f).coerceAtMost(1f) * PI.toFloat())
-        scale(0.5f + 0.5f * k, 0.5f + 0.5f * k, mid) { drawImage(pic, dstSize = IntSize(w.roundToInt(), h.roundToInt()), alpha = (open * 6f).coerceAtMost(1f), filterQuality = FilterQuality.Low) }
+        scale(0.5f + 0.5f * k, 0.5f + 0.5f * k, mid) {
+            // The whole print, frame and all: the same as the finished tile's ([CtrControls.print]).
+            val m = 4.dp.toPx(); val at = Offset(-m, -m); val all = Size(w + 2 * m, h + 2 * m); val a = (open * 6f).coerceAtMost(1f)
+            drawRect(Color.Black.copy(alpha = 0.14f * a), at + Offset(0f, 1.5.dp.toPx()), all); drawRect(Color.White.copy(alpha = a), at, all)
+            drawRect(Color(0xFFD6D6D6).copy(alpha = a), at, all, style = Stroke(1f))
+            drawImage(pic, dstSize = IntSize(w.roundToInt(), h.roundToInt()), alpha = (open * 6f).coerceAtMost(1f), filterQuality = FilterQuality.Low) }
     }
     val fade = 1f - (open * 2.2f).coerceAtMost(1f)
     if (fade > 0f) {

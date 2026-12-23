@@ -58,6 +58,8 @@ internal fun GlassSendOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Of
     // Each block's order (shuffled per photo, the same every time) and when it left (-1 = not yet).
     val orders = remember(s) { shown.map { p -> (0 until per).shuffled(java.util.Random(p.index * 7919L + 13)) } }
     val leftAt = remember(s) { FloatArray(total) { -1f } }
+    // Where each block was last seen, for one scrolled off the screen while its pieces are still leaving.
+    val seen = remember(s) { HashMap<Int, Offset>() }
     val target = if (s.toCart) Page.ALBUM else Page.LIBRARY
     val broken = COPY_MS + STAGGER_MS * (shown.size - 1) + CRACK_MS
     LaunchedEffect(s) {
@@ -94,7 +96,8 @@ internal fun GlassSendOverlay(vm: CamViewModel, s: Sending, centers: Map<Int, Of
         val to = (if (s.toCart) vm.dockAt(Page.ALBUM) ?: vm.libraryAt() else vm.libraryAt())?.let { it - origin }
             ?: if (s.toCart) Offset(size.width / 2f, size.height) else Offset(if (s.right) size.width + bw else -bw, size.height * 0.2f)
         shown.forEachIndexed { i, p ->
-            val c = (centers[p.index]?.let { it - origin }) ?: Offset(size.width / 2f, size.height + h)
+            val c = centers[p.index]?.let { it - origin }?.also { seen[p.index] = it }
+                ?: seen[p.index]?.let { Offset(it.x, if (it.y < size.height / 2f) -h else size.height + h) } ?: Offset(size.width / 2f, size.height + h)
             // Out toward the side with room, so the copy stays on screen.
             val side = if (c.x < size.width / 2f) 1f else -1f
             val pic = pics[i]

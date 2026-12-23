@@ -77,7 +77,8 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
     var origin by remember { mutableStateOf(Offset.Zero) }
     // The ones on the page come off their own tiles; if none is on screen, a few fall in from above.
     val list = remember(s) { s.photos.filter { centers[it.index] != null }.take(MANY).ifEmpty { s.photos.take(3) } }
-    val homes = remember(s) { list.map { p -> centers[p.index]?.let { c -> val w = TileSize.px.toFloat(); val h = w * 112f / 128f; Rect(Offset(c.x - w / 2f, c.y - h / 2f), Size(w, h)) } } }
+    fun home(p: CameraSave.Photo) = centers[p.index]?.let { c -> val w = TileSize.px.toFloat(); val h = w * 112f / 128f; Rect(Offset(c.x - w / 2f, c.y - h / 2f), Size(w, h)) }
+    val homes = remember(s) { list.map(::home).toTypedArray() }
     val off = if (s.from != null || homes.any { it != null }) OFF else 0f
     val cell = (LocalScreenGrid.current?.cellPx ?: vm.gridCell).toFloat()
     val pal = vm.palette
@@ -95,6 +96,8 @@ fun SaveOverlay(vm: CamViewModel, inside: Boolean, centers: Map<Int, Offset>) {
         var dropped = false; var landed = 0
         while (t < total) {
             t = (withFrameNanos { it } - start) / 1_000_000f - off
+            // Waiting for its turn, it's still on its tile, wherever that has been scrolled to.
+            for (k in homes.indices) if (t < next * k - off) home(list[k])?.let { homes[k] = it }
             if (!dropped && t >= UP) { dropped = true; vm.sfx(Sfx.SWISH) }
             while (landed < items && t >= UP + DROP + next * landed) { landed++; if (landed == items) vm.sendBonkSoft() else vm.sendHit() }
         }

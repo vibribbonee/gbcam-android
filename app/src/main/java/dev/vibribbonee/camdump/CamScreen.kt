@@ -2249,6 +2249,8 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
     var bounds by remember { mutableStateOf(androidx.compose.ui.geometry.Rect.Zero) }
     val a = remember(index, p != null) { androidx.compose.animation.core.Animatable(0f) }
     val whole by remember(a) { androidx.compose.runtime.derivedStateOf { a.value >= 1f } }
+    // A present: nothing on its place before it, and its frame and number come out with the photo ([drawPresent]).
+    val wrapped = ctr && effect == LoadEffect.PRESENT && !(whole && p != null)
     Box(Modifier.fillMaxWidth().aspectRatio(128f / 112f).noGrid(!cubed || whole)
         .then(if (effect.flies || effect == LoadEffect.PARCEL) Modifier.onGloballyPositioned {
             val r = androidx.compose.ui.geometry.Rect(it.localToRoot(Offset.Zero), Size(it.size.width.toFloat(), it.size.height.toFloat()))
@@ -2265,7 +2267,7 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
             else -> PlayerLook.BlockPart(alpha = v * v, photo = false, slot = 1f - v) } }) })
         // The same outline as the finished album's photos, so nothing changes when the album takes over: in 3DS the
         // same print frame, square (the owner saw rounded, frameless tiles until a read was done).
-        .then(when { bare || cubed -> Modifier; ctr -> with(CtrControls) { Modifier.print(picked, film = false) }.then(if (effect == LoadEffect.PRESENT) Modifier else Modifier.clipToBounds())
+        .then(when { bare || cubed -> Modifier; ctr -> with(CtrControls) { Modifier.print(picked, film = false) { if (wrapped && !picked) 0f else 1f } }.then(if (effect == LoadEffect.PRESENT) Modifier else Modifier.clipToBounds())
             else -> Modifier.clip(pxShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant).border(1.dp, MaterialTheme.colorScheme.outline, pxShape(6.dp)) })
         .then(if (onClick != null) Modifier.combinedClickable(onLongClickLabel = onLongClick?.let { "Select" }, onLongClick = onLongClick, onClick = onClick) else Modifier)
     ) {
@@ -2489,7 +2491,7 @@ internal fun LiveThumb(index: Int, p: CameraSave.Photo?, palette: Palette, effec
             }
         }
         // An album place's number; the card's 3D photos have none (as their finished tiles).
-        if (number) Text("%02d".format(index + 1), color = Color.White, style = MaterialTheme.typography.labelSmall,
+        if (number && !wrapped) Text("%02d".format(index + 1), color = Color.White, style = MaterialTheme.typography.labelSmall,
             modifier = Modifier.align(Alignment.BottomEnd).background(Color(0x99000000)).padding(horizontal = 4.dp))
         if (picked) PickedMark(ring = !cubed && !ctr)
     }
