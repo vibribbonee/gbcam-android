@@ -1339,7 +1339,7 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                 val every = photos.map { pickKey(it) }.toSet()
                 SelectionBar(vm, pickedPhotos, all = picked.containsAll(every), onAll = { picked = every },
                     onCancel = { picked = emptySet() },
-                    onShare = { if (three) scope.launch { vm.stereoShareUris(pickedPhotos).takeIf { it.isNotEmpty() }?.let { shareUris(context, it, vm.stereoShareMime(it)) } } else sharePhotos(context, scope, vm, pickedPhotos) },
+                    onShare = { if (three) scope.launch { shareStereo(context, vm, pickedPhotos) } else sharePhotos(context, scope, vm, pickedPhotos) },
                     // 3D photos aren't printed.
                     onPrint = if (three) null else ({ onPrint(pickedPhotos) }), onCombine = if (three) null else ({ onCombine(pickedPhotos) }),
                     onSave = if (three) ({ vm.saveStereoFiles(pickedPhotos.filter { !it.deleted }); picked = emptySet() }) else null,
@@ -1393,7 +1393,7 @@ private fun LibraryScreen(vm: CamViewModel, onMenu: () -> Unit, onPrint: (List<C
                             when { shelf == Shelf.CARD && vm.cardOut -> "SD card (taken out) · $counts"; shelf == Shelf.CARD && counts.isNotEmpty() -> "SD card · $counts"; shelf == Shelf.CARD && (vm.cardGames.isNotEmpty() || vm.cardHasLsdj) -> "SD card"
                                 shelf == Shelf.CARD -> "Nothing for GBCam on this card"; counts.isNotEmpty() -> "$counts on this phone"; else -> "No 3D photos yet" },
                             onSaveAll = if (ready) ({ vm.saveStereoFiles(live) }) else null,
-                            onShareAll = if (ready) ({ scope.launch { vm.stereoShareUris(live).takeIf { it.isNotEmpty() }?.let { shareUris(context, it, vm.stereoShareMime(it)) } }; Unit }) else null,
+                            onShareAll = if (ready) ({ scope.launch { shareStereo(context, vm, live) }; Unit }) else null,
                             showAll = live.isNotEmpty(), hint = if (photos.isEmpty()) "" else null,
                             showDeleted = if (shelf == Shelf.THREE_D && vm.stereoBin.isNotEmpty() || shelf == Shelf.CARD && vm.cardBin.isNotEmpty() && vm.binHours != 0) vm.showDeletedOn else null, onShowDeleted = { vm.toggleShowDeleted() },
                             more = { StereoShelfButtons(vm, card = shelf == Shelf.CARD) })

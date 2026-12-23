@@ -396,6 +396,11 @@ abstract class AnimBase {
     for ((what, go) in listOf<Pair<String, () -> Any>>("photo" to { vm.savePhoto(photos[0]) }, "original" to { vm.saveOriginal(photos[0]) }, "gif" to { vm.saveGif(photos.take(3), 200) })) {
       vm.message = null; r.runOnUiThread { go() }; var seen: String? = null; repeat(30) { step(200); if (seen == null) seen = vm.message }; println("SAVECHECK $what: $seen") }
     snap("after"); board("saveCheck", 3, 1) }
+  /** Making photos and a GIF ready to share: the URIs come back (printed). */
+  fun shareCheck() { start(); hit("Later")
+    val all = kotlinx.coroutines.runBlocking { vm.shareAllUris(photos.take(2)) }; println("SHARECHECK photos: ${all?.size} ${vm.message}")
+    val gif = kotlinx.coroutines.runBlocking { vm.gifUri(photos.take(3), 200) }; println("SHARECHECK gif: ${gif != null} ${vm.message}")
+    snap("after"); board("shareCheck", 3, 1) }
   /** Printers: Remove, then Undo puts it back, in two looks. */
   fun printerUndo() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     for (look in listOf("DMG", "CTR")) {

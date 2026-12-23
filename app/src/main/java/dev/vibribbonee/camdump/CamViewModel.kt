@@ -225,6 +225,15 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message ?: "Couldn't save it." }
     }
 
+    /**
+     * The one way something is made ready for the share sheet: [make] on IO. Any failure, running out of memory too,
+     * is said ([tooBig] for memory) and gives null.
+     */
+    private suspend fun <T> forShare(tooBig: String = "Not enough memory to share that.", make: suspend () -> T): T? = try { withContext(Dispatchers.IO) { make() } }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: OutOfMemoryError) { sfx(Sfx.ERROR); message = tooBig; null }
+        catch (e: Exception) { sfx(Sfx.ERROR); message = e.message ?: "Couldn't share it."; null }
+
     fun saveKept(l: List<KeptFrame>) = saveFile("Saved to Pictures/GBCam.") { l.forEach { f -> Storage.savePng(ctx, KeptFrames.picture(ctx, f.id) ?: error("That frame is gone."), "${f.name.replace(Regex("[^A-Za-z0-9 _-]"), "")}-${Storage.stamp()}", "") } }
 
     /** Another game is in the reader, and it has a Super Game Boy border: asks whether to get it. */
@@ -544,9 +553,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     fun saveAllSongs() { val s = lsdj ?: return
         saveFile("Saved ${s.songs.size} songs to Download/GBCam/LSDj.") { s.songs.forEach { Storage.saveDownload(ctx, s.file(it.slot).bytes(), s.file(it.slot).fileName, "LSDj") } } }
 
-    suspend fun songUri(f: LsdjSave.SongFile): Uri? = try {
-        withContext(Dispatchers.IO) { Storage.uriOf(ctx, Storage.shareBytes(ctx, f.fileName, f.bytes())) }
-    } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; null }
+    suspend fun songUri(f: LsdjSave.SongFile): Uri? = forShare { Storage.uriOf(ctx, Storage.shareBytes(ctx, f.fileName, f.bytes())) }
 
     fun backUpSongs() { val s = lsdj ?: return
         saveFile("Backup saved to Download/GBCam/LSDj.") { Storage.saveDownload(ctx, s.bytes, "LSDj-${Storage.stamp()}.sav", "LSDj") } }
@@ -1089,21 +1096,21 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         ownStereoFiles = withContext(Dispatchers.IO) { ownStereo() }
     }
     /** 3D photos and videos to share: one as itself, several as one `.zip` (GBCam opens it back into 3D photos). */
-    suspend fun stereoShareUris(photos: List<CameraSave.Photo>): ArrayList<Uri> = withContext(Dispatchers.IO) {
+    suspend fun stereoShareUris(photos: List<CameraSave.Photo>): ArrayList<Uri> = forShare {
         val dir = Storage.shareDir(ctx)
         val files = photos.mapNotNull { it.stereo }
         fun uri(f: java.io.File) = Storage.uriOf(ctx, f)
-        if (files.size > 1) return@withContext runCatching {
-            val zip = java.io.File(dir, "3D photos.zip"); val names = HashSet<String>()
+        if (files.size > 1) {
+            val zip = java.io.File(dir, "3D photos.zip"); val names = HashSet<String>(); var put = 0
             java.util.zip.ZipOutputStream(zip.outputStream().buffered()).use { z ->
                 for (f in files) { val data = stereoData(f, hold = false) ?: continue
                     var n = f.name; var k = 2; while (!names.add(n.lowercase())) n = "${f.name.substringBeforeLast('.')} (${k++}).${f.name.substringAfterLast('.')}"
-                    z.putNextEntry(java.util.zip.ZipEntry(n)); z.write(data); z.closeEntry() }
+                    z.putNextEntry(java.util.zip.ZipEntry(n)); z.write(data); z.closeEntry(); put++ }
             }
+            if (put == 0) error("Couldn't read those files.")
             arrayListOf(uri(zip))
-        }.getOrElse { arrayListOf() }
-        ArrayList(files.mapNotNull { f -> runCatching { uri(java.io.File(dir, f.name).also { it.writeBytes(stereoData(f)!!) }) }.getOrNull() })
-    }
+        } else ArrayList(files.map { f -> uri(java.io.File(dir, f.name).also { it.writeBytes(stereoData(f) ?: error("Couldn't read ${f.name}.")) }) })
+    } ?: arrayListOf()
     /** What [stereoShareUris] made is, for the share sheet. */
     fun stereoShareMime(uris: List<Uri>) = uris.singleOrNull()?.lastPathSegment.orEmpty().let { n ->
         // A 3D photo goes as a file, not a picture: chat apps squeeze pictures into a plain JPEG and the second eye is
@@ -1464,9 +1471,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     /** A made 3D file to Pictures/GBCam/3D, with the save effect. */
     fun saveStereo(data: ByteArray, fileName: String, mime: String, what: String) =
         saveFile("Saved $what to Pictures/GBCam/3D.", SaveFx.Kind.PHOTO) { Storage.saveImage(ctx, data, fileName, mime, "3D") }
-    suspend fun stereoShareUri(data: ByteArray, fileName: String): Uri? = try {
-        withContext(Dispatchers.IO) { Storage.uriOf(ctx, Storage.shareBytes(ctx, fileName, data)) }
-    } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; null }
+    suspend fun stereoShareUri(data: ByteArray, fileName: String): Uri? = forShare { Storage.uriOf(ctx, Storage.shareBytes(ctx, fileName, data)) }
 
     /** The folder (an SD card) picked once: kept, then searched. */
     fun useCard(tree: Uri) { useStereoTree(tree, open = false); scanCard(said = true) }
@@ -2662,13 +2667,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun saveGif(photos: List<CameraSave.Photo>, delayMs: Int) = saveFile("Saved the animation to Pictures/GBCam.", SaveFx.Kind.PHOTO, photos,
         tooBig = "Too big for this phone. Pick a smaller size.") { Storage.saveGif(ctx, gifOf(photos, delayMs), "GBCam-animation-${Storage.stamp()}") }
-    suspend fun gifUri(photos: List<CameraSave.Photo>, delayMs: Int): Uri? = try {
-        withContext(Dispatchers.IO) {
-            val f = Storage.shareBytes(ctx, "GBCam-animation.gif", gifOf(photos, delayMs))
-            Storage.uriOf(ctx, f)
-        }
-    } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; null
-    } catch (_: OutOfMemoryError) { sfx(Sfx.ERROR); message = "Too big for this phone. Pick a smaller size."; null }
+    suspend fun gifUri(photos: List<CameraSave.Photo>, delayMs: Int): Uri? = forShare("Too big for this phone. Pick a smaller size.") {
+        Storage.uriOf(ctx, Storage.shareBytes(ctx, "GBCam-animation.gif", gifOf(photos, delayMs))) }
 
     /** The two shots meeting: a thump. */
     fun sendBonkSoft() { if (sounds) fx.play(Sfx.STAMP); if (haptics) buzz.hit() }
@@ -3388,10 +3388,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
         val list = only ?: bulkPhotos()
         if (list.isEmpty()) { sfx(Sfx.ERROR); message = "There are no photos to share."; return null }
         busy = "Preparing photos…"
-        try {
-            val files = withContext(Dispatchers.IO) { Storage.shareFiles(ctx, list.map { it.fileStem to exportBitmap(it) }) }
-            return ArrayList(files.map { Storage.uriOf(ctx, it) })
-        } catch (e: Exception) { sfx(Sfx.ERROR); message = e.message; return null } finally { busy = null }
+        try { return forShare { ArrayList(Storage.shareFiles(ctx, list.map { it.fileStem to exportBitmap(it) }).map { Storage.uriOf(ctx, it) }) } } finally { busy = null }
     }
 
     // ----- library: photos kept on the phone -----

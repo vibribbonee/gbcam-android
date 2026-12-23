@@ -71,6 +71,11 @@ fun sharePhotos(context: Context, scope: CoroutineScope, vm: CamViewModel, photo
     shareUris(context, uris)
 }
 
+/** Shares 3D photos and videos as files (one as itself, several as one .zip), so the second eye isn't lost. */
+suspend fun shareStereo(context: Context, vm: CamViewModel, photos: List<CameraSave.Photo>) {
+    vm.stereoShareUris(photos).takeIf { it.isNotEmpty() }?.let { shareUris(context, it, vm.stereoShareMime(it)) }
+}
+
 /** The one place GBCam opens the share sheet: PNGs already prepared through the FileProvider. */
 fun shareUris(context: Context, uris: ArrayList<android.net.Uri>, type: String = "image/png") {
     if (uris.isEmpty()) return

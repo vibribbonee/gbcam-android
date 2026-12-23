@@ -421,7 +421,7 @@ internal fun StereoView(vm: CamViewModel, p: CameraSave.Photo, pic: Modifier, on
         } else if (!f.flat || dsName(f.name)) AppButton(shape = btnShape(), onClick = { toCard(listOf(f)) }) { GbIcon(Icons.Default.SdCard); Text("To SD card") }
         if (f.flat) AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { onDismiss(); vm.startConvert(f.uri) }) { GbIcon(Icons.Default.PhotoCamera); Text("Game Boy picture…") }
         AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.saveStereoFiles(listOf(p)) }) { GbIcon(Icons.Default.Download); Text("Save") }
-        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { busy { vm.stereoShareUris(listOf(p)).takeIf { it.isNotEmpty() }?.let { shareUris(context, it, vm.stereoShareMime(it)) } } }) {
+        AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { busy { shareStereo(context, vm, listOf(p)) } }) {
             GbIcon(Icons.Default.Share); Text("Share") }
         AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = if (p.inLibrary) onRemove else onDelete,
             colors = androidx.compose.material3.ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
