@@ -1376,6 +1376,13 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
       "fly in" to { readIn(LoadEffect.FLY, 6) }, "package in" to { readIn(LoadEffect.PARCEL, 6) })
     for ((n, f) in list) { r.runOnUiThread { f() }; step(200); got += "$n 200" to front(); step(300); got += "$n 500" to front(); step(400); got += "$n 900" to front(); step(600); got += "$n 1500" to front(); step(3000); vm.message = null; vm.undoOffer = null; step(300) }
     board("survey${t.name}" + (if (vm.ctrDark == CtrDark.DARK) "dark" else ""), 3, 12) }
+  /** (Scrolled with ScrollBy: performScrollTo waits for the picked photos to stop moving, and they never do.) The bar for picked photos in the Library, at its Remove: red where the look has a red, the rest not. */
+  fun pickedDelete() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    many(12, "gbMode" to true); vm.addToLibrary(photos.take(5)); step(3000); r.runOnUiThread { vm.wantPage = Page.LIBRARY }; step(4000)
+    for ((t, dark) in listOf(IntroStyle.DMG to false, IntroStyle.GBC to false, IntroStyle.SGB to false, IntroStyle.GBP to false, IntroStyle.CTR to false, IntroStyle.CTR to true)) {
+      r.runOnUiThread { vm.pickTheme(t); vm.pickCtrDark(if (dark) CtrDark.DARK else CtrDark.LIGHT) }; step(1500); vm.message = null
+      hit(vm.libraryPhotos[1].title, last = false, long = true); step(300); try { r.onAllNodes(hasScrollAction() and hasAnyDescendant(hasText("Share", ignoreCase = true))).onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.ScrollBy) { it(900f, 0f) } } catch (e: Throwable) { missed += "delete ${t.label}" }; step(300); snap(t.label + if (dark) " dark" else ""); hit("Cancel") }
+    board("pickedDelete", 3, 6) }
   /** Buttons that delete are red in every look: Settings, Cartridge and the confirm window over it. */
   fun redButtons() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).putBoolean("songsUnlocked", true).commit()
     start("gbMode" to true); hit("Later")
@@ -1516,6 +1523,28 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
     r.runOnUiThread { vm.merging = ps.take(3) }; step(1200); snap("$n merge"); back(); step(700)
     hit(photos[1].title); step(700); snap("$n viewer"); hit("Print"); step(700); snap("$n print"); back(); step(700); back(); step(700)
     r.runOnUiThread { vm.wantPage = Page.FRAMES }; step(2500); hit("Edit MADE UP GAME"); snap("$n name field"); hit("My border"); step(700); snap("$n border editor"); board("windows$n", 3, 7) }
+  /** What [windows] leaves out: the bar for picked photos, combine, animation, a photo with its palettes and frames, share. */
+  private fun moreWindows(name: String, t: IntroStyle?, dark: Boolean = false) { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    withBorders("gbMode" to (t != null)); if (t != null) r.runOnUiThread { vm.pickTheme(t); vm.pickCtrDark(if (dark) CtrDark.DARK else CtrDark.LIGHT) }; step(1500); vm.message = null; step(300)
+    val ps = vm.save!!.photos.filter { !it.deleted && !it.empty }
+    // The Game Boy looks fold palettes and frames open under a photo; the others have them in a menu (scene of its own).
+    val menus = t in listOf(null, IntroStyle.GBP, IntroStyle.CTR)
+    hit(photos[0].title, long = true); hit(photos[1].title); hit(photos[2].title); step(400); snap("selected"); hit("Combine colors"); step(1200); snap("combine"); back(); step(600)
+    hit("Merge…"); step(900); hit("Animation"); step(700); snap("animation"); back(); step(600); hit("Cancel"); step(400)
+    hit(photos[1].title); step(700); snap("viewer"); if (!menus) { hit("Palette"); snap("palettes"); hit("Frame"); snap("frame") }
+    r.onAllNodes(isRoot()).onLast().performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.3f, durationMillis = 300) }; step(700); snap("viewer down"); back(); step(500)
+    hit("Share all"); step(700); snap("share")
+    board("more$name", 3, 6) }
+  fun moreWinPlain() = moreWindows("WinPlain", null)
+  fun moreWinDMG() = moreWindows("WinDMG", IntroStyle.DMG)
+  fun moreWinGBC() = moreWindows("WinGBC", IntroStyle.GBC)
+  fun moreWinGBA() = moreWindows("WinGBA", IntroStyle.GBA)
+  fun moreWinSGB() = moreWindows("WinSGB", IntroStyle.SGB)
+  fun moreWinGBP() = moreWindows("WinGBP", IntroStyle.GBP)
+  fun moreWinCTR() = moreWindows("WinCTR", IntroStyle.CTR)
+  fun moreWinCTRdark() = moreWindows("WinCTRdark", IntroStyle.CTR, true)
+  fun windowsGBC() = windows(IntroStyle.GBC)
+  fun windowsSGB() = windows(IntroStyle.SGB)
   fun windowsPlain() = windows(null)
   fun windowsDMG() = windows(IntroStyle.DMG)
   fun windowsGBA() = windows(IntroStyle.GBA)

@@ -5,7 +5,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.background
@@ -43,6 +42,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Share
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -198,26 +198,22 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
                         Nudge("Overlap", now.overlap, 0..Merge.mostOver(photos.map { it.width to it.height }, vertical, joint)) { setJoin(joint, now.copy(overlap = it), joins) }
                         Nudge(if (vertical) "Left / right" else "Up / down", now.slip, -Merge.MAX_SLIP..Merge.MAX_SLIP) { setJoin(joint, now.copy(slip = it), joins) }
                     }
-                    Merge.Mode.ANIMATION -> ChipRow {
-                        listOf("Slow", "Normal", "Fast").forEachIndexed { i, l -> PxChip(speed == i, { vm.sfx(Sfx.CLICK); speed = i }, { Text(l) }) }
+                    Merge.Mode.ANIMATION -> {
+                        ChipRow { listOf("Slow", "Normal", "Fast").forEachIndexed { i, l -> PxChip(speed == i, { vm.sfx(Sfx.CLICK); speed = i }, { Text(l) }) } }
+                        // Up here, so the window ends in the same two buttons as the other kinds.
+                        ChipRow {
+                            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = {
+                                scope.launch { vm.gifUri(lined, delays[speed])?.let { shareUris(context, arrayListOf(it), "image/gif") } }
+                            }) { GbIcon(androidx.compose.material.icons.Icons.Default.Share); Text("Share") }
+                            AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.saveGif(lined, delays[speed]); onDismiss() }) { GbIcon(androidx.compose.material.icons.Icons.Default.Download); Text("Export") }
+                        }
                     }
                 }
             }
         },
         confirmButton = {
-            // Keep in library like the other kinds; Share and Save GIF on a row under it (three didn't fit in one).
-            if (mode == Merge.Mode.ANIMATION) androidx.compose.foundation.layout.Column(horizontalAlignment = androidx.compose.ui.Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                AppButton(shape = btnShape(), onClick = { onDismiss(); vm.keepAnimation(lined, delays[speed]) }) { Text("Keep in library") }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = {
-                        scope.launch { vm.gifUri(lined, delays[speed])?.let { shareUris(context, arrayListOf(it), "image/gif") } }
-                    }) { GbIcon(androidx.compose.material.icons.Icons.Default.Share); Text("Share") }
-                    AppOutlinedButton(shape = btnShape(), border = outlineBorder(), onClick = { vm.saveGif(lined, delays[speed]); onDismiss() }) { Text("Export") }
-                }
-                // Cancel here too: as the dialog's own dismiss button it landed on top of this column.
-                AppTextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") }
-            } else AppButton(shape = btnShape(), enabled = result != null, onClick = {
+            if (mode == Merge.Mode.ANIMATION) AppButton(shape = btnShape(), onClick = { onDismiss(); vm.keepAnimation(lined, delays[speed]) }) { Text("Keep in library") }
+            else AppButton(shape = btnShape(), enabled = result != null, onClick = {
                 val (px, rw, rh) = result ?: return@AppButton
                 // A montage's pieces fly into their own parts of the picture.
                 val pieces = if (mode != Merge.Mode.MONTAGE) null else layout.parts.mapIndexed { k, (_, part) ->
@@ -234,7 +230,7 @@ fun MergeDialog(vm: CamViewModel, given: List<CameraSave.Photo>, onDismiss: () -
                     pieces?.map { it.first })
             }) { Text("Keep in library") }
         },
-        dismissButton = if (mode == Merge.Mode.ANIMATION) null else ({ AppTextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") } }),
+        dismissButton = { AppTextButton(shape = btnShape(), onClick = onDismiss) { Text("Cancel") } },
     )
 }
 
@@ -286,7 +282,7 @@ fun ChipRow(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
 }
 
 /** A [ScrollRow] opens where the chosen one ([chosen]) can be seen; after that it stays where it's put. */
-class RowStart(val state: androidx.compose.foundation.ScrollState) { var left = 0f; var width = 0; var aim by androidx.compose.runtime.mutableIntStateOf(0); var done = false }
+class RowStart(val state: androidx.compose.foundation.ScrollState) { var box: androidx.compose.ui.layout.LayoutCoordinates? = null; var aim by androidx.compose.runtime.mutableIntStateOf(0); var done = false }
 val LocalRowStart = androidx.compose.runtime.compositionLocalOf<RowStart?> { null }
 
 /** On the chosen one of a row's buttons. */
@@ -295,9 +291,11 @@ fun Modifier.chosen(yes: Boolean): Modifier {
     val row = LocalRowStart.current ?: return this
     val room = with(androidx.compose.ui.platform.LocalDensity.current) { 40.dp.roundToPx() }
     return if (!yes || row.done) this else onGloballyPositioned { c ->
-        if (row.done || row.width == 0) return@onGloballyPositioned
-        val x = (c.positionInRoot().x - row.left).toInt() + row.state.value
-        if (x + c.size.width > row.width - room) row.aim = x - room
+        val box = row.box?.takeIf { it.isAttached && it.size.width > 0 }
+        if (row.done || box == null) return@onGloballyPositioned
+        // Measured inside the row: its window may still be growing or turning into place.
+        val x = box.localPositionOf(c, androidx.compose.ui.geometry.Offset.Zero).x.toInt() + row.state.value
+        if (x + c.size.width > box.size.width - room) row.aim = x - room
         row.done = true
     }
 }
@@ -317,7 +315,7 @@ fun ScrollRow(modifier: Modifier = Modifier, gap: androidx.compose.ui.unit.Dp = 
     // Only as it opens: picking something later doesn't move it.
     LaunchedEffect(Unit) { repeat(3) { withFrameNanos { } }; start.done = true }
     androidx.compose.runtime.CompositionLocalProvider(LocalRowStart provides start) { androidx.compose.foundation.layout.Box(modifier) {
-        Row(Modifier.fillMaxWidth().onPlaced { start.left = it.positionInRoot().x; start.width = it.size.width }
+        Row(Modifier.fillMaxWidth().onPlaced { start.box = it }
             .then(if (gb) Modifier else Modifier.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
                 .drawWithContent {
                     drawContent()

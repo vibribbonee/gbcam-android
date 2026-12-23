@@ -425,12 +425,16 @@ class SuperColors(val bar: androidx.compose.material3.ColorScheme, val menu: and
     }
 }
 
-/** [content] in [scheme]'s colours, text included; as it is when null. */
+/** [content] in [scheme]'s colours, text included; as it is when null. Those are four shades, so the page's own red for deleting stays, where it has one. */
 @Composable fun InColors(scheme: androidx.compose.material3.ColorScheme?, content: @Composable () -> Unit) {
-    if (scheme == null) content() else MaterialTheme(colorScheme = scheme) {
+    val page = MaterialTheme.colorScheme
+    if (scheme == null) content() else MaterialTheme(colorScheme = if (page.hasRed) scheme.copy(error = page.error, onError = page.onError) else scheme) {
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides scheme.onSurface, content = content)
     }
 }
+
+/** A red of its own for deleting: a Game Boy's four shades have none, there it's the ink. */
+val androidx.compose.material3.ColorScheme.hasRed get() = error != onSurface && error != primary
 
 /**
  * A checkbox with its words, the one way to show one: box then words, or in 3DS the words then its On / Off pills
@@ -440,7 +444,8 @@ class SuperColors(val bar: androidx.compose.material3.ColorScheme, val menu: and
     val text: @Composable () -> Unit = { Text(label, Modifier.clickable(enabled = enabled) { onChanged(!checked) },
         color = if (enabled) androidx.compose.ui.graphics.Color.Unspecified else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)) }
     androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
-        if (LocalCtrLook.current) { androidx.compose.foundation.layout.Box(Modifier.weight(1f, fill = false)) { text() }; PxCheckbox(checked, onChanged, enabled) }
+        // The 3DS On / Off are buttons: room under them, or they touch the row below.
+        if (LocalCtrLook.current) { androidx.compose.foundation.layout.Box(Modifier.weight(1f, fill = false)) { text() }; androidx.compose.foundation.layout.Box(Modifier.padding(bottom = 6.dp)) { PxCheckbox(checked, onChanged, enabled) } }
         else { androidx.compose.foundation.layout.Box(Modifier.semantics(mergeDescendants = true) { contentDescription = label }) { PxCheckbox(checked, onChanged, enabled) }; text() }
     }
 }

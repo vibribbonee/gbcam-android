@@ -83,7 +83,7 @@ fun AppTextButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: B
 @Composable private fun clicked(onClick: () -> Unit, on: Boolean = true): () -> Unit { val click = LocalClick.current; return { if (on) click(); onClick() } }
 
 /** Given the error colour: this button deletes something. */
-@Composable private fun ButtonColors.red() = androidx.compose.material3.MaterialTheme.colorScheme.error.let { containerColor == it || contentColor == it }
+@Composable private fun ButtonColors.red() = androidx.compose.material3.MaterialTheme.colorScheme.let { it.hasRed && (containerColor == it.error || contentColor == it.error) }
 
 private val metalShape = RoundedCornerShape(5.dp)
 

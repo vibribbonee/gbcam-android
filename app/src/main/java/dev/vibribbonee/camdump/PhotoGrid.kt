@@ -114,6 +114,8 @@ fun PhotosHeader(
                 GbIcon(Icons.Default.Share); Text("Share all")
             }
         }
+        // The 3DS and Player buttons fill their height: a gap, or the two rows touch.
+        if (more != null && showAll && (LocalCtrLook.current || LocalPlayerLook.current)) Spacer(Modifier.height(6.dp))
         more?.invoke()
         if (hint != "") Row(Modifier.height(32.dp).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
             if (sets.isEmpty()) Text(hint ?: "Hold a photo to select.", style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
