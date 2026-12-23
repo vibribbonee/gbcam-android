@@ -535,6 +535,13 @@ abstract class AnimBase {
       println("EDGE $look full-scrolled: photos=${vm.save?.activeCount} fxPlaying=${vm.fxPlaying} busy=${vm.busy}")
       scen.close(); step(200) }
     board("edgeCases", 3, 3) }
+  /** Pulling the reader out: every overlay's ending in a pixel look, the Player and the 3DS. */
+  fun unplugs() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    start("gbMode" to true); hit("Later")
+    for (t in listOf(IntroStyle.DMG, IntroStyle.GBP, IntroStyle.CTR)) { r.runOnUiThread { vm.pickTheme(t) }; step(900)
+      for (l in listOf(PlugLook.SPARKLES, PlugLook.RING)) { r.runOnUiThread { vm.pickPlugLook(l) }; val was = vm.unplugCount; var w = 0; while (vm.unplugCount == was && w++ < 400) step(16)
+        for (k in 0 until 8) { step(if (k == 0) 60 else 96); got += "${t.label} ${l.label} ${60 + k * 96}" to front() }; step(1200) } }
+    board("unplugs", 4, 8) }
   /** Blink's unplug: the screen switching off, in the Game Boy and 3DS looks. */
   fun unplugBlink() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
     for (look in listOf("DMG", "CTR")) { start("gbMode" to true, "intro" to look, "theme" to look); hit("Later"); step(500)

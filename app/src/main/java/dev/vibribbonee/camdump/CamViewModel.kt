@@ -450,7 +450,7 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
     var cartIn by mutableStateOf<Boolean?>(null); private set
     /** Counts the reader being plugged in, for the plug-in effect. */
     var plugCount by mutableIntStateOf(0); private set
-    /** Counts it being pulled out: the plug-in effect plays backwards (sparkles drawn back in, the ring closing); Blink switches the screen off (a line, then a dot). */
+    /** Counts it being pulled out: the plug-in effect's ending ([PlugLight]). */
     var unplugCount by mutableIntStateOf(0); private set
     internal val plugFx = FxPick(prefs, "plugLook", PlugLook.entries) { lookFx.plug }
     val plugLook: PlugLook get() = plugFx.now

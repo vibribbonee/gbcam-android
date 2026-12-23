@@ -15,6 +15,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
 
 /**
  * What plugging the reader in looks like. Stored by ordinal, so new ones go at the end; [shown] is the order in
@@ -34,7 +35,9 @@ private const val BLINK_MS = 520f
 /**
  * The plug-in effect over the screen (GB mode), from the bottom edge where the cable goes in, in whole grid cells in
  * the palette's colours. Sparkles: little stars rising from the port and twinkling. Ring: rings of blocks bursting out
- * of the port. Blink: the screen powers on, a bright line opening to the whole screen and fading.
+ * of the port. Blink: the screen powers on, a bright line opening to the whole screen and fading. Pulled out, each ends
+ * its own way: sparks spat out of the port that fall and bounce ([sparksOut]), the ring breaking and dropping
+ * ([ringOut]), the screen switching off.
  */
 @Composable
 fun PlugLight(vm: CamViewModel) {
@@ -44,7 +47,7 @@ fun PlugLight(vm: CamViewModel) {
     var seenOut by remember { mutableIntStateOf(outN) }
     var t by remember { mutableFloatStateOf(-1f) }
     var look by remember { androidx.compose.runtime.mutableStateOf(PlugLook.SPARKLES) }
-    // Pulled out: the same effect played backwards.
+    // Pulled out: each look's ending.
     var out by remember { androidx.compose.runtime.mutableStateOf(false) }
     LaunchedEffect(inN, outN) {
         if (inN == seenIn && outN == seenOut) return@LaunchedEffect
@@ -59,7 +62,7 @@ fun PlugLight(vm: CamViewModel) {
             val now = withFrameNanos { it }
             val e = (now - start) / 1_000_000f
             if (e > dur) break
-            t = if (out) dur - e else e
+            t = e
         }
         t = -1f
     }
@@ -72,6 +75,8 @@ fun PlugLight(vm: CamViewModel) {
         fun snap(v: Float) = fxSnap(v, cell)
         val cx = size.width / 2f
         val bottom = size.height
+        if (out && look == PlugLook.RING) { ringOut(t, cell, shades); return@drawBehind }
+        if (out && look != PlugLook.BLINK) { sparksOut(t, cell, shades, sparks); return@drawBehind }
         when (look) {
             PlugLook.RING -> for (r in 0 until 3) {
                 // Rings of blocks out of the port, one after another, thinning out as they go.
@@ -99,7 +104,7 @@ fun PlugLight(vm: CamViewModel) {
             PlugLook.BLINK -> if (out) {
                 // Pulled out: the screen switches off as a screen does, not a fade backwards: a flash, the picture
                 // squeezed to a bright line across the middle, the line drawn in to a dot, the dot gone.
-                val e = BLINK_MS - t; val mid = Offset(cx, size.height / 2f)
+                val e = t; val mid = Offset(cx, size.height / 2f)
                 val squeeze = (e / 180f).coerceIn(0f, 1f); val shrink = ((e - 180f) / 200f).coerceIn(0f, 1f); val gone = ((e - 380f) / 140f).coerceIn(0f, 1f)
                 val h = maxOf(cell, size.height * (1f - squeeze) * (1f - squeeze))
                 val w = maxOf(cell * 2, size.width * (1f - shrink * shrink))
@@ -144,4 +149,48 @@ fun PlugLight(vm: CamViewModel) {
             }
         }
     })
+}
+
+/** One piece of an ending: a pixel star or block, a glass cube (Player) or a soft bead (3DS). */
+private fun DrawScope.plugBit(at: Offset, cell: Float, c: Color, alpha: Float, spin: Float, star: Boolean, big: Float) {
+    if (alpha <= 0f) return
+    when {
+        FxLook.glass -> { val sz = size.width * 0.045f * big; drawGlassCube(null, 0, 0, 0, 0, at, sz, sz, spin, spin * 0.8f, alpha, glass = 0.8f) }
+        FxLook.soft -> if (star) softStar(at, cell * 4f * big, c.copy(alpha = alpha)) else drawCircle(c.copy(alpha = alpha), cell * 1.6f * big, at)
+        else -> { val x = fxSnap(at.x, cell); val y = fxSnap(at.y, cell); val k = c.copy(alpha = alpha)
+            val u = cell * 2
+            if (!star) drawRect(k, Offset(x, y), Size(cell * 3, cell * 3))
+            else { drawRect(k, Offset(x, y), Size(u, u)); if (big > 0.8f) for ((dx, dy) in listOf(-1 to 0, 1 to 0, 0 to -1, 0 to 1)) drawRect(k, Offset(x + dx * u, y + dy * u), Size(u, u)) } }
+    }
+}
+
+/** Sparkles, pulled out: the plug spits sparks that fly up in an arc, fall, bounce once on the edge and go out. */
+private fun DrawScope.sparksOut(t: Float, cell: Float, shades: List<Color>, sparks: List<FloatArray>) {
+    val cx = size.width / 2f; val g = size.height * 2.2f
+    // The contact flickers for a moment.
+    if (t < 160f && (t / 32f).toInt() % 2 == 0) drawRect(shades[1], Offset(fxSnap(cx - 6 * cell, cell), size.height - 2 * cell), Size(12 * cell, 2 * cell))
+    sparks.forEachIndexed { i, (sx, speed, delay, kind) ->
+        val s = (t - delay * 0.25f) / 1000f
+        if (s < 0f) return@forEachIndexed
+        val v = kotlin.math.sqrt(2f * g * size.height * 0.3f * speed * speed); val lands = 2f * v / g
+        val up = if (s < lands) v * s - g * s * s / 2f else { val b = s - lands; (v * 0.35f * b - g * b * b / 2f).coerceAtLeast(0f) }
+        val x = cx + sx * size.width * 0.55f * minOf(s, lands + (s - lands) * 0.4f)
+        val life = (t / SPARKLE_MS).coerceIn(0f, 1f)
+        plugBit(Offset(x, size.height - cell * 2 - up), cell, if (kind > 0.5f) shades[2] else shades[1], 1f - life * life * life, s * 7f + i, star = true, big = 0.55f + 0.6f * kind)
+    }
+}
+
+/** Ring, pulled out: it hangs there for a moment without power, shivering, then breaks from the top and its pieces drop. */
+private fun DrawScope.ringOut(t: Float, cell: Float, shades: List<Color>) {
+    val cx = size.width / 2f; val r = size.width * 0.42f * (0.6f + 0.4f * (t / 110f).coerceIn(0f, 1f)); val g = size.height * 2.4f
+    val n = if (FxLook.glass) 14 else if (FxLook.soft) 30 else 34
+    for (k in 0..n) {
+        val a = (Math.PI * k / n).toFloat(); val side = kotlin.math.cos(a)
+        val s = ((t - 150f - 160f * kotlin.math.abs(side) - 50f * ((k * 7) % 5) / 5f) / 1000f).coerceAtLeast(0f)
+        val shiver = if (s == 0f && t > 90f) (if ((t / 24f).toInt() % 2 == 0) 1f else -1f) * cell * 0.5f else 0f
+        val y = size.height - r * kotlin.math.sin(a) + g * s * s / 2f
+        if (y > size.height + 4 * cell) continue
+        plugBit(Offset(cx + r * side + side * size.width * 0.25f * s + shiver, y), cell, if (k % 3 == 0) shades[1] else shades[2],
+            (t / 70f).coerceIn(0f, 1f), s * 9f * (if (side < 0) -1f else 1f), star = false, big = 1f)
+    }
 }
