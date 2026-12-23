@@ -305,7 +305,7 @@ private fun CtrTile(icon: ImageVector, label: String, picked: Boolean, tint: Col
  * tiles drop onto it one after another, the cursor closing round the middle one. A tap ends it.
  */
 @Composable
-fun CtrIntro(title: String, sub: String, startedAt: Long, sfx: (Sfx) -> Unit, onReady: () -> Unit = {}, onHold: () -> Unit = {}, onBuild: () -> Unit = {}, onDone: () -> Unit) {
+fun CtrIntro(title: String, sub: String, startedAt: Long, sfx: (Sfx) -> Unit, onReady: () -> Unit = {}, onHold: () -> Unit = {}, onBuild: () -> Unit = {}, onSkip: () -> Unit = {}, onDone: () -> Unit) {
     val done by rememberUpdatedState(onDone)
     var t by remember { mutableLongStateOf(0L) }
     var exitAt by remember { mutableStateOf<Long?>(null) }
@@ -320,7 +320,7 @@ fun CtrIntro(title: String, sub: String, startedAt: Long, sfx: (Sfx) -> Unit, on
         while (true) {
             withFrameMillis { }
             t = android.os.SystemClock.uptimeMillis() - startedAt
-            if (!rang && t >= IntroStyle.CTR.soundAt) { rang = true; sfx(Sfx.BOOT_CTR) }
+            if (!rang && t >= IntroStyle.CTR.soundAt && exitAt == null) { rang = true; sfx(Sfx.BOOT_CTR) }
             if (exitAt == null && t >= total - CTR_EXIT) exitAt = total - CTR_EXIT
             // As the card goes there's only the empty page under it; the app builds itself up once it's gone (owner).
             if (exitAt != null && !held) { held = true; hold() }
@@ -329,14 +329,15 @@ fun CtrIntro(title: String, sub: String, startedAt: Long, sfx: (Sfx) -> Unit, on
         }
         done()
     }
-    androidx.activity.compose.BackHandler { if (exitAt == null) exitAt = t }
+    val skip = { if (exitAt == null) exitAt = t; onSkip() }
+    androidx.activity.compose.BackHandler { skip() }
     val e = exitAt
     val out = if (e == null) 0f else ((t - e).toFloat() / CTR_EXIT).coerceIn(0f, 1f)
     // The name card: cut in, held, then smeared sideways (0..1) as it goes.
     val smear = ((t - CTR_SMEAR).toFloat() / 180f).coerceIn(0f, 1f)
     val card = t in CTR_CARD until CTR_SMEAR + 180
     Box(Modifier.fillMaxSize().graphicsLayer { alpha = 1f - out }.background(Color.Black)
-        .clickable(remember { MutableInteractionSource() }, null) { if (exitAt == null) exitAt = t }, contentAlignment = Alignment.Center) {
+        .clickable(remember { MutableInteractionSource() }, null) { skip() }, contentAlignment = Alignment.Center) {
         if (card) {
             // Two warm bands with a rounded corner (the top one down from the top edge, turning off to the left; the
             // bottom one up from the bottom, turning off to the right, as in the owner's recording). Copies of each

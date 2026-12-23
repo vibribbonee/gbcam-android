@@ -1660,7 +1660,10 @@ internal fun MenuChip(label: String, icon: androidx.compose.ui.graphics.vector.I
         PxChip(open, { open = true }, { Row(verticalAlignment = Alignment.CenterVertically) { Text(label); Spacer(Modifier.width(4.dp)); SmallIcon(Icons.Default.ArrowDropDown) } }, icon = icon)
         AppMenu(open, { open = false }) {
             items.forEachIndexed { i, t ->
-                DropdownMenuItem(text = { Text(t) }, onClick = { open = false; onPick(i) },
+                // Opens at the picked one, however far down the list it is.
+                val here = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+                if (i == selected) LaunchedEffect(Unit) { withFrameNanos { }; here.bringIntoView() }
+                DropdownMenuItem(text = { Text(t) }, onClick = { open = false; onPick(i) }, modifier = Modifier.bringIntoViewRequester(here),
                     leadingIcon = leading?.let { f -> { f(i) } },
                     trailingIcon = if (i == selected) ({ Icon(Icons.Default.Check, "Picked") }) else null)
             }
@@ -1907,7 +1910,7 @@ private fun PrintDialog(vm: CamViewModel, photos: List<CameraSave.Photo>, onMana
                     AppTextButton(shape = btnShape(), onClick = onManage) { Text("Printers…") }
                 } else Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.weight(1f)) { ChipRow { vm.printers.forEach { p -> PxChip(p.id == printer?.id, { chosen = p.id }, { Text(printerName(vm, p)) }) } } }
-                    AppTextButton(shape = btnShape(), onClick = onManage) { Text("Printers…") }
+                    AppTextButton(shape = btnShape(), onClick = onManage, contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp)) { Text("Printers…") }
                 }
                 if (printer != null) {
                     val d = detected

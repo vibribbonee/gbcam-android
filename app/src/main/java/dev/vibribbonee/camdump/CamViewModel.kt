@@ -2806,6 +2806,8 @@ class CamViewModel(app: Application) : AndroidViewModel(app) {
 
     /** The Advance intro's ladder, climbing for [ms] while the letters fly in. */
     fun introLadder(ms: Long) { if (sounds) fx.ladder(ms); if (haptics) buzz.swell(ms) }
+    /** Tapped away: its sound and buzz go with it. Watched to the end, the chime rings out over the app. */
+    fun introSkipped() { fx.hushIntro(); buzz.stop() }
     /** The menu's page hitting its stop: a thunk and a firm knock. */
     fun navHit() { if (sounds) fx.play(Sfx.LAND); if (haptics) buzz.hit() }
     override fun onCleared() {

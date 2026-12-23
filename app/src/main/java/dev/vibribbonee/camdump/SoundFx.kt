@@ -117,6 +117,16 @@ class SoundFx {
         }
     }
 
+    /** The intro was skipped: its chime and the Advance's climbing notes fade out at once (cut dead, they'd click). */
+    fun hushIntro() {
+        val on = (BOOTS.mapNotNull { tracks[it] } + listOfNotNull(ladderTrack)).filter { runCatching { it.playState == AudioTrack.PLAYSTATE_PLAYING }.getOrDefault(false) }
+        if (on.isEmpty()) return
+        kotlin.concurrent.thread {
+            for (k in 7 downTo 0) { on.forEach { runCatching { it.setVolume(k / 8f) } }; Thread.sleep(15) }
+            on.forEach { runCatching { it.stop(); it.setVolume(1f) } }
+        }
+    }
+
     @Volatile private var buildTrack: Pair<Int, AudioTrack>? = null
     /** The 3DS build-up's sound for [tiles] ([CtrSounds.build]), made ahead of time off the main thread. */
     @Synchronized fun readyBuild(tiles: Int) { runCatching {

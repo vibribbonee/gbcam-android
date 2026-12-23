@@ -397,7 +397,7 @@ abstract class AnimBase {
     toPage("SETTINGS"); hit("Printers"); Thread.sleep(400); snap("printers $gb"); back(); back() }; board("printPanel", 2, 4) }
   /** The printer screens in every look: Print for a photo, the Printers list, Settings → Printers. */
   fun printLooks() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
-    for (look in listOf("OFF", "DMG", "GBC", "SGB", "GBA", "GBP", "CTR")) {
+    for (look in listOf("OFF", "DMG", "SGB", "GBA", "GBP")) {
       start("gbMode" to (look != "OFF"), "intro" to look, "theme" to (if (look == "OFF") "DMG" else look)); hit("Later"); epson()
       vm.addPrinter(SavedPrinter(PrinterModel.QL, "Label printer", "192.0.2.11", 9100, PrinterModel.QL.media.first().id)); step(200)
       hit(photos[0].title, last = false); step(300); hit("Print"); Thread.sleep(500); step(600); snap("print $look")
@@ -1391,6 +1391,43 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
         if (p == Page.LIBRARY) hit(vm.libraryPhotos[1].title, last = false, long = true); snap("$p $dark"); if (p == Page.LIBRARY) hit("Cancel") }
       hit("Erase all save data…"); snap("erase $dark"); hit("Cancel"); r.runOnUiThread { vm.openSettings(null) }; step(500) }
     board("ctrButtons", 2, 6) }
+  /** Every window on screen drawn over each other where it stands, pop-up menus too ([front] only has the dialog). */
+  private fun allWindows(): Bitmap { val b = frame().copy(Bitmap.Config.ARGB_8888, true); val c = android.graphics.Canvas(b)
+    for (v in android.view.inspector.WindowInspector.getGlobalWindowViews().drop(1)) { if (v.width == 0) continue; val at = IntArray(2); v.getLocationOnScreen(at); val lp = v.layoutParams as? android.view.WindowManager.LayoutParams
+      if (v.width >= b.width && v.height >= b.height) c.drawColor(0x99000000.toInt())
+      c.save(); c.translate((if (at[0] != 0) at[0] else lp?.x ?: 0).toFloat(), (if (at[1] != 0) at[1] else lp?.y ?: 0).toFloat()); v.draw(c); c.restore() }
+    return b }
+  /** The menus under a photo in the looks that have them: palette, frame, border, size. */
+  fun photoMenus() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    for (t in listOf(null, IntroStyle.GBP, IntroStyle.CTR)) { withBorders("gbMode" to (t != null)); if (t != null) r.runOnUiThread { vm.pickTheme(t); vm.pickCtrDark(CtrDark.DARK) }; step(1500); vm.message = null; val n = t?.label ?: "Plain"
+      r.runOnUiThread { vm.selectPalette(vm.palettes.size - 4) }
+      for (m in listOf("Palette: ", "Size: ")) { hit(photos[1].title); step(600)
+        val chip = r.onAllNodes(hasText(m, substring = true) and hasClickAction()); if (chip.fetchSemanticsNodes().isEmpty()) { back(); continue }
+        chip.onLast().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick); step(900); got += "$n ${m.trim()}" to allWindows(); back(); step(300); back(); step(500) }
+      scen.close() }
+    board("photoMenus", 3, 8) }
+  /** Skipping an intro stops its sound, in every look; watched to the end it rings out. Printed: which sounds play before and after the tap. */
+  fun introSkip() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).commit()
+    start("gbMode" to true); hit("Later"); if (!vm.gbSounds) r.runOnUiThread { vm.toggleGbSounds() }; if (!vm.soundsInSilent) r.runOnUiThread { vm.toggleSoundsInSilent() }; step(500)
+    val fx = CamViewModel::class.java.getDeclaredField("fx").also { it.isAccessible = true }.get(vm); val log = StringBuilder("sounds on: ${vm.sounds}\n")
+    val asked = ArrayList<Sfx>(); vm.heard = { asked += it }
+    // Robolectric never lets a static track play: streaming ones stand in, so the app's own start and stop can be seen.
+    fun stand() = android.media.AudioTrack.Builder().setAudioFormat(android.media.AudioFormat.Builder().setEncoding(android.media.AudioFormat.ENCODING_PCM_16BIT).setSampleRate(22050).setChannelMask(android.media.AudioFormat.CHANNEL_OUT_MONO).build())
+      .setTransferMode(android.media.AudioTrack.MODE_STREAM).setBufferSizeInBytes(8000).build()
+    fun field(n: String) = SoundFx::class.java.getDeclaredField(n).also { it.isAccessible = true }.get(fx)
+    fun playing() = (field("tracks") as Map<*, *>).filter { (k, v) -> (k as Sfx).name.startsWith("BOOT") && (v as android.media.AudioTrack).playState == 3 }.keys.map { "$it" } +
+      listOfNotNull((field("ladderTrack") as android.media.AudioTrack?)?.takeIf { it.playState == 3 }?.let { "ladder" })
+    for (t in IntroStyle.entries.drop(1)) { r.runOnUiThread { vm.pickTheme(t) }; step(900)
+      for (climb in if (t == IntroStyle.GBA) listOf(true, false) else listOf(false)) {
+        @Suppress("UNCHECKED_CAST") (field("tracks") as MutableMap<Sfx, android.media.AudioTrack>).let { m -> t.sound?.let { m[it] = stand() } }
+        (field("tracks") as Map<*, *>).forEach { (k, v) -> if (k != t.sound) runCatching { (v as android.media.AudioTrack).stop() } }
+        SoundFx::class.java.getDeclaredField("ladderTrack").also { it.isAccessible = true }.set(fx, if (climb) stand().also { it.play() } else null)
+        r.runOnUiThread { vm.introOnce = t; vm.playIntro() }; var n = 0; asked.clear(); while (n++ < 200 && (if (climb) n < 5 else t.sound !in asked)) step(30)
+        val before = playing(); val at = vm.introStartedAt?.let { android.os.SystemClock.uptimeMillis() - it }; back(); Thread.sleep(300); step(300); asked.clear(); log.append("$t ${if (climb) "while it climbs, " else ""}tapped at $at of ${t.ms}: before $before, after ${playing()}, intro gone ${vm.introStartedAt == null}\n")
+        step(1500); r.runOnUiThread { vm.introOnce = null } }
+      // Watched to the end: the chime is left alone.
+      r.runOnUiThread { vm.introOnce = t; vm.playIntro() }; var k = 0; while (vm.introStartedAt != null && k++ < 200) step(50); log.append("$t watched to the end: still ringing ${playing()}\n"); r.runOnUiThread { vm.introOnce = null } }
+    File(out, "introSkip.txt").writeText(log.toString()) }
   /** Buttons that delete are red in every look: Settings, Cartridge and the confirm window over it. */
   fun redButtons() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).putBoolean("songsUnlocked", true).commit()
     start("gbMode" to true); hit("Later")

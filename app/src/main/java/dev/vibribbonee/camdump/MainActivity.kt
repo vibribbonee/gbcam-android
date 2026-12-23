@@ -134,8 +134,8 @@ class MainActivity : ComponentActivity() {
                                     CompositionLocalProvider(LocalWindowHost provides windows) { CamScreen(vm); windows.Show() } }
                             }
                             if (!gb) vm.introStartedAt?.let { PlainIntro(APP_NAME, it) { vm.introStartedAt = null } }
-                            else if ((vm.introOnce ?: vm.introStyle) == IntroStyle.CTR) vm.introStartedAt?.let { CtrIntro(vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }, onReady = vm::readyBuild, onHold = vm::holdBuild, onBuild = vm::startBuild) { vm.introStartedAt = null } }
-                            else vm.introStartedAt?.let { IntroScreen(vm.introOnce ?: vm.introStyle, vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }, ladder = vm::introLadder, place = vm.introPlace,
+                            else if ((vm.introOnce ?: vm.introStyle) == IntroStyle.CTR) vm.introStartedAt?.let { CtrIntro(vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }, onReady = vm::readyBuild, onHold = vm::holdBuild, onBuild = vm::startBuild, onSkip = vm::introSkipped) { vm.introStartedAt = null } }
+                            else vm.introStartedAt?.let { IntroScreen(vm.introOnce ?: vm.introStyle, vm.introText, vm.introSub, it, sfx = { s -> vm.sfx(s) }, ladder = vm::introLadder, place = vm.introPlace, onSkip = vm::introSkipped,
                                 palette = if (vm.introPalette) List(4) { i -> androidx.compose.ui.graphics.Color(vm.palette.argb(i)) } else null) { vm.introStartedAt = null } }
                         }
                     }

@@ -310,6 +310,9 @@ fun ScrollRow(modifier: Modifier = Modifier, gap: androidx.compose.ui.unit.Dp = 
     val gb = LocalGbLook.current
     // Only hint when there's really more (a few px left over isn't worth covering a label for).
     val more = state.maxValue - state.value > 24; val less = state.value > 24
+    // Only just too wide: the buttons close up a little, or the last one loses its edge with nothing to show there's more.
+    var tight by remember { mutableStateOf(false) }
+    LaunchedEffect(state.maxValue) { if (state.maxValue in 1..24) tight = true }
     val start = remember { RowStart(state) }
     LaunchedEffect(start.aim) { if (start.aim > 0) state.scrollTo(start.aim) }
     // Only as it opens: picking something later doesn't move it.
@@ -325,7 +328,7 @@ fun ScrollRow(modifier: Modifier = Modifier, gap: androidx.compose.ui.unit.Dp = 
                     if (less) drawRect(androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(androidx.compose.ui.graphics.Color.Transparent, androidx.compose.ui.graphics.Color.Black), startX = 0f, endX = f),
                         size = androidx.compose.ui.geometry.Size(f, size.height), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn)
                 })
-            .horizontalScroll(state), horizontalArrangement = Arrangement.spacedBy(gap),
+            .horizontalScroll(state), horizontalArrangement = Arrangement.spacedBy(if (tight) gap / 3 else gap),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, content = content)
         if (gb && (more || less)) {
             @Composable fun arrow(text: String, at: androidx.compose.ui.Alignment) = Text(text,

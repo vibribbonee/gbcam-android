@@ -135,7 +135,7 @@ fun Modifier.onHold(action: () -> Unit): Modifier = pointerInput(action) {
 
 /** Thick outline for buttons in the Game Boy look. */
 @Composable fun pxBorder(): BorderStroke? =
-    if (LocalGbLook.current) BorderStroke(LocalScreenGrid.current?.cellPx?.let { with(androidx.compose.ui.platform.LocalDensity.current) { it.toDp() } } ?: 2.dp,
+    if (LocalGbLook.current) BorderStroke(LocalScreenGrid.current?.unit?.let { with(androidx.compose.ui.platform.LocalDensity.current) { it.toDp() } } ?: 2.dp,
         MaterialTheme.colorScheme.primary) else null
 
 @Composable fun AppCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {

@@ -100,7 +100,8 @@ fun AppWindow(onDismissRequest: () -> Unit, properties: DialogProperties = Dialo
 /** The Game Boy looks' windows have a line round them, a cell in from the edge, like a game's text box. */
 @Composable internal fun Modifier.textBox(): Modifier {
     if (!LocalGbLook.current) return this
-    val cell = (LocalScreenGrid.current?.cellPx ?: 4).toFloat(); val ink = MaterialTheme.colorScheme.onSurface
+    // [GridSpec.unit]: on the Advance's fine grid a single cell was too thin to see.
+    val cell = (LocalScreenGrid.current?.unit ?: 4).toFloat(); val ink = MaterialTheme.colorScheme.onSurface
     return drawWithContent { drawContent()
         drawRect(ink, Offset(cell * 1.5f, cell * 1.5f), Size(size.width - 3 * cell, size.height - 3 * cell), style = androidx.compose.ui.graphics.drawscope.Stroke(cell)) }
 }

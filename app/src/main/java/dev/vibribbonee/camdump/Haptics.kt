@@ -25,6 +25,7 @@ class Haptics(context: Context) {
     }
 
     /** A faint swell rising over [ms], under the Advance intro's ladder. */
+    fun stop() { runCatching { vibrator?.cancel() } }
     fun swell(ms: Long) {
         val v = vibrator ?: return
         val third = (ms / 3).coerceAtLeast(60)

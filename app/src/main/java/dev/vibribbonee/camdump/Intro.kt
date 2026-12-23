@@ -187,6 +187,8 @@ fun IntroScreen(
     /** Advance: called once as the first letter takes off, with how long the ladder should climb (until the last letter is in place). */
     ladder: (Long) -> Unit = { },
     place: IntroPlace = IntroPlace.MIDDLE,
+    /** Tapped, also while it was already fading away on its own. */
+    onSkip: () -> Unit = {},
     onDone: () -> Unit,
 ) {
     if (style == IntroStyle.OFF) { LaunchedEffect(Unit) { onDone() }; return }
@@ -218,7 +220,7 @@ fun IntroScreen(
         }
         done()
     }
-    val skip = { if (exitAt == null) exitAt = t }
+    val skip = { if (exitAt == null) exitAt = t; onSkip() }
     // An overlay over the whole app (which draws edge to edge), so it covers the status and navigation bars too.
     androidx.activity.compose.BackHandler { skip() }
     val e = exitAt
