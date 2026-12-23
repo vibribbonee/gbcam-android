@@ -91,18 +91,25 @@ class LsdjPlayer(private val banks: Int, private val type: Int, /** Runs as a Ga
 
     /**
      * What a real Game Boy adds under its sound: the screen's buzz (a raspy 59.7 Hz with its overtones, from the LCD
-     * drawing each frame) and a little hiss. Quiet; our own model of it, not a recording.
+     * drawing each frame) and a little hiss. Loud notes pull current through the same power rail, so the buzz swells
+     * with how loud the music is (following it fast up, slower down) and the sound sags a touch. Quiet; our own model
+     * of it, not a recording.
      */
     class Hum(private val rate: Int) {
         private var t = 0.0; private var lp = 0.0; private var hp = 0.0; private val rnd = java.util.Random(3)
+        private var load = 0.0
+        private val up = 1 - kotlin.math.exp(-1.0 / (rate * 0.004)); private val down = 1 - kotlin.math.exp(-1.0 / (rate * 0.15))
         fun add(pcm: ShortArray) {
             for (i in 0 until pcm.size / 2) {
+                val level = kotlin.math.abs(pcm[2 * i] + pcm[2 * i + 1]) / 65534.0
+                load += (level - load) * (if (level > load) up else down)
                 t += 59.73 / rate; if (t >= 1) t -= 1
                 // A short pulse each frame, softened: the buzz; then the hiss.
                 val pulse = if (t < 0.06) 1.0 else if (t < 0.12) -0.5 else 0.0
                 lp += (pulse - lp) * 0.25; val b = lp - hp; hp += (lp - hp) * 0.01
-                val x = (b * 0.022 + (rnd.nextDouble() * 2 - 1) * 0.0025) * 32767
-                for (k in 0..1) pcm[2 * i + k] = (pcm[2 * i + k] + x).coerceIn(-32767.0, 32767.0).toInt().toShort()
+                val swell = 0.6 + 2.4 * load.coerceAtMost(0.6); val sag = 1 - 0.04 * load
+                val x = (b * 0.022 * swell + (rnd.nextDouble() * 2 - 1) * 0.0025) * 32767
+                for (k in 0..1) pcm[2 * i + k] = (pcm[2 * i + k] * sag + x).coerceIn(-32767.0, 32767.0).toInt().toShort()
             }
         }
     }
