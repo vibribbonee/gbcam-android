@@ -1376,6 +1376,33 @@ fun flapOpen() { start(); hit("Later"); vm.addToLibrary(photos.take(5)); step(30
       "fly in" to { readIn(LoadEffect.FLY, 6) }, "package in" to { readIn(LoadEffect.PARCEL, 6) })
     for ((n, f) in list) { r.runOnUiThread { f() }; step(200); got += "$n 200" to front(); step(300); got += "$n 500" to front(); step(400); got += "$n 900" to front(); step(600); got += "$n 1500" to front(); step(3000); vm.message = null; vm.undoOffer = null; step(300) }
     board("survey${t.name}" + (if (vm.ctrDark == CtrDark.DARK) "dark" else ""), 3, 12) }
+  /** Buttons that delete are red in every look: Settings, Cartridge and the confirm window over it. */
+  fun redButtons() { RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet()).putBoolean("songsUnlocked", true).commit()
+    start("gbMode" to true); hit("Later")
+    for ((t, dark) in listOf(IntroStyle.DMG to false, IntroStyle.SGB to false, IntroStyle.GBP to false, IntroStyle.CTR to false, IntroStyle.CTR to true)) {
+      r.runOnUiThread { vm.pickTheme(t); vm.pickCtrDark(if (dark) CtrDark.DARK else CtrDark.LIGHT); vm.wantPage = Page.SETTINGS; vm.openSettings(null) }; step(1200)
+      r.runOnUiThread { vm.openSettings("CARTRIDGE") }; step(1000)
+      repeat(2) { r.onAllNodes(isRoot()).onLast().performTouchInput { swipeUp(startY = height * 0.8f, endY = height * 0.2f, durationMillis = 300) }; step(700) }
+      vm.message = null; got += "${t.label} settings" to front(); hit("Erase all save data…"); step(700); got += "${t.label} confirm" to front(); hit("Cancel"); step(700) }
+    board("redButtons", 3, 10) }
+  /** Every page of the app in one look ([t] null = Retro mode off): the main pages, the menu, an open photo, selecting, Settings. */
+  fun tour(name: String, t: IntroStyle?, dark: Boolean = false) { val app = RuntimeEnvironment.getApplication(); app.getSharedPreferences("settings", 0).edit().putStringSet("unlocked", IntroStyle.entries.drop(1).map { it.name }.toSet())
+      .putString("ctrDark", if (dark) "DARK" else "LIGHT").putBoolean("songsUnlocked", true).putBoolean("stereoUnlocked", true).commit()
+    many(12, "gbMode" to (t != null)); r.runOnUiThread { if (t != null) vm.pickTheme(t) }; step(1500); vm.message = null; step(300)
+    fun shot(n: String) { vm.message = null; step(60); got += n to front() }
+    fun up() { r.onAllNodes(isRoot()).onLast().performTouchInput { swipeUp(startY = height * 0.8f, endY = height * 0.25f, durationMillis = 300) }; step(700) }
+    r.runOnUiThread { vm.addToLibrary(vm.save!!.photos.filter { !it.deleted && !it.empty }.take(7)) }; step(4000)
+    for (pg in Page.entries) { r.runOnUiThread { vm.wantPage = pg }; step(1500); shot(pg.name); if (pg != Page.SETTINGS) { up(); shot("${pg.name} 2") } }
+    for (pg in listOf("LOOK", "SOUND", "EFFECTS", "CARTRIDGE", "PRINTERS", "EXTRAS", "ABOUT")) { r.runOnUiThread { vm.openSettings(pg) }; step(1000); shot("set $pg"); up(); shot("set $pg 2"); r.runOnUiThread { vm.openSettings(null) }; step(700) }
+    board("tour$name", 2, 13) }
+  fun tourPlain() = tour("Plain", null)
+  fun tourDMG() = tour("DMG", IntroStyle.DMG)
+  fun tourGBC() = tour("GBC", IntroStyle.GBC)
+  fun tourGBA() = tour("GBA", IntroStyle.GBA)
+  fun tourSGB() = tour("SGB", IntroStyle.SGB)
+  fun tourGBP() = tour("GBP", IntroStyle.GBP)
+  fun tourCTR() = tour("CTR", IntroStyle.CTR)
+  fun tourCTRdark() = tour("CTRdark", IntroStyle.CTR, dark = true)
   fun surveyDMG() = survey(IntroStyle.DMG)
   fun surveyGBC() = survey(IntroStyle.GBC)
   fun surveyGBA() = survey(IntroStyle.GBA)

@@ -33,7 +33,8 @@ import androidx.compose.ui.unit.dp
 /**
  * Every button in the app goes through these two, so each look can draw its own. In the Player look they are the
  * console's metal buttons: a dark outline, a light frame, a fill that glows brightest in the middle with a faint grid
- * across it, white text. Filled buttons (the main action) are gold, outlined ones grey. Elsewhere they are the usual
+ * across it, white text. Filled buttons (the main action) are gold, outlined ones grey. One given the error colour (it
+ * deletes something) is red in every look. Elsewhere they are the usual
  * Material buttons, unchanged.
  */
 @Composable
@@ -41,8 +42,8 @@ fun AppButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boole
               colors: ButtonColors = ButtonDefaults.buttonColors(), elevation: ButtonElevation? = ButtonDefaults.buttonElevation(),
               border: BorderStroke? = null, contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
               interactionSource: MutableInteractionSource? = null, content: @Composable RowScope.() -> Unit) {
-    if (LocalPlayerLook.current) Button(clicked(onClick), modifier.metal(true, enabled), enabled, metalShape, metalColors(), null, null, contentPadding, interactionSource, metalLabel(content))
-    else if (LocalCtrLook.current) CtrControls.Button(onClick, modifier, enabled, true, contentPadding, content)
+    if (LocalPlayerLook.current) Button(clicked(onClick), modifier.metal(true, enabled, colors.red()), enabled, metalShape, metalColors(), null, null, contentPadding, interactionSource, metalLabel(content))
+    else if (LocalCtrLook.current) CtrControls.Button(onClick, modifier, enabled, true, contentPadding, colors.red(), content)
     else Button(onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
 }
 
@@ -51,8 +52,8 @@ fun AppOutlinedButton(onClick: () -> Unit, modifier: Modifier = Modifier, enable
                       colors: ButtonColors = ButtonDefaults.outlinedButtonColors(), elevation: ButtonElevation? = null,
                       border: BorderStroke? = ButtonDefaults.outlinedButtonBorder(enabled), contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
                       interactionSource: MutableInteractionSource? = null, content: @Composable RowScope.() -> Unit) {
-    if (LocalPlayerLook.current) OutlinedButton(clicked(onClick), modifier.metal(false, enabled), enabled, metalShape, metalColors(), null, null, contentPadding, interactionSource, metalLabel(content))
-    else if (LocalCtrLook.current) CtrControls.Button(onClick, modifier, enabled, false, contentPadding, content)
+    if (LocalPlayerLook.current) OutlinedButton(clicked(onClick), modifier.metal(false, enabled, colors.red()), enabled, metalShape, metalColors(), null, null, contentPadding, interactionSource, metalLabel(content))
+    else if (LocalCtrLook.current) CtrControls.Button(onClick, modifier, enabled, false, contentPadding, colors.red(), content)
     else OutlinedButton(onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
 }
 
@@ -61,8 +62,8 @@ fun AppTonalButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: 
                    colors: ButtonColors = ButtonDefaults.filledTonalButtonColors(), elevation: ButtonElevation? = ButtonDefaults.filledTonalButtonElevation(),
                    border: BorderStroke? = null, contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
                    interactionSource: MutableInteractionSource? = null, content: @Composable RowScope.() -> Unit) {
-    if (LocalPlayerLook.current) androidx.compose.material3.FilledTonalButton(clicked(onClick), modifier.metal(false, enabled), enabled, metalShape, metalColors(), null, null, contentPadding, interactionSource, metalLabel(content))
-    else if (LocalCtrLook.current) CtrControls.Button(onClick, modifier, enabled, false, contentPadding, content)
+    if (LocalPlayerLook.current) androidx.compose.material3.FilledTonalButton(clicked(onClick), modifier.metal(false, enabled, colors.red()), enabled, metalShape, metalColors(), null, null, contentPadding, interactionSource, metalLabel(content))
+    else if (LocalCtrLook.current) CtrControls.Button(onClick, modifier, enabled, false, contentPadding, colors.red(), content)
     else androidx.compose.material3.FilledTonalButton(onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
 }
 
@@ -74,12 +75,15 @@ fun AppTonalButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: 
 fun AppTextButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, shape: Shape = btnShape(),
                   colors: ButtonColors = ButtonDefaults.textButtonColors(), contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding,
                   content: @Composable RowScope.() -> Unit) {
-    if (LocalCtrLook.current) CtrControls.Button(onClick, modifier.padding(horizontal = 2.dp), enabled, false, PaddingValues(horizontal = 14.dp, vertical = 6.dp), content)
+    if (LocalCtrLook.current) CtrControls.Button(onClick, modifier.padding(horizontal = 2.dp), enabled, false, PaddingValues(horizontal = 14.dp, vertical = 6.dp), colors.red(), content)
     else androidx.compose.material3.TextButton(onClick, modifier, enabled, shape, colors, contentPadding = contentPadding, content = content)
 }
 
 /** The Player's metal buttons click when pressed (the other looks' buttons are their actions' sounds). */
 @Composable private fun clicked(onClick: () -> Unit, on: Boolean = true): () -> Unit { val click = LocalClick.current; return { if (on) click(); onClick() } }
+
+/** Given the error colour: this button deletes something. */
+@Composable private fun ButtonColors.red() = androidx.compose.material3.MaterialTheme.colorScheme.error.let { containerColor == it || contentColor == it }
 
 private val metalShape = RoundedCornerShape(5.dp)
 
@@ -98,14 +102,16 @@ private fun metalLabel(content: @Composable RowScope.() -> Unit): @Composable Ro
 private fun metalColors() = ButtonDefaults.buttonColors(containerColor = Color.Transparent, contentColor = Color.White,
     disabledContainerColor = Color.Transparent, disabledContentColor = Color.White.copy(alpha = 0.45f))
 
-/** The console's metal button face: [gold] for the main action, grey for the rest. */
-private fun Modifier.metal(gold: Boolean, enabled: Boolean): Modifier = drawBehind {
+/** The console's metal button face: [gold] for the main action, grey for the rest; both red for deleting ([red]). */
+private fun Modifier.metal(gold: Boolean, enabled: Boolean, red: Boolean = false): Modifier = drawBehind {
     val a = if (enabled) 1f else 0.45f
     val r = 5.dp.toPx(); val l = 1.5.dp.toPx(); val w = size.width; val h = size.height
     drawRoundRect(Color.Black.copy(alpha = 0.85f * a), cornerRadius = CornerRadius(r))
     drawRoundRect(Color(0xFFA8ACB4).copy(alpha = a), Offset(l, l), Size(w - 2 * l, h - 2 * l), CornerRadius(r - l), style = Stroke(l))
     // The face: darker at both ends, glowing in the middle.
-    val face = if (gold) listOf(0xFF5E5010, 0xFFA89430, 0xFFE0D470, 0xFFA89430, 0xFF5E5010)
+    val face = if (red && gold) listOf(0xFF5C1210, 0xFFA82C24, 0xFFE46A58, 0xFFA82C24, 0xFF5C1210)
+        else if (red) listOf(0xFF3A1212, 0xFF6C2624, 0xFF9A4640, 0xFF6C2624, 0xFF3A1212)
+        else if (gold) listOf(0xFF5E5010, 0xFFA89430, 0xFFE0D470, 0xFFA89430, 0xFF5E5010)
         else listOf(0xFF3E4044, 0xFF7C7E84, 0xFFB0B2B8, 0xFF7C7E84, 0xFF3E4044)
     val i = 2.6f * l; val inner = Size(w - 2 * i, h - 2 * i); val ri = CornerRadius(maxOf(0f, r - i))
     drawRoundRect(Brush.horizontalGradient(face.map { Color(it).copy(alpha = a) }, i, w - i), Offset(i, i), inner, ri)

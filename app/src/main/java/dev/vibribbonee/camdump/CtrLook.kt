@@ -170,14 +170,14 @@ object CtrLook {
      * A button's face, as on its settings screens: a rounded bar (not a full half-circle at the ends) whose face goes
      * from white to a light grey (charcoal to black in the dark), standing on a darker lip along the bottom with a soft shadow under it, so it reads as
      * something to press. [main] = blue with white letters. Content should leave [LIP] free at the bottom. [down]: how
-     * far it's pressed onto its lip (1 = all the way; a little under 0 as it pops back up).
+     * far it's pressed onto its lip (1 = all the way; a little under 0 as it pops back up). [fill]: a main one's colour ([danger] for deleting).
      */
-    fun DrawScope.button(main: Boolean, enabled: Boolean, radius: Float, down: Float = 0f) {
+    fun DrawScope.button(main: Boolean, enabled: Boolean, radius: Float, down: Float = 0f, fill: Color = accent) {
         val r = CornerRadius(radius); val lip = LIP.toPx(); val face = Size(size.width, size.height - lip)
         drawRoundRect(Color.Black.copy(alpha = if (enabled) 0.13f else 0.05f), Offset(0f, lip + 1.5.dp.toPx()), face, r)
         val (top, bottom, edge) = when {
             !enabled -> Triple(c(0xFFF6F6F6, 0xFF292A2C), c(0xFFE9E9E9, 0xFF222325), c(0xFFD0D0D0, 0xFF36383B))
-            main -> Triple(androidx.compose.ui.graphics.lerp(accent, Color.White, 0.42f), accent, androidx.compose.ui.graphics.lerp(accent, Color.Black, 0.38f))
+            main -> Triple(androidx.compose.ui.graphics.lerp(fill, Color.White, 0.42f), fill, androidx.compose.ui.graphics.lerp(fill, Color.Black, 0.38f))
             else -> Triple(c(0xFFFFFFFF, 0xFF3C3E41), c(0xFFECECEC, 0xFF26272A), c(0xFFB4B4B4, 0xFF6A6E73))
         }
         // In the dark the lip is black and only the outline is light.
@@ -191,6 +191,8 @@ object CtrLook {
         drawRoundRect(edge.copy(alpha = 0.55f), size = face, cornerRadius = r, style = Stroke(1.dp.toPx()))
         }
     }
+    /** The main button of something that deletes. */
+    val danger = Color(0xFFDA3A34)
     /** How far a button's lip shows under its face. */
     val LIP = 3.dp
     /** A button's corner: a third of a small one's height, and no more than [CORNER] on big ones (never a half-circle). */

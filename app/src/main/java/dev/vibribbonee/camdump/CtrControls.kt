@@ -85,16 +85,16 @@ object CtrControls {
     }
 
     /** A pill you can press: it sinks onto its lip and pops back up, what's on it too. Everything pressable in this look but the dock's tiles. */
-    fun Modifier.pressPill(main: Boolean, enabled: Boolean = true, onClick: () -> Unit): Modifier = composed {
+    fun Modifier.pressPill(main: Boolean, enabled: Boolean = true, red: Boolean = false, onClick: () -> Unit): Modifier = composed {
         val src = remember { MutableInteractionSource() }; val down = sink(src)
-        drawBehind { with(CtrLook) { button(main, enabled, corner(size.height - LIP.toPx()), if (enabled) down.value else 0f) } }.clip(shape)
+        drawBehind { with(CtrLook) { button(main, enabled, corner(size.height - LIP.toPx()), if (enabled) down.value else 0f, if (red) danger else accent) } }.clip(shape)
             .clickable(src, null, enabled, role = Role.Button, onClick = onClick).padding(bottom = CtrLook.LIP).graphicsLayer { translationY = down.value * CtrLook.LIP.toPx() }
     }
 
     @Composable
-    fun Button(onClick: () -> Unit, modifier: Modifier, enabled: Boolean, main: Boolean, contentPadding: PaddingValues, content: @Composable RowScope.() -> Unit) {
-        val ink = when { !enabled -> CtrLook.faint; main -> Color.White; else -> CtrLook.ink }
-        Row(modifier.buildBounce().defaultMinSize(minHeight = 42.dp).pressPill(main, enabled, onClick).padding(contentPadding),
+    fun Button(onClick: () -> Unit, modifier: Modifier, enabled: Boolean, main: Boolean, contentPadding: PaddingValues, red: Boolean = false, content: @Composable RowScope.() -> Unit) {
+        val ink = when { !enabled -> CtrLook.faint; main -> Color.White; red -> MaterialTheme.colorScheme.error; else -> CtrLook.ink }
+        Row(modifier.buildBounce().defaultMinSize(minHeight = 42.dp).pressPill(main, enabled, red, onClick).padding(contentPadding),
             horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
             CompositionLocalProvider(LocalContentColor provides ink, androidx.compose.material3.LocalTextStyle provides MaterialTheme.typography.labelLarge) { content() }
         }
